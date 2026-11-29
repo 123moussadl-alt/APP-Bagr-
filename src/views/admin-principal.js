@@ -1,6 +1,7 @@
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from '../utils/school-year.js';
+import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 
 const ADMIN_ROLES = [
   ['titulaire', 'Agent'],
@@ -230,7 +231,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const role = row.querySelector('[data-user-role]').value;
       const schoolSelect = row.querySelector('[data-user-school]');
       const followedSelect = row.querySelector('[data-user-followed]');
-      const { error } = await supabase.rpc('admin_update_profile', {
+      const request = supabase.rpc('admin_update_profile', {
         p_profile_id: profileId,
         p_role: role,
         p_emploi: row.querySelector('[data-user-employment]').value,
@@ -239,6 +240,10 @@ export function setupAdminPrincipal(container, state, render, supabase) {
           ? Array.from(followedSelect.selectedOptions).map(option => option.value)
           : []
       });
+      // Les RPC ne passent pas par supabase.from() : on invalide à la main.
+      invalidateTable('profiles');
+      invalidateTable('classes');
+      const { error } = await request;
       button.disabled = false;
       if (error) {
         accountStatus.textContent = `Échec de la mise à jour : ${error.message}`;
@@ -277,7 +282,9 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         return;
       }
       button.disabled = true;
-      const { error } = await supabase.rpc('admin_reset_password', { target_user_id: profileId, new_password: newPassword.trim() });
+      const request = supabase.rpc('admin_reset_password', { target_user_id: profileId, new_password: newPassword.trim() });
+      invalidateTable('profiles');
+      const { error } = await request;
       button.disabled = false;
       if (error) {
         accountStatus.textContent = `Échec : ${error.message}`;
@@ -290,7 +297,10 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const name = row.querySelector('strong')?.textContent || profileId;
       if (!window.confirm(`Supprimer définitivement le compte « ${name} » et son profil ?`)) return;
       button.disabled = true;
-      const { error } = await supabase.rpc('admin_delete_user', { target_user_id: profileId });
+      const request = supabase.rpc('admin_delete_user', { target_user_id: profileId });
+      invalidateTable('profiles');
+      invalidateTable('classes');
+      const { error } = await request;
       if (error) {
         button.disabled = false;
         accountStatus.textContent = `Échec de la suppression : ${error.message}`;
@@ -323,7 +333,9 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       return;
     }
     if (schoolYearSave) schoolYearSave.disabled = true;
-    const { data, error } = await supabase.rpc('admin_set_school_year', { p_year: year });
+    const request = supabase.rpc('admin_set_school_year', { p_year: year });
+    invalidateTable('annees_scolaires');
+    const { data, error } = await request;
     if (error) {
       schoolYearStatus.textContent = `Échec : ${error.message}`;
       schoolYearStatus.style.color = '#b91c1c';
@@ -368,9 +380,13 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     const tables = ['notes', 'notes_examens_blancs', 'examens_blancs', 'presences', 'registres_mensuels', 'eleves', 'presences_agents'];
     const errors = [];
     for (const table of tables) {
-      const { error } = await supabase.from(table).delete().neq('id', '00000000-0000-0000-0000-000000000000');
+      const request = supabase.from(table).delete().neq('id', '00000000-0000-0000-0000-000000000000');
+      invalidateTable(table);
+      const { error } = await request;
       if (error) errors.push(`${table} : ${error.message}`);
     }
+    // La clôture touche toutes les données : aucun stale ne doit subsister.
+    clearCacheByPrefix('');
     event.currentTarget.disabled = false;
     if (errors.length) {
       status.textContent = 'Clôture partielle — ' + errors.join(' | ');

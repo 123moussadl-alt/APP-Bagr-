@@ -47,6 +47,10 @@ import {
   updateSportRecord
 } from '../utils/examens-blancs-sport.js';
 import { normalizeStudentAge } from '../utils/baremeSportCEP.js';
+import {
+  cacheKey, cacheKeys, getCached, refreshCached, setCached, swrQuery
+} from '../utils/fastCache.js';
+import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
@@ -215,15 +219,52 @@ export function setupTitulaire(container, state, render, supabase) {
     });
   });
 
+  /** Requête instantanée depuis le cache, avec revalidation silencieuse. */
+  function cachedRows(key, query, onChange) {
+    return swrQuery(
+      key,
+      async () => {
+        const { data, error } = await query();
+        if (error) throw error;
+        return data || [];
+      },
+      (data, meta) => {
+        // `meta` est défini pour le rendu immédiat : l'appelant utilise déjà
+        // les données renvoyées. Sans meta, le fond a détecté un changement.
+        if (!meta && typeof onChange === 'function') onChange();
+      }
+    );
+  }
+
+  function refreshActiveView() {
+    // Ne pas écraser un formulaire ou une saisie de notes en cours.
+    if (viewContainer.querySelector('#studentForm, #matiereForm, input:focus')) return;
+    const view = container.querySelector('.nav-item.active')?.dataset.view || 'maclasse';
+    renderSubView(view);
+  }
+
   async function getMyClass() {
+    const userId = state.user && state.user.id;
+    const previewId = state.preview && state.preview.classId;
+    const pcid = state.profile && state.profile.class_id;
+    const key = cacheKey('classes', { mine: userId || '', pcid: pcid || '', preview: previewId || '' });
+    const cached = getCached(key);
+    if (cached !== undefined) {
+      refreshCached(key, () => resolveMyClass(userId, previewId, pcid));
+      return cached;
+    }
+    const cls = await resolveMyClass(userId, previewId, pcid);
+    setCached(key, cls);
+    return cls;
+  }
+
+  async function resolveMyClass(userId, previewId, pcid) {
     // Mode aperçu concepteur : classe ciblée dans la barre d'aperçu
-    if (state.preview && state.preview.classId) {
-      const { data: pcls } = await supabase.from('classes').select('*').eq('id', state.preview.classId).single();
+    if (previewId) {
+      const { data: pcls } = await supabase.from('classes').select('*').eq('id', previewId).single();
       if (pcls) return pcls;
     }
-    const userId = state.user && state.user.id;
     // The profile assignment is authoritative after changes made in Paramètres.
-    const pcid = state.profile && state.profile.class_id;
     if (pcid) {
       const { data: cls } = await supabase.from('classes').select('*').eq('id', pcid).single();
       if (cls) return cls;
@@ -287,14 +328,16 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     myClassLevel = cls.level || null;
     updateExamBlancNav();
-    const { data: students } = await supabase
-      .from('students')
-      .select('*')
-      .eq('class_id', cls.id)
-      .order('full_name');
+    // Élèves et co-titulaires sont indépendants : une seule attente réseau,
+    // avec rendu immédiat depuis le cache lors des clics suivants.
+    const [students, teacherResult] = await Promise.all([
+      cachedRows(cacheKeys.students(cls.id), () => supabase
+        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
+      fetchClassTeacherProfiles(supabase, cls.id, cls)
+    ]);
+    const links = teacherResult.data || [];
 
     // Co-titulaires rattachés à cette classe
-    const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
     const coTeachers = (links || [])
       .map(link => link.profiles && link.profiles.full_name)
       .filter(Boolean);
@@ -466,11 +509,8 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) {
       return renderClassSetup();
     }
-    const { data: students } = await supabase
-      .from('students')
-      .select('*')
-      .eq('class_id', cls.id)
-      .order('full_name');
+    const students = await cachedRows(cacheKeys.students(cls.id), () => supabase
+      .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView);
 
     const list = sortStudents(students || []);
     currentStudents = list;
@@ -516,13 +556,12 @@ export function setupTitulaire(container, state, render, supabase) {
     myClassLevel = cls.level || null;
     updateExamBlancNav();
     currentClass = cls;
-    const subjects = await getSubjectsForClass(cls);
+    const [subjects, students] = await Promise.all([
+      getSubjectsForClass(cls),
+      cachedRows(cacheKeys.students(cls.id), () => supabase
+        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView)
+    ]);
     currentSubjects = subjects;
-    const { data: students } = await supabase
-      .from('students')
-      .select('*')
-      .eq('class_id', cls.id)
-      .order('full_name');
 
     const list = sortStudents(students || []);
 
@@ -659,11 +698,11 @@ export function setupTitulaire(container, state, render, supabase) {
     const inputs = viewContainer.querySelectorAll('.grade-input');
     inputs.forEach(i => { i.value = ''; });
     if (!currentClass || !students.length || !subjects.length) { recomputeAverages(); return; }
-    const { data: notes } = await supabase
-      .from('notes')
-      .select('*')
-      .eq('classe_id', currentClass.id)
-      .eq('trimestre', parseInt(term, 10));
+    // Toutes les notes de la classe sont en cache : changer de trimestre ou
+    // de matière ne déclenche aucune requête réseau.
+    const allNotes = await cachedRows(cacheKeys.notes(currentClass.id), () => supabase
+      .from('notes').select('*').eq('classe_id', currentClass.id));
+    const notes = allNotes.filter(n => parseInt(n.trimestre, 10) === parseInt(term, 10));
     const sample = (notes || [])[0] || {};
     const eleveKey = sample.eleve_id !== undefined ? 'eleve_id' : (sample.student_id !== undefined ? 'student_id' : 'eleve_id');
     const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
@@ -748,19 +787,23 @@ export function setupTitulaire(container, state, render, supabase) {
   async function saveAllNotes() {
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
     const seen = new Set();
-    let ok = 0, fail = 0, firstErr = null;
-    const inputs = Array.from(viewContainer.querySelectorAll('.grade-input'));
-    for (const inp of inputs) {
+    const writes = [];
+    for (const inp of viewContainer.querySelectorAll('.grade-input')) {
       const key = `${inp.dataset.student}:${inp.dataset.subject}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const raw = inp.value;
       if (raw === '' || raw == null) continue;
       const sub = currentSubjects.find(s => s.id === inp.dataset.subject);
-      const res = await saveNoteRow(inp.dataset.student, inp.dataset.subject, term, parseFloat(raw), sub ? sub.max : null);
-      if (res.ok) ok++;
-      else { fail++; if (!firstErr && res.error) firstErr = res.error; }
+      writes.push(saveNoteRow(inp.dataset.student, inp.dataset.subject, term, parseFloat(raw), sub ? sub.max : null));
     }
+    const saveBtn = viewContainer.querySelector('#saveNotesBtn');
+    const results = await withFeedback(saveBtn, 'Enregistrement…', () => Promise.all(writes));
+    let ok = 0, fail = 0, firstErr = null;
+    results.forEach(res => {
+      if (res && res.ok) ok++;
+      else { fail++; if (!firstErr && res && res.error) firstErr = res.error; }
+    });
     if (ok === 0 && fail === 0) { gradeToast('Aucune note à enregistrer.'); return; }
     if (fail > 0 && firstErr) {
       gradeErrorBanner(firstErr);
@@ -810,8 +853,8 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   async function loadMatieres(classId) {
-    const { data } = await supabase.from('matieres').select('*').eq('class_id', classId).order('created_at');
-    return data || [];
+    return cachedRows(cacheKeys.matieres(classId), () => supabase
+      .from('matieres').select('*').eq('class_id', classId).order('created_at'), refreshActiveView);
   }
 
   async function getSubjectsForClass(cls) {
@@ -880,6 +923,31 @@ export function setupTitulaire(container, state, render, supabase) {
     if (form) form.addEventListener('submit', addMatiere);
   }
 
+  /** Met à jour le cache immédiatement, puis rafraîchit la vue si utile. */
+  function optimisticCache(key, mutate, view = 'matieres') {
+    const previous = getCached(key) || [];
+    const next = mutate(previous.slice()) || [];
+    setCached(key, next);
+    if (container.querySelector('.nav-item.active')?.dataset.view === view) renderSubView(view);
+    return { previous, next };
+  }
+
+  function restoreCache(key, snapshot, view = 'matieres') {
+    setCached(key, snapshot.previous);
+    if (container.querySelector('.nav-item.active')?.dataset.view === view) renderSubView(view);
+  }
+
+  function withFeedback(button, label, task) {
+    if (!button) return task();
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = label;
+    return Promise.resolve().then(task).finally(() => {
+      button.disabled = false;
+      button.textContent = original;
+    });
+  }
+
   async function addMatiere(e) {
     e.preventDefault();
     const cls = await getMyClass();
@@ -888,15 +956,28 @@ export function setupTitulaire(container, state, render, supabase) {
     const bareme = parseFloat(viewContainer.querySelector('#matiereMax').value) || 10;
     const coefficient = parseFloat(viewContainer.querySelector('#matiereCoef').value) || 1;
     if (!nom) { alert('Le nom de la matière est requis.'); return; }
-    const { error } = await supabase.from('matieres').insert({
-      class_id: cls.id,
-      ecole_id: cls.school_id || null,
-      nom,
-      bareme,
-      coefficient
+    const key = cacheKeys.matieres(cls.id);
+    const snapshot = optimisticCache(key, list => [...list, {
+      id: `temp-${Date.now()}`, nom, bareme, coefficient, class_id: cls.id
+    }]);
+    const submit = viewContainer.querySelector('#matiereForm button[type="submit"]');
+    await withFeedback(submit, 'Enregistrement…', async () => {
+      const request = supabase.from('matieres').insert({
+        class_id: cls.id,
+        ecole_id: cls.school_id || null,
+        nom,
+        bareme,
+        coefficient
+      });
+      // L'invalidation automatique vient de vider la clé : on remet la valeur
+      // optimiste pour que le prochain clic reste instantané.
+      setCached(key, snapshot.next);
+      const { error } = await request;
+      if (error) {
+        restoreCache(key, snapshot);
+        alert(error.message);
+      }
     });
-    if (error) alert(error.message);
-    else renderSubView('matieres');
   }
 
   async function editMatiere(btn) {
@@ -908,20 +989,40 @@ export function setupTitulaire(container, state, render, supabase) {
     const coefStr = prompt('Coefficient :', btn.dataset.coef || '1');
     const bareme = parseFloat(baremeStr) || 10;
     const coefficient = coefStr !== null ? (parseFloat(coefStr) || 1) : 1;
-    const { error } = await supabase.from('matieres').update({
-      nom: nom.trim() || btn.dataset.name,
-      bareme,
-      coefficient
-    }).eq('id', id);
-    if (error) alert(error.message);
-    else renderSubView('matieres');
+    const cls = await getMyClass();
+    const key = cacheKeys.matieres(cls && cls.id);
+    const snapshot = optimisticCache(key, list => list.map(item => String(item.id) === String(id)
+      ? { ...item, nom: nom.trim() || btn.dataset.name, bareme, coefficient }
+      : item));
+    await withFeedback(btn, '…', async () => {
+      const request = supabase.from('matieres').update({
+        nom: nom.trim() || btn.dataset.name,
+        bareme,
+        coefficient
+      }).eq('id', id);
+      setCached(key, snapshot.next);
+      const { error } = await request;
+      if (error) {
+        restoreCache(key, snapshot);
+        alert(error.message);
+      }
+    });
   }
 
   async function deleteMatiere(id) {
     if (!confirm('Supprimer cette matière ?')) return;
-    const { error } = await supabase.from('matieres').delete().eq('id', id);
-    if (error) alert(error.message);
-    else renderSubView('matieres');
+    const cls = await getMyClass();
+    const key = cacheKeys.matieres(cls && cls.id);
+    const snapshot = optimisticCache(key, list => list.filter(item => String(item.id) !== String(id)));
+    await withFeedback(null, '', async () => {
+      const request = supabase.from('matieres').delete().eq('id', id);
+      setCached(key, snapshot.next);
+      const { error } = await request;
+      if (error) {
+        restoreCache(key, snapshot);
+        alert(error.message);
+      }
+    });
   }
 
   async function renderBulletins() {
@@ -929,22 +1030,27 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) return renderClassSetup();
     myClassLevel = cls.level || null;
     updateExamBlancNav();
-    const subjects = await getSubjectsForClass(cls);
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
+    const [subjects, students, notes, school, teacherResult] = await Promise.all([
+      getSubjectsForClass(cls),
+      cachedRows(cacheKeys.students(cls.id), () => supabase
+        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
+      cachedRows(cacheKeys.notes(cls.id), () => supabase
+        .from('notes').select('*').eq('classe_id', cls.id), refreshActiveView),
+      cls.school_id
+        ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
+          .from('schools').select('name').eq('id', cls.school_id).single())
+        : Promise.resolve(null),
+      fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }))
+    ]);
     const list = sortStudents(students || []);
-    const { data: notes } = await supabase.from('notes').select('*').eq('classe_id', cls.id);
     const allNotes = notes || [];
-    let schoolName = '';
-    if (cls.school_id) {
-      const { data: school } = await supabase.from('schools').select('name').eq('id', cls.school_id).single();
-      schoolName = (school && school.name) || '';
-    }
+    const schoolName = (school && school.name) || '';
     let teacherName = (state.realProfile && state.realProfile.full_name) || (state.profile ? state.profile.full_name : '');
     let teacherSigners = [];
     if (teacherName.indexOf('Aperçu') !== -1) teacherName = '';
     try {
-      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
-      teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
+      const links = teacherResult.data || [];
+      teacherSigners = links.map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       const names = teacherSigners.map(person => person.full_name);
       if (names.length) teacherName = names.join(', ');
     } catch (e) { /* ignore */ }
@@ -1007,10 +1113,12 @@ export function setupTitulaire(container, state, render, supabase) {
         .filter(name => name && !String(name).includes('Aperçu'));
     } catch (e) { /* ignore */ }
     if (!teacherNames.length && cls.titulaire_id) {
-      const { data: teacher } = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single();
+      const { data: teacher } = await supabase.from('profiles')
+        .select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('id', cls.titulaire_id).single();
       if (teacher && teacher.full_name && !String(teacher.full_name).includes('Aperçu')) {
+        const signatureUrl = await loadProfileSignature(supabase, cls.titulaire_id);
         teacherNames = [teacher.full_name];
-        teacherSigners = [teacher];
+        teacherSigners = [{ ...teacher, signature_url: signatureUrl }];
       }
     }
     const profileName = (state.realProfile && state.realProfile.full_name) || (state.profile && state.profile.full_name);
@@ -1289,9 +1397,18 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   async function loadAnnualData(cls) {
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
+    const students = await cachedRows(cacheKeys.students(cls.id), () => supabase
+      .from('students').select('*').eq('class_id', cls.id).order('full_name'));
     const list = sortStudents(students || []);
-    return await getStudentAnnual(supabase, cls, list);
+    const cacheKeyAnnual = cacheKey('annual', { class_id: cls.id, year: cls.year || state.activeSchoolYear || '' });
+    const cached = getCached(cacheKeyAnnual);
+    if (cached !== undefined) {
+      refreshCached(cacheKeyAnnual, () => getStudentAnnual(supabase, cls, list));
+      return cached;
+    }
+    const rows = await getStudentAnnual(supabase, cls, list);
+    setCached(cacheKeyAnnual, rows);
+    return rows;
   }
 
   async function renderAnnuel() {
@@ -1472,54 +1589,57 @@ export function setupTitulaire(container, state, render, supabase) {
     currentClass = cls;
     myClassLevel = cls.level || null;
     updateExamBlancNav();
-    const subjects = await getSubjectsForClass(cls);
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
+    const [subjects, students, notes, school, teacherResult, conseilResult, visaResult] = await Promise.all([
+      getSubjectsForClass(cls),
+      cachedRows(cacheKeys.students(cls.id), () => supabase
+        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
+      cachedRows(cacheKeys.notes(cls.id), () => supabase
+        .from('notes').select('*').eq('classe_id', cls.id), refreshActiveView),
+      cls.school_id
+        ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
+          .from('schools').select('name').eq('id', cls.school_id).single())
+        : Promise.resolve(null),
+      fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] })),
+      fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
+      cachedRows(cacheKeys.registre(cls.id), () => supabase
+        .from('registre_configs').select('visa_directeur').eq('classe_id', cls.id)).catch(() => [])
+    ]);
     const list = sortStudents(students || []);
-    const { data: notes } = await supabase.from('notes').select('*').eq('classe_id', cls.id);
     const allNotes = notes || [];
-    let schoolName = '';
-    if (cls.school_id) {
-      const { data: school } = await supabase.from('schools').select('name').eq('id', cls.school_id).single();
-      schoolName = (school && school.name) || '';
-    }
+    const schoolName = (school && school.name) || '';
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
-      teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
+      teacherSigners = (teacherResult.data || []).map(link => link.profiles)
+        .filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }
     const profileName = (state.realProfile && state.realProfile.full_name) || (state.profile && state.profile.full_name);
     if (!teacherNames.length && profileName && !String(profileName).includes('Aperçu')) teacherNames = [profileName];
-    let conseilByClass = {};
-    try {
-      conseilByClass = await fetchSchoolConseilByClass(supabase, cls.school_id);
-    } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
+    const conseilByClass = conseilResult || {};
 
     const term = parseInt((viewContainer.querySelector('#synthTerm') && viewContainer.querySelector('#synthTerm').value) || '1', 10);
-    const effectifs = await loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(list, allNotes, term));
-    let pai = null;
-    try {
-      pai = await loadPai(cls.id, term);
-    } catch (error) {
-      console.error('Impossible de charger le PAI depuis Supabase.', error);
-      alert('Impossible de charger les données du PAI : ' + (error && error.message ? error.message : String(error)));
-    }
-    const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', cls.id);
-    const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
+    const visaDirecteur = (visaResult || []).map(config => config.visa_directeur).find(Boolean) || '';
     if (!teacherSigners.length && titularSigners.length && teacherNames.join(', ').includes(titularSigners[0].full_name)) teacherSigners = titularSigners;
-    const directorCtx = await directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName });
+
+    // Ces quatre chargements sont indépendants : une seule attente réseau.
+    const [effectifs, pai, directorCtx, attendanceRate] = await Promise.all([
+      loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(list, allNotes, term)),
+      loadPai(cls.id, term).catch(error => {
+        console.error('Impossible de charger le PAI depuis Supabase.', error);
+        alert('Impossible de charger les données du PAI : ' + (error && error.message ? error.message : String(error)));
+        return null;
+      }),
+      directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName }),
+      fetchBilanAttendanceRate(supabase, {
+        classId: cls.id, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
+      }).catch(() => null)
+    ]);
     const directorIsSelf = actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile);
     const directorSignatureUrl = directorCtx.signatureUrl
       || (directorIsSelf ? signatureUrlForProfile(actualProfile) : '');
     const directorStampSVG = directorCtx.stampHTML
       || (directorIsSelf ? stampHTMLForProfile(actualProfile, schoolName) : '');
-    let attendanceRate = null;
-    try {
-      attendanceRate = await fetchBilanAttendanceRate(supabase, {
-        classId: cls.id, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
-      });
-    } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
     currentSynthese = { schoolName, cls, list, subjects, allNotes, teacherNames, teacherSigners, term, pai, visaDirecteur, directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs };
 
     viewContainer.innerHTML = `
@@ -1810,12 +1930,12 @@ export function setupTitulaire(container, state, render, supabase) {
     currentClass = cls;
     myClassLevel = cls.level || null;
     updateExamBlancNav();
-    if (registreMode === 'synthese') return renderSyntheseMensuelle();
-    return renderAppelJournalier();
+    if (registreMode === 'synthese') return renderSyntheseMensuelle(cls);
+    return renderAppelJournalier(cls);
   }
 
-  async function renderAppelJournalier() {
-    const cls = await getMyClass();
+  async function renderAppelJournalier(knownClass) {
+    const cls = knownClass || await getMyClass();
     if (!cls) return renderClassSetup();
     currentClass = cls;
     const startYear = parseInt((cls.year || state.activeSchoolYear || '2026-2027').split('-')[0], 10) || 2026;
@@ -1830,7 +1950,8 @@ export function setupTitulaire(container, state, render, supabase) {
       workingDays.push({ day, wd, date: dateStr, abbrev: DAY_ABBREV[wd] || '' });
     }
 
-    const { data: config } = await supabase.from('registre_configs').select('*').eq('classe_id', cls.id).eq('mois', month.name).limit(1);
+    const config = await cachedRows(cacheKeys.registre(cls.id, { mois: month.name }), () => supabase
+      .from('registre_configs').select('*').eq('classe_id', cls.id).eq('mois', month.name).limit(1));
     const localConfig = getLocalRegistreConfigs(cls.id)[month.name] || {};
     const cfg = { ...localConfig, ...((config && config[0]) || {}) };
     const joursValides = cfg.jours_valides || cfg.jours_pointes || [];
@@ -1888,13 +2009,20 @@ export function setupTitulaire(container, state, render, supabase) {
   async function renderDayPanel(cls, dateStr) {
     const wd = new Date(dateStr + 'T00:00:00').getDay();
     const isFullDay = (wd !== 3);
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
+    const needPresences = !pendingDayAttendance || pendingDayAttendance.date !== dateStr;
+    const [students, presences] = await Promise.all([
+      cachedRows(cacheKeys.students(cls.id), () => supabase
+        .from('students').select('*').eq('class_id', cls.id).order('full_name')),
+      needPresences
+        ? cachedRows(cacheKeys.presences(cls.id, { date: dateStr }), () => supabase
+          .from('presences').select('*').eq('classe_id', cls.id).eq('date_jour', dateStr))
+        : Promise.resolve(null)
+    ]);
     const all = sortStudents(students || []);
     const list = all.filter(s => s.status !== 'A');
     const excluded = all.filter(s => s.status === 'A').length;
-    if (!pendingDayAttendance || pendingDayAttendance.date !== dateStr) {
+    if (needPresences) {
       const map = {};
-      const { data: presences } = await supabase.from('presences').select('*').eq('classe_id', cls.id).eq('date_jour', dateStr);
       (presences || []).forEach(p => {
         if (p.statut === 'A') {
           const eid = String(p.eleve_id);
@@ -2108,14 +2236,25 @@ export function setupTitulaire(container, state, render, supabase) {
     }
   }
 
-  async function renderSyntheseMensuelle() {
-    const cls = await getMyClass();
+  async function renderSyntheseMensuelle(knownClass) {
+    const cls = knownClass || await getMyClass();
     if (!cls) return renderClassSetup();
     currentClass = cls;
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id);
-    const allStudents = sortStudents(students || []);
 
-    const { data: presences } = await supabase.from('presences').select('*').eq('classe_id', cls.id);
+    const [students, presences, configs, school, teacherResult] = await Promise.all([
+      cachedRows(cacheKeys.students(cls.id), () => supabase
+        .from('students').select('*').eq('class_id', cls.id)),
+      cachedRows(cacheKeys.presences(cls.id), () => supabase
+        .from('presences').select('*').eq('classe_id', cls.id)),
+      cachedRows(cacheKeys.registre(cls.id), () => supabase
+        .from('registre_configs').select('*').eq('classe_id', cls.id)),
+      cls.school_id
+        ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
+          .from('schools').select('name').eq('id', cls.school_id).single())
+        : Promise.resolve(null),
+      fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }))
+    ]);
+    const allStudents = sortStudents(students || []);
     const absences = (presences || []).filter(p => p.statut === 'A');
 
     const startYear = parseInt((cls.year || state.activeSchoolYear || '2026-2027').split('-')[0], 10) || 2026;
@@ -2124,7 +2263,6 @@ export function setupTitulaire(container, state, render, supabase) {
     const closedSet = new Set();
     const localConfigs = getLocalRegistreConfigs(cls.id);
     const configByMonth = { ...localConfigs };
-    const { data: configs } = await supabase.from('registre_configs').select('*').eq('classe_id', cls.id);
     (configs || []).forEach(c => {
       configByMonth[c.mois] = { ...(configByMonth[c.mois] || {}), ...c };
       joursValidesByMonth[c.mois] = c.jours_valides || localConfigs[c.mois]?.jours_valides || [];
@@ -2148,23 +2286,22 @@ export function setupTitulaire(container, state, render, supabase) {
     });
     currentMonthRows = activeMonth ? [computeFicheArretMensuel(allStudents, absences, activeMonth, joursValidesByMonth[activeMonth.name] || [])] : [];
 
-    let schoolName = '';
-    if (cls.school_id) {
-      const { data: school } = await supabase.from('schools').select('name').eq('id', cls.school_id).single();
-      schoolName = (school && school.name) || '';
-    }
+    const schoolName = (school && school.name) || '';
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
-      teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
+      teacherSigners = (teacherResult.data || []).map(link => link.profiles)
+        .filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }
     if (!teacherNames.length && cls.titulaire_id) {
-      const { data: teacher } = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single();
+      // Profil léger ; la signature base64 n'est chargée qu'une fois, en cache.
+      const { data: teacher } = await supabase.from('profiles')
+        .select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('id', cls.titulaire_id).single();
       if (teacher && teacher.full_name && !String(teacher.full_name).includes('Aperçu')) {
+        const signatureUrl = await loadProfileSignature(supabase, cls.titulaire_id);
         teacherNames = [teacher.full_name];
-        teacherSigners = [teacher];
+        teacherSigners = [{ ...teacher, signature_url: signatureUrl }];
       }
     }
     const actingTeacher = (state.realProfile && state.realProfile.full_name) || (state.profile && state.profile.full_name);
@@ -2591,15 +2728,16 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   async function renderExamBlancSession(area, cls) {
-    const [studentsRes, subjectsRes, notesRes] = await Promise.all([
+    const [studentsRes, subjectsRes, notesRes, sportRecords] = await Promise.all([
       supabase.from('students').select('*').eq('class_id', cls.id).order('full_name'),
       supabase.from('matieres').select('*').eq('class_id', cls.id).order('created_at'),
-      supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', examSession.id)
+      supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', examSession.id),
+      loadSportRecords(supabase, examSession.id)
     ]);
     examStudents = sortStudents(studentsRes.data || []);
     examSubjects = normalizeExamSubjects(subjectsRes.data || []);
     examSportSubjectId = sportSubjectFor(examSubjects) ? sportSubjectFor(examSubjects).id : null;
-    examSportRecords = await loadSportRecords(supabase, examSession.id);
+    examSportRecords = sportRecords;
     examSportRows = computeSportRows(examStudents, examSportRecords);
     examNotes = [...(notesRes.data || []), ...sportExamNotes(examSportRows, examSportSubjectId)];
     if (!examSubjectId || !examSubjects.some(subject => subject.id === examSubjectId)) {
@@ -2756,15 +2894,12 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!examSession) return;
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { gradeToast('Aucune note à enregistrer.'); return; }
-    let ok = 0;
-    let fail = 0;
-    let firstErr = null;
-    for (const input of inputs) {
+    const writes = inputs.map(async input => {
       const raw = input.value;
       const eleveId = input.dataset.student;
       const matiereId = input.dataset.subject;
-      if (!eleveId || !matiereId) continue;
-      if (matiereId === examSportSubjectId) continue;
+      if (!eleveId || !matiereId) return null;
+      if (matiereId === examSportSubjectId) return null;
       const payload = {
         exam_blanc_id: examSession.id,
         eleve_id: eleveId,
@@ -2773,11 +2908,22 @@ export function setupTitulaire(container, state, render, supabase) {
       };
       const { error } = await supabase.from('notes_examens_blancs')
         .upsert(payload, { onConflict: 'exam_blanc_id,eleve_id,matiere_id' });
-      if (error) { fail += 1; if (!firstErr) firstErr = error; } else { ok += 1; }
-    }
+      return { payload, error };
+    });
+    const results = await Promise.all(writes);
+    let ok = 0, fail = 0, firstErr = null;
+    results.filter(Boolean).forEach(({ payload, error }) => {
+      if (error) { fail += 1; if (!firstErr) firstErr = error; return; }
+      ok += 1;
+      const existing = examNotes.find(n => String(n.eleve_id) === String(payload.eleve_id)
+        && String(n.matiere_id) === String(payload.matiere_id));
+      if (existing) existing.note = payload.note;
+      else examNotes.push({ ...payload, source: 'exam' });
+    });
     if (firstErr) gradeErrorBanner(firstErr);
     gradeToast(ok + ' note(s) enregistrée(s)' + (fail ? ', ' + fail + ' échec(s)' : ''));
-    await renderExamBlanc();
+    // L'UI est déjà à jour : aucun rechargement complet de la vue.
+    recomputeExamAverages();
   }
 
   async function openExamBlancPreview() {
@@ -2873,8 +3019,19 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function deleteStudent(id) {
     if (!confirm('Supprimer cet élève ?')) return;
-    await supabase.from('students').delete().eq('id', id);
-    renderSubView(navItems.find(n => n.classList.contains('active'))?.dataset.view || 'eleves');
+    const clsId = currentClass && currentClass.id;
+    const key = cacheKeys.students(clsId);
+    const snapshot = optimisticCache(key, list => list.filter(s => String(s.id) !== String(id)),
+      navItems.find(n => n.classList.contains('active'))?.dataset.view || 'eleves');
+    await withFeedback(null, '', async () => {
+      const request = supabase.from('students').delete().eq('id', id);
+      setCached(key, snapshot.next);
+      const { error } = await request;
+      if (error) {
+        restoreCache(key, snapshot, 'eleves');
+        alert(error.message);
+      }
+    });
   }
 
   async function openStudentForm(student) {
@@ -3000,25 +3157,33 @@ export function setupTitulaire(container, state, render, supabase) {
     if (isCM2Class && !lieuNaissance) { alert('Le lieu de naissance est obligatoire pour la classe CM2.'); return; }
     if (isCM2Class && !optionCep) { alert("L'option CEP est obligatoire pour la classe CM2."); return; }
 
-    if (editingId) {
-      const { error } = await supabase.from('students').update({
-        full_name, gender, status, edi, handicap,
-        ...(isExamCls ? { age } : {}),
-        ...(isCM2Class ? { date_naissance: dateNaissance || null, lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
-      }).eq('id', editingId);
-      if (error) alert(error.message);
-    } else {
-      const { error } = await supabase.from('students').insert({
-        class_id: cls.id,
-        school_id: cls.school_id,
-        full_name, gender, status, edi, handicap,
-        ...(isExamCls ? { age } : {}),
-        ...(isCM2Class ? { date_naissance: dateNaissance || null, lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
-      });
-      if (error) alert(error.message);
-    }
+    const studentId = editingId;
+    const payload = {
+      full_name, gender, status, edi, handicap,
+      ...(isExamCls ? { age } : {}),
+      ...(isCM2Class ? { date_naissance: dateNaissance || null, lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
+    };
+    const key = cacheKeys.students(cls.id);
+    const submit = viewContainer.querySelector('#studentForm button[type="submit"]');
+    let snapshot;
+    const pending = withFeedback(submit, 'Enregistrement…', async () => {
+      const request = studentId
+        ? supabase.from('students').update(payload).eq('id', studentId)
+        : supabase.from('students').insert({ class_id: cls.id, school_id: cls.school_id, ...payload });
+      setCached(key, snapshot.next);
+      const { error } = await request;
+      if (error) {
+        restoreCache(key, snapshot, 'eleves');
+        alert(error.message);
+      }
+    });
+    snapshot = optimisticCache(key, list => studentId
+      ? list.map(item => String(item.id) === String(studentId) ? { ...item, ...payload } : item)
+      : [...list, { id: `temp-${Date.now()}`, class_id: cls.id, school_id: cls.school_id, ...payload }], 'eleves');
     editingId = null;
-    renderSubView('eleves');
+
+    // Le formulaire / la liste est déjà à jour : l'écriture Supabase se fait en fond.
+    await pending;
   }
 
   async function detectNotesCols() {

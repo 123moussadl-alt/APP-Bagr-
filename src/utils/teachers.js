@@ -5,9 +5,20 @@
  * schéma Supabase : on interroge donc les deux tables séparément, puis on
  * associe les profils en JavaScript (teacher_id === profile.id, avec repli sur
  * classe_nom / classe_id).
+ *
+ * Les résultats sont mis en cache par classe / école et invalidés
+ * automatiquement par toute mutation (voir fastCache.js).
  */
 
 import { formatClassName } from './format.js';
+import { cacheKeys, getCached, setCached } from './fastCache.js';
+import { PROFILE_LITE_WITH_NAME_COLUMNS } from './profileLite.js';
+
+/** Colonnes nécessaires aux signataires, sans les champs inutiles. */
+export const TEACHER_PROFILE_COLUMNS = `${PROFILE_LITE_WITH_NAME_COLUMNS},signature_url,class_id,classe_id,classe_tenue,classe_niveau,niveau_etude,ecole_id`;
+
+/** Colonnes du conseil des maîtres : aucune signature base64. */
+export const CONSEIL_PROFILE_COLUMNS = 'id,full_name,nom,prenom,sexe,role,school_id,ecole_id,class_id,classe_id,classe_nom,classe_tenue,classe_niveau,niveau_etude,classe,class_name';
 
 function text(value) {
   return String(value ?? '').trim();
@@ -24,13 +35,27 @@ function sameId(left, right) {
  * contient `profiles`, le profil résolu (ou `null`).
  */
 export async function fetchClassTeacherProfiles(supabase, classId, classInfo = {}) {
+  const key = cacheKeys.teachers(classId);
+  const cached = getCached(key);
+  if (cached !== undefined) return { data: cached, error: null };
+
   const linksResult = await supabase.from('class_teachers').select('*').eq('class_id', classId);
   if (linksResult.error) return { data: [], error: linksResult.error };
 
   const links = linksResult.data || [];
-  if (!links.length) return { data: [], error: null };
+  if (!links.length) {
+    setCached(key, []);
+    return { data: [], error: null };
+  }
 
-  const profilesResult = await supabase.from('profiles').select('*');
+  // Uniquement les profils concernés : plus de scan complet de la table.
+  const teacherIds = links.map(link => link.teacher_id).filter(Boolean);
+  let query = supabase.from('profiles').select(TEACHER_PROFILE_COLUMNS);
+  if (teacherIds.length) query = query.in('id', teacherIds);
+  else if (classInfo.school_id || classInfo.ecole_id) {
+    query = query.eq('school_id', classInfo.school_id || classInfo.ecole_id);
+  }
+  const profilesResult = await query;
   if (profilesResult.error) return { data: [], error: profilesResult.error };
 
   const profiles = profilesResult.data || [];
@@ -46,6 +71,7 @@ export async function fetchClassTeacherProfiles(supabase, classId, classInfo = {
     return profile ? { ...link, profiles: profile } : null;
   }).filter(Boolean);
 
+  setCached(key, data);
   return { data, error: null };
 }
 
@@ -64,9 +90,14 @@ export function normalizeConseilClassLabel(value) {
  */
 export async function fetchSchoolConseilByClass(supabase, schoolId) {
   if (!supabase || !schoolId) return {};
+  const key = cacheKeys.conseil(schoolId);
+  const cached = getCached(key);
+  if (cached !== undefined) return cached;
+
   const [classesResult, profilesResult] = await Promise.all([
     supabase.from('classes').select('*').eq('school_id', schoolId),
-    supabase.from('profiles').select('*')
+    supabase.from('profiles').select(CONSEIL_PROFILE_COLUMNS)
+      .or(`school_id.eq.${schoolId},ecole_id.eq.${schoolId}`)
   ]);
   const classes = classesResult.error ? [] : (classesResult.data || []);
   const profiles = profilesResult.error ? [] : (profilesResult.data || []);
@@ -121,5 +152,7 @@ export async function fetchSchoolConseilByClass(supabase, schoolId) {
     }
   }
 
-  return Object.fromEntries(Array.from(grouped, ([label, people]) => [label, Array.from(people.values())]));
+  const result = Object.fromEntries(Array.from(grouped, ([label, people]) => [label, Array.from(people.values())]));
+  setCached(key, result);
+  return result;
 }

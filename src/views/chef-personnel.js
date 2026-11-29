@@ -15,6 +15,8 @@ import {
   getCurrentSchoolYearStart, getSchoolMonthPeriod, mergeAgentAttendanceRecords,
   readLocalAgentRecordsForPeriod
 } from '../utils/agents.js';
+import { swrQuery, cacheKey } from '../utils/fastCache.js';
+import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
 
 export function renderChefPersonnel(state, render, supabase) {
   const profile = state.profile;
@@ -180,15 +182,21 @@ export function setupChefPersonnel(container, state, render, supabase) {
   }
 
   async function load() {
-    const [p, s, c] = await Promise.all([
-      supabase.from('profiles').select('*').order('full_name'),
-      supabase.from('schools').select('*').order('name'),
-      supabase.from('classes').select('*')
-    ]);
-    allProfiles = p.data || [];
-    allSchools = mergeSchoolChoices(s.data || []);
-    allClasses = c.data || [];
-    renderView('all');
+    await swrQuery(cacheKey('chef_personnel', { scope: 'annuaire' }), async () => {
+      const [p, s, c] = await Promise.all([
+        supabase.from('profiles').select(PROFILE_DIRECTORY_COLUMNS).order('full_name'),
+        supabase.from('schools').select('*').order('name'),
+        supabase.from('classes').select('*')
+      ]);
+      // Colonnes allégées : aucune signature base64 lors d'un simple remontage.
+      return { profiles: p.data || [], schools: s.data || [], classes: c.data || [] };
+    }, data => {
+      allProfiles = data.profiles || [];
+      allSchools = mergeSchoolChoices(data.schools || []);
+      allClasses = data.classes || [];
+      if (activeView === 'personnel') renderView(currentFilter);
+      else if (activeView === 'agent-reports') loadAgentReportData();
+    });
   }
 
   function renderView(selectedSchool) {
@@ -323,51 +331,69 @@ export function setupChefPersonnel(container, state, render, supabase) {
   }
 
   async function loadAgentReportData() {
-    const status = viewContainer.querySelector('#agentReportLoadStatus');
     const period = getSchoolMonthPeriod(agentSchoolYearStart, agentReportMonth);
     const selectedSchool = allSchools.find(school => String(school.id) === String(agentReportSchool));
     const selectedSchoolIsFallback = selectedSchool && selectedSchool.isFallback;
-    const attendanceQuery = supabase.from('presences_agents').select('*')
-      .gte('date_jour', period.start).lte('date_jour', period.end);
-    if (agentReportSchool !== 'all' && !selectedSchoolIsFallback) attendanceQuery.eq('ecole_id', agentReportSchool);
-    const submissionsQuery = supabase.from('bilans_agents_mensuels').select('*')
-      .eq('mois', agentReportMonth)
-      .eq('annee_scolaire', `${agentSchoolYearStart}-${agentSchoolYearStart + 1}`);
-    if (agentReportSchool !== 'all' && !selectedSchoolIsFallback) submissionsQuery.eq('ecole_id', agentReportSchool);
-    const [attendanceResult, submissionsResult] = selectedSchoolIsFallback
-      ? [{ data: [], error: null }, { data: [], error: null }]
-      : await Promise.all([attendanceQuery, submissionsQuery]);
-    const selectedSchools = agentReportSchool === 'all'
-      ? allSchools
-      : allSchools.filter(school => school.id === agentReportSchool);
-    const localRecords = selectedSchools.flatMap(school =>
-      readLocalAgentRecordsForPeriod(school.id, period.start, period.end));
-    agentReportRecords = mergeAgentAttendanceRecords(attendanceResult.data || [], localRecords);
-    agentReportSubmissions = submissionsResult.data || [];
-    agentReportSheets = selectedSchools.map(school => {
-      const schoolProfiles = allProfiles.filter(profile => profile.school_id === school.id);
-      const schoolRecords = agentReportRecords.filter(record => record.ecole_id === school.id);
-      const rows = computeAgentMonthlyRows(schoolProfiles, schoolRecords);
-      const presences = rows.reduce((total, row) => total + row.presences, 0);
-      const absences = rows.reduce((total, row) => total + row.absences, 0);
-      return {
-        school,
-        rows,
-        presences,
-        absences,
-        rate: presences + absences ? Math.round((presences / (presences + absences)) * 1000) / 10 : 0,
-        submission: agentReportSubmissions.find(record => record.ecole_id === school.id) || null
-      };
+    const scope = { month: agentReportMonth, school: agentReportSchool };
+    const key = cacheKey('chef_personnel_reports', {
+      mois: agentReportMonth,
+      ecole_id: agentReportSchool,
+      annee: `${agentSchoolYearStart}-${agentSchoolYearStart + 1}`
     });
-    if (status) {
-      const errors = [attendanceResult.error, submissionsResult.error].filter(Boolean).map(error => error.message);
-      const hasLocal = localRecords.length > 0;
-      status.textContent = errors.length
-        ? `${hasLocal ? 'Présences locales incluses. ' : ''}Erreur de lecture : ${errors.join(' ; ')}`
-        : hasLocal ? 'Les sauvegardes locales sont incluses.' : '';
-      status.style.color = errors.length ? (hasLocal ? '#a16207' : '#dc2626') : '#64748b';
-    }
-    renderAgentReportDocument();
+    const applyReport = data => {
+      if (activeView !== 'agent-reports' || agentReportMonth !== scope.month || agentReportSchool !== scope.school) return;
+      // Les sauvegardes locales sont relues à chaque rendu, même depuis le cache.
+      const localPeriod = getSchoolMonthPeriod(agentSchoolYearStart, agentReportMonth);
+      const selectedSchools = agentReportSchool === 'all'
+        ? allSchools
+        : allSchools.filter(school => String(school.id) === String(agentReportSchool));
+      const localRecords = selectedSchools.flatMap(school =>
+        readLocalAgentRecordsForPeriod(school.id, localPeriod.start, localPeriod.end));
+      agentReportRecords = mergeAgentAttendanceRecords(data.attendance || [], localRecords);
+      agentReportSubmissions = data.submissions || [];
+      agentReportSheets = selectedSchools.map(school => {
+        const schoolProfiles = allProfiles.filter(profile => profile.school_id === school.id);
+        const schoolRecords = agentReportRecords.filter(record => record.ecole_id === school.id);
+        const rows = computeAgentMonthlyRows(schoolProfiles, schoolRecords);
+        const presences = rows.reduce((total, row) => total + row.presences, 0);
+        const absences = rows.reduce((total, row) => total + row.absences, 0);
+        return {
+          school,
+          rows,
+          presences,
+          absences,
+          rate: presences + absences ? Math.round((presences / (presences + absences)) * 1000) / 10 : 0,
+          submission: agentReportSubmissions.find(record => record.ecole_id === school.id) || null
+        };
+      });
+      const status = viewContainer.querySelector('#agentReportLoadStatus');
+      if (status) {
+        const errors = data.errors || [];
+        const hasLocal = localRecords.length > 0;
+        status.textContent = errors.length
+          ? `${hasLocal ? 'Présences locales incluses. ' : ''}Erreur de lecture : ${errors.join(' ; ')}`
+          : hasLocal ? 'Les sauvegardes locales sont incluses.' : '';
+        status.style.color = errors.length ? (hasLocal ? '#a16207' : '#dc2626') : '#64748b';
+      }
+      renderAgentReportDocument();
+    };
+    await swrQuery(key, async () => {
+      const attendanceQuery = supabase.from('presences_agents').select('*')
+        .gte('date_jour', period.start).lte('date_jour', period.end);
+      if (scope.school !== 'all' && !selectedSchoolIsFallback) attendanceQuery.eq('ecole_id', scope.school);
+      const submissionsQuery = supabase.from('bilans_agents_mensuels').select('*')
+        .eq('mois', scope.month)
+        .eq('annee_scolaire', `${agentSchoolYearStart}-${agentSchoolYearStart + 1}`);
+      if (scope.school !== 'all' && !selectedSchoolIsFallback) submissionsQuery.eq('ecole_id', scope.school);
+      const [attendanceResult, submissionsResult] = selectedSchoolIsFallback
+        ? [{ data: [], error: null }, { data: [], error: null }]
+        : await Promise.all([attendanceQuery, submissionsQuery]);
+      return {
+        attendance: attendanceResult.data || [],
+        submissions: submissionsResult.data || [],
+        errors: [attendanceResult.error, submissionsResult.error].filter(Boolean).map(error => error.message)
+      };
+    }, applyReport);
   }
 
   function renderAgentReportDocument() {

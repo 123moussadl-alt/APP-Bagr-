@@ -14,6 +14,7 @@ import {
   sportCSVRows
 } from '../utils/examens-blancs-sport.js';
 import { examSessionLabel } from '../utils/examens-blancs.js';
+import { swrQuery, cacheKey, cacheKeys, setCached } from '../utils/fastCache.js';
 
 const CEP_OPTIONS = ['CEP seul', 'CEP + EG', 'CEP + BP'];
 
@@ -111,6 +112,7 @@ export function setupResponsableExamens(container, state, render, supabase) {
   let sportClasses = [];
   let sportRows = [];
   let sportContext = {};
+  let studentsByClass = new Map();
 
   wirePDFExportButton(
     container.querySelector('[data-action="re-export-pdf"]'),
@@ -277,86 +279,113 @@ export function setupResponsableExamens(container, state, render, supabase) {
       sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Sélectionnez une classe CM1 ou CM2.</p>';
       return;
     }
-    const { data: examRows } = await supabase
-      .from('exam_blancs')
-      .select('*')
-      .eq('class_id', classId)
-      .order('created_at', { ascending: false })
-      .limit(1);
-    const exam = (examRows || [])[0];
-    if (!exam) {
-      sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe.</p>';
-      return;
-    }
-    const { data: studentsData } = await supabase
-      .from('students')
-      .select('*')
-      .eq('class_id', classId)
-      .order('full_name');
-    const records = await loadSportRecords(supabase, exam.id);
-    sportRows = computeSportRows(studentsData || [], records);
-    const cls = sportClasses.find(item => String(item.id) === String(classId)) || {};
-    const parts = [cls.name || cls.level || '', examSessionLabel(exam), session].filter(Boolean).join(' — ');
-    sportContext = {
-      classeLabel: parts,
-      sessionLabel: examSessionLabel(exam),
-      niveau: exam.niveau || '',
-      schoolName: schools.find(school => String(school.id) === String(cls.school_id))?.name
-        || (state.profile && (state.profile.ecole_nom || state.profile.schoolName)) || 'CEB de Bagré',
-      activeSchoolYear: session
-    };
-    sportSheetEl.innerHTML = renderSportSheetHTML(sportRows, sportContext);
+    const key = cacheKey('responsable_examens_sport', { class_id: classId, session: session || 'toutes' });
+    await swrQuery(key, async () => {
+      // Examen et élèves en parallèle ; les élèves déjà chargés sont réutilisés.
+      const knownStudents = studentsByClass.get(String(classId)) || null;
+      const [examR, studentsR] = await Promise.all([
+        supabase.from('exam_blancs').select('*').eq('class_id', classId).order('created_at', { ascending: false }).limit(1),
+        knownStudents
+          ? Promise.resolve({ data: knownStudents, error: null })
+          : supabase.from('students').select('*').eq('class_id', classId).order('full_name')
+      ]);
+      const error = examR.error || studentsR.error; if (error) throw error;
+      const exam = (examR.data || [])[0];
+      if (!exam) return { noExam: true, students: studentsR.data || [], records: {} };
+      const records = await loadSportRecords(supabase, exam.id);
+      return { noExam: false, students: studentsR.data || [], records, exam };
+    }, data => {
+      if (!sportSheetEl || String(sportClassSelect?.value || '') !== String(classId)) return;
+      if (data.noExam) {
+        sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe.</p>';
+        return;
+      }
+      sportRows = computeSportRows(data.students || [], data.records);
+      const exam = data.exam;
+      const cls = sportClasses.find(item => String(item.id) === String(classId)) || {};
+      const parts = [cls.name || cls.level || '', examSessionLabel(exam), session].filter(Boolean).join(' — ');
+      sportContext = {
+        classeLabel: parts,
+        sessionLabel: examSessionLabel(exam),
+        niveau: exam.niveau || '',
+        schoolName: schools.find(school => String(school.id) === String(cls.school_id))?.name
+          || (state.profile && (state.profile.ecole_nom || state.profile.schoolName)) || 'CEB de Bagré',
+        activeSchoolYear: session
+      };
+      sportSheetEl.innerHTML = renderSportSheetHTML(sportRows, sportContext);
+    });
   }
 
   async function loadData() {
-    const { data: schoolsData } = await supabase.from('schools').select('id,name').order('name');
-    schools = schoolsData || [];
-    if (schoolFilter) {
-      schoolFilter.innerHTML = '<option value="">Toutes les écoles de la CEB (Liste globale)</option>' +
-        schools.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-    }
-
-    const { data: classesData } = await supabase.from('classes').select('id,name,level,niveau,school_id').order('name');
-    const allClasses = classesData || [];
-    sportClasses = allClasses.filter(isExamClass);
-    const cm2Classes = allClasses.filter(c => String(c.level || c.niveau || c.name || '').toUpperCase().includes('CM2'));
-    const classIds = cm2Classes.map(c => c.id);
-    let students = [];
-    if (classIds.length) {
-      const { data: studentsData } = await supabase.from('students').select('*').in('class_id', classIds).order('full_name');
-      students = sortStudents(studentsData || []);
-    }
-    const classById = {};
-    cm2Classes.forEach(c => { classById[c.id] = c; });
-    const schoolById = {};
-    schools.forEach(s => { schoolById[s.id] = s; });
-
-    candidates = students.map(s => {
-      const cls = classById[s.class_id] || {};
-      const schoolId = cls.school_id || s.school_id || '';
-      const school = schoolById[schoolId] || {};
-      return {
-        id: s.id,
-        schoolId,
-        schoolName: school.name || s.ecole_nom || '',
-        full_name: s.full_name || '',
-        gender: s.gender || '',
-        date_naissance: s.date_naissance || '',
-        lieu_naissance: s.lieu_naissance || '',
-        option_cep: s.option_cep || ''
-      };
-    });
-    applyFilters();
-    if (sportClassSelect) {
-      sportClassSelect.innerHTML = '<option value="">-- Choisir une classe --</option>' +
-        sportClasses.map(cls => `<option value="${esc(cls.id)}">${esc(cls.level || cls.name || cls.id)} — ${esc(schools.find(s => String(s.id) === String(cls.school_id))?.name || '')}</option>`).join('');
-      if (sportClasses.length) {
-        sportClassSelect.value = sportClasses[0].id;
-        await loadSportForClass(sportClasses[0].id);
-      } else if (sportSheetEl) {
-        sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans la CEB.</p>';
+    const key = cacheKey('responsable_examens_data', { session: session || 'toutes' });
+    await swrQuery(key, async () => {
+      // Écoles et classes en parallèle, puis une seule requête élèves pour les CM2.
+      const [schoolsR, classesR] = await Promise.all([
+        supabase.from('schools').select('id,name').order('name'),
+        supabase.from('classes').select('id,name,level,niveau,school_id').order('name')
+      ]);
+      const allClasses = classesR.data || [];
+      const cm2Classes = allClasses.filter(c => String(c.level || c.niveau || c.name || '').toUpperCase().includes('CM2'));
+      const classIds = cm2Classes.map(c => c.id);
+      let students = [];
+      if (classIds.length) {
+        const studentsR = await supabase.from('students').select('*').in('class_id', classIds).order('full_name');
+        students = sortStudents(studentsR.data || []);
       }
-    }
+      return { schools: schoolsR.data || [], classes: allClasses, students };
+    }, data => {
+      schools = data.schools || [];
+      if (schoolFilter) {
+        schoolFilter.innerHTML = '<option value="">Toutes les écoles de la CEB (Liste globale)</option>' +
+          schools.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+      }
+      const allClasses = data.classes || [];
+      sportClasses = allClasses.filter(isExamClass);
+      const cm2Classes = allClasses.filter(c => String(c.level || c.niveau || c.name || '').toUpperCase().includes('CM2'));
+      const students = data.students || [];
+      studentsByClass = new Map();
+      students.forEach(student => {
+        const id = String(student.class_id);
+        const list = studentsByClass.get(id) || [];
+        list.push(student);
+        studentsByClass.set(id, list);
+      });
+      // Réutilisable par les autres vues grâce à la clé partagée.
+      studentsByClass.forEach((list, id) => setCached(cacheKeys.students(id), list));
+      const classById = {};
+      cm2Classes.forEach(c => { classById[c.id] = c; });
+      const schoolById = {};
+      schools.forEach(s => { schoolById[s.id] = s; });
+
+      candidates = students.map(s => {
+        const cls = classById[s.class_id] || {};
+        const schoolId = cls.school_id || s.school_id || '';
+        const school = schoolById[schoolId] || {};
+        return {
+          id: s.id,
+          schoolId,
+          schoolName: school.name || s.ecole_nom || '',
+          full_name: s.full_name || '',
+          gender: s.gender || '',
+          date_naissance: s.date_naissance || '',
+          lieu_naissance: s.lieu_naissance || '',
+          option_cep: s.option_cep || ''
+        };
+      });
+      applyFilters();
+      if (sportClassSelect) {
+        sportClassSelect.innerHTML = '<option value="">-- Choisir une classe --</option>' +
+          sportClasses.map(cls => `<option value="${esc(cls.id)}">${esc(cls.level || cls.name || cls.id)} — ${esc(schools.find(s => String(s.id) === String(cls.school_id))?.name || '')}</option>`).join('');
+        if (sportClasses.length) {
+          sportClassSelect.value = sportClasses[0].id;
+          loadSportForClass(sportClasses[0].id).catch(error => {
+            if (sportSheetEl) sportSheetEl.innerHTML = `<p style="color:#dc2626">Erreur de chargement : ${esc(error && error.message ? error.message : String(error))}</p>`;
+          });
+        } else if (sportSheetEl) {
+          sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans la CEB.</p>';
+        }
+      }
+    });
   }
 
   loadData().catch(error => {

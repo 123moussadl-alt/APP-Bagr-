@@ -8,6 +8,7 @@ import { downloadCSV, printPage, wirePDFExportButton } from '../utils/export.js'
 import { openPreview } from '../utils/preview.js';
 import { signatureBlockHTML } from '../utils/signature.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
+import { swrQuery, cacheKey } from '../utils/fastCache.js';
 
 const ALL_SCHOOLS_VALUE = '';
 const CLASS_LEVELS = new Set(['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2']);
@@ -241,18 +242,29 @@ export function setupStatisticien(container, state, render, supabase) {
   }
 
   async function load() {
+    const key = cacheKey('statisticien_rapports', {
+      periode: 'ceb', annee: state.activeSchoolYear || ''
+    });
     try {
-      const [studentsResult, schoolsResult, classesResult] = await Promise.all([
-        supabase.from('students').select('*'),
-        supabase.from('schools').select('id,name,ceb').order('name'),
-        supabase.from('classes').select('id,name,level,school_id').order('level').order('name')
-      ]);
-      const failedResult = [studentsResult, schoolsResult, classesResult].find(result => result.error);
-      if (failedResult) throw failedResult.error;
-      students = sortStudents(studentsResult.data || []).filter(student => student.status !== 'A');
-      schools = mergeSchoolChoices(schoolsResult.data || []);
-      classes = classesResult.data || [];
-      renderView();
+      await swrQuery(key, async () => {
+        const [studentsResult, schoolsResult, classesResult] = await Promise.all([
+          supabase.from('students').select('id,full_name,nom,prenom,gender,status,handicap,edi,class_id,school_id'),
+          supabase.from('schools').select('id,name,ceb').order('name'),
+          supabase.from('classes').select('id,name,level,school_id').order('level').order('name')
+        ]);
+        const failedResult = [studentsResult, schoolsResult, classesResult].find(result => result.error);
+        if (failedResult) throw failedResult.error;
+        return {
+          students: studentsResult.data || [],
+          schools: schoolsResult.data || [],
+          classes: classesResult.data || []
+        };
+      }, data => {
+        students = sortStudents((data.students || []).slice()).filter(student => student.status !== 'A');
+        schools = mergeSchoolChoices(data.schools || []);
+        classes = data.classes || [];
+        renderView();
+      });
     } catch (error) {
       console.error('Impossible de charger les statistiques ESH/EDF.', error);
       renderView(error && error.message ? error.message : String(error));

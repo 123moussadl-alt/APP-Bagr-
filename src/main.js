@@ -18,6 +18,8 @@ import {
   lastBackupDate,
   rememberBackupDate
 } from './utils/backup.js';
+import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
+import { prefetchCoreWorkspace } from './utils/prefetch.js';
 
 const viewModules = {
   login: () => import('./views/login.js'),
@@ -128,6 +130,9 @@ function applyDemoUser(account) {
 
 async function init() {
   try {
+    // Toute mutation Supabase invalide immédiatement le cache des vues.
+    if (!isDemoMode) instrumentSupabaseCache(supabase);
+
     if (isDemoMode) {
       showToast('Mode démonstration : fonctionnement local sans Supabase');
       const uid = demoGetSessionUserId();
@@ -160,9 +165,14 @@ async function init() {
       } else {
         state.user = null;
         state.profile = null;
+        state.realProfile = null;
+        state.preview = null;
         state.authenticatedAppRole = null;
         state.authenticatedRole = null;
         state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
+        // Un autre utilisateur peut se connecter sur le même navigateur.
+        clearCacheByPrefix('');
+        corePrefetchSignature = '';
         renderLoginView();
       }
     });
@@ -225,6 +235,20 @@ async function loadProfile() {
   startPresenceTracking();
 }
 
+let corePrefetchSignature = '';
+
+/** Préchargement silencieux : les onglets s'ouvrent depuis le cache. */
+function warmCoreWorkspace() {
+  if (isDemoMode || !state.profile) return;
+  const profile = state.profile;
+  const classId = state.preview?.classId || profile.class_id || profile.classe_id || '';
+  const schoolId = profile.school_id || profile.ecole_id || '';
+  const signature = `${profile.id || ''}|${classId}|${schoolId}`;
+  if (corePrefetchSignature === signature) return;
+  corePrefetchSignature = signature;
+  prefetchCoreWorkspace(supabase, { schoolId, classId });
+}
+
 function routeToDashboard() {
   if (!state.profile) return;
   if (isAdminEntryRequested()) {
@@ -245,6 +269,7 @@ function routeToDashboard() {
     case 'responsable_examens': state.view = 'responsable-examens'; break;
     default: state.view = 'dashboard';
   }
+  warmCoreWorkspace();
   render();
 }
 
@@ -1985,6 +2010,8 @@ window.logout = async () => {
   state.realProfile = null;
   state.isDualDirector = undefined;
   state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
+  clearCacheByPrefix('');
+  corePrefetchSignature = '';
   if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
   renderLoginView();
 };

@@ -5,6 +5,8 @@
 
 import { esc, formatClassName, normalizeNotes } from '../utils/format.js';
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
+import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
+import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -374,24 +376,41 @@ export function setupDirecteur(container, state, render, supabase) {
     const directorName = state.profile ? state.profile.full_name : '';
     const directorSignature = signatureUrlForProfile(state.profile);
     const directorVisa = 'Visé par le Directeur : ' + directorName + ' le ' + stampDate;
-    const { data: existing } = await supabase.from('registre_configs').select('*').eq('classe_id', classId).eq('mois', mois).limit(1);
-    if (existing && existing[0]) await supabase.from('registre_configs').update({
-      visa_directeur: directorVisa,
-      visa_directeur_date: stampDate,
-      visa_directeur_nom: directorName,
-      visa_directeur_signature: directorSignature
-    }).eq('id', existing[0].id);
-    else await supabase.from('registre_configs').insert({
-      classe_id: classId,
-      mois,
-      visa_directeur: directorVisa,
-      visa_directeur_date: stampDate,
-      visa_directeur_nom: directorName,
-      visa_directeur_signature: directorSignature
-    });
+    const previousVisa = dirVisaDirecteurByMonth[mois];
+    const previousStamp = dirVisaDirectorStamps[mois];
+    const phrase = visaMonthPhrase(mois);
+    // Feedback immédiat + patch optimiste de l'état du visa.
+    btn.disabled = true;
+    btn.textContent = 'Enregistrement…';
     dirVisaDirectorStamps[mois] = { date: stampDate, nom: directorName, signatureUrl: directorSignature };
     dirVisaDirecteurByMonth[mois] = directorVisa;
-    const phrase = visaMonthPhrase(mois);
+    try {
+      const { data: existing } = await supabase.from('registre_configs').select('*').eq('classe_id', classId).eq('mois', mois).limit(1);
+      if (existing && existing[0]) await supabase.from('registre_configs').update({
+        visa_directeur: directorVisa,
+        visa_directeur_date: stampDate,
+        visa_directeur_nom: directorName,
+        visa_directeur_signature: directorSignature
+      }).eq('id', existing[0].id);
+      else await supabase.from('registre_configs').insert({
+        classe_id: classId,
+        mois,
+        visa_directeur: directorVisa,
+        visa_directeur_date: stampDate,
+        visa_directeur_nom: directorName,
+        visa_directeur_signature: directorSignature
+      });
+    } catch (error) {
+      dirVisaDirecteurByMonth[mois] = previousVisa;
+      dirVisaDirectorStamps[mois] = previousStamp;
+      await renderDirRegSheet();
+      const statusEl = viewContainer.querySelector('#dirRegStatus');
+      if (statusEl) {
+        statusEl.textContent = `❌ Visa non enregistré : ${error.message || error}`;
+        statusEl.style.color = '#dc2626';
+      }
+      return;
+    }
     const statusEl = viewContainer.querySelector('#dirRegStatus');
     if (statusEl) {
       statusEl.textContent = `✅ Arrêt du mois ${phrase} visé avec succès !`;
@@ -401,8 +420,6 @@ export function setupDirecteur(container, state, render, supabase) {
       statusEl.style.padding = '8px 12px';
       statusEl.style.borderRadius = '8px';
     }
-    btn.textContent = `✅ Arrêt du mois ${phrase} visé`;
-    btn.disabled = true;
     await renderDirRegSheet();
   });
 
@@ -498,35 +515,96 @@ export function setupDirecteur(container, state, render, supabase) {
   async function getClasses() {
     const sid = schoolId();
     if (!sid) return [];
-    const { data: classes } = await supabase.from('classes').select('*').eq('school_id', sid).order('name');
-    return classes || [];
+    let classes = [];
+    const key = cacheKeys.classes(sid);
+    await swrQuery(key, async () => {
+      try {
+        const { data, error } = await supabase.from('classes').select('*').eq('school_id', sid).order('name');
+        return error ? (getCached(key) || classes) : (data || []);
+      } catch (error) {
+        return getCached(key) || classes;
+      }
+    }, data => { classes = data || []; });
+    return classes;
   }
 
   async function getTitulaires() {
     const sid = schoolId();
     if (!sid) return [];
-    const { data } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('school_id', sid)
-      .in('role', ['titulaire', 'directeur'])
-      .order('full_name');
-    return data || [];
+    let titulaires = [];
+    const key = cacheKey('profiles', { mode: 'directory', school_id: sid, roles: 'titulaire,directeur' });
+    await swrQuery(key, async () => {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select(PROFILE_DIRECTORY_COLUMNS)
+          .eq('school_id', sid)
+          .in('role', ['titulaire', 'directeur'])
+          .order('full_name');
+        return error ? (getCached(key) || titulaires) : (data || []);
+      } catch (error) {
+        return getCached(key) || titulaires;
+      }
+    }, data => { titulaires = data || []; });
+    return titulaires;
+  }
+
+  async function getStudents(classId) {
+    let students = [];
+    const key = cacheKeys.students(classId);
+    await swrQuery(key, async () => {
+      try {
+        const { data, error } = await supabase.from('students').select('*')
+          .eq('class_id', classId).order('full_name');
+        return error ? (getCached(key) || students) : (data || []);
+      } catch (error) {
+        return getCached(key) || students;
+      }
+    }, data => { students = data || []; });
+    return students;
+  }
+
+  async function getMatieres(classId) {
+    let matieres = [];
+    const key = cacheKeys.matieres(classId);
+    await swrQuery(key, async () => {
+      try {
+        const { data, error } = await supabase.from('matieres').select('*')
+          .eq('class_id', classId).order('created_at');
+        return error ? (getCached(key) || matieres) : (data || []);
+      } catch (error) {
+        return getCached(key) || matieres;
+      }
+    }, data => { matieres = data || []; });
+    return matieres;
   }
 
   async function getClassStats(classes) {
+    const ids = (classes || []).map(cls => cls.id).filter(Boolean);
     const stats = [];
     let totalStudents = 0, totalBoys = 0, totalGirls = 0;
-    for (const cls of classes) {
-      const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id);
-      const list = sortStudents(students || []);
+    if (!ids.length) return { stats, totalStudents, totalBoys, totalGirls };
+    // Une seule requête pour toutes les classes au lieu d'une boucle séquentielle.
+    let students = [];
+    try {
+      const { data, error } = await supabase.from('students').select('*').in('class_id', ids);
+      if (!error) students = data || [];
+    } catch (error) { /* les effectifs restent à zéro si la lecture échoue */ }
+    const byClass = new Map();
+    students.forEach(student => {
+      const key = String(student.class_id);
+      if (!byClass.has(key)) byClass.set(key, []);
+      byClass.get(key).push(student);
+    });
+    classes.forEach(cls => {
+      const list = sortStudents(byClass.get(String(cls.id)) || []);
       const boys = list.filter(s => s.gender === 'M').length;
       const girls = list.filter(s => s.gender === 'F').length;
       totalStudents += list.length;
       totalBoys += boys;
       totalGirls += girls;
       stats.push({ cls, boys, girls, total: list.length });
-    }
+    });
     return { stats, totalStudents, totalBoys, totalGirls };
   }
 
@@ -546,22 +624,37 @@ export function setupDirecteur(container, state, render, supabase) {
       </div>
       <div id="agentAttendancePanel"></div>
     `;
-    const [schoolResult, agentsResult] = await Promise.all([
-      supabase.from('schools').select('*').eq('id', sid).single(),
-      supabase.from('profiles').select('*').eq('school_id', sid).order('full_name')
-    ]);
-    if (agentsResult.error) {
-      viewContainer.querySelector('#agentAttendancePanel').innerHTML =
-        `<div class="card" style="color:#dc2626">Impossible de charger la liste du personnel : ${esc(agentsResult.error.message)}</div>`;
-      return;
-    }
-    agentSchool = schoolResult.data || null;
-    const currentDirectorId = state.user && state.user.id ? state.user.id : (state.profile && state.profile.id);
-    agentProfiles = (agentsResult.data || []).filter(agent =>
-      agent.role !== 'directeur' &&
-      (!currentDirectorId || String(agent.id) !== String(currentDirectorId))
-    );
-    renderAgentAttendanceTab();
+    const key = cacheKey('profiles', { sheet: 'dir_agent_roster', school_id: sid });
+    await swrQuery(key, async () => {
+      try {
+        const [schoolResult, agentsResult] = await Promise.all([
+          supabase.from('schools').select('*').eq('id', sid).single(),
+          supabase.from('profiles').select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('school_id', sid).order('full_name')
+        ]);
+        return {
+          school: schoolResult.data || null,
+          agents: agentsResult.data || [],
+          error: agentsResult.error ? agentsResult.error.message : ''
+        };
+      } catch (error) {
+        return getCached(key) || { school: null, agents: [], error: error.message || String(error) };
+      }
+    }, (data, meta) => {
+      if (activeView !== 'agents') return;
+      if (data.error) {
+        const panel = viewContainer.querySelector('#agentAttendancePanel');
+        if (panel) panel.innerHTML =
+          `<div class="card" style="color:#dc2626">Impossible de charger la liste du personnel : ${esc(data.error)}</div>`;
+        return;
+      }
+      agentSchool = data.school;
+      const currentDirectorId = state.user && state.user.id ? state.user.id : (state.profile && state.profile.id);
+      agentProfiles = (data.agents || []).filter(agent =>
+        agent.role !== 'directeur' &&
+        (!currentDirectorId || String(agent.id) !== String(currentDirectorId))
+      );
+      renderAgentAttendanceTab();
+    });
   }
 
   function renderAgentAttendanceTab() {
@@ -657,31 +750,45 @@ export function setupDirecteur(container, state, render, supabase) {
 
   async function loadDailyAgentAttendance() {
     const sid = schoolId();
-    const status = viewContainer.querySelector('#agentAttendanceStatus');
     if (!sid || !isWeekday(agentCurrentDate)) return;
-    const localRecords = readDailyAgentBackup(sid, agentCurrentDate);
-    const remoteResult = await supabase.from('presences_agents').select('*')
-      .eq('ecole_id', sid).eq('date_jour', agentCurrentDate);
-    const remoteRecords = remoteResult.data || [];
-    const records = mergeAgentAttendanceRecords(remoteRecords, localRecords);
-    if (records.length && records[0].heure_appel) {
-      agentHeureAppel = records[0].heure_appel;
-    } else {
-      agentHeureAppel = regulatoryHoursForDate(agentCurrentDate);
-    }
-    agentAttendanceById = new Map(records.map(record => [String(record.agent_id), record]));
-    renderAgentDailyRows();
-    if (status) {
-      if (remoteResult.error) {
-        status.textContent = localRecords.length
-          ? `Mode local : ${remoteResult.error.message}`
-          : `Impossible de lire les présences enregistrées : ${remoteResult.error.message}`;
-        status.style.color = localRecords.length ? '#a16207' : '#dc2626';
-      } else {
-        status.textContent = localRecords.length ? 'Sauvegarde locale chargée.' : '';
-        status.style.color = '#64748b';
+    const currentDate = agentCurrentDate;
+    const key = cacheKey('presences_agents', { mode: 'daily_remote', ecole_id: sid, date_jour: currentDate });
+    await swrQuery(key, async () => {
+      try {
+        const remoteResult = await supabase.from('presences_agents').select('*')
+          .eq('ecole_id', sid).eq('date_jour', currentDate);
+        return {
+          records: remoteResult.data || [],
+          error: remoteResult.error ? remoteResult.error.message : ''
+        };
+      } catch (error) {
+        return getCached(key) || { records: [], error: error.message || String(error) };
       }
-    }
+    }, (data, meta) => {
+      if ((activeView !== 'agents' || agentAttendanceTab !== 'daily' || agentCurrentDate !== currentDate)) return;
+      const status = viewContainer.querySelector('#agentAttendanceStatus');
+      // Le backup local est relu à chaque rendu : les modifications en attente ne sont jamais écrasées.
+      const localRecords = readDailyAgentBackup(sid, currentDate);
+      const records = mergeAgentAttendanceRecords(data.records || [], localRecords);
+      if (records.length && records[0].heure_appel) {
+        agentHeureAppel = records[0].heure_appel;
+      } else {
+        agentHeureAppel = regulatoryHoursForDate(currentDate);
+      }
+      agentAttendanceById = new Map(records.map(record => [String(record.agent_id), record]));
+      renderAgentDailyRows();
+      if (status) {
+        if (data.error) {
+          status.textContent = localRecords.length
+            ? `Mode local : ${data.error}`
+            : `Impossible de lire les présences enregistrées : ${data.error}`;
+          status.style.color = localRecords.length ? '#a16207' : '#dc2626';
+        } else {
+          status.textContent = localRecords.length ? 'Sauvegarde locale chargée.' : '';
+          status.style.color = '#64748b';
+        }
+      }
+    });
   }
 
   function renderAgentDailyRows() {
@@ -743,24 +850,45 @@ export function setupDirecteur(container, state, render, supabase) {
       return;
     }
     const records = dailyAgentRecords();
+    const snapshot = new Map(agentAttendanceById);
+    const btn = viewContainer.querySelector('[data-action="agent-save-daily"]');
+    const previousLabel = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
+    // Mise à jour immédiate de l'état en mémoire, avant la réponse réseau.
+    records.forEach(record => agentAttendanceById.set(String(record.agent_id), record));
+    renderAgentDailyRows();
     try {
       writeDailyAgentBackup(schoolId(), agentCurrentDate, records);
     } catch (error) {
+      agentAttendanceById = snapshot;
+      renderAgentDailyRows();
+      if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
       if (status) {
         status.textContent = `Erreur de sauvegarde locale : ${error.message || error}`;
         status.style.color = '#dc2626';
       }
       return;
     }
-    const result = await supabase.from('presences_agents')
-      .upsert(records, { onConflict: 'agent_id,date_jour' });
+    let result;
+    try {
+      result = await supabase.from('presences_agents')
+        .upsert(records, { onConflict: 'agent_id,date_jour' });
+    } catch (error) {
+      result = { error };
+    }
     if (result.error) {
+      // Le serveur reste la source de vérité : on annule le patch optimiste.
+      agentAttendanceById = snapshot;
+      try { writeDailyAgentBackup(schoolId(), agentCurrentDate, records.map(record => snapshot.get(String(record.agent_id)) || record)); } catch (error) { /* ignore */ }
+      renderAgentDailyRows();
+      if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
       if (status) {
-        status.textContent = `Présences conservées localement, mais synchronisation impossible : ${result.error.message}`;
+        status.textContent = `Présences conservées localement, mais synchronisation impossible : ${result.error.message || result.error}`;
         status.style.color = '#dc2626';
       }
       return;
     }
+    if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
     if (status) {
       status.textContent = 'Appel des agents enregistré avec succès.';
       status.style.color = '#16a34a';
@@ -769,28 +897,49 @@ export function setupDirecteur(container, state, render, supabase) {
 
   async function loadMonthlyAgentReport() {
     const content = viewContainer.querySelector('#agentMonthlyContent');
-    const status = viewContainer.querySelector('#agentMonthlyStatus');
     if (!content || !schoolId()) return;
-    const period = getSchoolMonthPeriod(agentSchoolYearStart, agentCurrentMonth);
-    const localRecords = readLocalAgentRecordsForPeriod(schoolId(), period.start, period.end);
-    const remoteResult = await supabase.from('presences_agents').select('*')
-      .eq('ecole_id', schoolId()).gte('date_jour', period.start).lte('date_jour', period.end);
-    agentMonthlyRecords = mergeAgentAttendanceRecords(remoteResult.data || [], localRecords);
-    agentMonthlyRows = computeAgentMonthlyRows(agentProfiles, agentMonthlyRecords);
-    const submissionResult = await supabase.from('bilans_agents_mensuels').select('*')
-      .eq('ecole_id', schoolId()).eq('mois', agentCurrentMonth)
-      .eq('annee_scolaire', `${agentSchoolYearStart}-${agentSchoolYearStart + 1}`).limit(1);
-    agentMonthlySubmission = (submissionResult.data || [])[0] || null;
-    if (status) {
-      const errors = [remoteResult.error, submissionResult.error].filter(Boolean).map(error => error.message);
-      status.textContent = errors.length
-        ? `Données locales/partielles — ${errors.join(' ; ')}`
-        : localRecords.length ? 'Les sauvegardes locales sont incluses dans ce bilan.' : '';
-      status.style.color = errors.length
-        ? (localRecords.length ? '#a16207' : '#dc2626')
-        : '#64748b';
-    }
-    renderAgentMonthlyDocument();
+    const sid = schoolId();
+    const month = agentCurrentMonth;
+    const period = getSchoolMonthPeriod(agentSchoolYearStart, month);
+    const key = cacheKey('presences_agents', {
+      mode: 'month_remote', ecole_id: sid, mois: month, start: period.start, end: period.end
+    });
+    await swrQuery(key, async () => {
+      try {
+        // Les présences et le bilan déposé sont indépendants : une seule attente.
+        const [remoteResult, submissionResult] = await Promise.all([
+          supabase.from('presences_agents').select('*')
+            .eq('ecole_id', sid).gte('date_jour', period.start).lte('date_jour', period.end),
+          supabase.from('bilans_agents_mensuels').select('*')
+            .eq('ecole_id', sid).eq('mois', month)
+            .eq('annee_scolaire', `${agentSchoolYearStart}-${agentSchoolYearStart + 1}`).limit(1)
+        ]);
+        return {
+          records: remoteResult.data || [],
+          submission: (submissionResult.data || [])[0] || null,
+          errors: [remoteResult.error, submissionResult.error].filter(Boolean).map(error => error.message)
+        };
+      } catch (error) {
+        return getCached(key) || { records: [], submission: null, errors: [error.message || String(error)] };
+      }
+    }, (data, meta) => {
+      if ((activeView !== 'agents' || agentAttendanceTab !== 'monthly' || agentCurrentMonth !== month)) return;
+      const status = viewContainer.querySelector('#agentMonthlyStatus');
+      const localRecords = readLocalAgentRecordsForPeriod(sid, period.start, period.end);
+      agentMonthlyRecords = mergeAgentAttendanceRecords(data.records || [], localRecords);
+      agentMonthlyRows = computeAgentMonthlyRows(agentProfiles, agentMonthlyRecords);
+      agentMonthlySubmission = data.submission || null;
+      if (status) {
+        const errors = data.errors || [];
+        status.textContent = errors.length
+          ? `Données locales/partielles — ${errors.join(' ; ')}`
+          : localRecords.length ? 'Les sauvegardes locales sont incluses dans ce bilan.' : '';
+        status.style.color = errors.length
+          ? (localRecords.length ? '#a16207' : '#dc2626')
+          : '#64748b';
+      }
+      renderAgentMonthlyDocument();
+    });
   }
 
   function renderAgentMonthlyDocument() {
@@ -854,19 +1003,32 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function saveMonthlyFicheB() {
-    const status = viewContainer.querySelector('#agentMonthlySubmissionStatus');
     const sid = schoolId();
     if (!sid) return;
+    const btn = viewContainer.querySelector('[data-action="agent-monthly-save"]');
+    const previousLabel = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
+    const previousStorage = new Map();
     try {
       const period = getSchoolMonthPeriod(agentSchoolYearStart, agentCurrentMonth);
       const updates = agentProfiles.map(async agent => {
         const agentId = String(agent.id);
+        const mKey = `fiche_b_mesures_${agentId}_${agentCurrentMonth}`;
+        const rKey = `fiche_b_refs_${agentId}_${agentCurrentMonth}`;
         const mInput = viewContainer.querySelector(`.fiche-mesures[data-agent="${agentId}"]`);
         const rInput = viewContainer.querySelector(`.fiche-references[data-agent="${agentId}"]`);
-        const mesures = mInput ? mInput.value.trim() : (localStorage.getItem(`fiche_b_mesures_${agentId}_${agentCurrentMonth}`) || '');
-        const references = rInput ? rInput.value.trim() : (localStorage.getItem(`fiche_b_refs_${agentId}_${agentCurrentMonth}`) || '');
-        localStorage.setItem(`fiche_b_mesures_${agentId}_${agentCurrentMonth}`, mesures);
-        localStorage.setItem(`fiche_b_refs_${agentId}_${agentCurrentMonth}`, references);
+        const mesures = mInput ? mInput.value.trim() : (localStorage.getItem(mKey) || '');
+        const references = rInput ? rInput.value.trim() : (localStorage.getItem(rKey) || '');
+        previousStorage.set(mKey, localStorage.getItem(mKey));
+        previousStorage.set(rKey, localStorage.getItem(rKey));
+        // Patch optimiste : l'état local reflète immédiatement la saisie.
+        localStorage.setItem(mKey, mesures);
+        localStorage.setItem(rKey, references);
+        agentMonthlyRecords.forEach(record => {
+          if (String(record.agent_id) !== agentId) return;
+          record.mesures_prises = mesures;
+          record.references_pieces = references;
+        });
 
         return supabase.from('presences_agents')
           .update({ mesures_prises: mesures, references_pieces: references })
@@ -876,16 +1038,26 @@ export function setupDirecteur(container, state, render, supabase) {
           .lte('date_jour', period.end);
       });
       await Promise.all(updates);
-      if (status) {
-        status.textContent = '✅ Mesures prises et pièces justificatives enregistrées avec succès.';
-        status.style.color = '#15803d';
+      renderAgentMonthlyDocument();
+      const savedStatus = viewContainer.querySelector('#agentMonthlySubmissionStatus');
+      if (savedStatus) {
+        savedStatus.textContent = '✅ Mesures prises et pièces justificatives enregistrées avec succès.';
+        savedStatus.style.color = '#15803d';
       }
     } catch (err) {
-      if (status) {
-        status.textContent = `❌ Erreur : ${err.message || err}`;
-        status.style.color = '#dc2626';
+      previousStorage.forEach((value, key) => {
+        if (value == null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      });
+      await loadMonthlyAgentReport();
+      const errorStatus = viewContainer.querySelector('#agentMonthlySubmissionStatus');
+      if (errorStatus) {
+        errorStatus.textContent = `❌ Erreur : ${err.message || err}`;
+        errorStatus.style.color = '#dc2626';
       }
     }
+    const restoredBtn = viewContainer.querySelector('[data-action="agent-monthly-save"]');
+    if (restoredBtn) { restoredBtn.disabled = false; restoredBtn.textContent = previousLabel; }
   }
 
   function exportAgentMonthlyCSV() {
@@ -928,9 +1100,17 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function submitMonthlyAgentReport() {
-    const status = viewContainer.querySelector('#agentMonthlySubmissionStatus');
+    let status = viewContainer.querySelector('#agentMonthlySubmissionStatus');
     if (!schoolId()) return;
+    let btn = viewContainer.querySelector('[data-action="agent-monthly-submit"]');
+    const previousLabel = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
     await saveMonthlyFicheB();
+    // La fiche B a été redessinée : le bouton visible doit rester désactivé.
+    btn = viewContainer.querySelector('[data-action="agent-monthly-submit"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
+    status = viewContainer.querySelector('#agentMonthlySubmissionStatus');
+    const previousSubmission = agentMonthlySubmission;
     const payload = {
       ecole_id: schoolId(),
       ecole_nom: (agentSchool && agentSchool.name) || '',
@@ -941,25 +1121,36 @@ export function setupDirecteur(container, state, render, supabase) {
       directeur_nom: state.profile.full_name || '',
       date_depot: new Date().toISOString()
     };
+    // Patch optimiste : le bilan apparaît comme déposé avant la réponse réseau.
+    agentMonthlySubmission = payload;
     const existingResult = await supabase.from('bilans_agents_mensuels').select('id')
       .eq('ecole_id', payload.ecole_id).eq('mois', payload.mois)
       .eq('annee_scolaire', payload.annee_scolaire).limit(1);
     if (existingResult.error) {
+      agentMonthlySubmission = previousSubmission;
       if (status) {
         status.textContent = `Impossible de vérifier le dépôt : ${existingResult.error.message}`;
         status.style.color = '#dc2626';
       }
+      if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
       return;
     }
     const existing = (existingResult.data || [])[0];
-    const result = existing
-      ? await supabase.from('bilans_agents_mensuels').update(payload).eq('id', existing.id).select('id')
-      : await supabase.from('bilans_agents_mensuels').insert(payload).select('id');
+    let result;
+    try {
+      result = existing
+        ? await supabase.from('bilans_agents_mensuels').update(payload).eq('id', existing.id).select('id')
+        : await supabase.from('bilans_agents_mensuels').insert(payload).select('id');
+    } catch (error) {
+      result = { error };
+    }
     if (result.error) {
+      agentMonthlySubmission = previousSubmission;
       if (status) {
-        status.textContent = `Erreur lors du dépôt : ${result.error.message}`;
+        status.textContent = `Erreur lors du dépôt : ${result.error.message || result.error}`;
         status.style.color = '#dc2626';
       }
+      if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
       return;
     }
     agentMonthlySubmission = payload;
@@ -967,6 +1158,7 @@ export function setupDirecteur(container, state, render, supabase) {
       status.textContent = `Bilan déposé avec succès le ${new Date(payload.date_depot).toLocaleDateString('fr-FR')}.`;
       status.style.color = '#16a34a';
     }
+    if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
   }
 
   async function renderSubView(view) {
@@ -986,36 +1178,40 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function renderDirExamensBlancs() {
-    const classes = await getClasses();
-    const cmClasses = (classes || []).filter(isExamClass);
-    viewContainer.innerHTML = `
-      <div class="card">
-        <h3 style="margin-top:0">🎓 Examens Blancs — CM1 / CM2</h3>
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:260px">
-            <label>Classe (CM1 / CM2)</label>
-            <select id="dirExamClass">
-              <option value="">-- Choisir une classe --</option>
-              ${cmClasses.map(cls => `<option value="${esc(cls.id)}">${esc(formatClassName(cls))}</option>`).join('')}
-            </select>
+    const sid = schoolId();
+    const classes = await swrQuery(cacheKey('classes', { sheet: 'dir_examens_shell', school_id: sid }), () => getClasses(), (data, meta) => {
+      if (activeView !== 'examens-blancs') return;
+      const cmClasses = (data || []).filter(isExamClass);
+      viewContainer.innerHTML = `
+        <div class="card">
+          <h3 style="margin-top:0">🎓 Examens Blancs — CM1 / CM2</h3>
+          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:260px">
+              <label>Classe (CM1 / CM2)</label>
+              <select id="dirExamClass">
+                <option value="">-- Choisir une classe --</option>
+                ${cmClasses.map(cls => `<option value="${esc(cls.id)}">${esc(formatClassName(cls))}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+            <button type="button" class="btn ${dirExamTab === 'notes' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="notes">📊 Notes & Résultats</button>
+            <button type="button" class="btn ${dirExamTab === 'sport' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
           </div>
         </div>
-        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-          <button type="button" class="btn ${dirExamTab === 'notes' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="notes">📊 Notes & Résultats</button>
-          <button type="button" class="btn ${dirExamTab === 'sport' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
-        </div>
-      </div>
-      <div id="dirExamArea" style="margin-top:16px"></div>
-    `;
-    const select = viewContainer.querySelector('#dirExamClass');
-    if (select) {
-      select.addEventListener('change', () => renderDirExamSheet(select.value));
-    }
+        <div id="dirExamArea" style="margin-top:16px"></div>
+      `;
+      const select = viewContainer.querySelector('#dirExamClass');
+      if (select) select.addEventListener('change', () => renderDirExamSheet(select.value));
+    });
+    const cmClasses = (classes || []).filter(isExamClass);
     if (cmClasses.length) {
-      select.value = cmClasses[0].id;
+      const select = viewContainer.querySelector('#dirExamClass');
+      if (select) select.value = cmClasses[0].id;
       await renderDirExamSheet(cmClasses[0].id);
     } else {
-      viewContainer.querySelector('#dirExamArea').innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans cette école.</p></div>';
+      const area = viewContainer.querySelector('#dirExamArea');
+      if (area) area.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans cette école.</p></div>';
     }
   }
 
@@ -1025,236 +1221,301 @@ export function setupDirecteur(container, state, render, supabase) {
     dirExamSportRows = [];
     dirExamSportContext = {};
     if (!classId) { area.innerHTML = ''; return; }
-    const { data: examRows } = await supabase
-      .from('exam_blancs')
-      .select('*')
-      .eq('class_id', classId)
-      .order('created_at', { ascending: false })
-      .limit(1);
-    const exam = (examRows || [])[0];
-    if (!exam) {
-      area.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe.</p></div>';
-      return;
-    }
-    const [studentsRes, subjectsRes, notesRes] = await Promise.all([
-      supabase.from('students').select('*').eq('class_id', classId).order('full_name'),
-      supabase.from('matieres').select('*').eq('class_id', classId).order('created_at'),
-      supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id)
-    ]);
-    const students = sortStudents(studentsRes.data || []);
-    const subjects = normalizeExamSubjects(subjectsRes.data || []);
-    const sportSubject = sportSubjectFor(subjects);
-    const records = await loadSportRecords(supabase, exam.id);
-    dirExamSportRows = computeSportRows(students, records);
-    const classe = (await getClasses()).find(cls => cls.id === classId) || {};
-    dirExamSportContext = {
-      classeLabel: formatClassName(classe),
-      sessionLabel: examSessionLabel(exam),
-      niveau: examLevelLabel(exam.niveau),
-      schoolName: state.profile ? (state.profile.ecole_nom || 'CEB de Bagré') : 'CEB de Bagré',
-      activeSchoolYear: state.activeSchoolYear || ''
-    };
-    const examNotes = [
-      ...(notesRes.data || []),
-      ...sportExamNotes(dirExamSportRows, sportSubject ? sportSubject.id : null)
-    ];
-    const rows = computeExamRows(students, subjects, examNotes);
+    const tab = dirExamTab;
+    const key = cacheKey('notes_examens_blancs', { sheet: 'dir_exam', classId, tab });
+    await swrQuery(key, async () => {
+      try {
+        const { data: examRows } = await supabase
+          .from('exam_blancs')
+          .select('*')
+          .eq('class_id', classId)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        const exam = (examRows || [])[0];
+        if (!exam) return { exam: null };
+        // Une seule attente pour les notes,Sport et la classe (déjà en cache).
+        const [students, subjects, notesRes, sportRecords, classes] = await Promise.all([
+          getStudents(classId),
+          getMatieres(classId),
+          supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id),
+          loadSportRecords(supabase, exam.id).catch(() => []),
+          getClasses()
+        ]);
+        return {
+          exam,
+          students: students || [],
+          subjects: subjects || [],
+          notes: notesRes.data || [],
+          sportRecords: sportRecords || [],
+          classes: classes || []
+        };
+      } catch (error) {
+        return getCached(key) || { exam: null, error: error.message || String(error) };
+      }
+    }, (data, meta) => {
+      if ((activeView !== 'examens-blancs' || dirExamTab !== tab || viewContainer.querySelector('#dirExamClass')?.value !== classId)) return;
+      const target = viewContainer.querySelector('#dirExamArea');
+      if (!target) return;
+      if (!data.exam) {
+        target.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe.</p></div>';
+        return;
+      }
+      const exam = data.exam;
+      const students = sortStudents(data.students || []);
+      const subjects = normalizeExamSubjects(data.subjects || []);
+      const sportSubject = sportSubjectFor(subjects);
+      dirExamSportRows = computeSportRows(students, data.sportRecords || []);
+      const classe = (data.classes || []).find(cls => cls.id === classId) || {};
+      dirExamSportContext = {
+        classeLabel: formatClassName(classe),
+        sessionLabel: examSessionLabel(exam),
+        niveau: examLevelLabel(exam.niveau),
+        schoolName: state.profile ? (state.profile.ecole_nom || 'CEB de Bagré') : 'CEB de Bagré',
+        activeSchoolYear: state.activeSchoolYear || ''
+      };
+      const examNotes = [
+        ...(data.notes || []),
+        ...sportExamNotes(dirExamSportRows, sportSubject ? sportSubject.id : null)
+      ];
+      const rows = computeExamRows(students, subjects, examNotes);
 
-    if (dirExamTab === 'sport') {
-      area.innerHTML = `
-        <div class="card">
-          <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-            <h3 style="margin:0">🏃 Épreuve de Sport — Vitesse & Saut</h3>
-            <div class="top-actions">
-              <button type="button" class="btn secondary" data-action="dir-exam-sport-preview">👁 Aperçu</button>
-              <button type="button" class="btn secondary" data-action="dir-exam-sport-print">🖨️ Imprimer / PDF</button>
-              <button type="button" class="btn" data-action="dir-exam-sport-csv">📊 Exporter Excel</button>
+      if (tab === 'sport') {
+        target.innerHTML = `
+          <div class="card">
+            <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+              <h3 style="margin:0">🏃 Épreuve de Sport — Vitesse & Saut</h3>
+              <div class="top-actions">
+                <button type="button" class="btn secondary" data-action="dir-exam-sport-preview">👁 Aperçu</button>
+                <button type="button" class="btn secondary" data-action="dir-exam-sport-print">🖨️ Imprimer / PDF</button>
+                <button type="button" class="btn" data-action="dir-exam-sport-csv">📊 Exporter Excel</button>
+              </div>
+            </div>
+            <div id="dirExamSportSheet" style="margin-top:12px">
+              ${renderSportSheetHTML(dirExamSportRows, dirExamSportContext)}
             </div>
           </div>
-          <div id="dirExamSportSheet" style="margin-top:12px">
-            ${renderSportSheetHTML(dirExamSportRows, dirExamSportContext)}
+        `;
+        return;
+      }
+
+      const tables = renderExamEntryTable(rows, subjects, subjects[0] || null, {
+        autoSubjectIds: sportSubject ? [sportSubject.id] : []
+      });
+      const context = {
+        rows,
+        subjects,
+        classeLabel: formatClassName(classe),
+        niveau: exam.niveau,
+        sessionLabel: examSessionLabel(exam),
+        schoolName: state.profile ? (state.profile.ecole_nom || 'CEB de Bagré') : 'CEB de Bagré',
+        titulaireName: classe.titulaire_nom || '',
+        titulaireSignature: '',
+        directeurName: state.profile ? state.profile.full_name : '',
+        directeurSignature: state.profile ? (state.profile.signature_url || '') : ''
+      };
+      target.innerHTML = `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <h3 style="margin:0">Examen blanc — ${esc(formatClassName(classe))} — ${esc(examLevelLabel(exam.niveau))}</h3>
+            <div class="top-actions">
+              <button type="button" class="btn" data-action="dir-exam-preview">👁 Aperçu</button>
+              <button type="button" class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
+            </div>
+          </div>
+          <h4 style="margin:16px 0 6px;font-size:15px">📊 Tableau récapitulatif des notes</h4>
+          <div class="table-wrap">
+            <table>${tables.overviewHead}<tbody>${tables.overviewBody}</tbody></table>
+          </div>
+          <div class="table-wrap" style="margin-top:16px">
+            ${renderExamSyntheseHTML(context)}
           </div>
         </div>
       `;
-      return;
-    }
-
-    const tables = renderExamEntryTable(rows, subjects, subjects[0] || null, {
-      autoSubjectIds: sportSubject ? [sportSubject.id] : []
+      const previewBtn = target.querySelector('[data-action="dir-exam-preview"]');
+      if (previewBtn) {
+        previewBtn.addEventListener('click', () => {
+          openPreview({ title: 'Fiche Synthèse — Examen Blanc', html: renderExamSyntheseHTML(context), onPrint: () => window.print() });
+        });
+      }
     });
-    const context = {
-      rows,
-      subjects,
-      classeLabel: formatClassName(classe),
-      niveau: exam.niveau,
-      sessionLabel: examSessionLabel(exam),
-      schoolName: state.profile ? (state.profile.ecole_nom || 'CEB de Bagré') : 'CEB de Bagré',
-      titulaireName: classe.titulaire_nom || '',
-      titulaireSignature: '',
-      directeurName: state.profile ? state.profile.full_name : '',
-      directeurSignature: state.profile ? (state.profile.signature_url || '') : ''
-    };
-    area.innerHTML = `
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-          <h3 style="margin:0">Examen blanc — ${esc(formatClassName(classe))} — ${esc(examLevelLabel(exam.niveau))}</h3>
-          <div class="top-actions">
-            <button type="button" class="btn" data-action="dir-exam-preview">👁 Aperçu</button>
-            <button type="button" class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
-          </div>
-        </div>
-        <h4 style="margin:16px 0 6px;font-size:15px">📊 Tableau récapitulatif des notes</h4>
-        <div class="table-wrap">
-          <table>${tables.overviewHead}<tbody>${tables.overviewBody}</tbody></table>
-        </div>
-        <div class="table-wrap" style="margin-top:16px">
-          ${renderExamSyntheseHTML(context)}
-        </div>
-      </div>
-    `;
-    const previewBtn = viewContainer.querySelector('[data-action="dir-exam-preview"]');
-    if (previewBtn) {
-      previewBtn.addEventListener('click', () => {
-        openPreview({ title: 'Fiche Synthèse — Examen Blanc', html: renderExamSyntheseHTML(context), onPrint: () => window.print() });
-      });
-    }
   }
 
   async function renderDirRegistre() {
-    const classes = await getClasses();
-    viewContainer.innerHTML = `
-      <div class="card">
-        <h3>Registre d'appel — Fiche d'Arrêt Mensuel</h3>
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:240px">
-            <label>Classe</label>
-            <select id="dirRegClass">
-              <option value="">-- Choisir une classe --</option>
-              ${classes.map(c => `<option value="${esc(c.id)}">${esc(formatClassName(c))}</option>`).join('')}
-            </select>
+    await swrQuery(cacheKey('classes', { sheet: 'dir_registre_shell', school_id: schoolId() }), () => getClasses(), (classes, meta) => {
+      if (activeView !== 'registre') return;
+      viewContainer.innerHTML = `
+        <div class="card">
+          <h3>Registre d'appel — Fiche d'Arrêt Mensuel</h3>
+          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:240px">
+              <label>Classe</label>
+              <select id="dirRegClass">
+                <option value="">-- Choisir une classe --</option>
+                ${(classes || []).map(c => `<option value="${esc(c.id)}">${esc(formatClassName(c))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:200px">
+              <label>Mois clôturé</label>
+              <select id="dirRegMonth" style="width:100%"><option value="">-- Choisir --</option></select>
+            </div>
+            <button class="btn" data-action="dir-reg-preview">👁 Aperçu</button>
+            <button class="btn" data-action="dir-reg-csv">📥 Excel/CSV</button>
+            <button class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
+            <button type="button" class="btn" data-action="visa-directeur">✍️ Viser</button>
           </div>
-          <div class="form-group" style="margin:0;min-width:200px">
-            <label>Mois clôturé</label>
-            <select id="dirRegMonth" style="width:100%"><option value="">-- Choisir --</option></select>
-          </div>
-          <button class="btn" data-action="dir-reg-preview">👁 Aperçu</button>
-          <button class="btn" data-action="dir-reg-csv">📥 Excel/CSV</button>
-          <button class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
-          <button type="button" class="btn" data-action="visa-directeur">✍️ Viser</button>
+          <p id="dirRegStatus" role="status" aria-live="polite" style="margin:10px 0 0"></p>
         </div>
-        <p id="dirRegStatus" role="status" aria-live="polite" style="margin:10px 0 0"></p>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <div id="dirRegSheet"><p style="color:#64748b">Sélectionnez une classe pour afficher sa Fiche d'Arrêt Mensuel.</p></div>
-      </div>`;
-    const sel = viewContainer.querySelector('#dirRegClass');
-    if (sel) sel.addEventListener('change', renderDirRegSheet);
-    const ms = viewContainer.querySelector('#dirRegMonth');
-    if (ms) ms.addEventListener('change', () => { dirFicheMonthIdx = parseInt(ms.value, 10) || 0; renderDirRegSheet(); });
+        <div class="card" style="margin-top:16px">
+          <div id="dirRegSheet"><p style="color:#64748b">Sélectionnez une classe pour afficher sa Fiche d'Arrêt Mensuel.</p></div>
+        </div>`;
+      const sel = viewContainer.querySelector('#dirRegClass');
+      if (sel) sel.addEventListener('change', renderDirRegSheet);
+      const ms = viewContainer.querySelector('#dirRegMonth');
+      if (ms) ms.addEventListener('change', () => { dirFicheMonthIdx = parseInt(ms.value, 10) || 0; renderDirRegSheet(); });
+    });
   }
 
   async function renderDirRegSheet() {
     const classId = viewContainer.querySelector('#dirRegClass')?.value;
-    const monthSel = viewContainer.querySelector('#dirRegMonth');
+    const monthIdx = dirFicheMonthIdx;
     const sheetEl = viewContainer.querySelector('#dirRegSheet');
     if (!sheetEl) return;
     if (!classId) {
+      const monthSel = viewContainer.querySelector('#dirRegMonth');
       if (monthSel) monthSel.innerHTML = '<option value="">-- Choisir --</option>';
       sheetEl.innerHTML = '<p style="color:#64748b">Sélectionnez une classe.</p>';
       viewContainer.querySelector('#dirRegSummary')?.closest('.monthly-register-sheet')?.remove();
       return;
     }
-    const { data: cls } = await supabase.from('classes').select('*').eq('id', classId).single();
-    if (!cls) {
-      sheetEl.innerHTML = '';
-      viewContainer.querySelector('#dirRegSummary')?.closest('.monthly-register-sheet')?.remove();
-      return;
-    }
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', classId);
-    const { data: presences } = await supabase.from('presences').select('*').eq('classe_id', classId);
-    const absences = (presences || []).filter(p => p.statut === 'A');
-    const startYear = parseInt((cls.year || state.activeSchoolYear || '2026-2027').split('-')[0], 10) || 2026;
-    const months = schoolMonths(startYear);
-    const { data: configs } = await supabase.from('registre_configs').select('*').eq('classe_id', classId);
-    const joursByMonth = {};
-    const closed = [];
-    const cfgMap = {};
-    (configs || []).forEach(c => {
-      joursByMonth[c.mois] = (c.jours_valides && c.jours_valides.length ? c.jours_valides : c.jours_pointes) || [];
-      cfgMap[c.mois] = c;
-      if (c.mois_cloture) closed.push(c.mois);
-    });
-    const closedMonths = months.filter(m => closed.includes(m.name));
-    dirMonthlyRows = computeMonthlyRegister(sortStudents(students || []), absences, startYear, joursByMonth).filter(r => closed.includes(r.name));
-    dirVisaDirecteurByMonth = {};
-    dirVisaEncadreurByMonth = {};
-    closedMonths.forEach(m => {
-      dirVisaDirecteurByMonth[m.name] = (cfgMap[m.name] && cfgMap[m.name].visa_directeur) || '';
-      dirVisaEncadreurByMonth[m.name] = (cfgMap[m.name] && cfgMap[m.name].visa_encadreur) || '';
-      dirVisaDirectorStamps[m.name] = (cfgMap[m.name] && cfgMap[m.name].visa_directeur_nom)
-        ? { date: (cfgMap[m.name] && cfgMap[m.name].visa_directeur_date) || '', nom: cfgMap[m.name].visa_directeur_nom, signatureUrl: (cfgMap[m.name] && cfgMap[m.name].visa_directeur_signature) || '' }
-        : null;
-      dirVisaEncadreurStamps[m.name] = (cfgMap[m.name] && cfgMap[m.name].visa_encadreur_nom)
-        ? { date: (cfgMap[m.name] && cfgMap[m.name].visa_encadreur_date) || '', nom: cfgMap[m.name].visa_encadreur_nom, signatureUrl: (cfgMap[m.name] && cfgMap[m.name].visa_encadreur_signature) || '' }
-        : null;
-    });
-    if (monthSel) {
-      monthSel.innerHTML = closedMonths.length
-        ? closedMonths.map((m, i) => `<option value="${i}" ${i === dirFicheMonthIdx ? 'selected' : ''}>${esc(m.name)}</option>`).join('')
-        : '<option value="">Aucun mois clôturé</option>';
-    }
-    if (!closedMonths.length) {
-      sheetEl.innerHTML = '<p style="color:#64748b">Aucun mois clôturé pour cette classe. La Fiche Synthèse Annuelle ci-dessous reste visible et se remplira au fil des mois arrêtés.</p>';
-      dirCurrentFiche = null;
-      dirMonthlyRows = [];
+    const key = cacheKey('registre_configs', { sheet: 'dir_reg', classId, monthIdx });
+    await swrQuery(key, async () => {
+      try {
+        // Les quatre lectures de la fiche sont indépendantes.
+        const [clsRes, students, presencesRes, configsRes] = await Promise.all([
+          supabase.from('classes').select('*').eq('id', classId).single(),
+          getStudents(classId),
+          supabase.from('presences').select('*').eq('classe_id', classId),
+          supabase.from('registre_configs').select('*').eq('classe_id', classId)
+        ]);
+        const cls = clsRes.data || null;
+        if (!cls) return { cls: null };
+        const absences = (presencesRes.data || []).filter(p => p.statut === 'A');
+        const startYear = parseInt((cls.year || state.activeSchoolYear || '2026-2027').split('-')[0], 10) || 2026;
+        const months = schoolMonths(startYear);
+        const joursByMonth = {};
+        const closed = [];
+        const cfgMap = {};
+        (configsRes.data || []).forEach(c => {
+          joursByMonth[c.mois] = (c.jours_valides && c.jours_valides.length ? c.jours_valides : c.jours_pointes) || [];
+          cfgMap[c.mois] = c;
+          if (c.mois_cloture) closed.push(c.mois);
+        });
+        const closedMonths = months.filter(m => closed.includes(m.name));
+        const active = closedMonths[monthIdx] || closedMonths[0] || null;
+        // Nom de l'école, titulaires et repli du titulaire : second lot parallèle.
+        const [schoolRes, teachersRes, fallbackRes] = await Promise.all([
+          cls.school_id
+            ? supabase.from('schools').select('name').eq('id', cls.school_id).single()
+            : Promise.resolve({ data: null }),
+          fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
+          cls.titulaire_id
+            ? supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single().catch(() => ({ data: null }))
+            : Promise.resolve({ data: null })
+        ]);
+        return {
+          cls,
+          students: students || [],
+          absences,
+          startYear,
+          joursByMonth,
+          cfgMap,
+          closedMonths,
+          active,
+          schoolName: (schoolRes.data && schoolRes.data.name) || '',
+          teacherLinks: teachersRes.data || [],
+          titulaire: fallbackRes.data || null
+        };
+      } catch (error) {
+        return getCached(key) || { cls: null, error: error.message || String(error) };
+      }
+    }, (data, meta) => {
+      if ((activeView !== 'registre' || dirFicheMonthIdx !== monthIdx || viewContainer.querySelector('#dirRegClass')?.value !== classId)) return;
+      const target = viewContainer.querySelector('#dirRegSheet');
+      if (!target) return;
+      const monthSel = viewContainer.querySelector('#dirRegMonth');
+      if (!data.cls) {
+        target.innerHTML = '';
+        viewContainer.querySelector('#dirRegSummary')?.closest('.monthly-register-sheet')?.remove();
+        return;
+      }
+      const cls = data.cls;
+      const closedMonths = data.closedMonths || [];
+      if (monthSel) {
+        monthSel.innerHTML = closedMonths.length
+          ? closedMonths.map((m, i) => `<option value="${i}" ${i === monthIdx ? 'selected' : ''}>${esc(m.name)}</option>`).join('')
+          : '<option value="">Aucun mois clôturé</option>';
+      }
+      const closed = closedMonths.map(m => m.name);
+      dirMonthlyRows = computeMonthlyRegister(sortStudents(data.students || []), data.absences || [], data.startYear, data.joursByMonth || {}).filter(r => closed.includes(r.name));
       dirVisaDirecteurByMonth = {};
       dirVisaEncadreurByMonth = {};
-      dirVisaDirectorStamps = {};
-      dirVisaEncadreurStamps = {};
-      renderDirRegSummaryPanel(cls);
-      return;
-    }
-    if (dirFicheMonthIdx >= closedMonths.length) dirFicheMonthIdx = 0;
-    const active = closedMonths[dirFicheMonthIdx] || closedMonths[0];
-    const data = computeFicheArretMensuel(students || [], absences, active, joursByMonth[active.name] || []);
-    let schoolName = '';
-    if (cls.school_id) {
-      const { data: school } = await supabase.from('schools').select('name').eq('id', cls.school_id).single();
-      schoolName = (school && school.name) || '';
-    }
-    let teacherNames = [];
-    let teacherSigners = [];
-    try {
-      const { data: links } = await fetchClassTeacherProfiles(supabase, classId, cls);
-      teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name);
+      closedMonths.forEach(m => {
+        dirVisaDirecteurByMonth[m.name] = (data.cfgMap[m.name] && data.cfgMap[m.name].visa_directeur) || '';
+        dirVisaEncadreurByMonth[m.name] = (data.cfgMap[m.name] && data.cfgMap[m.name].visa_encadreur) || '';
+        dirVisaDirectorStamps[m.name] = (data.cfgMap[m.name] && data.cfgMap[m.name].visa_directeur_nom)
+          ? { date: (data.cfgMap[m.name] && data.cfgMap[m.name].visa_directeur_date) || '', nom: data.cfgMap[m.name].visa_directeur_nom, signatureUrl: (data.cfgMap[m.name] && data.cfgMap[m.name].visa_directeur_signature) || '' }
+          : null;
+        dirVisaEncadreurStamps[m.name] = (data.cfgMap[m.name] && data.cfgMap[m.name].visa_encadreur_nom)
+          ? { date: (data.cfgMap[m.name] && data.cfgMap[m.name].visa_encadreur_date) || '', nom: data.cfgMap[m.name].visa_encadreur_nom, signatureUrl: (data.cfgMap[m.name] && data.cfgMap[m.name].visa_encadreur_signature) || '' }
+          : null;
+      });
+      if (!data.active) {
+        target.innerHTML = '<p style="color:#64748b">Aucun mois clôturé pour cette classe. La Fiche Synthèse Annuelle ci-dessous reste visible et se remplira au fil des mois arrêtés.</p>';
+        dirCurrentFiche = null;
+        dirMonthlyRows = [];
+        dirVisaDirecteurByMonth = {};
+        dirVisaEncadreurByMonth = {};
+        dirVisaDirectorStamps = {};
+        dirVisaEncadreurStamps = {};
+        renderDirRegSummaryPanel(cls);
+        return;
+      }
+      const active = data.active;
+      const ficheData = computeFicheArretMensuel(data.students || [], data.absences || [], active, (data.joursByMonth || {})[active.name] || []);
+      let teacherNames = [];
+      let teacherSigners = (data.teacherLinks || []).map(link => link.profiles).filter(person => person && person.full_name);
       teacherNames = teacherSigners.map(person => person.full_name);
-    } catch (e) { /* ignore */ }
-    if (!teacherNames.length && cls.titulaire_id) {
-      try {
-        const { data: prof } = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single();
-        if (prof && prof.full_name) {
-          teacherNames = [prof.full_name];
-          teacherSigners = [prof];
-        }
-      } catch (e) { /* ignore */ }
-    }
-    const visa = (cfgMap[active.name] && cfgMap[active.name].visa_directeur) || '';
-    dirCurrentFiche = { cls, schoolName, className: formatClassName(cls), monthName: active.name, data, teacherNames, teacherSigners, visaDirecteur: visa };
-    sheetEl.innerHTML = renderFicheArretMensuelHTML({
-      schoolName: dirCurrentFiche.schoolName,
-      className: dirCurrentFiche.className,
-      monthName: dirCurrentFiche.monthName,
-      data: dirCurrentFiche.data,
-      teacherNames: dirCurrentFiche.teacherNames,
-      teacherSigners: dirCurrentFiche.teacherSigners,
-      visaDirecteur: dirCurrentFiche.visaDirecteur,
-      visaDirecteurSignatureProfile: directorSigners.length && profileMatchesVisa(dirCurrentFiche.visaDirecteur, actualProfile) ? actualProfile : null,
-      showVisaButton: true,
-      onVisaLabel: 'visa-directeur',
-      directorStamp: dirVisaDirectorStamps[dirCurrentFiche.monthName] || null,
-      directorStampSVG
+      if (!teacherNames.length && data.titulaire && data.titulaire.full_name) {
+        teacherNames = [data.titulaire.full_name];
+        teacherSigners = [data.titulaire];
+      }
+      const visa = (data.cfgMap[active.name] && data.cfgMap[active.name].visa_directeur) || '';
+      dirCurrentFiche = {
+        cls,
+        schoolName: data.schoolName,
+        className: formatClassName(cls),
+        monthName: active.name,
+        data: ficheData,
+        teacherNames,
+        teacherSigners,
+        visaDirecteur: visa
+      };
+      target.innerHTML = renderFicheArretMensuelHTML({
+        schoolName: dirCurrentFiche.schoolName,
+        className: dirCurrentFiche.className,
+        monthName: dirCurrentFiche.monthName,
+        data: dirCurrentFiche.data,
+        teacherNames: dirCurrentFiche.teacherNames,
+        teacherSigners: dirCurrentFiche.teacherSigners,
+        visaDirecteur: dirCurrentFiche.visaDirecteur,
+        visaDirecteurSignatureProfile: directorSigners.length && profileMatchesVisa(dirCurrentFiche.visaDirecteur, actualProfile) ? actualProfile : null,
+        showVisaButton: true,
+        onVisaLabel: 'visa-directeur',
+        directorStamp: dirVisaDirectorStamps[dirCurrentFiche.monthName] || null,
+        directorStampSVG
+      });
+      renderDirRegSummaryPanel(cls);
     });
-    renderDirRegSummaryPanel(cls);
   }
 
   function renderDirRegSummaryPanel(cls) {
@@ -1321,13 +1582,14 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function renderBulletinsDir() {
-    const classes = await getClasses();
     const sel = viewContainer.querySelector('#dirBulletinClass');
     const prevClass = sel ? sel.value : '';
     const termSel = viewContainer.querySelector('#dirBulletinTerm');
     const prevTerm = termSel ? termSel.value : '1';
-
-    viewContainer.innerHTML = `
+    const classes = await swrQuery(cacheKey('classes', { sheet: 'dir_bulletins_shell', school_id: schoolId() }), () => getClasses(), (data, meta) => {
+      if (activeView !== 'bulletins') return;
+      const list = data || [];
+      viewContainer.innerHTML = `
       <div class="card">
         <h3>Bulletins trimestriels</h3>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -1335,7 +1597,7 @@ export function setupDirecteur(container, state, render, supabase) {
             <label>Classe</label>
             <select id="dirBulletinClass">
               <option value="">-- Choisir une classe --</option>
-              ${classes.map(c => `<option value="${esc(c.id)}" ${prevClass === c.id ? 'selected' : ''}>${esc(formatClassName(c))}</option>`).join('')}
+              ${list.map(c => `<option value="${esc(c.id)}" ${prevClass === c.id ? 'selected' : ''}>${esc(formatClassName(c))}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="margin:0;min-width:150px">
@@ -1353,10 +1615,11 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
       </div>
     `;
-    const cs = viewContainer.querySelector('#dirBulletinClass');
-    const ts = viewContainer.querySelector('#dirBulletinTerm');
-    if (cs) cs.addEventListener('change', () => renderDirBulletins(cs.value, ts ? ts.value : undefined));
-    if (ts) ts.addEventListener('change', () => renderDirBulletins(cs ? cs.value : '', ts.value));
+      const cs = viewContainer.querySelector('#dirBulletinClass');
+      const ts = viewContainer.querySelector('#dirBulletinTerm');
+      if (cs) cs.addEventListener('change', () => renderDirBulletins(cs.value, ts ? ts.value : undefined));
+      if (ts) ts.addEventListener('change', () => renderDirBulletins(cs ? cs.value : '', ts.value));
+    });
   }
 
   async function renderDirBulletins(classId, term) {
@@ -1367,24 +1630,55 @@ export function setupDirecteur(container, state, render, supabase) {
     const sheetsEl = viewContainer.querySelector('#dirBulletinSheets');
     if (!sheetsEl) return;
     if (!clsId) { sheetsEl.innerHTML = '<p style="color:#64748b">Sélectionnez une classe pour générer les bulletins.</p>'; return; }
-    const { data: cls } = await supabase.from('classes').select('*').eq('id', clsId).single();
-    if (!cls) { sheetsEl.innerHTML = ''; return; }
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', clsId).order('full_name');
-    const list = sortStudents(students || []);
-    let subjects = (cls.subjects || []).map(s => ({ id: s.id, name: s.name, max: s.max, coef: s.coef || 1 }));
-    const { data: matieres } = await supabase.from('matieres').select('*').eq('class_id', clsId);
-    if (matieres && matieres.length) subjects = matieres.map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
-    const { data: notes } = await supabase.from('notes').select('*').eq('classe_id', clsId);
-    let schoolName = '';
-    if (cls.school_id) { const { data: school } = await supabase.from('schools').select('name').eq('id', cls.school_id).single(); schoolName = (school && school.name) || ''; }
-    let teacherName = '';
-    let teacherSigners = [];
-    if (cls.titulaire_id) {
-      const { data: tt } = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single();
-      teacherName = (tt && tt.full_name) || '';
-      if (tt) teacherSigners = [tt];
-    }
-    sheetsEl.innerHTML = renderBulletinsHTML({ students: list, subjects, notes: notes || [], term: t, className: formatClassName(cls), schoolName, teacherName, teacherSigners });
+    const key = cacheKey('bulletin', { sheet: 'dir_bulletin', classId: clsId, term: t });
+    await swrQuery(key, async () => {
+      try {
+        const classes = await getClasses();
+        const cls = (classes || []).find(item => String(item.id) === String(clsId)) || null;
+        if (!cls) return { cls: null };
+        const [students, matieres, notesRes, schoolRes, titulaireRes] = await Promise.all([
+          getStudents(clsId),
+          getMatieres(clsId),
+          supabase.from('notes').select('*').eq('classe_id', clsId),
+          cls.school_id
+            ? supabase.from('schools').select('name').eq('id', cls.school_id).single()
+            : Promise.resolve({ data: null }),
+          cls.titulaire_id
+            ? supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single()
+            : Promise.resolve({ data: null })
+        ]);
+        return {
+          cls,
+          students: students || [],
+          matieres: matieres || [],
+          notes: notesRes.data || [],
+          school: schoolRes.data || null,
+          titulaire: titulaireRes.data || null
+        };
+      } catch (error) {
+        return getCached(key) || { cls: null };
+      }
+    }, (data, meta) => {
+      if ((activeView !== 'bulletins' || viewContainer.querySelector('#dirBulletinClass')?.value !== clsId || parseInt(viewContainer.querySelector('#dirBulletinTerm')?.value || '1', 10) !== t)) return;
+      const target = viewContainer.querySelector('#dirBulletinSheets');
+      if (!target) return;
+      if (!data.cls) { target.innerHTML = ''; return; }
+      const cls = data.cls;
+      const list = sortStudents(data.students || []);
+      let subjects = (cls.subjects || []).map(s => ({ id: s.id, name: s.name, max: s.max, coef: s.coef || 1 }));
+      if (data.matieres && data.matieres.length) subjects = data.matieres.map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
+      const titulaire = data.titulaire || null;
+      target.innerHTML = renderBulletinsHTML({
+        students: list,
+        subjects,
+        notes: data.notes || [],
+        term: t,
+        className: formatClassName(cls),
+        schoolName: (data.school && data.school.name) || '',
+        teacherName: (titulaire && titulaire.full_name) || '',
+        teacherSigners: titulaire ? [titulaire] : []
+      });
+    });
   }
 
   function exportEffectifsCSV() {
@@ -1420,103 +1714,118 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function renderBilans() {
-    const classes = await getClasses();
-    bilanClassesData = [];
-    bilanLoadErrors = [];
     const sid = schoolId();
-    if (sid) {
-      const schoolResult = await supabase.from('schools').select('name').eq('id', sid).maybeSingle();
-      bilanSchoolName = (schoolResult.data && schoolResult.data.name) || '';
-      if (schoolResult.error) bilanLoadErrors.push(schoolResult.error.message);
-    } else {
-      bilanSchoolName = '';
-    }
-
-    for (const cls of classes) {
-      const [studentsResult, subjectsResult, notesResult] = await Promise.all([
-        supabase.from('students').select('*').eq('class_id', cls.id),
-        supabase.from('matieres').select('*').eq('class_id', cls.id),
-        supabase.from('notes').select('*').eq('classe_id', cls.id)
+    await swrQuery(cacheKey('synthese', { sheet: 'dir_bilans', school_id: sid }), async () => {
+      const classes = await getClasses();
+      const loadClass = async cls => {
+        try {
+          const [studentsResult, subjectsResult, notesResult] = await Promise.all([
+            supabase.from('students').select('*').eq('class_id', cls.id),
+            supabase.from('matieres').select('*').eq('class_id', cls.id),
+            supabase.from('notes').select('*').eq('classe_id', cls.id)
+          ]);
+          const errors = [studentsResult, subjectsResult, notesResult]
+            .filter(result => result.error)
+            .map(result => `${formatClassName(cls)} : ${result.error.message}`);
+          let subjects = (cls.subjects || []).map(subject => ({
+            id: subject.id,
+            name: String(subject.name || subject.nom || '').trim(),
+            max: subject.max,
+            coef: subject.coef || 1
+          }));
+          if (subjectsResult.data && subjectsResult.data.length) {
+            subjects = subjectsResult.data.map(subject => ({
+              id: subject.id,
+              name: String(subject.nom || subject.name || '').trim(),
+              max: subject.bareme,
+              coef: subject.coefficient != null ? subject.coefficient : 1
+            }));
+          }
+          const students = sortStudents(studentsResult.data || []);
+          const notes = normalizeNotes(notesResult.data || []);
+          const effectifs = await Promise.all([1, 2, 3].map(term =>
+            loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(students, notes, term))
+          ));
+          return {
+            cls, students, subjects, notes, errors,
+            effectifsByTerm: { 1: effectifs[0], 2: effectifs[1], 3: effectifs[2] }
+          };
+        } catch (error) {
+          return { cls, students: [], subjects: [], notes: [], errors: [`${formatClassName(cls)} : ${error.message || error}`], effectifsByTerm: {} };
+        }
+      };
+      const [schoolResult, ...classesData] = await Promise.all([
+        sid ? supabase.from('schools').select('name').eq('id', sid).maybeSingle() : Promise.resolve({ data: null, error: null }),
+        ...classes.map(loadClass)
       ]);
-      [studentsResult, subjectsResult, notesResult].forEach(result => {
-        if (result.error) bilanLoadErrors.push(`${formatClassName(cls)} : ${result.error.message}`);
-      });
-      let subjects = (cls.subjects || []).map(subject => ({
-        id: subject.id,
-        name: String(subject.name || subject.nom || '').trim(),
-        max: subject.max,
-        coef: subject.coef || 1
-      }));
-      if (subjectsResult.data && subjectsResult.data.length) {
-        subjects = subjectsResult.data.map(subject => ({
-          id: subject.id,
-          name: String(subject.nom || subject.name || '').trim(),
-          max: subject.bareme,
-          coef: subject.coefficient != null ? subject.coefficient : 1
-        }));
+      return {
+        classes,
+        schoolName: (schoolResult.data && schoolResult.data.name) || '',
+        schoolError: schoolResult.error ? schoolResult.error.message : '',
+        classesData
+      };
+    }, (data, meta) => {
+      if (activeView !== 'bilans') return;
+      bilanClassesData = data.classesData || [];
+      bilanLoadErrors = data.schoolError ? [data.schoolError] : [];
+      bilanClassesData.forEach(item => { bilanLoadErrors.push(...(item.errors || [])); });
+      bilanSchoolName = data.schoolName || '';
+      const classes = data.classes || [];
+      if (!bilanClassesData.some(item => String(item.cls.id) === String(selectedBilanClassId))) {
+        selectedBilanClassId = 'all';
       }
-      const students = sortStudents(studentsResult.data || []);
-      const notes = normalizeNotes(notesResult.data || []);
-      const effectifsByTerm = {};
-      for (let term = 1; term <= 3; term++) {
-        effectifsByTerm[term] = await loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(students, notes, term));
-      }
-      bilanClassesData.push({ cls, students, subjects, notes, effectifsByTerm });
-    }
-    if (!bilanClassesData.some(item => String(item.cls.id) === String(selectedBilanClassId))) {
-      selectedBilanClassId = 'all';
-    }
-    const selectedBilanEntry = selectedBilanClassId === 'all' ? null
-      : bilanClassesData.find(item => String(item.cls.id) === String(selectedBilanClassId));
-    viewContainer.innerHTML = `
-      <div class="card">
-        <h3>Bilan et Synthèse des Trimestres</h3>
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:220px">
-            <label for="bilanClass">Classe</label>
-            <select id="bilanClass">
-              <option value="all" ${selectedBilanClassId === 'all' ? 'selected' : ''}>Toutes les classes de l'école</option>
-              ${classes.map(cls => `<option value="${esc(cls.id)}" ${String(selectedBilanClassId) === String(cls.id) ? 'selected' : ''}>${esc(formatClassName(cls))}</option>`).join('')}
-            </select>
+      const selectedBilanEntry = selectedBilanClassId === 'all' ? null
+        : bilanClassesData.find(item => String(item.cls.id) === String(selectedBilanClassId));
+      viewContainer.innerHTML = `
+        <div class="card">
+          <h3>Bilan et Synthèse des Trimestres</h3>
+          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:220px">
+              <label for="bilanClass">Classe</label>
+              <select id="bilanClass">
+                <option value="all" ${selectedBilanClassId === 'all' ? 'selected' : ''}>Toutes les classes de l'école</option>
+                ${classes.map(cls => `<option value="${esc(cls.id)}" ${String(selectedBilanClassId) === String(cls.id) ? 'selected' : ''}>${esc(formatClassName(cls))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:200px">
+              <label for="bilanTerm">Trimestre</label>
+              <select id="bilanTerm">
+                <option value="1" ${selectedBilanTerm === 1 ? 'selected' : ''}>1er Trimestre</option>
+                <option value="2" ${selectedBilanTerm === 2 ? 'selected' : ''}>2e Trimestre</option>
+                <option value="3" ${selectedBilanTerm === 3 ? 'selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <button type="button" class="btn" data-action="bilan-preview">👁 Aperçu</button>
+            <button type="button" class="btn" id="bilanExportPdf">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" data-action="bilan-print">🖨️ Imprimer</button>
+            <button type="button" class="btn secondary" data-action="bilan-excel">📥 Exporter en Excel</button>
           </div>
-          <div class="form-group" style="margin:0;min-width:200px">
-            <label for="bilanTerm">Trimestre</label>
-            <select id="bilanTerm">
-              <option value="1" ${selectedBilanTerm === 1 ? 'selected' : ''}>1er Trimestre</option>
-              <option value="2" ${selectedBilanTerm === 2 ? 'selected' : ''}>2e Trimestre</option>
-              <option value="3" ${selectedBilanTerm === 3 ? 'selected' : ''}>3e Trimestre</option>
-            </select>
-          </div>
-          <button type="button" class="btn" data-action="bilan-preview">👁 Aperçu</button>
-          <button type="button" class="btn" id="bilanExportPdf">📄 Exporter en PDF</button>
-          <button type="button" class="btn secondary" data-action="bilan-print">🖨️ Imprimer</button>
-          <button type="button" class="btn secondary" data-action="bilan-excel">📥 Exporter en Excel</button>
+          ${selectedBilanEntry ? renderEffectifsToolbarHTML({ effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm], term: selectedBilanTerm }) : ''}
         </div>
-        ${selectedBilanEntry ? renderEffectifsToolbarHTML({ effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm], term: selectedBilanTerm }) : ''}
-      </div>
-      <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px"></div>
-    `;
-    wirePDFExportButton(
-      viewContainer.querySelector('#bilanExportPdf'),
-      () => viewContainer.querySelector('#bilansReport'),
-      () => `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
-      { orientation: 'landscape', format: 'a4', margin: 10 }
-    );
-    renderBilanCards();
-    if (selectedBilanEntry) {
-      wireEffectifsInputs({
-        container: viewContainer,
-        classId: selectedBilanEntry.cls.id,
-        term: selectedBilanTerm,
-        effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm],
-        supabase,
-        getNumbers: values => computeBilanNumbers({
-          students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
-          notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
-        }),
-        onSaved: () => renderBilanCards()
-      });
-    }
+        <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px"></div>
+      `;
+      wirePDFExportButton(
+        viewContainer.querySelector('#bilanExportPdf'),
+        () => viewContainer.querySelector('#bilansReport'),
+        () => `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
+        { orientation: 'landscape', format: 'a4', margin: 10 }
+      );
+      renderBilanCards();
+      if (selectedBilanEntry) {
+        wireEffectifsInputs({
+          container: viewContainer,
+          classId: selectedBilanEntry.cls.id,
+          term: selectedBilanTerm,
+          effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm],
+          supabase,
+          getNumbers: values => computeBilanNumbers({
+            students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
+            notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
+          }),
+          onSaved: () => renderBilanCards()
+        });
+      }
+    });
   }
 
   function calculateClassPassSummary(students, subjects, notes, term, effectifs) {
@@ -1683,178 +1992,209 @@ export function setupDirecteur(container, state, render, supabase) {
       viewContainer.innerHTML = '<div class="empty">Aucune école assignée.</div>';
       return;
     }
-    let schoolData;
-    try {
-      schoolData = await loadSchoolTermData(supabase, sid);
-    } catch (error) {
-      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les données de l'école : ${esc(error.message || error)}</div>`;
-      return;
-    }
-    const { school, classesData } = schoolData;
-    if (!classesData.some(item => String(item.cls.id) === String(schoolTermClassId))) {
-      schoolTermClassId = classesData.length ? classesData[0].cls.id : '';
-    }
-    const cebResult = await supabase.from('profiles').select('id,full_name,signature_url')
-      .eq('role', 'chef_ceb').order('full_name').limit(1).maybeSingle();
-    if (cebResult.error) {
-      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger la signature du Chef de la CEB : ${esc(cebResult.error.message)}</div>`;
-      return;
-    }
-    const cebSigners = cebResult.data ? [cebResult.data] : [];
-    let summary = null;
-    let classData = null;
-    let classEffectifs = null;
-    let classEffectifsId = '';
-    let reportHTML = '<div class="empty">Aucune classe enregistrée pour cette école.</div>';
-    if (schoolTermMode === 'school') {
-      summary = computeSchoolTermSynthesis(classesData, schoolTerm);
-      reportHTML = renderSchoolTermSynthesisHTML({
-        schoolName: school.name,
-        term: schoolTerm,
-        summary,
-        directorSigners,
-        cebSigners
-      });
-    } else if (schoolTermClassId) {
-      classData = classesData.find(item => String(item.cls.id) === String(schoolTermClassId));
-      const linksResult = await fetchClassTeacherProfiles(supabase, schoolTermClassId, classData?.cls || {});
-      if (linksResult.error) {
-        viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les titulaires : ${esc(linksResult.error.message)}</div>`;
-        return;
-      }
-      let teacherSigners = (linksResult.data || []).map(link => link.profiles)
-        .filter(person => person && person.full_name);
-      if (!teacherSigners.length && classData.cls.titulaire_id) {
-        const teacherResult = await supabase.from('profiles')
-          .select('id,full_name,signature_url').eq('id', classData.cls.titulaire_id).maybeSingle();
-        if (teacherResult.error) {
-          viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le titulaire : ${esc(teacherResult.error.message)}</div>`;
-          return;
+    const mode = schoolTermMode;
+    const term = schoolTerm;
+    const requestedClassId = schoolTermClassId;
+    const key = cacheKey('synthese', {
+      sheet: 'dir_school_term', school_id: sid, term, mode, class_id: requestedClassId
+    });
+    await swrQuery(key, async () => {
+      try {
+        const schoolData = await loadSchoolTermData(supabase, sid);
+        const { school, classesData } = schoolData;
+        let selectedClassId = requestedClassId;
+        if (!classesData.some(item => String(item.cls.id) === String(selectedClassId))) {
+          selectedClassId = classesData.length ? classesData[0].cls.id : '';
         }
-        if (teacherResult.data) teacherSigners = [teacherResult.data];
-      }
-      let conseilByClass = {};
-      try {
-        conseilByClass = await fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id);
-      } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
-      let pai = null;
-      try {
-        pai = await loadPaiRecord(supabase, schoolTermClassId, schoolTerm);
+        const classData = mode === 'class'
+          ? classesData.find(item => String(item.cls.id) === String(selectedClassId)) || null
+          : null;
+        let details = null;
+        const loadDetails = async () => {
+          if (!classData) return null;
+          const classId = classData.cls.id;
+          const [linksResult, conseil, paiResult, visaResult] = await Promise.all([
+            fetchClassTeacherProfiles(supabase, classId, classData.cls).catch(error => ({ error })),
+            fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id).catch(() => ({})),
+            loadPaiRecord(supabase, classId, term).then(pai => ({ pai })).catch(error => ({ error })),
+            supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
+          ]);
+          if (linksResult.error) return { error: `Impossible de charger les titulaires : ${linksResult.error.message || linksResult.error}` };
+          if (paiResult.error) return { error: `Impossible de charger le PAI : ${paiResult.error.message || paiResult.error}` };
+          if (visaResult.error) return { error: `Impossible de charger le visa : ${visaResult.error.message}` };
+          let teacherSigners = (linksResult.data || []).map(link => link.profiles)
+            .filter(person => person && person.full_name);
+          if (!teacherSigners.length && classData.cls.titulaire_id) {
+            const teacherResult = await supabase.from('profiles')
+              .select('id,full_name,signature_url').eq('id', classData.cls.titulaire_id).maybeSingle();
+            if (teacherResult.error) return { error: `Impossible de charger le titulaire : ${teacherResult.error.message}` };
+            if (teacherResult.data) teacherSigners = [teacherResult.data];
+          }
+          const visaDirecteur = (visaResult.data || []).map(config => config.visa_directeur).find(Boolean) || '';
+          const [effectifs, attendanceResult] = await Promise.all([
+            loadEffectifs(supabase, classId, term, computeEffectifDefaults(classData.students, classData.notes, term)),
+            fetchBilanAttendanceRate(supabase, {
+              classId, schoolId: classData.cls.school_id || school.id,
+              schoolYear: state.activeSchoolYear, cls: classData.cls, students: classData.students
+            }).then(rate => ({ rate })).catch(() => ({ rate: null }))
+          ]);
+          return {
+            teacherSigners,
+            conseilByClass: conseil || {},
+            pai: paiResult.pai || null,
+            visaDirecteur,
+            classEffectifs: effectifs,
+            attendanceRate: attendanceResult.rate != null ? attendanceResult.rate : null
+          };
+        };
+        const [cebResult, classDetails] = await Promise.all([
+          supabase.from('profiles').select('id,full_name,signature_url')
+            .eq('role', 'chef_ceb').order('full_name').limit(1).maybeSingle(),
+          loadDetails()
+        ]);
+        if (cebResult.error) {
+          return getCached(key) || { error: `Impossible de charger la signature du Chef de la CEB : ${cebResult.error.message}` };
+        }
+        if (classDetails && classDetails.error) return getCached(key) || {
+          school, classesData, selectedClassId, ceb: cebResult.data || null, details: classDetails
+        };
+        return {
+          school,
+          classesData,
+          selectedClassId,
+          ceb: cebResult.data || null,
+          details: classDetails
+        };
       } catch (error) {
-        viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le PAI : ${esc(error.message || error)}</div>`;
+        return getCached(key) || { error: `Impossible de charger les données de l'école : ${error.message || error}` };
+      }
+    }, (data, meta) => {
+      if (activeView !== 'school-synthese') return;
+      if (data.error) {
+        schoolTermExport = null;
+        viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">${esc(data.error)}</div>`;
         return;
       }
-      const visaResult = await supabase.from('registre_configs').select('visa_directeur')
-        .eq('classe_id', schoolTermClassId);
-      if (visaResult.error) {
-        viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le visa : ${esc(visaResult.error.message)}</div>`;
-        return;
-      }
-      const visaDirecteur = (visaResult.data || []).map(config => config.visa_directeur).find(Boolean) || '';
-      const matchedDirector = profileMatchesVisa(visaDirecteur, actualProfile) ? actualProfile : null;
-      classEffectifs = await loadEffectifs(supabase, schoolTermClassId, schoolTerm,
-        computeEffectifDefaults(classData.students, classData.notes, schoolTerm));
-      classEffectifsId = schoolTermClassId;
-      let attendanceRate = null;
-      try {
-        attendanceRate = await fetchBilanAttendanceRate(supabase, {
-          classId: schoolTermClassId, schoolId: classData.cls.school_id || school.id,
-          schoolYear: state.activeSchoolYear, cls: classData.cls, students: classData.students
+      const { school, classesData, details } = data;
+      schoolTermClassId = data.selectedClassId;
+      const classData = mode === 'class'
+        ? classesData.find(item => String(item.cls.id) === String(schoolTermClassId)) || null
+        : null;
+      const cebSigners = data.ceb ? [data.ceb] : [];
+      let summary = null;
+      let classEffectifs = null;
+      let reportHTML = '<div class="empty">Aucune classe enregistrée pour cette école.</div>';
+      if (mode === 'school') {
+        summary = computeSchoolTermSynthesis(classesData, term);
+        reportHTML = renderSchoolTermSynthesisHTML({
+          schoolName: school.name,
+          term,
+          summary,
+          directorSigners,
+          cebSigners
         });
-      } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
-      reportHTML = renderBilanTrimestrielHTML({
-        schoolName: school.name,
-        cls: classData.cls,
-        students: classData.students,
-        subjects: classData.subjects,
-        notes: classData.notes,
-        term: schoolTerm,
-        pai,
-        teacherNames: teacherSigners.map(person => person.full_name),
-        teacherSigners,
-        conseilByClass,
-        visaDirecteur,
-        visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
-        directorStampSVG,
-        directorName: directorSigners.length ? (actualProfile.full_name || '') : '',
+      } else if (classData && details && !details.error) {
+        const teacherSigners = details.teacherSigners || [];
+        const matchedDirector = profileMatchesVisa(details.visaDirecteur, actualProfile) ? actualProfile : null;
+        classEffectifs = details.classEffectifs;
+        reportHTML = renderBilanTrimestrielHTML({
+          schoolName: school.name,
+          cls: classData.cls,
+          students: classData.students,
+          subjects: classData.subjects,
+          notes: classData.notes,
+          term,
+          pai: details.pai,
+          teacherNames: teacherSigners.map(person => person.full_name),
+          teacherSigners,
+          conseilByClass: details.conseilByClass || {},
+          visaDirecteur: details.visaDirecteur,
+          visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
+          directorStampSVG,
+          directorName: directorSigners.length ? (actualProfile.full_name || '') : '',
+          effectifs: classEffectifs,
+          editable: false,
+          activeSchoolYear: state.activeSchoolYear,
+          attendanceRate: details.attendanceRate
+        });
+      } else if (details && details.error) {
+        schoolTermExport = null;
+        viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">${esc(details.error)}</div>`;
+        return;
+      }
+      schoolTermExport = {
+        mode, school, summary, classData,
         effectifs: classEffectifs,
-        editable: false,
-        activeSchoolYear: state.activeSchoolYear,
-        attendanceRate
-      });
-    }
-    schoolTermExport = {
-      mode: schoolTermMode, school, summary, classData,
-      effectifs: classEffectifs,
-      directorName: directorSigners.length ? (actualProfile.full_name || '') : ''
-    };
-    viewContainer.innerHTML = `
-      <div class="card">
-        <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:190px">
-            <label>École</label>
-            <input type="text" value="${esc(school.name)}" readonly>
+        directorName: directorSigners.length ? (actualProfile.full_name || '') : ''
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label>École</label>
+              <input type="text" value="${esc(school.name)}" readonly>
+            </div>
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label for="schoolTerm">Trimestre</label>
+              <select id="schoolTerm">
+                <option value="1" ${term === 1 ? 'selected' : ''}>1er Trimestre</option>
+                <option value="2" ${term === 2 ? 'selected' : ''}>2e Trimestre</option>
+                <option value="3" ${term === 3 ? 'selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:220px">
+              <label for="schoolTermMode">Document</label>
+              <select id="schoolTermMode">
+                <option value="school" ${mode === 'school' ? 'selected' : ''}>Synthèse de toute l'école</option>
+                <option value="class" ${mode === 'class' ? 'selected' : ''}>Fiche d'une classe</option>
+              </select>
+            </div>
+            ${mode === 'class' ? `<div class="form-group" style="margin:0;min-width:190px">
+              <label for="schoolTermClass">Classe</label>
+              <select id="schoolTermClass">
+                ${classesData.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('')}
+              </select>
+            </div>` : ''}
+            <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
+            <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="schoolTermWord">📝 Exporter en Word (.doc)</button>
+            <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
+            <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
           </div>
-          <div class="form-group" style="margin:0;min-width:190px">
-            <label for="schoolTerm">Trimestre</label>
-            <select id="schoolTerm">
-              <option value="1" ${schoolTerm === 1 ? 'selected' : ''}>1er Trimestre</option>
-              <option value="2" ${schoolTerm === 2 ? 'selected' : ''}>2e Trimestre</option>
-              <option value="3" ${schoolTerm === 3 ? 'selected' : ''}>3e Trimestre</option>
-            </select>
-          </div>
-          <div class="form-group" style="margin:0;min-width:220px">
-            <label for="schoolTermMode">Document</label>
-            <select id="schoolTermMode">
-              <option value="school" ${schoolTermMode === 'school' ? 'selected' : ''}>Synthèse de toute l'école</option>
-              <option value="class" ${schoolTermMode === 'class' ? 'selected' : ''}>Fiche d'une classe</option>
-            </select>
-          </div>
-          ${schoolTermMode === 'class' ? `<div class="form-group" style="margin:0;min-width:190px">
-            <label for="schoolTermClass">Classe</label>
-            <select id="schoolTermClass">
-              ${classesData.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('')}
-            </select>
-          </div>` : ''}
-          <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
-          <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
-          <button type="button" class="btn secondary" id="schoolTermWord">📝 Exporter en Word (.doc)</button>
-          <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
-          <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
+          ${mode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term }) : ''}
         </div>
-        ${schoolTermMode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term: schoolTerm }) : ''}
-      </div>
-      <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
-    `;
-    const sheet = viewContainer.querySelector('#schoolTermSheet');
-    const orientation = 'landscape';
-    const margin = 7;
-    wirePDFExportButton(
-      viewContainer.querySelector('#schoolTermPdf'),
-      sheet,
-      `synthese_ecole_${schoolTerm}_directeur.pdf`,
-      { orientation, format: 'a4', margin }
-    );
-    wireWordExportButton(
-      viewContainer.querySelector('#schoolTermWord'),
-      sheet,
-      `synthese_ecole_${schoolTerm}_directeur.doc`,
-      'Synthèse Trimestrielle de l’École',
-      { orientation }
-    );
-    if (schoolTermMode === 'class' && classEffectifs && classData) {
-      wireEffectifsInputs({
-        container: viewContainer,
-        classId: classEffectifsId,
-        term: schoolTerm,
-        effectifs: classEffectifs,
-        supabase,
-        getNumbers: values => computeBilanNumbers({
-          students: classData.students, subjects: classData.subjects,
-          notes: classData.notes, term: schoolTerm, effectifs: values
-        })
-      });
-    }
+        <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
+      `;
+      const sheet = viewContainer.querySelector('#schoolTermSheet');
+      const orientation = 'landscape';
+      const margin = 7;
+      wirePDFExportButton(
+        viewContainer.querySelector('#schoolTermPdf'),
+        sheet,
+        `synthese_ecole_${term}_directeur.pdf`,
+        { orientation, format: 'a4', margin }
+      );
+      wireWordExportButton(
+        viewContainer.querySelector('#schoolTermWord'),
+        sheet,
+        `synthese_ecole_${term}_directeur.doc`,
+        'Synthèse Trimestrielle de l’École',
+        { orientation }
+      );
+      if (mode === 'class' && classEffectifs && classData) {
+        wireEffectifsInputs({
+          container: viewContainer,
+          classId: classData.cls.id,
+          term,
+          effectifs: classEffectifs,
+          supabase,
+          getNumbers: values => computeBilanNumbers({
+            students: classData.students, subjects: classData.subjects,
+            notes: classData.notes, term, effectifs: values
+          })
+        });
+      }
+    });
   }
 
   function exportSchoolTermCSV() {
@@ -1892,25 +2232,41 @@ export function setupDirecteur(container, state, render, supabase) {
       viewContainer.innerHTML = '<div class="empty">Aucune école assignée.</div>';
       return;
     }
-    const [schoolRes, classes, titulaires, studentsRes] = await Promise.all([
-      supabase.from('schools').select('*').eq('id', sid).single(),
-      getClasses(),
-      getTitulaires(),
-      supabase.from('students').select('*').eq('school_id', sid).order('full_name')
-    ]);
-    const school = schoolRes.data;
-    const studentList = sortStudents(studentsRes.data || []);
-    const boys = studentList.filter(s => s.gender === 'M').length;
-    const girls = studentList.filter(s => s.gender === 'F').length;
+    const key = cacheKey('profiles', { sheet: 'dir_ecole', school_id: sid });
+    await swrQuery(key, async () => {
+      try {
+        const [schoolRes, classes, titulaires, studentsRes] = await Promise.all([
+          supabase.from('schools').select('*').eq('id', sid).single(),
+          getClasses(),
+          getTitulaires(),
+          supabase.from('students').select('*').eq('school_id', sid).order('full_name')
+        ]);
+        return {
+          school: schoolRes.data,
+          classes: classes || [],
+          titulaires: titulaires || [],
+          students: studentsRes.data || []
+        };
+      } catch (error) {
+        return getCached(key) || { school: null, classes: [], titulaires: [], students: [] };
+      }
+    }, (data, meta) => {
+      if (activeView !== 'ecole') return;
+      const school = data.school;
+      const classes = data.classes || [];
+      const titulaires = data.titulaires || [];
+      const studentList = sortStudents(data.students || []);
+      const boys = studentList.filter(s => s.gender === 'M').length;
+      const girls = studentList.filter(s => s.gender === 'F').length;
 
-    const tituName = {};
-    (titulaires || []).forEach(t => { tituName[t.id] = t.full_name; });
-    const className = {};
-    classes.forEach(c => { className[c.id] = formatClassName(c); });
-    const perClass = {};
-    studentList.forEach(s => { perClass[s.class_id] = (perClass[s.class_id] || 0) + 1; });
+      const tituName = {};
+      titulaires.forEach(t => { tituName[t.id] = t.full_name; });
+      const className = {};
+      classes.forEach(c => { className[c.id] = formatClassName(c); });
+      const perClass = {};
+      studentList.forEach(s => { perClass[s.class_id] = (perClass[s.class_id] || 0) + 1; });
 
-    viewContainer.innerHTML = `
+      viewContainer.innerHTML = `
       <div class="card">
         <h3>${esc((school && school.name) || 'École')}</h3>
         <p>CEB : ${esc((school && school.ceb) || 'BAGRÉ')}</p>
@@ -1989,25 +2345,38 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
       </div>
     `;
+    });
   }
 
   async function renderClasses() {
-    const classes = await getClasses();
-    const { stats } = await getClassStats(classes);
-    const { data: classProfiles } = await supabase
-      .from('profiles')
-      .select('id,full_name,class_id,classe_tenue,division_classe,role')
-      .order('full_name');
-    const teachersByClass = {};
-    (classProfiles || []).forEach(profile => {
-      if (!profile.class_id) return;
-      const key = String(profile.class_id);
-      if (!teachersByClass[key]) teachersByClass[key] = [];
-      const label = profile.full_name || profile.identifiant || profile.id;
-      if (!teachersByClass[key].includes(label)) teachersByClass[key].push(label);
-    });
+    const sid = schoolId();
+    const key = cacheKey('students', { sheet: 'dir_classes', school_id: sid });
+    await swrQuery(key, async () => {
+      try {
+        const classes = await getClasses();
+        const stats = (await getClassStats(classes)).stats;
+        const { data: classProfiles } = await supabase
+          .from('profiles')
+          .select('id,full_name,class_id,classe_tenue,division_classe,role')
+          .eq('school_id', sid)
+          .order('full_name');
+        return { stats, classProfiles: classProfiles || [] };
+      } catch (error) {
+        return getCached(key) || { stats: [], classProfiles: [] };
+      }
+    }, (data, meta) => {
+      if (activeView !== 'classes') return;
+      const stats = data.stats || [];
+      const teachersByClass = {};
+      (data.classProfiles || []).forEach(profile => {
+        if (!profile.class_id) return;
+        const key = String(profile.class_id);
+        if (!teachersByClass[key]) teachersByClass[key] = [];
+        const label = profile.full_name || profile.identifiant || profile.id;
+        if (!teachersByClass[key].includes(label)) teachersByClass[key].push(label);
+      });
 
-    viewContainer.innerHTML = `
+      viewContainer.innerHTML = `
       <div class="card">
         <h3>Toutes les classes de l'école</h3>
         <div class="table-wrap">
@@ -2030,14 +2399,26 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
       </div>
     `;
+    });
   }
 
   async function renderEffectifs() {
-    const classes = await getClasses();
-    const { stats, totalStudents, totalBoys, totalGirls } = await getClassStats(classes);
-    effectifsRows = stats.map(c => ({ name: formatClassName(c.cls), boys: c.boys, girls: c.girls, total: c.total }));
+    const sid = schoolId();
+    const key = cacheKey('students', { sheet: 'dir_effectifs', school_id: sid });
+    await swrQuery(key, async () => {
+      try {
+        const classes = await getClasses();
+        return await getClassStats(classes);
+      } catch (error) {
+        return getCached(key) || { stats: [], totalStudents: 0, totalBoys: 0, totalGirls: 0 };
+      }
+    }, (data, meta) => {
+      if (activeView !== 'effectifs') return;
+      const stats = data.stats || [];
+      const { totalStudents, totalBoys, totalGirls } = data;
+      effectifsRows = stats.map(c => ({ name: formatClassName(c.cls), boys: c.boys, girls: c.girls, total: c.total }));
 
-    viewContainer.innerHTML = `
+      viewContainer.innerHTML = `
       <div class="card">
         <h3>Effectifs centralisés</h3>
         <p>Données automatiquement agrégées depuis les classes des titulaires.</p>
@@ -2070,6 +2451,7 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
       </div>
     `;
+    });
   }
 
   renderSubView('ecole');

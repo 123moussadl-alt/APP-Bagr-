@@ -9,6 +9,7 @@
 
 import { esc } from './format.js';
 import { signatureUrlForProfile } from './signature.js';
+import { cacheKey, cacheKeys, getCached, setCached } from './fastCache.js';
 
 export const STAMP_BLUE = '#1e3a8a';
 
@@ -182,6 +183,10 @@ export async function loadStampMetadata(supabase, profileId) {
 /** Profil du Directeur d'une école, avec repli sur le nom indiqué dans le visa. */
 export async function fetchDirectorProfile(supabase, { schoolId = '', name = '' } = {}) {
   if (!supabase) return null;
+  const key = cacheKeys.stamp(schoolId, name);
+  const cached = getCached(key);
+  if (cached !== undefined) return cached;
+
   const queryDirector = async (field, value) => {
     try {
       let query = supabase
@@ -195,29 +200,39 @@ export async function fetchDirectorProfile(supabase, { schoolId = '', name = '' 
       return [];
     }
   };
-  if (schoolId) {
-    let rows = await queryDirector('school_id', schoolId);
-    if (!rows.length) rows = await queryDirector('ecole_id', schoolId);
-    if (rows.length) {
-      const normalizedName = String(name || '').trim().toLowerCase();
-      return rows.find(row => !normalizedName || String(row.full_name || '').trim().toLowerCase() === normalizedName) || rows[0];
-    }
+
+  // Les deux replis indépendants partent en parallèle.
+  const [bySchool, byEcole] = schoolId
+    ? await Promise.all([queryDirector('school_id', schoolId), queryDirector('ecole_id', schoolId)])
+    : [[], []];
+  const rows = bySchool.length ? bySchool : byEcole;
+  let profile = null;
+  if (rows.length) {
+    const normalizedName = String(name || '').trim().toLowerCase();
+    profile = rows.find(row => !normalizedName || String(row.full_name || '').trim().toLowerCase() === normalizedName) || rows[0];
   }
-  if (name) {
-    const rows = await queryDirector('full_name', name);
-    if (rows.length) return rows[0];
+  if (!profile && name) {
+    const byName = await queryDirector('full_name', name);
+    profile = byName[0] || null;
   }
-  return null;
+  if (profile) setCached(key, profile);
+  return profile;
 }
 
 /** Signature et cachet du Directeur pour une fiche synthèse d'école. */
 export async function directorStampContext(supabase, { schoolId = '', name = '', schoolName = '' } = {}) {
+  const contextKey = cacheKey('director_stamp_context', { schoolId, name, schoolName });
+  const cached = getCached(contextKey);
+  if (cached !== undefined) return cached;
+
   const profile = await fetchDirectorProfile(supabase, { schoolId, name });
   if (!profile) return { profile: null, signatureUrl: '', stampHTML: '' };
   const metadata = await loadStampMetadata(supabase, profile.id);
-  return {
+  const result = {
     profile,
     signatureUrl: signatureUrlForProfile(profile),
     stampHTML: stampHTMLForProfile({ ...profile, ...metadata, role: 'directeur' }, schoolName)
   };
+  setCached(contextKey, result);
+  return result;
 }
