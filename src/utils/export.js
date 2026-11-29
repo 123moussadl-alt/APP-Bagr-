@@ -134,9 +134,15 @@ export async function exportPDF(element, filename, options = {}) {
     .monthly-register-table th, .monthly-register-table td { padding: 1px !important; white-space: normal !important; overflow-wrap: anywhere !important; }
     .monthly-register-table td[style*="min-width"] { min-width: 0 !important; }
     .arret-mois, .synthese-sheet { max-width: 100% !important; break-inside: avoid; }
-    .synthese-average-grid { display: grid !important; grid-template-columns: 1.35fr 0.65fr !important; gap: 14px !important; width: 100% !important; align-items: start !important; }
-    .synthese-average-grid > div { min-width: 0 !important; }
-    .synthese-average-grid table { width: 100% !important; table-layout: fixed !important; }
+    .synthese-average-grid { display: flex !important; flex-wrap: wrap !important; gap: 16px !important; align-items: flex-start !important; width: 100% !important; }
+    .synthese-average-panel { box-sizing: border-box !important; border: 1px solid #000 !important; padding: 6px !important; background: #fff !important; }
+    .synthese-average-distribution { flex: 2 1 380px !important; min-width: 360px !important; }
+    .synthese-mini-table { flex: 1 1 220px !important; min-width: 210px !important; }
+    .synthese-average-table { width: 100% !important; table-layout: fixed !important; font-size: 9pt !important; }
+    .synthese-average-table td { padding: 4px 5px !important; }
+    .average-band-low { background-color: #fee2e2 !important; color: #991b1b !important; }
+    .average-band-mid { background-color: #fef9c3 !important; color: #854d0e !important; }
+    .average-band-high { background-color: #dcfce7 !important; color: #166534 !important; }
     .synthese-sheet select { border: none !important; background: transparent !important; }
     .arret-table-wrap { width: 92% !important; max-width: 680px !important; margin: 16px auto !important; overflow: visible !important; }
     .arret-mois { padding: 6px !important; font-size: 13px !important; line-height: 1.3 !important; break-inside: avoid !important; page-break-inside: avoid !important; }
@@ -161,8 +167,8 @@ export async function exportPDF(element, filename, options = {}) {
     .digital-signature-title, .digital-signature-name { font-weight: 700 !important; text-align: center !important; }
     .digital-signature-stamp { display: block !important; margin: 4px auto !important; max-height: 44px !important; width: auto !important; height: auto !important; object-fit: contain !important; }
     .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%) !important; }
-    .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 48px !important; }
-    .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 82px !important; height: 82px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
+    .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 155px !important; }
+    .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 155px !important; height: 155px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
     .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 12px !important; }
     .bulletin-sheet { width: 100% !important; max-width: 100% !important; break-inside: avoid; page-break-after: always; }
     .bulletin-sheet:last-child { break-after: auto; page-break-after: auto; }
@@ -219,9 +225,15 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #333; padding: 5px; }
     .synthese-sheet { width: 100%; }
-    .synthese-average-grid { display: grid !important; grid-template-columns: 1.35fr 0.65fr !important; gap: 14px !important; width: 100% !important; align-items: start !important; }
-    .synthese-average-grid > div { min-width: 0 !important; }
-    .synthese-average-grid table { width: 100% !important; table-layout: fixed !important; }
+    .synthese-average-grid { display: flex !important; flex-wrap: wrap !important; gap: 16px !important; align-items: flex-start !important; width: 100% !important; }
+    .synthese-average-panel { box-sizing: border-box !important; border: 1px solid #000 !important; padding: 6px !important; background: #fff !important; }
+    .synthese-average-distribution { flex: 2 1 380px !important; min-width: 360px !important; }
+    .synthese-mini-table { flex: 1 1 220px !important; min-width: 210px !important; }
+    .synthese-average-table { width: 100% !important; table-layout: fixed !important; font-size: 9pt !important; }
+    .synthese-average-table td { padding: 4px 5px !important; }
+    .average-band-low { background-color: #fee2e2 !important; color: #991b1b !important; }
+    .average-band-mid { background-color: #fef9c3 !important; color: #854d0e !important; }
+    .average-band-high { background-color: #dcfce7 !important; color: #166534 !important; }
     .synthese-sheet select { border: none !important; background: transparent !important; }
     .arret-mois { background: #ffffff; color: #111827; padding: 6px !important; font-size: 13px !important; line-height: 1.3 !important; }
     .arret-table-wrap { width: 92% !important; max-width: 680px !important; margin: 16px auto !important; overflow: visible !important; }
@@ -234,8 +246,8 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .digital-signature-title, .digital-signature-name { font-weight: 700 !important; text-align: center !important; }
     .digital-signature-stamp { display: block !important; margin: 4px auto !important; max-height: 44px !important; width: auto !important; height: auto !important; object-fit: contain !important; }
     .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%) !important; }
-    .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 48px !important; }
-    .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 82px !important; height: 82px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
+    .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 155px !important; }
+    .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 155px !important; height: 155px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
     .digital-signature-people { text-align: center !important; }
     .arret-mois > div:last-child { margin-top: 12px !important; gap: 12px !important; font-size: 12px !important; }
     .arret-mois > div:last-child > div { min-width: 0 !important; }

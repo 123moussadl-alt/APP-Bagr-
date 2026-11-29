@@ -99,8 +99,14 @@ export function setupDirecteur(container, state, render, supabase) {
   const pageTitle = container.querySelector('#pageTitle');
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const actualProfile = state.realProfile || state.profile || {};
-  const stampProfile = { ...actualProfile, role: state.profile?.role || actualProfile.role };
-  const directorStampSVG = stampHTMLForProfile(stampProfile, actualProfile.ecole_nom || actualProfile.school_id || '');
+  const stampSchoolId = actualProfile.school_id || actualProfile.ecole_id || actualProfile.ecole_nom || '';
+  const stampSchoolName = (state.schools || []).find(school => String(school.id) === String(stampSchoolId))?.name
+    || actualProfile.ecole_nom || actualProfile.school_name || '';
+  const stampRole = state.profile?.role === 'directeur' || actualProfile.role === 'directeur'
+    ? 'directeur'
+    : (state.profile?.role || actualProfile.role);
+  const stampProfile = { ...actualProfile, role: stampRole };
+  const directorStampSVG = stampHTMLForProfile(stampProfile, stampSchoolName);
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),

@@ -1,7 +1,7 @@
 /**
  * Cachet numérique circulaire bleu — Educ CEB Bagré.
  *
- * Le cachet est un SVG vectoriel (125 × 125) généré côté client. Sa
+ * Le cachet est un SVG vectoriel (155 × 155) généré côté client. Sa
  * configuration est sauvegardée dans le profil (`stamp_enabled`,
  * `stamp_center_label`, `stamp_top_text`) et en localStorage comme source
  * locale de repli.
@@ -13,11 +13,16 @@ import { signatureUrlForProfile } from './signature.js';
 export const STAMP_BLUE = '#1e3a8a';
 
 const STAMP_STORAGE_PREFIX = 'educ_ceb_stamp_';
-const BOTTOM_TEXT = 'BAGRÉ • BURKINA FASO';
+const DIRECTOR_TOP_TEXT = 'CEB DE BAGRÉ';
+const CHEF_BOTTOM_TEXT = 'BAGRÉ';
 const CHEF_TOP_TEXT = "CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ";
 const CHEF_CENTER_LABEL = 'LE CEB';
-/** Rayon des arcs : strictement entre le cercle extérieur (58) et intérieur (50). */
-const ARC_RADIUS = 54;
+const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
+/** Cercle extérieur r=74, cercle intérieur r=50 : les textes sont centrés sur r=62. */
+const STAMP_CENTER = 80;
+const OUTER_RADIUS = 74;
+const INNER_RADIUS = 50;
+const ARC_RADIUS = 62;
 let arcIdCounter = 0;
 
 export function stampStorageKey(userId) {
@@ -37,22 +42,28 @@ function defaultCenterLabel(role, sexe) {
 function normalizeCenterLabel(role, label, fallback) {
   const value = String(label || '').trim();
   if (role === 'chef_ceb' && value.toUpperCase() === 'LE CHEF DE LA CEB') return CHEF_CENTER_LABEL;
+  if (role === 'directeur') {
+    return DIRECTOR_CENTER_LABELS.find(option => option.toUpperCase() === value.toUpperCase()) || fallback;
+  }
   return value || fallback;
 }
 
-function defaultTopText(role, schoolName) {
-  if (role === 'chef_ceb') return CHEF_TOP_TEXT;
-  const school = String(schoolName || '').trim();
-  return school ? `CEB DE BAGRÉ • ${school}` : 'CEB DE BAGRÉ';
+function defaultTopText(role) {
+  return role === 'chef_ceb' ? CHEF_TOP_TEXT : DIRECTOR_TOP_TEXT;
+}
+
+function defaultBottomText(role, schoolName) {
+  if (role === 'chef_ceb') return CHEF_BOTTOM_TEXT;
+  return String(schoolName || '').trim() || DIRECTOR_TOP_TEXT;
 }
 
 export function defaultStampConfig(role = '', profile = {}, schoolName = '') {
   return {
     enabled: true,
     role,
-    topText: defaultTopText(role, schoolName),
+    topText: defaultTopText(role),
     centerLabel: defaultCenterLabel(role, profile.sexe || profile.gender),
-    bottomText: BOTTOM_TEXT
+    bottomText: defaultBottomText(role, schoolName)
   };
 }
 
@@ -73,14 +84,16 @@ export function loadStampConfig(profile = {}, schoolName = '') {
   const local = readLocalConfig(profile.id) || {};
   const fallback = defaultStampConfig(role, profile, schoolName);
   const centerLabel = normalizeCenterLabel(role, profile.stamp_center_label || local.centerLabel, fallback.centerLabel);
-  const topText = profile.stamp_top_text || local.topText || fallback.topText;
+  const topText = role === 'directeur'
+    ? DIRECTOR_TOP_TEXT
+    : (profile.stamp_top_text || local.topText || fallback.topText);
   const enabled = profile.stamp_enabled ?? local.enabled ?? fallback.enabled;
   return {
     enabled: enabled !== false,
     role,
     topText,
     centerLabel,
-    bottomText: BOTTOM_TEXT
+    bottomText: role === 'directeur' ? defaultBottomText(role, schoolName) : CHEF_BOTTOM_TEXT
   };
 }
 
@@ -97,36 +110,43 @@ export function saveStampConfig(userId, config) {
   }
 }
 
-/** SVG vectoriel 125 × 125, double cercle et textes dans la bande annulaire. */
+/** SVG vectoriel 155 × 155, double cercle et textes dans la bande annulaire. */
 export function stampSVG(config = {}) {
-  const topText = String(config.topText || CHEF_TOP_TEXT);
-  const bottomText = String(config.bottomText || BOTTOM_TEXT);
-  const centerLabel = normalizeCenterLabel(config.role, config.centerLabel, 'LE DIRECTEUR');
-  // Hauteur maximale de la bande annulaire : 58 - 50 = 8, moins les traits.
-  const topFontSize = Math.max(3.8, Math.min(6.6, 235 / Math.max(topText.length, 1)));
-  const bottomFontSize = Math.max(4.4, Math.min(6.6, 190 / Math.max(bottomText.length, 1)));
-  const centerFontSize = Math.max(7.5, Math.min(11, 190 / Math.max(centerLabel.length, 1)));
+  const isDirector = config.role === 'directeur';
+  const topText = isDirector ? DIRECTOR_TOP_TEXT : String(config.topText || CHEF_TOP_TEXT);
+  const bottomText = isDirector
+    ? String(config.bottomText || '').trim() || DIRECTOR_TOP_TEXT
+    : String(config.bottomText || CHEF_BOTTOM_TEXT);
+  const centerLabel = normalizeCenterLabel(
+    config.role,
+    config.centerLabel,
+    isDirector ? defaultCenterLabel('directeur', '') : 'LE DIRECTEUR'
+  );
+  // Les arcs sont centrés à r=62, entre le cercle extérieur (r=74) et intérieur (r=50).
+  const topFontSize = Math.max(4.5, Math.min(10.5, 180 / Math.max(topText.length, 1)));
+  const bottomFontSize = Math.max(4.5, Math.min(10.5, 170 / Math.max(bottomText.length * 0.58, 1)));
+  const centerFontSize = Math.max(8, Math.min(12, 150 / Math.max(centerLabel.length, 1)));
   const topArcId = `stamp-top-arc-${++arcIdCounter}`;
   const bottomArcId = `stamp-bottom-arc-${arcIdCounter}`;
-  const left = (62.5 - ARC_RADIUS).toFixed(1);
-  const right = (62.5 + ARC_RADIUS).toFixed(1);
-  return `<svg class="blue-circular-stamp" width="125" height="125" viewBox="0 0 125 125" role="img" aria-label="Cachet numérique circulaire bleu" xmlns="http://www.w3.org/2000/svg">
+  const left = (STAMP_CENTER - ARC_RADIUS).toFixed(1);
+  const right = (STAMP_CENTER + ARC_RADIUS).toFixed(1);
+  return `<svg class="blue-circular-stamp" width="155" height="155" viewBox="0 0 160 160" role="img" aria-label="Cachet numérique circulaire bleu" xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <path id="${topArcId}" d="M ${left},62.5 A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},62.5" />
-      <path id="${bottomArcId}" d="M ${right},62.5 A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${left},62.5" />
+      <path id="${topArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},${STAMP_CENTER}" />
+      <path id="${bottomArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 0 ${right},${STAMP_CENTER}" />
     </defs>
-    <circle cx="62.5" cy="62.5" r="58" fill="none" stroke="${STAMP_BLUE}" stroke-width="2.4" />
-    <circle cx="62.5" cy="62.5" r="50" fill="none" stroke="${STAMP_BLUE}" stroke-width="1.2" />
-    <text fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="700" letter-spacing="0.1" dominant-baseline="central">
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${STAMP_BLUE}" stroke-width="2.8" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${INNER_RADIUS}" fill="none" stroke="${STAMP_BLUE}" stroke-width="1.6" />
+    <text fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="700" letter-spacing="0.2" dominant-baseline="central">
       <textPath href="#${topArcId}" startOffset="50%" text-anchor="middle">${esc(topText)}</textPath>
     </text>
-    <text fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="700" letter-spacing="0.2" dominant-baseline="central">
+    <text fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="700" letter-spacing="0.1" dominant-baseline="central">
       <textPath href="#${bottomArcId}" startOffset="50%" text-anchor="middle">${esc(bottomText)}</textPath>
     </text>
-    <text x="${left}" y="62.5" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="6.5" text-anchor="middle" dominant-baseline="central">★</text>
-    <text x="${right}" y="62.5" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="6.5" text-anchor="middle" dominant-baseline="central">★</text>
-    <text x="62.5" y="62.5" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${centerFontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central">${esc(centerLabel)}</text>
-    <text x="62.5" y="78" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="8" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${left}" y="${STAMP_CENTER}" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${right}" y="${STAMP_CENTER}" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${STAMP_CENTER}" y="${STAMP_CENTER}" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${centerFontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central">${esc(centerLabel)}</text>
+    <text x="${STAMP_CENTER}" y="99" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="10" text-anchor="middle" dominant-baseline="central">★</text>
   </svg>`;
 }
 

@@ -1417,13 +1417,13 @@ body.comfortable .role-main .card { padding: 22px; }
 .digital-signature-name { font-weight: 700; line-height: 1.3; }
 .digital-signature-block { text-align: center; }
 .digital-signature-people { display: flex; justify-content: center; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
-.digital-signature-ink { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 48px; }
+.digital-signature-ink { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 155px; }
 .digital-signature-ink .digital-signature-stamp { position: relative; z-index: 2; }
 .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%); }
-.blue-circular-stamp { position: absolute; left: 50%; top: 50%; width: 82px; height: 82px; transform: translate(-50%, -50%); opacity: .92; pointer-events: none; z-index: 1; }
+.blue-circular-stamp { position: absolute; left: 50%; top: 50%; width: 155px; height: 155px; transform: translate(-50%, -50%); opacity: .92; pointer-events: none; z-index: 1; }
 .settings-stamp-layout { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
-.settings-stamp-preview { width: 125px; height: 125px; flex: 0 0 125px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; }
-.settings-stamp-preview .blue-circular-stamp { position: static; width: 125px; height: 125px; transform: none; opacity: 1; }
+.settings-stamp-preview { width: 155px; height: 155px; flex: 0 0 155px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; }
+.settings-stamp-preview .blue-circular-stamp { position: static; width: 155px; height: 155px; transform: none; opacity: 1; }
 .settings-stamp-controls { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 10px; }
 .settings-stamp-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 @media (max-height: 520px) {
@@ -1932,14 +1932,20 @@ body.bg-mint {
 
 /* BILAN TRIMESTRIEL  impression A4 portrait propre */
 .synthese-average-grid {
-  display: grid;
-  grid-template-columns: 1.35fr 0.65fr;
-  gap: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
   width: 100%;
-  align-items: start;
 }
-.synthese-average-grid > div { min-width: 0; }
-.synthese-average-grid table { width: 100%; table-layout: fixed; }
+.synthese-average-panel { box-sizing: border-box; border: 1px solid #000; padding: 6px; background: #fff; }
+.synthese-average-distribution { flex: 2 1 380px; min-width: 360px; }
+.synthese-mini-table { flex: 1 1 220px; min-width: 210px; }
+.synthese-average-table { width: 100%; table-layout: fixed; font-size: 9pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.synthese-average-table td { padding: 4px 5px !important; }
+.average-band-low { background-color: #fee2e2 !important; color: #991b1b !important; }
+.average-band-mid { background-color: #fef9c3 !important; color: #854d0e !important; }
+.average-band-high { background-color: #dcfce7 !important; color: #166534 !important; }
 .preview-header.no-print, .preview-actions.no-print { display: flex !important; }
 
 @media print {
@@ -1949,13 +1955,20 @@ body.bg-mint {
     font-size: 9pt;
   }
   .synthese-average-grid {
-    display: grid !important;
-    grid-template-columns: 1.35fr 0.65fr !important;
-    gap: 14px !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 16px !important;
+    align-items: flex-start !important;
     width: 100% !important;
   }
-  .synthese-average-grid > div { min-width: 0 !important; }
-  .synthese-average-grid table { width: 100% !important; table-layout: fixed !important; }
+  .synthese-average-panel { box-sizing: border-box !important; border: 1px solid #000 !important; padding: 6px !important; background: #fff !important; }
+  .synthese-average-distribution { flex: 2 1 380px !important; min-width: 360px !important; }
+  .synthese-mini-table { flex: 1 1 220px !important; min-width: 210px !important; }
+  .synthese-average-table { width: 100% !important; table-layout: fixed !important; font-size: 9pt !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  .synthese-average-table td { padding: 4px 5px !important; }
+  .average-band-low { background-color: #fee2e2 !important; color: #991b1b !important; }
+  .average-band-mid { background-color: #fef9c3 !important; color: #854d0e !important; }
+  .average-band-high { background-color: #dcfce7 !important; color: #166534 !important; }
   .preview-header.no-print, .preview-actions.no-print { display: none !important; }
   .synthese-sheet input,
   .synthese-sheet select,

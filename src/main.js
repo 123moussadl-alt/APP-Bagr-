@@ -644,8 +644,10 @@ async function openSettings() {
                 </div>
                 <div class="form-group">
                   <label for="settingsStampTop">Texte de l'arc supérieur</label>
-                  <input id="settingsStampTop" value="${esc(savedStampConfig.topText)}">
-                  <small>L'arc inférieur affiche toujours « ${esc(savedStampConfig.bottomText)} ».</small>
+                  <input id="settingsStampTop" value="${esc(savedStampConfig.topText)}"${profileRole === 'directeur' ? ' readonly' : ''}>
+                  <small>${profileRole === 'directeur'
+                    ? `L'arc supérieur est fixé à « CEB DE BAGRÉ » ; l'arc inférieur affiche « ${esc(savedStampConfig.bottomText)} ».`
+                    : `L'arc inférieur affiche toujours « ${esc(savedStampConfig.bottomText)} ».`}</small>
                 </div>
                 <p id="settingsStampStatus" role="status" aria-live="polite"></p>
               </div>
@@ -953,6 +955,7 @@ async function openSettings() {
     const refreshStampPreview = () => {
       const config = {
         enabled: stampEnabledInput.checked,
+        role: profileRole,
         topText: stampTopInput.value,
         centerLabel: stampCenterInput.value,
         bottomText: savedStampConfig.bottomText
