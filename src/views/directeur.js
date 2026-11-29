@@ -10,6 +10,7 @@ import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTa
 import { openPreview } from '../utils/preview.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { stampHTMLForProfile } from '../utils/stamp.js';
 import { computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML } from '../utils/synthese.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
@@ -1634,6 +1635,13 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       const visaDirecteur = (visaResult.data || []).map(config => config.visa_directeur).find(Boolean) || '';
       const matchedDirector = profileMatchesVisa(visaDirecteur, actualProfile) ? actualProfile : null;
+      let attendanceRate = null;
+      try {
+        attendanceRate = await fetchBilanAttendanceRate(supabase, {
+          classId: schoolTermClassId, schoolId: classData.cls.school_id || school.id,
+          schoolYear: state.activeSchoolYear, cls: classData.cls, students: classData.students
+        });
+      } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
       reportHTML = renderBilanTrimestrielHTML({
         schoolName: school.name,
         cls: classData.cls,
@@ -1649,7 +1657,8 @@ export function setupDirecteur(container, state, render, supabase) {
         visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
         directorStampSVG,
         editable: false,
-        activeSchoolYear: state.activeSchoolYear
+        activeSchoolYear: state.activeSchoolYear,
+        attendanceRate
       });
     }
     schoolTermExport = { mode: schoolTermMode, school, summary, classData };
@@ -1691,8 +1700,8 @@ export function setupDirecteur(container, state, render, supabase) {
       <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
     `;
     const sheet = viewContainer.querySelector('#schoolTermSheet');
-    const orientation = schoolTermMode === 'class' ? 'portrait' : 'landscape';
-    const margin = schoolTermMode === 'class' ? 12 : 10;
+    const orientation = 'landscape';
+    const margin = 7;
     wirePDFExportButton(
       viewContainer.querySelector('#schoolTermPdf'),
       sheet,

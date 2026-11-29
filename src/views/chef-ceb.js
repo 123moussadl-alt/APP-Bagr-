@@ -5,6 +5,7 @@ import { openPreview } from '../utils/preview.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
@@ -98,8 +99,15 @@ export function setupChefCEB(container, state, render, supabase) {
       const students = studentsR.data || [];
       const subjects = (subjectsR.data || []).map(row => ({ id: row.id, name: row.nom, max: row.bareme, coef: row.coefficient ?? 1 }));
       const notes = notesR.data || [];
+      let attendanceRate = null;
+      try {
+        attendanceRate = await fetchBilanAttendanceRate(supabase, {
+          classId: selectedClassId, schoolId: cls.school_id || selectedSchoolId,
+          schoolYear: state.activeSchoolYear, cls, students
+        });
+      } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
       currentFiche = { schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teachers };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', directorStampSVG, editable: false, activeSchoolYear: state.activeSchoolYear })}`;
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', directorStampSVG, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate })}`;
     } catch (error) { target.innerHTML = errorCard(error, 'charger le BILAN trimestriel'); }
   }
 

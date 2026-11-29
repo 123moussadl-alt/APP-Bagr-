@@ -10,6 +10,7 @@ import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, com
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, formatVisaStampDate, computeFicheArretMensuel, renderFicheArretMensuelHTML, schoolMonths, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext } from '../utils/stamp.js';
 import { loadPaiRecord, normalizePaiDiscipline } from '../utils/pai.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
@@ -624,13 +625,14 @@ export function setupEncadreur(container, state, render, supabase) {
       viewContainer.querySelector('[data-action="fs-synth-pdf"]'),
       () => viewContainer.querySelector('#fsSheet'),
       () => `fiche_synthese_T${viewContainer.querySelector('#fsTerm')?.value || '1'}.pdf`,
-      { orientation: 'portrait', format: 'a4', margin: 12 }
+      { orientation: 'landscape', format: 'a4', margin: 7 }
     );
     wireWordExportButton(
       viewContainer.querySelector('[data-action="fs-synth-word"]'),
       () => viewContainer.querySelector('#fsSheet'),
       () => `fiche_synthese_T${viewContainer.querySelector('#fsTerm')?.value || '1'}.doc`,
-      'Fiche Synthèse Trimestrielle'
+      'Fiche Synthèse Trimestrielle',
+      { orientation: 'landscape' }
     );
     if (selectedClass) await renderFsSheet();
   }
@@ -677,9 +679,15 @@ export function setupEncadreur(container, state, render, supabase) {
       || (actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
         ? signatureUrlForProfile(actualProfile)
         : '');
+    let attendanceRate = null;
+    try {
+      attendanceRate = await fetchBilanAttendanceRate(supabase, {
+        classId, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
+      });
+    } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
     currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai };
     currentEncQuarterlySheetId = 'fsSheet';
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate });
   }
 
   async function renderEcoles() {
@@ -806,13 +814,14 @@ export function setupEncadreur(container, state, render, supabase) {
       viewContainer.querySelector('[data-action="enc-school-synth-pdf"]'),
       () => viewContainer.querySelector('#encSynthSheet'),
       () => `fiche_synthese_${selectedSchoolId || 'ecole'}_T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}.pdf`,
-      { orientation: 'portrait', format: 'a4', margin: 12 }
+      { orientation: 'landscape', format: 'a4', margin: 7 }
     );
     wireWordExportButton(
       viewContainer.querySelector('[data-action="enc-school-synth-word"]'),
       () => viewContainer.querySelector('#encSynthSheet'),
       () => `fiche_synthese_${selectedSchoolId || 'ecole'}_T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}.doc`,
-      'Fiche Synthèse Trimestrielle'
+      'Fiche Synthèse Trimestrielle',
+      { orientation: 'landscape' }
     );
   }
 
@@ -860,7 +869,13 @@ export function setupEncadreur(container, state, render, supabase) {
       || (actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
         ? signatureUrlForProfile(actualProfile)
         : '');
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
+    let attendanceRate = null;
+    try {
+      attendanceRate = await fetchBilanAttendanceRate(supabase, {
+        classId, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
+      });
+    } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate });
   }
 
   async function renderSynthese() {

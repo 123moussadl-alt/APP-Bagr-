@@ -13,6 +13,7 @@ import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFic
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import {
   EXAM_LEVELS,
@@ -1487,6 +1488,12 @@ export function setupTitulaire(container, state, render, supabase) {
       || (directorIsSelf ? signatureUrlForProfile(actualProfile) : '');
     const directorStampSVG = directorCtx.stampHTML
       || (directorIsSelf ? stampHTMLForProfile(actualProfile, schoolName) : '');
+    let attendanceRate = null;
+    try {
+      attendanceRate = await fetchBilanAttendanceRate(supabase, {
+        classId: cls.id, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
+      });
+    } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
     currentSynthese = { schoolName, cls, list, subjects, allNotes, teacherNames, teacherSigners, term, pai, visaDirecteur, directorSignatureUrl, directorStampSVG };
 
     viewContainer.innerHTML = `
@@ -1510,20 +1517,21 @@ export function setupTitulaire(container, state, render, supabase) {
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
       </div>
       <div class="card" style="margin-top:16px">
-        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, editable: true, activeSchoolYear: state.activeSchoolYear })}</div>
+        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}</div>
       </div>`;
 
     wirePDFExportButton(
       viewContainer.querySelector('[data-action="synth-pdf"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
       `fiche_synthese_T${term}.pdf`,
-      { orientation: 'portrait', format: 'a4', margin: 12 }
+      { orientation: 'landscape', format: 'a4', margin: 7 }
     );
     wireWordExportButton(
       viewContainer.querySelector('[data-action="synth-word"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
       `fiche_synthese_T${term}.doc`,
-      `Fiche Synthèse Trimestrielle T${term}`
+      `Fiche Synthèse Trimestrielle T${term}`,
+      { orientation: 'landscape' }
     );
     const sel = viewContainer.querySelector('#synthTerm');
     if (sel) sel.addEventListener('change', () => renderSynthese());
@@ -1534,7 +1542,6 @@ export function setupTitulaire(container, state, render, supabase) {
     const disc = viewContainer.querySelector('#paiDiscipline');
     const tauxDepartInput = viewContainer.querySelector('#paiTaux');
     const tauxTrimInput = viewContainer.querySelector('#paiTauxTrim');
-    const modeEl = viewContainer.querySelector('#paiTauxTrimMode');
     const statusEl = viewContainer.querySelector('#paiSaveStatus');
     const saveButton = viewContainer.querySelector('[data-action="save-pai"]');
     let manualTauxTrim = initialPai && initialPai.taux_trimestre != null
@@ -1587,11 +1594,9 @@ export function setupTitulaire(container, state, render, supabase) {
         if (!tauxTrimInput.readOnly && tauxTrimInput.value !== '') manualTauxTrim = tauxTrimInput.value;
         tauxTrimInput.readOnly = true;
         tauxTrimInput.value = String(matched.pctT);
-        if (modeEl) modeEl.textContent = 'Calculé automatiquement depuis les résultats.';
       } else {
         if (tauxTrimInput.readOnly) tauxTrimInput.value = manualTauxTrim;
         tauxTrimInput.readOnly = false;
-        if (modeEl) modeEl.textContent = 'Saisie manuelle : discipline non évaluée.';
       }
       updateEcart();
     };

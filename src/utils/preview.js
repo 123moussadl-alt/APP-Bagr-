@@ -47,8 +47,9 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   body.style.cssText = 'overflow:auto;padding:20px;background:#f1f5f9';
 
   const paper = document.createElement('div');
+  const isSyntheseSheet = /class="[^"]*\bsynthese-sheet\b/.test(html || '');
   paper.id = 'previewPaper';
-  paper.style.cssText = 'background:#fff;padding:24px;box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:800px;min-height:500px';
+  paper.style.cssText = `background:#fff;padding:24px;box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:${isSyntheseSheet ? '1122px' : '800px'};min-height:${isSyntheseSheet ? '793px' : '500px'}`;
 
   // La feuille A4 ne contient jamais les actions : elles restent dans la barre ci-dessus.
   const sheet = document.createElement('div');

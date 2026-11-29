@@ -5,7 +5,7 @@
 
 import { esc, formatClassName, normalizeNotes } from './format.js';
 import { normalizePaiDiscipline } from './pai.js';
-import { signatureImageHTML, signaturePeopleHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
+import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
 import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
 function round1(v) { return Math.round(v * 10) / 10; }
@@ -157,7 +157,7 @@ export function renderBilanTrimestrielHTML({
   const forte = avgValues.length ? Math.max(...avgValues) : null;
   const faible = avgValues.length ? Math.min(...avgValues) : null;
   const moyenne = avgValues.length ? avgValues.reduce((a, b) => a + b, 0) / avgValues.length : null;
-  const fmtAvg = value => value != null ? value.toFixed(2) : '0.00';
+  const fmtAvg = value => value != null ? Number(value).toFixed(2) + ' / 10' : '0.00 / 10';
 
   // Taux de fréquentation : dernier mois clôturé du trimestre
   let attendanceRate = attendanceRateProp != null ? attendanceRateProp : null;
@@ -167,7 +167,7 @@ export function renderBilanTrimestrielHTML({
   if (attendanceRate == null && typeof window !== 'undefined' && window.__cebAttendanceRate != null) {
     attendanceRate = window.__cebAttendanceRate;
   }
-  const attendanceText = attendanceRate != null ? attendanceRate.toFixed(2) + ' %' : '—';
+  const attendanceText = attendanceRate != null ? Number(attendanceRate).toFixed(2) + '%' : '—';
 
   // Distribution par tranche entière (0 ? 10)
   const brackets = [];
@@ -210,7 +210,7 @@ export function renderBilanTrimestrielHTML({
     ? `<div style="position:relative;display:inline-block"><input type="number" id="paiTaux" class="pai-taux" min="0" max="100" step="0.01" value="${tauxDepart != null ? tauxDepart : ''}" placeholder="Ex: 45" style="padding-right:24px"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);color:#64748b;font-weight:700">%</span></div>`
     : `<strong>${tauxDepart != null ? tauxDepart + '%' : '—'}</strong>`;
   const tauxTrimControl = editable
-    ? `<input type="number" id="paiTauxTrim" class="pai-taux" min="0" max="100" step="0.01" value="${tauxTrimFinal != null ? tauxTrimFinal : ''}" placeholder="Ex: 50" style="width:84px"${paiRow ? ' readonly' : ''}> <small id="paiTauxTrimMode">${paiRow ? 'Calculé automatiquement depuis les résultats.' : 'Saisie manuelle : discipline non évaluée.'}</small>`
+    ? `<span style="display:inline-flex;align-items:center;gap:2px"><input type="number" id="paiTauxTrim" class="pai-taux" min="0" max="100" step="0.01" value="${tauxTrimFinal != null ? tauxTrimFinal : ''}" placeholder="Ex: 50" style="width:74px"${paiRow ? ' readonly' : ''}><strong>%</strong></span>`
     : `<strong>${tauxTrimFinal != null ? tauxTrimFinal + '%' : '—'}</strong>`;
   const decisionControl = editable
     ? `<select id="paiDecision" class="pai-decision">${['Poursuivre', 'Fin'].map(option => `<option value="${option}"${option === currentDecision ? ' selected' : ''}>${option}</option>`).join('')}</select>`
@@ -280,15 +280,6 @@ export function renderBilanTrimestrielHTML({
               <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${ayantMoyenne.length}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${pctAyant(ayantMoyenne.length, composed.length)} %</td></tr>
             </tbody>
           </table>
-
-          <div style="margin-bottom:10px">
-            <div style="text-decoration:underline;font-weight:700">PAI</div>
-            <div>Discipline : ${disciplineControl}</div>
-            <div>% de début : ${tauxControl}</div>
-            <div>% du trimestre : ${tauxTrimControl}</div>
-            <div>Ecart : <span id="paiEcart">${esc(ecartText)}</span></div>
-            <div>Décision : ${decisionControl}</div>
-          </div>
         </div>
 
         <div>
@@ -327,31 +318,43 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
 
-      <div class="synthese-average-grid" style="display:flex;flex-direction:column;gap:12px;width:100%;margin:0 0 10px">
-        <section class="synthese-average-panel synthese-average-distribution" style="width:100%;border:1px solid #000;padding:6px;background:#fff">
+      <div class="synthese-average-layout" style="display:grid;grid-template-columns:minmax(0,2fr) minmax(230px,1fr);gap:10px;align-items:start;width:100%;margin:0 0 10px">
+        <section class="synthese-average-panel synthese-average-distribution" style="border:1px solid #000;padding:6px;background:#fff">
           <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">Nombre d'élèves par moyenne</div>
-          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:10pt">
+          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:9pt">
             <tbody>
               <tr>
-                <td style="width:88px;border:1px solid #000;padding:6px 4px;background:#f1f5f9;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne</td>
-                ${brackets.map(b => `<td class="${averageBandClass(b.label)}" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${b.label}</td>`).join('')}
+                <td style="width:78px;border:1px solid #000;padding:5px 3px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Moyenne</td>
+                ${brackets.map(b => `<td class="${averageBandClass(b.label)}" style="border:1px solid #000;padding:5px 3px;text-align:center;font-size:9pt">${b.label}</td>`).join('')}
               </tr>
               <tr>
-                <td style="width:88px;border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Nombre</td>
-                ${brackets.map(b => `<td class="${averageBandClass(b.label)} average-score-number" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:12pt">${b.count}</td>`).join('')}
+                <td style="width:78px;border:1px solid #000;padding:5px 3px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Nombre</td>
+                ${brackets.map(b => `<td class="${averageBandClass(b.label)} average-score-number" style="border:1px solid #000;padding:5px 3px;text-align:center;font-size:11pt">${b.count}</td>`).join('')}
               </tr>
             </tbody>
           </table>
         </section>
-        <section class="synthese-average-panel synthese-mini-table" style="width:100%;border:1px solid #000;padding:6px;background:#fff">
-          <table class="synthese-average-table" style="width:100%;max-width:420px;margin:0 auto;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:10pt">
+
+        <section class="synthese-average-panel synthese-mini-table" style="grid-row:1 / span 2;align-self:stretch;border:1px solid #000;padding:6px;background:#fff;display:flex;align-items:center">
+          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:10pt">
             <tbody>
-              <tr><td style="width:60%;border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Forte moyenne</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(forte)}</td></tr>
-              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Faible moyenne</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(faible)}</td></tr>
+              <tr><td style="width:58%;border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Forte moyenne</td><td class="synthese-strong-green" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(forte)}</td></tr>
+              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Faible moyenne</td><td class="synthese-strong-red" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(faible)}</td></tr>
               <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne de la classe</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${fmtAvg(moyenne)}</strong></td></tr>
-              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Taux de fréquentation</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${esc(attendanceText)}</td></tr>
+              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Taux de fréquentation</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${esc(attendanceText)}</strong></td></tr>
             </tbody>
           </table>
+        </section>
+
+        <section class="synthese-average-panel synthese-pai-panel" style="grid-column:1;border:1px solid #000;padding:6px;background:#fff">
+          <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">PAI</div>
+          <div class="synthese-pai-fields" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;align-items:end">
+            <div><strong>Discipline :</strong><br>${disciplineControl}</div>
+            <div><strong>% de début :</strong><br>${tauxControl}</div>
+            <div><strong>% du trimestre :</strong><br>${tauxTrimControl}</div>
+            <div><strong>Ecart :</strong><br><span id="paiEcart">${esc(ecartText)}</span></div>
+            <div><strong>Décision :</strong><br>${decisionControl}</div>
+          </div>
         </section>
       </div>
 
@@ -384,7 +387,16 @@ export function renderBilanTrimestrielHTML({
             <div style="border-top:1px solid #333;padding-top:4px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
           </div>
           <div style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:4px">${signatureStackHTML({ label: 'Le Directeur / La Directrice de l\'école', name: visaDirecteur, signatureUrl: visaDirecteurSignatureUrl, stamp: directorStampSVG, alt: 'Signature du Directeur' })}</div>
+            <div style="border-top:1px solid #333;padding-top:4px">
+              <div style="font-weight:700;text-decoration:underline;margin-bottom:2px">Le Directeur / La Directrice de l'école</div>
+              <div class="synthese-director-signature" style="display:inline-flex;align-items:center;gap:10px;justify-content:center;width:100%">
+                ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
+                <span style="display:inline-flex;align-items:center;gap:10px">
+                  ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
+                  <strong>${esc(visaDirecteur || 'Le Directeur / La Directrice')}</strong>
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
