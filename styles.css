@@ -1953,14 +1953,19 @@ body.bg-mint {
 .synthese-average-table td { padding: 5px 3px !important; background-color: #ffffff !important; }
 .synthese-mini-table .synthese-average-table { font-size: 10pt; }
 .synthese-mini-table .synthese-average-table td { padding: 6px 4px !important; }
-.average-score-number { font-size: 11pt !important; font-weight: 700 !important; }
+.average-score-number { font-size: 9.5pt !important; font-weight: 700 !important; }
+.synthese-sheet .synthese-average-table td.average-score-cell { min-width: 28px !important; padding: 4px 5px !important; font-size: 9.5pt !important; text-align: center !important; background-color: #ffffff !important; }
 .average-band-low { background-color: #ffffff !important; color: #dc2626 !important; font-weight: 700 !important; }
 .average-band-mid { background-color: #ffffff !important; color: #d97706 !important; font-weight: 700 !important; }
 .average-band-high { background-color: #ffffff !important; color: #16a34a !important; font-weight: 700 !important; }
 .synthese-strong-green { color: #16a34a !important; font-weight: 700 !important; }
 .synthese-strong-red { color: #dc2626 !important; font-weight: 700 !important; }
 .synthese-pai-fields input, .synthese-pai-fields select { width: 100%; box-sizing: border-box; padding: 2px 4px; }
-.synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 10px !important; }
+.pai-decision-control { position: relative; display: inline-flex; width: 100%; min-width: 90px; }
+.pai-decision-text { display: block; width: 100%; min-width: 90px; white-space: nowrap; overflow: visible; padding: 3px 6px; text-align: left; font-weight: 700; }
+.synthese-sheet select.pai-decision { position: absolute; inset: 0; width: 100%; min-width: 90px; opacity: 0; cursor: pointer; -webkit-appearance: none; appearance: none; }
+#previewPaper .synthese-sheet select.pai-decision { display: none !important; }
+.synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 8px !important; }
 .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: 148px !important; height: 148px !important; min-width: 148px !important; min-height: 148px !important; }
 .preview-header.no-print, .preview-actions.no-print { display: flex !important; }
 
@@ -1986,13 +1991,16 @@ body.bg-mint {
   .synthese-average-table td { padding: 5px 3px !important; background-color: #ffffff !important; }
   .synthese-mini-table .synthese-average-table { font-size: 10pt !important; }
   .synthese-mini-table .synthese-average-table td { padding: 6px 4px !important; }
-  .average-score-number { font-size: 11pt !important; font-weight: 700 !important; }
+  .average-score-number { font-size: 9.5pt !important; font-weight: 700 !important; }
+  .synthese-sheet .synthese-average-table td.average-score-cell { min-width: 28px !important; padding: 4px 5px !important; font-size: 9.5pt !important; text-align: center !important; background-color: #ffffff !important; }
   .average-band-low { background-color: #ffffff !important; color: #dc2626 !important; font-weight: 700 !important; }
   .average-band-mid { background-color: #ffffff !important; color: #d97706 !important; font-weight: 700 !important; }
   .average-band-high { background-color: #ffffff !important; color: #16a34a !important; font-weight: 700 !important; }
   .synthese-strong-green { color: #16a34a !important; font-weight: 700 !important; }
   .synthese-strong-red { color: #dc2626 !important; font-weight: 700 !important; }
-  .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 10px !important; }
+  .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 8px !important; }
+  .synthese-sheet select.pai-decision { display: none !important; }
+  .synthese-sheet .pai-decision-text { width: 100% !important; min-width: 90px !important; white-space: nowrap !important; overflow: visible !important; padding: 3px 6px !important; }
   .director-stamp-inline .blue-circular-stamp { position: static !important; transform: none !important; width: 148px !important; height: 148px !important; min-width: 148px !important; min-height: 148px !important; }
   .preview-header.no-print, .preview-actions.no-print { display: none !important; }
   .synthese-sheet input,

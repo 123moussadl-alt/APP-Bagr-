@@ -143,13 +143,17 @@ export async function exportPDF(element, filename, options = {}) {
     .synthese-average-table td { padding: 5px 3px !important; background-color: #ffffff !important; }
     .synthese-mini-table .synthese-average-table { font-size: 10pt !important; }
     .synthese-mini-table .synthese-average-table td { padding: 6px 4px !important; }
-    .average-score-number { font-size: 11pt !important; font-weight: 700 !important; }
+    .average-score-number { font-size: 9.5pt !important; font-weight: 700 !important; }
+    .synthese-sheet .synthese-average-table td.average-score-cell { min-width: 28px !important; padding: 4px 5px !important; font-size: 9.5pt !important; text-align: center !important; background-color: #ffffff !important; }
     .average-band-low { background-color: #ffffff !important; color: #dc2626 !important; font-weight: 700 !important; }
     .average-band-mid { background-color: #ffffff !important; color: #d97706 !important; font-weight: 700 !important; }
     .average-band-high { background-color: #ffffff !important; color: #16a34a !important; font-weight: 700 !important; }
     .synthese-strong-green { color: #16a34a !important; font-weight: 700 !important; }
     .synthese-strong-red { color: #dc2626 !important; font-weight: 700 !important; }
     .synthese-pai-fields input, .synthese-pai-fields select { width: 100% !important; }
+    .pai-decision-control { position: relative !important; display: inline-flex !important; width: 100% !important; min-width: 90px !important; }
+    .pai-decision-text { display: block !important; width: 100% !important; min-width: 90px !important; white-space: nowrap !important; overflow: visible !important; padding: 3px 6px !important; }
+    .synthese-sheet select.pai-decision { display: none !important; }
     .synthese-sheet select { border: none !important; background: transparent !important; }
     .synthese-sheet { font-size: 8pt !important; line-height: 1.1 !important; }
     .synthese-sheet > div { margin-top: 4px !important; margin-bottom: 4px !important; }
@@ -184,7 +188,7 @@ export async function exportPDF(element, filename, options = {}) {
     .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%) !important; }
     .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 148px !important; }
     .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 148px !important; height: 148px !important; min-width: 148px !important; min-height: 148px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
-    .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 10px !important; }
+    .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 8px !important; }
     .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: 148px !important; height: 148px !important; min-width: 148px !important; min-height: 148px !important; }
     .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 12px !important; }
     .bulletin-sheet { width: 100% !important; max-width: 100% !important; break-inside: avoid; page-break-after: always; }
@@ -249,13 +253,17 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .synthese-average-table td { padding: 5px 3px !important; background-color: #ffffff !important; }
     .synthese-mini-table .synthese-average-table { font-size: 10pt !important; }
     .synthese-mini-table .synthese-average-table td { padding: 6px 4px !important; }
-    .average-score-number { font-size: 11pt !important; font-weight: 700 !important; }
+    .average-score-number { font-size: 9.5pt !important; font-weight: 700 !important; }
+    .synthese-sheet .synthese-average-table td.average-score-cell { min-width: 28px !important; padding: 4px 5px !important; font-size: 9.5pt !important; text-align: center !important; background-color: #ffffff !important; }
     .average-band-low { background-color: #ffffff !important; color: #dc2626 !important; font-weight: 700 !important; }
     .average-band-mid { background-color: #ffffff !important; color: #d97706 !important; font-weight: 700 !important; }
     .average-band-high { background-color: #ffffff !important; color: #16a34a !important; font-weight: 700 !important; }
     .synthese-strong-green { color: #16a34a !important; font-weight: 700 !important; }
     .synthese-strong-red { color: #dc2626 !important; font-weight: 700 !important; }
     .synthese-pai-fields input, .synthese-pai-fields select { width: 100% !important; }
+    .pai-decision-control { position: relative !important; display: inline-flex !important; width: 100% !important; min-width: 90px !important; }
+    .pai-decision-text { display: block !important; width: 100% !important; min-width: 90px !important; white-space: nowrap !important; overflow: visible !important; padding: 3px 6px !important; }
+    .synthese-sheet select.pai-decision { display: none !important; }
     .synthese-sheet select { border: none !important; background: transparent !important; }
     .synthese-sheet { font-size: 8pt !important; line-height: 1.1 !important; }
     .synthese-sheet > div { margin-top: 4px !important; margin-bottom: 4px !important; }
@@ -278,7 +286,7 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%) !important; }
     .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 148px !important; }
     .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 148px !important; height: 148px !important; min-width: 148px !important; min-height: 148px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
-    .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 10px !important; }
+    .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 8px !important; }
     .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: 148px !important; height: 148px !important; min-width: 148px !important; min-height: 148px !important; }
     .digital-signature-people { text-align: center !important; }
     .arret-mois > div:last-child { margin-top: 12px !important; gap: 12px !important; font-size: 12px !important; }

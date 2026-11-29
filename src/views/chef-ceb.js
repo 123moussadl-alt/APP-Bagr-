@@ -10,7 +10,11 @@ import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
-import { computeSubjectRows, renderBilanTrimestrielHTML } from '../utils/synthese.js';
+import {
+  computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
+  renderEffectifsToolbarHTML, wireEffectifsInputs
+} from '../utils/synthese.js';
+import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { computeFicheArretMensuel, computeMonthlyRegister, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, schoolMonths } from '../utils/registre.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
 
@@ -100,6 +104,7 @@ export function setupChefCEB(container, state, render, supabase) {
       const students = sortStudents(studentsR.data || []);
       const subjects = (subjectsR.data || []).map(row => ({ id: row.id, name: row.nom, max: row.bareme, coef: row.coefficient ?? 1 }));
       const notes = notesR.data || [];
+      const effectifs = await loadEffectifs(supabase, selectedClassId, selectedTerm, computeEffectifDefaults(students, notes, selectedTerm));
       let attendanceRate = null;
       try {
         attendanceRate = await fetchBilanAttendanceRate(supabase, {
@@ -107,16 +112,24 @@ export function setupChefCEB(container, state, render, supabase) {
           schoolYear: state.activeSchoolYear, cls, students
         });
       } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
-      currentFiche = { schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teachers };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', directorStampSVG, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate })}`;
+      currentFiche = { schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teachers, effectifs };
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term: selectedTerm })}${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate })}`;
+      wireEffectifsInputs({
+        container: target,
+        classId: selectedClassId,
+        term: selectedTerm,
+        effectifs,
+        supabase,
+        getNumbers: values => computeBilanNumbers({ students, subjects, notes, term: selectedTerm, effectifs: values })
+      });
     } catch (error) { target.innerHTML = errorCard(error, 'charger le BILAN trimestriel'); }
   }
 
   function exportFicheExcel() {
     if (!currentFiche) return;
-    const { schoolName, cls, students, subjects, notes, term, teachers } = currentFiche;
+    const { schoolName, cls, students, subjects, notes, term, teachers, effectifs } = currentFiche;
     const className = formatClassName(cls) || 'Classe';
-    const subjectRows = computeSubjectRows(students, subjects, notes, term);
+    const subjectRows = computeSubjectRows(students, subjects, notes, term, effectifs);
     const sheetRows = [
       ['École', schoolName],
       ['Classe', className],

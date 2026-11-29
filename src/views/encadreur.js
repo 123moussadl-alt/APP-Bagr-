@@ -7,7 +7,10 @@ import { esc, formatClassName } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
-import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary } from '../utils/synthese.js';
+import {
+  renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary
+} from '../utils/synthese.js';
+import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, formatVisaStampDate, computeFicheArretMensuel, renderFicheArretMensuelHTML, schoolMonths, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
@@ -509,9 +512,9 @@ export function setupEncadreur(container, state, render, supabase) {
       alert('Ouvrez une fiche synthèse trimestrielle avant l’export Excel.');
       return;
     }
-    const { cls, schoolName, students, subjects, notes, term, pai } = currentEncQuarterly;
+    const { cls, schoolName, students, subjects, notes, term, pai, effectifs } = currentEncQuarterly;
     const list = sortStudents(students || []);
-    const subjectRows = computeSubjectRows(list, subjects, notes, term);
+    const subjectRows = computeSubjectRows(list, subjects, notes, term, effectifs);
     const averageSummary = computeClassAverageSummary(list, subjects, notes, term);
     const boys = list.filter(student => student.gender === 'M').length;
     const girls = list.filter(student => student.gender === 'F').length;
@@ -673,6 +676,7 @@ export function setupEncadreur(container, state, render, supabase) {
       conseilByClass = await fetchSchoolConseilByClass(supabase, cls.school_id);
     } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
     const pai = await loadPaiForEncadreur(classId, term);
+    const effectifs = await loadEffectifs(supabase, classId, term, computeEffectifDefaults(list, notes || [], term));
     const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId);
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
     const directorCtx = await directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName });
@@ -686,9 +690,9 @@ export function setupEncadreur(container, state, render, supabase) {
         classId, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
       });
     } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
-    currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai };
+    currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai, effectifs };
     currentEncQuarterlySheetId = 'fsSheet';
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate });
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, directorName: directorCtx.profile ? directorCtx.profile.full_name : '', effectifs, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate });
   }
 
   async function renderEcoles() {
@@ -861,9 +865,10 @@ export function setupEncadreur(container, state, render, supabase) {
       conseilByClass = await fetchSchoolConseilByClass(supabase, cls.school_id);
     } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
     const pai = await loadPaiForEncadreur(classId, term);
+    const effectifs = await loadEffectifs(supabase, classId, term, computeEffectifDefaults(list, notes || [], term));
     const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId);
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
-    currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai };
+    currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai, effectifs };
     currentEncQuarterlySheetId = 'encSynthSheet';
     const directorCtx = await directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName });
     const visaDirecteurSignatureUrl = directorCtx.signatureUrl
@@ -876,7 +881,7 @@ export function setupEncadreur(container, state, render, supabase) {
         classId, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
       });
     } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate });
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, directorName: directorCtx.profile ? directorCtx.profile.full_name : '', effectifs, editable: false, activeSchoolYear: state.activeSchoolYear, attendanceRate });
   }
 
   async function renderSynthese() {

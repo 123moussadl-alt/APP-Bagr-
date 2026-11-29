@@ -1,6 +1,7 @@
 import { esc, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 import { computeSubjectRows } from './synthese.js';
+import { computeEffectifDefaults, loadEffectifs } from './effectifs.js';
 import { signatureBlockHTML } from './signature.js';
 
 export const SCHOOL_LEVELS = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
@@ -37,12 +38,13 @@ export async function loadSchoolTermData(supabase, schoolId) {
         coef: subject.coef || 1
       }));
 
-    return {
-      cls,
-      students: sortStudents(studentsResult.data || []),
-      subjects,
-      notes: normalizeNotes(notesResult.data || [])
-    };
+    const students = sortStudents(studentsResult.data || []);
+    const notes = normalizeNotes(notesResult.data || []);
+    const effectifsByTerm = {};
+    for (let term = 1; term <= 3; term++) {
+      effectifsByTerm[term] = await loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(students, notes, term));
+    }
+    return { cls, students, subjects, notes, effectifsByTerm };
   }));
   return { school: schoolResult.data, classesData };
 }
@@ -90,24 +92,25 @@ export function computeSchoolTermSynthesis(classesData, term) {
     const subjectByName = new Map();
 
     levelClasses.forEach(classData => {
-      classData.students.forEach(student => {
-        row.enrollment.total++;
-        if (student.gender === 'M') row.enrollment.boys++;
-        if (student.gender === 'F') row.enrollment.girls++;
-      });
+      const effectifs = (classData.effectifsByTerm && classData.effectifsByTerm[term])
+        || computeEffectifDefaults(classData.students, classData.notes, term);
+      row.enrollment.boys += effectifs.debutGarcons;
+      row.enrollment.girls += effectifs.debutFilles;
+      row.enrollment.total += effectifs.debutGarcons + effectifs.debutFilles;
+      row.composed.boys += effectifs.composeGarcons;
+      row.composed.girls += effectifs.composeFilles;
+      row.composed.total += effectifs.composeGarcons + effectifs.composeFilles;
 
       termStudentAverages(classData, term).forEach(({ student, composed, average }) => {
         if (!composed) return;
+        if (average == null || average < 5) return;
         const groups = ['total'];
         if (student.gender === 'M') groups.push('boys');
         if (student.gender === 'F') groups.push('girls');
-        groups.forEach(group => {
-          row.composed[group]++;
-          if (average != null && average >= 5) row.passed[group]++;
-        });
+        groups.forEach(group => { row.passed[group]++; });
       });
 
-      computeSubjectRows(classData.students, classData.subjects, classData.notes, term)
+      computeSubjectRows(classData.students, classData.subjects, classData.notes, term, effectifs)
         .filter(subject => subject.tComp > 0)
         .forEach(subject => {
           const key = String(subject.name || '').trim().toLocaleLowerCase();
@@ -118,11 +121,11 @@ export function computeSchoolTermSynthesis(classesData, term) {
             totalPassed: 0, totalComposed: 0
           };
           aggregate.boysPassed += subject.bPass;
-          aggregate.boysComposed += subject.bComp;
+          aggregate.boysComposed += effectifs.composeGarcons;
           aggregate.girlsPassed += subject.gPass;
-          aggregate.girlsComposed += subject.gComp;
+          aggregate.girlsComposed += effectifs.composeFilles;
           aggregate.totalPassed += subject.tPass;
-          aggregate.totalComposed += subject.tComp;
+          aggregate.totalComposed += effectifs.composeGarcons + effectifs.composeFilles;
           subjectByName.set(key, aggregate);
         });
     });

@@ -5,15 +5,18 @@
 
 import { esc, formatClassName, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
+import { computeEffectifDefaults, effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
 import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
 import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
 function round1(v) { return Math.round(v * 10) / 10; }
 
-export function computeSubjectRows(students, subjects, notes, term) {
+export function computeSubjectRows(students, subjects, notes, term, effectifs) {
   notes = normalizeNotes(notes);
   const list = sortStudents(students || []);
+  const eff = effectifs ? normalizeEffectifs(effectifs) : null;
+  const totalCompose = eff ? eff.composeGarcons + eff.composeFilles : 0;
   return (subjects || []).map(sub => {
     const subNotes = (notes || []).filter(n => n.trimestre === term && (n.matiere_id === sub.id || n.subject_id === sub.id));
     const max = parseFloat(sub.max) || 10;
@@ -29,14 +32,82 @@ export function computeSubjectRows(students, subjects, notes, term) {
     });
     const tComp = bComp + gComp;
     const tPass = bPass + gPass;
+    // Les pourcentages utilisent les effectifs « ayant composé » saisis dans
+    // la barre d'outils (repli sur les composants réels si aucun effectif).
+    const denomG = eff ? eff.composeGarcons : bComp;
+    const denomF = eff ? eff.composeFilles : gComp;
+    const denomT = eff ? totalCompose : tComp;
     return {
       name: sub.name, max,
       bComp, bPass, gComp, gPass, tComp, tPass,
-      pctG: bComp ? round1(bPass / bComp * 100) : 0,
-      pctF: gComp ? round1(gPass / gComp * 100) : 0,
-      pctT: tComp ? round1(tPass / tComp * 100) : 0
+      pctG: denomG ? round1(bPass / denomG * 100) : 0,
+      pctF: denomF ? round1(gPass / denomF * 100) : 0,
+      pctT: denomT ? round1(tPass / denomT * 100) : 0
     };
   });
+}
+
+/** Moyennes trimestrielles pondérées des élèves ayant au moins une note. */
+function computeStudentAverages(list, subjects, notes, term) {
+  const normalizedNotes = normalizeNotes(notes);
+  const averages = [];
+  (list || []).filter(student => student.status !== 'A').forEach(student => {
+    let weighted = 0;
+    let coefs = 0;
+    let count = 0;
+    (subjects || []).forEach(sub => {
+      const note = normalizedNotes.find(row =>
+        (row.eleve_id || row.student_id) === student.id &&
+        (row.matiere_id || row.subject_id) === sub.id &&
+        row.trimestre === term && row.note != null && row.note !== ''
+      );
+      if (!note) return;
+      const value = parseFloat(note.note);
+      if (!Number.isFinite(value)) return;
+      const max = parseFloat(sub.max) || 10;
+      const coef = parseFloat(sub.coef) || 1;
+      weighted += (value / max) * coef;
+      coefs += coef;
+      count++;
+    });
+    if (count && coefs > 0) {
+      const avg = (weighted / coefs) * 10;
+      if (Number.isFinite(avg)) averages.push({ student, avg });
+    }
+  });
+  return averages;
+}
+
+/**
+ * Tous les chiffres de la Fiche Synthèse, avec les effectifs saisis en
+ * dénominateur des taux de réussite (matières et bilan du trimestre).
+ */
+export function computeBilanNumbers({ students, subjects, notes, term, effectifs }) {
+  const list = sortStudents(students || []);
+  const defaults = computeEffectifDefaults(list, notes, term);
+  const eff = normalizeEffectifs(effectifs, defaults);
+  const totals = effectifTotals(eff);
+  const subjectRows = computeSubjectRows(list, subjects, notes, term, eff);
+  const studentAverages = computeStudentAverages(list, subjects, notes, term);
+
+  const ayantBoys = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'M').length;
+  const ayantGirls = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'F').length;
+  const ayantTotal = ayantBoys + ayantGirls;
+  const pct = (count, total) => total ? Math.round(count / total * 1000) / 10 : 0;
+
+  return {
+    list,
+    effectifs: eff,
+    totals,
+    subjectRows,
+    studentAverages,
+    ayantBoys,
+    ayantGirls,
+    ayantTotal,
+    pctAyantGarcons: pct(ayantBoys, eff.composeGarcons),
+    pctAyantFilles: pct(ayantGirls, eff.composeFilles),
+    pctAyantTotal: pct(ayantTotal, totals.composeTotal)
+  };
 }
 
 export function computeClassAverageSummary(students, subjects, notes, term) {
@@ -103,56 +174,20 @@ export function latestClosedMonthAttendanceRate(registres, term) {
 export function renderBilanTrimestrielHTML({
   schoolName, cls, students, subjects, notes, term, pai,
   teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl,
-  directorStampSVG = '',
-  editable, activeSchoolYear, conseilByClass, attendanceRate: attendanceRateProp, registres
+  directorStampSVG = '', directorName = '',
+  effectifs, editable, activeSchoolYear, conseilByClass, attendanceRate: attendanceRateProp, registres
 }) {
-  const list = sortStudents(students || []);
-  const boys = list.filter(s => s.gender === 'M');
-  const girls = list.filter(s => s.gender === 'F');
+  const numbers = computeBilanNumbers({ students, subjects, notes, term, effectifs });
+  const {
+    list, effectifs: eff, totals, subjectRows, studentAverages,
+    ayantBoys, ayantGirls, ayantTotal,
+    pctAyantGarcons, pctAyantFilles, pctAyantTotal
+  } = numbers;
   const year = activeSchoolYear || '';
   const className = formatClassName(cls || {});
   const termLabel = term === 1 ? '1' : (term === 2 ? '2' : '3');
-
-  // élèves ayant composé (au moins une note ce trimestre, hors abandon)
-  const noteStudentIds = new Set();
-  (notes || []).forEach(n => {
-    if (n.trimestre === term && n.note != null) noteStudentIds.add(n.eleve_id || n.student_id);
-  });
-  const composed = list.filter(s => s.status !== 'A' && noteStudentIds.has(s.id));
-  const compBoys = composed.filter(s => s.gender === 'M').length;
-  const compGirls = composed.filter(s => s.gender === 'F').length;
-
-  // Moyennes individuelles pondérées (élèves ayant composé uniquement)
-  const studentAverages = [];
-  list.filter(s => s.status !== 'A').forEach(student => {
-    let weighted = 0;
-    let coefs = 0;
-    let count = 0;
-    (subjects || []).forEach(sub => {
-      const n = (notes || []).find(row =>
-        (row.eleve_id || row.student_id) === student.id &&
-        (row.matiere_id || row.subject_id) === sub.id &&
-        row.trimestre === term && row.note != null && row.note !== ''
-      );
-      if (!n) return;
-      const value = parseFloat(n.note);
-      if (!Number.isFinite(value)) return;
-      const max = parseFloat(sub.max) || 10;
-      const coef = parseFloat(sub.coef) || 1;
-      weighted += (value / max) * coef;
-      coefs += coef;
-      count++;
-    });
-    if (count && coefs > 0) {
-      const avg = (weighted / coefs) * 10;
-      if (Number.isFinite(avg)) studentAverages.push({ student, avg });
-    }
-  });
-
-  const ayantMoyenne = studentAverages.filter(item => item.avg >= 5);
-  const ayantBoys = ayantMoyenne.filter(item => item.student.gender === 'M').length;
-  const ayantGirls = ayantMoyenne.filter(item => item.student.gender === 'F').length;
-  const pctAyant = (n, total) => total ? Math.round((n / total) * 1000) / 10 : 0;
+  // Nom exact issu du profil du directeur (aucun libellé « Le Directeur » répété).
+  const directorFullName = String(directorName || '').trim();
 
   const avgValues = studentAverages.map(item => item.avg);
   const forte = avgValues.length ? Math.max(...avgValues) : null;
@@ -189,7 +224,7 @@ export function renderBilanTrimestrielHTML({
   const discipline = (pai && pai.discipline) ? pai.discipline : ((subjects && subjects[0]) ? subjects[0].name : '');
   const tauxDepart = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? parseFloat(pai.taux_depart) : null;
   const normalizedDiscipline = normalizePaiDiscipline(discipline);
-  const paiRow = computeSubjectRows(list, subjects, notes, term).find(r =>
+  const paiRow = subjectRows.find(r =>
     normalizePaiDiscipline(r.name) === normalizedDiscipline && r.tComp > 0
   );
   const tauxTrim = paiRow ? paiRow.pctT : null;
@@ -214,10 +249,11 @@ export function renderBilanTrimestrielHTML({
     ? `<span style="display:inline-flex;align-items:center;gap:2px"><input type="number" id="paiTauxTrim" class="pai-taux" min="0" max="100" step="0.01" value="${tauxTrimFinal != null ? tauxTrimFinal : ''}" placeholder="Ex: 50" style="width:74px"${paiRow ? ' readonly' : ''}><strong>%</strong></span>`
     : `<strong>${tauxTrimFinal != null ? tauxTrimFinal + '%' : '—'}</strong>`;
   const decisionControl = editable
-    ? `<select id="paiDecision" class="pai-decision">${['Poursuivre', 'Fin'].map(option => `<option value="${option}"${option === currentDecision ? ' selected' : ''}>${option}</option>`).join('')}</select>`
-    : `<strong>${esc(currentDecision)}</strong>`;
-
-  const subjectRows = computeSubjectRows(list, subjects, notes, term);
+    ? `<span class="pai-decision-control">
+        <span class="pai-decision-text" id="paiDecisionText">${esc(currentDecision)}</span>
+        <select id="paiDecision" class="pai-decision" aria-label="Décision PAI">${['Poursuivre', 'Fin'].map(option => `<option value="${option}"${option === currentDecision ? ' selected' : ''}>${option}</option>`).join('')}</select>
+      </span>`
+    : `<strong class="pai-decision-text">${esc(currentDecision)}</strong>`;
 
   const classColumn = normalizeConseilClassLabel(className) || String(className || '').toUpperCase();
   const conseilLabels = Array.from(new Set([
@@ -252,17 +288,17 @@ export function renderBilanTrimestrielHTML({
             <table style="width:100%;border-collapse:collapse;border:1px solid #000">
               <tbody>
                 <tr><td colspan="2" style="border:1px solid #000;padding:4px 6px;font-weight:700;text-decoration:underline">Effectif début d'année</td></tr>
-                <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${boys.length}</td></tr>
-                <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${girls.length}</td></tr>
-                <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${list.length}</td></tr>
+                <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center" data-eff-cell="debutGarcons">${eff.debutGarcons}</td></tr>
+                <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626" data-eff-cell="debutFilles">${eff.debutFilles}</td></tr>
+                <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a" data-eff-cell="debutTotal">${totals.debutTotal}</td></tr>
               </tbody>
             </table>
             <table style="width:100%;border-collapse:collapse;border:1px solid #000">
               <tbody>
                 <tr><td colspan="2" style="border:1px solid #000;padding:4px 6px;font-weight:700;text-decoration:underline">Effectif composé</td></tr>
-                <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${compBoys}</td></tr>
-                <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${compGirls}</td></tr>
-                <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${composed.length}</td></tr>
+                <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center" data-eff-cell="composeGarcons">${eff.composeGarcons}</td></tr>
+                <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626" data-eff-cell="composeFilles">${eff.composeFilles}</td></tr>
+                <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a" data-eff-cell="composeTotal">${totals.composeTotal}</td></tr>
               </tbody>
             </table>
           </div>
@@ -276,9 +312,9 @@ export function renderBilanTrimestrielHTML({
               </tr>
             </thead>
             <tbody>
-              <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${ayantBoys}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${pctAyant(ayantBoys, compBoys)} %</td></tr>
-              <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${ayantGirls}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${pctAyant(ayantGirls, compGirls)} %</td></tr>
-              <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${ayantMoyenne.length}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${pctAyant(ayantMoyenne.length, composed.length)} %</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${ayantBoys}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center" data-eff-cell="pctAyantGarcons">${pctAyantGarcons} %</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${ayantGirls}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626" data-eff-cell="pctAyantFilles">${pctAyantFilles} %</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${ayantTotal}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a" data-eff-cell="pctAyantTotal">${pctAyantTotal} %</td></tr>
             </tbody>
           </table>
         </div>
@@ -303,15 +339,15 @@ export function renderBilanTrimestrielHTML({
               </tr>
             </thead>
             <tbody>
-              ${subjectRows.map(r => `
+              ${subjectRows.map((r, index) => `
                 <tr>
                   <td style="border:1px solid #000;padding:5px">${esc(r.name)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center">${r.bPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center">${r.pctG}%</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${r.pctG}%</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.pctF}%</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${r.pctF}%</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${r.tPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong>${r.pctT}%</strong></td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong data-eff-subject="${index}" data-eff-gender="T">${r.pctT}%</strong></td>
                 </tr>
               `).join('') || '<tr><td colspan="7" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
             </tbody>
@@ -325,12 +361,12 @@ export function renderBilanTrimestrielHTML({
           <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:9pt">
             <tbody>
               <tr>
-                <td style="width:78px;border:1px solid #000;padding:5px 3px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Moyenne</td>
-                ${brackets.map(b => `<td class="${averageBandClass(b.label)}" style="border:1px solid #000;padding:5px 3px;text-align:center;font-size:9pt">${b.label}</td>`).join('')}
+                <td style="width:78px;border:1px solid #000;padding:4px 5px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:9.5pt">Moyenne</td>
+                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)}" style="border:1px solid #000;min-width:28px;padding:4px 5px;text-align:center;font-size:9.5pt">${b.label}</td>`).join('')}
               </tr>
               <tr>
-                <td style="width:78px;border:1px solid #000;padding:5px 3px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Nombre</td>
-                ${brackets.map(b => `<td class="${averageBandClass(b.label)} average-score-number" style="border:1px solid #000;padding:5px 3px;text-align:center;font-size:11pt">${b.count}</td>`).join('')}
+                <td style="width:78px;border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9.5pt">Nombre</td>
+                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)} average-score-number" style="border:1px solid #000;min-width:28px;padding:4px 5px;text-align:center;font-size:9.5pt">${b.count}</td>`).join('')}
               </tr>
             </tbody>
           </table>
@@ -390,12 +426,10 @@ export function renderBilanTrimestrielHTML({
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">
               <div style="font-weight:700;text-decoration:underline;margin-bottom:2px">Le Directeur / La Directrice de l'école</div>
-              <div class="synthese-director-signature" style="display:inline-flex;align-items:center;gap:10px;justify-content:center;width:100%">
+              <div class="synthese-director-signature" style="display:inline-flex;align-items:center;gap:8px;justify-content:center;width:100%">
+                ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
                 ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
-                <span style="display:inline-flex;align-items:center;gap:10px">
-                  ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
-                  <strong>${esc(visaDirecteur || 'Le Directeur / La Directrice')}</strong>
-                </span>
+                ${directorFullName ? `<strong>${esc(directorFullName)}</strong>` : ''}
               </div>
             </div>
           </div>
@@ -406,4 +440,123 @@ export function renderBilanTrimestrielHTML({
 
 export function renderSyntheseHTML(props) {
   return renderBilanTrimestrielHTML(props);
+}
+
+/** Barre d'outils (non imprimable) de saisie des effectifs du trimestre actif. */
+export function renderEffectifsToolbarHTML({ effectifs, term }) {
+  const eff = normalizeEffectifs(effectifs);
+  const totals = effectifTotals(eff);
+  const field = (id, key, label, value, color = '') => `
+    <label style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;${color}">
+      <span>${label}</span>
+      <input type="number" id="${id}" data-eff-field="${key}" min="0" step="1" value="${value}" style="width:72px;padding:4px 6px;border:1px solid #94a3b8;border-radius:4px">
+    </label>`;
+  const totalField = (id, kind, label, value, color = '') => `
+    <label style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;${color}">
+      <span>${label}</span>
+      <input type="number" id="${id}" data-eff-total="${kind}" readonly tabindex="-1" value="${value}" style="width:72px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:4px;background:#e2e8f0;font-weight:700">
+    </label>`;
+
+  return `
+    <div class="no-print bilan-effectifs-toolbar" style="display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc">
+      <div style="font-weight:800;white-space:nowrap;padding-bottom:4px">📊 Effectifs — T${term}</div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <strong style="font-size:10pt">Effectif en début d'année</strong>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          ${field('effDebutM', 'debutGarcons', 'Garçons', eff.debutGarcons)}
+          ${field('effDebutF', 'debutFilles', 'Filles', eff.debutFilles, 'color:#dc2626')}
+          ${totalField('effDebutT', 'debut', 'Total', totals.debutTotal, 'color:#16a34a')}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <strong style="font-size:10pt">Nombre d'élèves ayant composé</strong>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          ${field('effCompM', 'composeGarcons', 'Garçons', eff.composeGarcons)}
+          ${field('effCompF', 'composeFilles', 'Filles', eff.composeFilles, 'color:#dc2626')}
+          ${totalField('effCompT', 'compose', 'Total', totals.composeTotal, 'color:#16a34a')}
+        </div>
+      </div>
+      <span data-eff-status style="font-size:9pt;color:#64748b;white-space:nowrap;padding-bottom:5px">✅ Enregistré</span>
+    </div>`;
+}
+
+/** Met à jour à chaud les cellules de la feuille qui dépendent des effectifs. */
+export function applyBilanEffectifs(sheetEl, numbers) {
+  if (!sheetEl || !numbers) return;
+  const { effectifs, totals, subjectRows } = numbers;
+  const set = (key, value) => {
+    sheetEl.querySelectorAll(`[data-eff-cell="${key}"]`).forEach(node => {
+      node.textContent = String(value);
+    });
+  };
+  set('debutGarcons', effectifs.debutGarcons);
+  set('debutFilles', effectifs.debutFilles);
+  set('debutTotal', totals.debutTotal);
+  set('composeGarcons', effectifs.composeGarcons);
+  set('composeFilles', effectifs.composeFilles);
+  set('composeTotal', totals.composeTotal);
+  set('pctAyantGarcons', `${numbers.pctAyantGarcons} %`);
+  set('pctAyantFilles', `${numbers.pctAyantFilles} %`);
+  set('pctAyantTotal', `${numbers.pctAyantTotal} %`);
+
+  (subjectRows || []).forEach((row, index) => {
+    sheetEl.querySelectorAll(`[data-eff-subject="${index}"]`).forEach(node => {
+      const gender = node.getAttribute('data-eff-gender');
+      if (gender === 'G') node.textContent = `${row.pctG}%`;
+      else if (gender === 'F') node.textContent = `${row.pctF}%`;
+      else if (gender === 'T') node.textContent = `${row.pctT}%`;
+    });
+  });
+}
+
+/** Relie les champs de la barre d'outils à la feuille et à Supabase. */
+export function wireEffectifsInputs({ container, classId, term, effectifs, getNumbers, supabase, onChange, onSaved }) {
+  const fields = Array.from(container.querySelectorAll('[data-eff-field]'));
+  if (!fields.length) return;
+  const statusEl = container.querySelector('[data-eff-status]');
+  const sheet = container.querySelector('.synthese-sheet');
+  let timer = null;
+
+  const updateTotals = () => {
+    const totals = effectifTotals(effectifs);
+    const debut = container.querySelector('[data-eff-total="debut"]');
+    const compose = container.querySelector('[data-eff-total="compose"]');
+    if (debut) debut.value = totals.debutTotal;
+    if (compose) compose.value = totals.composeTotal;
+  };
+
+  const refresh = () => {
+    if (sheet && typeof getNumbers === 'function') {
+      applyBilanEffectifs(sheet, getNumbers(effectifs));
+    }
+    if (typeof onChange === 'function') onChange(effectifs);
+  };
+
+  const persist = async () => {
+    timer = null;
+    if (statusEl) statusEl.textContent = 'Enregistrement…';
+    const result = await saveEffectifs(supabase, classId, term, effectifs);
+    if (statusEl) {
+      statusEl.textContent = result.saved
+        ? '✅ Enregistré'
+        : '⚠ Valeurs conservées localement (Supabase indisponible)';
+    }
+    if (typeof onSaved === 'function') onSaved(effectifs);
+  };
+
+  fields.forEach(input => {
+    input.addEventListener('input', () => {
+      const key = input.getAttribute('data-eff-field');
+      const value = Number(input.value);
+      effectifs[key] = Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+      updateTotals();
+      refresh();
+      if (statusEl) statusEl.textContent = 'Modifications en cours…';
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(persist, 600);
+    });
+    input.addEventListener('change', () => {
+      if (timer) { clearTimeout(timer); persist(); }
+    });
+  });
 }

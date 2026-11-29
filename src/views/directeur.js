@@ -13,7 +13,11 @@ import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { stampHTMLForProfile } from '../utils/stamp.js';
-import { computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML } from '../utils/synthese.js';
+import {
+  computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, computeBilanNumbers,
+  renderEffectifsToolbarHTML, wireEffectifsInputs
+} from '../utils/synthese.js';
+import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
 import {
   computeExamRows,
@@ -369,10 +373,10 @@ export function setupDirecteur(container, state, render, supabase) {
   viewContainer.addEventListener('change', async (e) => {
     if (e.target.id === 'bilanClass') {
       selectedBilanClassId = e.target.value;
-      renderBilanCards();
+      renderBilans();
     } else if (e.target.id === 'bilanTerm') {
       selectedBilanTerm = parseInt(e.target.value, 10) || 1;
-      renderBilanCards();
+      renderBilans();
     } else if (e.target.id === 'schoolTerm') {
       schoolTerm = parseInt(e.target.value, 10) || 1;
       renderSchoolTermSynthesis();
@@ -1371,16 +1375,19 @@ export function setupDirecteur(container, state, render, supabase) {
           coef: subject.coefficient != null ? subject.coefficient : 1
         }));
       }
-      bilanClassesData.push({
-        cls,
-        students: sortStudents(studentsResult.data || []),
-        subjects,
-        notes: normalizeNotes(notesResult.data || [])
-      });
+      const students = sortStudents(studentsResult.data || []);
+      const notes = normalizeNotes(notesResult.data || []);
+      const effectifsByTerm = {};
+      for (let term = 1; term <= 3; term++) {
+        effectifsByTerm[term] = await loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(students, notes, term));
+      }
+      bilanClassesData.push({ cls, students, subjects, notes, effectifsByTerm });
     }
     if (!bilanClassesData.some(item => String(item.cls.id) === String(selectedBilanClassId))) {
       selectedBilanClassId = 'all';
     }
+    const selectedBilanEntry = selectedBilanClassId === 'all' ? null
+      : bilanClassesData.find(item => String(item.cls.id) === String(selectedBilanClassId));
     viewContainer.innerHTML = `
       <div class="card">
         <h3>Bilan et Synthèse des Trimestres</h3>
@@ -1405,6 +1412,7 @@ export function setupDirecteur(container, state, render, supabase) {
           <button type="button" class="btn secondary" data-action="bilan-print">🖨️ Imprimer</button>
           <button type="button" class="btn secondary" data-action="bilan-excel">📥 Exporter en Excel</button>
         </div>
+        ${selectedBilanEntry ? renderEffectifsToolbarHTML({ effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm], term: selectedBilanTerm }) : ''}
       </div>
       <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px"></div>
     `;
@@ -1415,9 +1423,23 @@ export function setupDirecteur(container, state, render, supabase) {
       { orientation: 'landscape', format: 'a4', margin: 10 }
     );
     renderBilanCards();
+    if (selectedBilanEntry) {
+      wireEffectifsInputs({
+        container: viewContainer,
+        classId: selectedBilanEntry.cls.id,
+        term: selectedBilanTerm,
+        effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm],
+        supabase,
+        getNumbers: values => computeBilanNumbers({
+          students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
+          notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
+        }),
+        onSaved: () => renderBilanCards()
+      });
+    }
   }
 
-  function calculateClassPassSummary(students, subjects, notes, term) {
+  function calculateClassPassSummary(students, subjects, notes, term, effectifs) {
     const counts = {
       boys: { passed: 0, evaluated: 0 },
       girls: { passed: 0, evaluated: 0 },
@@ -1453,9 +1475,16 @@ export function setupDirecteur(container, state, render, supabase) {
         if (average >= 5) counts[group].passed++;
       });
     });
+    const eff = effectifs ? {
+      boys: effectifs.composeGarcons,
+      girls: effectifs.composeFilles,
+      total: effectifs.composeGarcons + effectifs.composeFilles
+    } : null;
     Object.keys(counts).forEach(group => {
-      counts[group].rate = counts[group].evaluated
-        ? Math.round(counts[group].passed / counts[group].evaluated * 1000) / 10
+      const denominator = eff ? eff[group] : counts[group].evaluated;
+      counts[group].denominator = denominator;
+      counts[group].rate = denominator
+        ? Math.round(counts[group].passed / denominator * 1000) / 10
         : null;
     });
     return counts;
@@ -1469,18 +1498,23 @@ export function setupDirecteur(container, state, render, supabase) {
     const selectedClasses = selectedBilanClassId === 'all'
       ? bilanClassesData
       : bilanClassesData.filter(item => String(item.cls.id) === String(selectedBilanClassId));
-    bilansRows = selectedClasses.map(item => ({
-      clsName: formatClassName(item.cls),
-      termLabel,
-      enrollment: {
-        boys: item.students.filter(student => student.gender === 'M').length,
-        girls: item.students.filter(student => student.gender === 'F').length,
-        total: item.students.length
-      },
-      classPass: calculateClassPassSummary(item.students, item.subjects, item.notes, term),
-      subjectRows: computeSubjectRows(item.students, item.subjects, item.notes, term)
-        .filter(row => row.tComp > 0)
-    }));
+    bilansRows = selectedClasses.map(item => {
+      const effectifs = (item.effectifsByTerm && item.effectifsByTerm[term])
+        || computeEffectifDefaults(item.students, item.notes, term);
+      return {
+        clsName: formatClassName(item.cls),
+        termLabel,
+        effectifs,
+        enrollment: {
+          boys: effectifs.debutGarcons,
+          girls: effectifs.debutFilles,
+          total: effectifs.debutGarcons + effectifs.debutFilles
+        },
+        classPass: calculateClassPassSummary(item.students, item.subjects, item.notes, term, effectifs),
+        subjectRows: computeSubjectRows(item.students, item.subjects, item.notes, term, effectifs)
+          .filter(row => row.tComp > 0)
+      };
+    });
     const formatRate = value => value == null ? '—' : `${value.toFixed(1)}%`;
     const passMetric = group => `${group.passed} <span style="font-weight:400">(${formatRate(group.rate)})</span>`;
     const groups = [
@@ -1589,6 +1623,8 @@ export function setupDirecteur(container, state, render, supabase) {
     const cebSigners = cebResult.data ? [cebResult.data] : [];
     let summary = null;
     let classData = null;
+    let classEffectifs = null;
+    let classEffectifsId = '';
     let reportHTML = '<div class="empty">Aucune classe enregistrée pour cette école.</div>';
     if (schoolTermMode === 'school') {
       summary = computeSchoolTermSynthesis(classesData, schoolTerm);
@@ -1636,6 +1672,9 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       const visaDirecteur = (visaResult.data || []).map(config => config.visa_directeur).find(Boolean) || '';
       const matchedDirector = profileMatchesVisa(visaDirecteur, actualProfile) ? actualProfile : null;
+      classEffectifs = await loadEffectifs(supabase, schoolTermClassId, schoolTerm,
+        computeEffectifDefaults(classData.students, classData.notes, schoolTerm));
+      classEffectifsId = schoolTermClassId;
       let attendanceRate = null;
       try {
         attendanceRate = await fetchBilanAttendanceRate(supabase, {
@@ -1657,12 +1696,18 @@ export function setupDirecteur(container, state, render, supabase) {
         visaDirecteur,
         visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
         directorStampSVG,
+        directorName: directorSigners.length ? (actualProfile.full_name || '') : '',
+        effectifs: classEffectifs,
         editable: false,
         activeSchoolYear: state.activeSchoolYear,
         attendanceRate
       });
     }
-    schoolTermExport = { mode: schoolTermMode, school, summary, classData };
+    schoolTermExport = {
+      mode: schoolTermMode, school, summary, classData,
+      effectifs: classEffectifs,
+      directorName: directorSigners.length ? (actualProfile.full_name || '') : ''
+    };
     viewContainer.innerHTML = `
       <div class="card">
         <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -1697,6 +1742,7 @@ export function setupDirecteur(container, state, render, supabase) {
           <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
           <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
         </div>
+        ${schoolTermMode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term: schoolTerm }) : ''}
       </div>
       <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
     `;
@@ -1716,6 +1762,19 @@ export function setupDirecteur(container, state, render, supabase) {
       'Synthèse Trimestrielle de l’École',
       { orientation }
     );
+    if (schoolTermMode === 'class' && classEffectifs && classData) {
+      wireEffectifsInputs({
+        container: viewContainer,
+        classId: classEffectifsId,
+        term: schoolTerm,
+        effectifs: classEffectifs,
+        supabase,
+        getNumbers: values => computeBilanNumbers({
+          students: classData.students, subjects: classData.subjects,
+          notes: classData.notes, term: schoolTerm, effectifs: values
+        })
+      });
+    }
   }
 
   function exportSchoolTermCSV() {
@@ -1729,14 +1788,17 @@ export function setupDirecteur(container, state, render, supabase) {
     }
     const classData = schoolTermExport.classData;
     if (!classData) return;
+    const effectifs = schoolTermExport.effectifs;
     const rows = [
       ['École', schoolTermExport.school.name],
       ['Classe', formatClassName(classData.cls)],
       ['Trimestre', schoolTerm],
+      ['Effectif début année (G/F/Total)', effectifs ? effectifs.debutGarcons : '', effectifs ? effectifs.debutFilles : '', effectifs ? effectifs.debutGarcons + effectifs.debutFilles : ''],
+      ['Effectif composé (G/F/Total)', effectifs ? effectifs.composeGarcons : '', effectifs ? effectifs.composeFilles : '', effectifs ? effectifs.composeGarcons + effectifs.composeFilles : ''],
       [],
       ['Discipline', 'Garçons ayant la moyenne', 'Garçons (%)', 'Filles ayant la moyenne', 'Filles (%)', 'Total ayant la moyenne', 'Total (%)']
     ];
-    computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm)
+    computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm, effectifs)
       .filter(subject => subject.tComp > 0)
       .forEach(subject => rows.push([
         subject.name, subject.bPass, subject.pctG, subject.gPass, subject.pctF, subject.tPass, subject.pctT

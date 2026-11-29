@@ -9,7 +9,11 @@ import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows 
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import { openPreview } from '../utils/preview.js';
 import { exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
-import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary } from '../utils/synthese.js';
+import {
+  renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
+  computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs
+} from '../utils/synthese.js';
+import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
@@ -1473,6 +1477,7 @@ export function setupTitulaire(container, state, render, supabase) {
     } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
 
     const term = parseInt((viewContainer.querySelector('#synthTerm') && viewContainer.querySelector('#synthTerm').value) || '1', 10);
+    const effectifs = await loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(list, allNotes, term));
     let pai = null;
     try {
       pai = await loadPai(cls.id, term);
@@ -1495,7 +1500,7 @@ export function setupTitulaire(container, state, render, supabase) {
         classId: cls.id, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students: list
       });
     } catch (error) { /* Le taux reste « — » si le registre est indisponible. */ }
-    currentSynthese = { schoolName, cls, list, subjects, allNotes, teacherNames, teacherSigners, term, pai, visaDirecteur, directorSignatureUrl, directorStampSVG };
+    currentSynthese = { schoolName, cls, list, subjects, allNotes, teacherNames, teacherSigners, term, pai, visaDirecteur, directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs };
 
     viewContainer.innerHTML = `
       <div class="card">
@@ -1516,9 +1521,10 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
         </div>
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
+        ${renderEffectifsToolbarHTML({ effectifs, term })}
       </div>
       <div class="card" style="margin-top:16px">
-        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}</div>
+        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}</div>
       </div>`;
 
     wirePDFExportButton(
@@ -1536,10 +1542,21 @@ export function setupTitulaire(container, state, render, supabase) {
     );
     const sel = viewContainer.querySelector('#synthTerm');
     if (sel) sel.addEventListener('change', () => renderSynthese());
-    wirePaiInputs(cls.id, cls.school_id, term, computeSubjectRows(list, subjects, allNotes, term), pai);
+    const paiWiring = wirePaiInputs(cls.id, cls.school_id, term, computeSubjectRows(list, subjects, allNotes, term, effectifs), pai);
+    wireEffectifsInputs({
+      container: viewContainer,
+      classId: cls.id,
+      term,
+      effectifs,
+      supabase,
+      getNumbers: values => computeBilanNumbers({ students: list, subjects, notes: allNotes, term, effectifs: values }),
+      onChange: () => { if (paiWiring) paiWiring.recomputeSubjectRows(); },
+      onSaved: () => { if (paiWiring) paiWiring.recomputeSubjectRows(); }
+    });
   }
 
-  function wirePaiInputs(classId, schoolId, term, subjectRows, initialPai) {
+  function wirePaiInputs(classId, schoolId, term, initialSubjectRows, initialPai) {
+    let subjectRows = initialSubjectRows || [];
     const disc = viewContainer.querySelector('#paiDiscipline');
     const tauxDepartInput = viewContainer.querySelector('#paiTaux');
     const tauxTrimInput = viewContainer.querySelector('#paiTauxTrim');
@@ -1586,6 +1603,15 @@ export function setupTitulaire(container, state, render, supabase) {
         ecartEl.textContent = (ec >= 0 ? '+' : '') + ec.toFixed(2) + '%';
         ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
       } else { ecartEl.textContent = '—'; }
+    };
+
+    const recomputeSubjectRows = () => {
+      if (!currentSynthese) return;
+      subjectRows = computeSubjectRows(
+        currentSynthese.list, currentSynthese.subjects, currentSynthese.allNotes,
+        currentSynthese.term, currentSynthese.effectifs
+      );
+      updateRateMode();
     };
 
     const updateRateMode = () => {
@@ -1688,24 +1714,32 @@ export function setupTitulaire(container, state, render, supabase) {
         saveDraftLocally();
       });
     });
-    viewContainer.querySelector('#paiDecision')?.addEventListener('change', saveDraftLocally);
+    const decisionSelect = viewContainer.querySelector('#paiDecision');
+    decisionSelect?.addEventListener('change', () => {
+      const decisionText = viewContainer.querySelector('#paiDecisionText');
+      if (decisionText) decisionText.textContent = decisionSelect.value;
+      saveDraftLocally();
+    });
     ['#syntheseDifficultes', '#syntheseSuggestions'].forEach(selector => {
       viewContainer.querySelector(selector)?.addEventListener('input', saveDraftLocally);
     });
     if (saveButton) saveButton.addEventListener('click', save);
+    return { recomputeSubjectRows };
   }
 
   function exportSynthCSV() {
     if (!currentSynthese) { alert('Ouvrez la Fiche Synthèse d\'abord.'); return; }
-    const { schoolName, cls, list, subjects, allNotes, term } = currentSynthese;
+    const { schoolName, cls, list, subjects, allNotes, term, effectifs } = currentSynthese;
     const rows = [['Fiche Synthèse Trimestrielle — ' + classLabel(cls) + ' — T' + term, '', '', '', '', '', '']];
     rows.push(['École', schoolName]);
-    const boys = list.filter(s => s.gender === 'M').length;
-    const girls = list.filter(s => s.gender === 'F').length;
-    rows.push(['Effectif début année (G/F/Total)', boys, girls, list.length]);
+    const numbers = computeBilanNumbers({ students: list, subjects, notes: allNotes, term, effectifs });
+    rows.push(['Effectif début année (G/F/Total)', numbers.effectifs.debutGarcons, numbers.effectifs.debutFilles, numbers.totals.debutTotal]);
+    rows.push(['Effectif composé (G/F/Total)', numbers.effectifs.composeGarcons, numbers.effectifs.composeFilles, numbers.totals.composeTotal]);
+    rows.push(['Ayant la moyenne (G/F/Total)', numbers.ayantBoys, numbers.ayantGirls, numbers.ayantTotal]);
+    rows.push(['% ayant la moyenne (G/F/Total)', numbers.pctAyantGarcons + '%', numbers.pctAyantFilles + '%', numbers.pctAyantTotal + '%']);
     rows.push([]);
     rows.push(['Matière', 'G ayant la moyenne', '% G', 'F ayant la moyenne', '% F', 'Total ayant la moyenne', '% Total']);
-    computeSubjectRows(list, subjects, allNotes, term).forEach(r => {
+    numbers.subjectRows.forEach(r => {
       rows.push([r.name, r.bPass + '/' + r.bComp, r.pctG + '%', r.gPass + '/' + r.gComp, r.pctF + '%', r.tPass + '/' + r.tComp, r.pctT + '%']);
     });
     const averageSummary = computeClassAverageSummary(list, subjects, allNotes, term);
