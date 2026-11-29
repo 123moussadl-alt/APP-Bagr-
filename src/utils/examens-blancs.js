@@ -5,7 +5,7 @@
  */
 
 import { esc } from './format.js';
-import { signatureImageHTML, signatureUrlForProfile } from './signature.js';
+import { signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
 export const EXAM_LEVELS = ['Niveau École', 'Niveau CEB', 'Niveau Provincial'];
 
@@ -250,8 +250,8 @@ export function renderExamSyntheseHTML(context) {
   const girlsPct = girlsCompose ? ((girlsAyantMoy / girlsCompose) * 100).toFixed(1) + '%' : '—';
   const totalPct = totalCompose ? ((totalAyantMoy / totalCompose) * 100).toFixed(1) + '%' : '—';
 
-  const titulaireImg = signatureImageHTML(signatureUrlForProfile({ signature_url: titulaireSignature }), 'Signature du titulaire');
-  const directeurImg = signatureImageHTML(signatureUrlForProfile({ signature_url: directeurSignature }), 'Signature du directeur');
+  const titulaireSign = signatureStackHTML({ label: 'Le Titulaire', name: titulaireName, signatureUrl: signatureUrlForProfile({ signature_url: titulaireSignature }), alt: 'Signature du titulaire' });
+  const directeurSign = signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directeurName, signatureUrl: signatureUrlForProfile({ signature_url: directeurSignature }), alt: 'Signature du directeur' });
 
   return `
     <div style="font-family:Arial,sans-serif;color:#111827;padding:10px;box-sizing:border-box">
@@ -350,14 +350,10 @@ export function renderExamSyntheseHTML(context) {
         <tbody>
           <tr>
             <td style="width:50%;border:1px solid #333;padding:10px;text-align:center;vertical-align:top">
-              <div style="font-weight:700;margin-bottom:6px">Le Titulaire</div>
-              ${titulaireImg}
-              <div style="margin-top:4px">${esc(titulaireName || '')}</div>
+              ${titulaireSign}
             </td>
             <td style="width:50%;border:1px solid #333;padding:10px;text-align:center;vertical-align:top">
-              <div style="font-weight:700;margin-bottom:6px">Le Directeur / La Directrice</div>
-              ${directeurImg}
-              <div style="margin-top:4px">${esc(directeurName || '')}</div>
+              ${directeurSign}
             </td>
           </tr>
         </tbody>

@@ -11,7 +11,8 @@ import { exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/e
 import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary } from '../utils/synthese.js';
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
-import { profileMatchesVisa, signatureBlockHTML, signaturePeopleHTML, signatureUrlForProfile } from '../utils/signature.js';
+import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
+import { fetchClassTeacherProfiles } from '../utils/teachers.js';
 import {
   EXAM_LEVELS,
   computeExamRows,
@@ -266,12 +267,9 @@ export function setupTitulaire(container, state, render, supabase) {
       .order('full_name');
 
     // Co-titulaires rattachés à cette classe
-    const { data: links } = await supabase
-      .from('class_teachers')
-      .select('teacher_id, profiles(full_name)')
-      .eq('class_id', cls.id);
+    const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
     const coTeachers = (links || [])
-      .map(l => (l.profiles && l.profiles.full_name) || null)
+      .map(link => link.profiles && link.profiles.full_name)
       .filter(Boolean);
 
     const list = students || [];
@@ -918,7 +916,7 @@ export function setupTitulaire(container, state, render, supabase) {
     let teacherSigners = [];
     if (teacherName.indexOf('Aperçu') !== -1) teacherName = '';
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', cls.id);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       const names = teacherSigners.map(person => person.full_name);
       if (names.length) teacherName = names.join(', ');
@@ -975,7 +973,7 @@ export function setupTitulaire(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', cls.id);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners
         .map(person => person.full_name)
@@ -1025,7 +1023,8 @@ export function setupTitulaire(container, state, render, supabase) {
           schoolYear: state.activeSchoolYear || '',
           teacherName: currentAnnualBulletinTeacher,
           teacherSigners: currentAnnualBulletinSigners,
-          studentId
+          studentId,
+          directorName: (state.realProfile || state.profile || {}).full_name || ''
         }) || '<p style="color:#64748b">Aucun élève à afficher.</p>';
         sheet.innerHTML = `<div class="bulletins-annuels-grid">${html}</div>`;
       }
@@ -1062,7 +1061,8 @@ export function setupTitulaire(container, state, render, supabase) {
       schoolName: currentAnnualBulletinSchool,
       schoolYear: state.activeSchoolYear || '',
       teacherName: currentAnnualBulletinTeacher,
-      teacherSigners: currentAnnualBulletinSigners
+      teacherSigners: currentAnnualBulletinSigners,
+      directorName: (state.realProfile || state.profile || {}).full_name || ''
     })}</div>`;
     try {
       await exportPDF(sheet, 'bulletins_annuels.pdf', { orientation: 'landscape', format: 'a4', margin: 6 });
@@ -1458,7 +1458,7 @@ export function setupTitulaire(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', cls.id);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }
@@ -2086,7 +2086,7 @@ export function setupTitulaire(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', cls.id);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }

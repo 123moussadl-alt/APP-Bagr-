@@ -153,9 +153,10 @@ export async function exportPDF(element, filename, options = {}) {
     .ceb-staff-table th:nth-child(6), .ceb-staff-table td:nth-child(6) { width: 9% !important; }
     .ceb-staff-table .staff-nowrap { white-space: nowrap !important; overflow-wrap: normal !important; }
     .official-motto { display: flex !important; flex-direction: column !important; align-items: center !important; text-align: center !important; }
-    .digital-signature-stamp { display: block !important; max-width: 100% !important; max-height: 48px !important; width: auto !important; height: auto !important; object-fit: contain !important; margin: 0 auto 4px !important; }
-    .digital-signature-person { display: inline-flex !important; flex-direction: column !important; align-items: center !important; vertical-align: bottom !important; text-align: center !important; }
-    .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-end !important; flex-wrap: wrap !important; gap: 12px !important; }
+    .digital-signature-person { display: flex !important; flex-direction: column !important; align-items: center !important; text-align: center !important; }
+    .digital-signature-title, .digital-signature-name { font-weight: 700 !important; text-align: center !important; }
+    .digital-signature-stamp { display: block !important; margin: 4px auto !important; max-height: 44px !important; width: auto !important; height: auto !important; object-fit: contain !important; }
+    .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 12px !important; }
     .bulletin-sheet { width: 100% !important; max-width: 100% !important; break-inside: avoid; page-break-after: always; }
     .bulletin-sheet:last-child { break-after: auto; page-break-after: auto; }
   `;
@@ -218,9 +219,9 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .arret-mois h2 { margin: 8px 0 !important; font-size: 16px !important; line-height: 1.25 !important; }
     .arret-mois > div:first-child > div { font-size: 13px !important; line-height: 1.3 !important; }
     .official-motto { display: flex !important; flex-direction: column !important; align-items: center !important; text-align: center !important; }
-    .digital-signature-stamp { display: block !important; max-width: 100% !important; max-height: 48px !important; width: auto !important; height: auto !important; object-fit: contain !important; margin: 0 auto 4px !important; }
-    .digital-signature-person { display: inline-block !important; text-align: center !important; vertical-align: bottom !important; }
-    .digital-signature-person img { display: block !important; margin: 0 auto 4px !important; }
+    .digital-signature-person { display: flex !important; flex-direction: column !important; align-items: center !important; text-align: center !important; }
+    .digital-signature-title, .digital-signature-name { font-weight: 700 !important; text-align: center !important; }
+    .digital-signature-stamp { display: block !important; margin: 4px auto !important; max-height: 44px !important; width: auto !important; height: auto !important; object-fit: contain !important; }
     .digital-signature-people { text-align: center !important; }
     .arret-mois > div:last-child { margin-top: 12px !important; gap: 12px !important; font-size: 12px !important; }
     .arret-mois > div:last-child > div { min-width: 0 !important; }

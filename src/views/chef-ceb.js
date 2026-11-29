@@ -4,6 +4,7 @@ import { downloadXLSX, printPage } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
+import { fetchClassTeacherProfiles } from '../utils/teachers.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import { computeSubjectRows, renderBilanTrimestrielHTML } from '../utils/synthese.js';
@@ -72,11 +73,14 @@ export function setupChefCEB(container, state, render, supabase) {
     const target = viewContainer.querySelector('#chefFicheSheet'); if (!target) return;
     if (!selectedClassId) { target.innerHTML = '<p style="color:#64748b">Sélectionnez une classe pour afficher le BILAN trimestriel.</p>'; return; }
     try {
-      const [classR, studentsR, subjectsR, notesR, linksR, directorR, configsR] = await Promise.all([
-        supabase.from('classes').select('*').eq('id', selectedClassId).single(), supabase.from('students').select('*').eq('class_id', selectedClassId).order('full_name'), supabase.from('matieres').select('*').eq('class_id', selectedClassId), supabase.from('notes').select('*').eq('classe_id', selectedClassId), supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', selectedClassId), supabase.from('profiles').select('id,full_name,signature_url').eq('role', 'directeur').eq('school_id', selectedSchoolId).order('full_name').limit(1).maybeSingle(), supabase.from('registre_configs').select('visa_directeur').eq('classe_id', selectedClassId)
+      const [classR, studentsR, subjectsR, notesR, directorR, configsR] = await Promise.all([
+        supabase.from('classes').select('*').eq('id', selectedClassId).single(), supabase.from('students').select('*').eq('class_id', selectedClassId).order('full_name'), supabase.from('matieres').select('*').eq('class_id', selectedClassId), supabase.from('notes').select('*').eq('classe_id', selectedClassId), supabase.from('profiles').select('id,full_name,signature_url').eq('role', 'directeur').eq('school_id', selectedSchoolId).order('full_name').limit(1).maybeSingle(), supabase.from('registre_configs').select('visa_directeur').eq('classe_id', selectedClassId)
       ]);
-      const queryError = classR.error || studentsR.error || subjectsR.error || notesR.error || linksR.error || directorR.error || configsR.error; if (queryError) throw queryError;
-      const cls = classR.data; let teachers = (linksR.data || []).map(row => row.profiles).filter(Boolean);
+      const queryError = classR.error || studentsR.error || subjectsR.error || notesR.error || directorR.error || configsR.error; if (queryError) throw queryError;
+      const cls = classR.data;
+      const linksR = await fetchClassTeacherProfiles(supabase, selectedClassId, cls);
+      if (linksR.error) throw linksR.error;
+      let teachers = (linksR.data || []).map(row => row.profiles).filter(Boolean);
       if (!teachers.length && cls.titulaire_id) { const teacherR = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle(); if (teacherR.error) throw teacherR.error; if (teacherR.data) teachers = [teacherR.data]; }
       const pai = await loadPaiRecord(supabase, selectedClassId, selectedTerm); const visa = (configsR.data || []).map(row => row.visa_directeur).find(Boolean) || ''; const director = directorR.data;
       const students = studentsR.data || [];
@@ -135,9 +139,12 @@ export function setupChefCEB(container, state, render, supabase) {
   }
   async function registerContext() {
     if (!selectedClassId) return null;
-    const [classR, studentsR, presencesR, configsR, schoolR, linksR, directorR] = await Promise.all([supabase.from('classes').select('*').eq('id', selectedClassId).single(), supabase.from('students').select('*').eq('class_id', selectedClassId).order('full_name'), supabase.from('presences').select('*').eq('classe_id', selectedClassId), supabase.from('registre_configs').select('*').eq('classe_id', selectedClassId), supabase.from('schools').select('id,name').eq('id', selectedSchoolId).maybeSingle(), supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', selectedClassId), supabase.from('profiles').select('id,full_name,signature_url').eq('role', 'directeur').eq('school_id', selectedSchoolId).order('full_name').limit(1).maybeSingle()]);
-    const error = classR.error || studentsR.error || presencesR.error || configsR.error || schoolR.error || linksR.error || directorR.error; if (error) throw error;
-    return { cls: classR.data, students: studentsR.data || [], presences: presencesR.data || [], configs: configsR.data || [], schoolName: schoolR.data?.name || selectedSchool()?.name || '—', teachers: (linksR.data || []).map(row => row.profiles).filter(Boolean), director: directorR.data };
+    const [classR, studentsR, presencesR, configsR, schoolR, directorR] = await Promise.all([supabase.from('classes').select('*').eq('id', selectedClassId).single(), supabase.from('students').select('*').eq('class_id', selectedClassId).order('full_name'), supabase.from('presences').select('*').eq('classe_id', selectedClassId), supabase.from('registre_configs').select('*').eq('classe_id', selectedClassId), supabase.from('schools').select('id,name').eq('id', selectedSchoolId).maybeSingle(), supabase.from('profiles').select('id,full_name,signature_url').eq('role', 'directeur').eq('school_id', selectedSchoolId).order('full_name').limit(1).maybeSingle()]);
+    const error = classR.error || studentsR.error || presencesR.error || configsR.error || schoolR.error || directorR.error; if (error) throw error;
+    const cls = classR.data;
+    const linksR = await fetchClassTeacherProfiles(supabase, selectedClassId, cls);
+    if (linksR.error) throw linksR.error;
+    return { cls, students: studentsR.data || [], presences: presencesR.data || [], configs: configsR.data || [], schoolName: schoolR.data?.name || selectedSchool()?.name || '—', teachers: (linksR.data || []).map(row => row.profiles).filter(Boolean), director: directorR.data };
   }
   async function renderRegister() {
     const target = viewContainer.querySelector('#chefRegisterSheet'); if (!target) return;
@@ -266,8 +273,8 @@ export function setupChefCEB(container, state, render, supabase) {
   async function loadPresence() { const [daily, monthly] = await Promise.all([supabase.from('presences_agents').select('*').eq('date_jour', presenceDate), supabase.from('presences_agents').select('*').eq('mois', presenceMonth)]); const error = daily.error || monthly.error; if (error) throw error; presenceRecords = daily.data || []; presenceMonthRecords = monthly.data || []; renderPresenceSheets(); }
   function renderPresenceSheets() {
     const a = viewContainer.querySelector('#presenceSheetA'), b = viewContainer.querySelector('#presenceSheetB'); if (!a || !b) return; const agents = attendanceProfiles(), dateFr = new Date(`${presenceDate}T00:00:00`).toLocaleDateString('fr-FR');
-    a.innerHTML = renderFicheA({ structure: 'CEB de Bagré / Boulgou', date: dateFr, isoDate: presenceDate, heure: presenceRecords[0]?.heure_appel || regulatoryHoursForDate(presenceDate), signerLabel: 'Le Chef de la CEB', signatureUrl: signatureUrlForProfile(actualProfile), editable: true, actionName: 'data-action="presence-toggle"', agentAttr: 'data-agent', agents: agents.map(p => { const r = recordFor(p.id), present = !r || (r.present !== false && !r.absent); return { id: p.id, full_name: p.full_name, gender: p.sexe || p.gender, matricule: p.matricule, emploi: getAgentEmployment(p), fonction: getAgentFunction(p), present, absent: !present, heure: r?.heure || 0, jour: r?.jour ?? (present ? 0 : 1) }; }) });
-    b.innerHTML = renderFicheB({ structure: 'CEB de Bagré / Boulgou', date: dateFr, mois: presenceMonth, annee: presenceDate.slice(0, 4), signerLabel: 'Le Chef de la CEB', signatureUrl: signatureUrlForProfile(actualProfile), editable: true, agentAttr: 'data-agent', rows: agents.map(p => { const rows = presenceMonthRecords.filter(r => String(r.agent_id) === String(p.id)); return { id: p.id, full_name: p.full_name, gender: p.sexe || p.gender, matricule: p.matricule, emploi: getAgentEmployment(p), fonction: getAgentFunction(p), structure: attendanceStructure(p), heure: rows.reduce((sum, r) => sum + (Number(r.heure) || 0), 0), jour: rows.reduce((sum, r) => sum + (Number(r.jour) || 0), 0), mesures: rows.find(r => r.mesures_prises)?.mesures_prises || '', references: rows.find(r => r.references_pieces)?.references_pieces || '' }; }) });
+    a.innerHTML = renderFicheA({ structure: 'CEB de Bagré / Boulgou', date: dateFr, isoDate: presenceDate, heure: presenceRecords[0]?.heure_appel || regulatoryHoursForDate(presenceDate), signerLabel: 'Le Chef de la CEB', signerName: actualProfile.full_name || '', signatureUrl: signatureUrlForProfile(actualProfile), editable: true, actionName: 'data-action="presence-toggle"', agentAttr: 'data-agent', agents: agents.map(p => { const r = recordFor(p.id), present = !r || (r.present !== false && !r.absent); return { id: p.id, full_name: p.full_name, gender: p.sexe || p.gender, matricule: p.matricule, emploi: getAgentEmployment(p), fonction: getAgentFunction(p), present, absent: !present, heure: r?.heure || 0, jour: r?.jour ?? (present ? 0 : 1) }; }) });
+    b.innerHTML = renderFicheB({ structure: 'CEB de Bagré / Boulgou', date: dateFr, mois: presenceMonth, annee: presenceDate.slice(0, 4), signerLabel: 'Le Chef de la CEB', signerName: actualProfile.full_name || '', signatureUrl: signatureUrlForProfile(actualProfile), editable: true, agentAttr: 'data-agent', rows: agents.map(p => { const rows = presenceMonthRecords.filter(r => String(r.agent_id) === String(p.id)); return { id: p.id, full_name: p.full_name, gender: p.sexe || p.gender, matricule: p.matricule, emploi: getAgentEmployment(p), fonction: getAgentFunction(p), structure: attendanceStructure(p), heure: rows.reduce((sum, r) => sum + (Number(r.heure) || 0), 0), jour: rows.reduce((sum, r) => sum + (Number(r.jour) || 0), 0), mesures: rows.find(r => r.mesures_prises)?.mesures_prises || '', references: rows.find(r => r.references_pieces)?.references_pieces || '' }; }) });
   }
 
   function printPresence() {

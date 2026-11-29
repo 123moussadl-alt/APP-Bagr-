@@ -4,7 +4,7 @@
  */
 
 import { esc } from './format.js';
-import { signaturePeopleHTML, signatureImageHTML } from './signature.js';
+import { signaturePeopleHTML, signatureStackHTML } from './signature.js';
 
 function findNote(notes, eleveId, matiereId, term) {
   if (!notes) return null;
@@ -116,8 +116,7 @@ return stats.map(x => {
         </table>
         <div style="display:flex;justify-content:space-between;margin-top:34px">
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le(s) Titulaire(s)</div>
-            <div style="margin:0 24px">${signaturePeopleHTML(teacherSigners, teacherName || '')}</div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">${signaturePeopleHTML(teacherSigners, teacherName || '', 'Le(s) Titulaire(s)')}</div>
           </div>
           <div style="text-align:center;flex:1">
             <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Les Parents / Tuteur</div>
@@ -161,7 +160,7 @@ function decisionMarkup(row) {
   return '<span style="color:#16a34a;font-weight:800">Passe en classe supérieure</span>';
 }
 
-export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teacherName, teacherSigners, studentId, schoolYear, directorSignatureUrl }) {
+export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teacherName, teacherSigners, studentId, schoolYear, directorSignatureUrl, directorName = '' }) {
   const list = rows || [];
   const ranks = {
     t1: rankRows(list, 't1'),
@@ -188,7 +187,7 @@ export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teache
     const exclu = !!row.abandon || decision === 'Abandon (A)';
     const redouble = !exclu && decision === 'Redouble';
     const passe = !exclu && !redouble;
-    const img = signatureImageHTML(directorSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;margin:2px auto 0;display:block');
+    const directorSignature = signatureStackHTML({ label: 'Le Directeur', name: directorName, signatureUrl: directorSignatureUrl, alt: 'Signature du Directeur' });
     return `<div class="bulletin-sheet bulletin-annuel-sheet" style="font-family:Arial,sans-serif;width:100%;max-width:100%;margin:0 auto 18px;background:#fff;color:#111;padding:8px 10px;box-sizing:border-box;font-size:10pt;line-height:1.45;border:1.5px solid #000">
       <div style="text-align:center;font-weight:800;font-size:10pt">CIRCONSCRIPTION D'EDUCATION DE BASE DE : BAGRE</div>
       <div style="text-align:center;font-size:10pt;margin-top:2px">ECOLE PRIMAIRE PUBLIQUE DE : ${esc(schoolName || '—')}</div>
@@ -216,8 +215,7 @@ export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teache
         ${boxRow('EXCLU(e)', exclu)}
       </div>
       <div style="margin-top:8px;text-align:center;font-size:8.5pt">
-        <div style="font-weight:700">Le Directeur</div>
-        <div style="border-top:1px solid #333;margin:4px 10px 0;padding-top:3px;min-height:34px">${img}</div>
+        <div style="border-top:1px solid #333;margin:4px 10px 0;padding-top:3px;min-height:34px">${directorSignature}</div>
       </div>
     </div>`;
   }).join('');

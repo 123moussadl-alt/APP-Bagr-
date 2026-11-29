@@ -5,7 +5,7 @@
 
 import { esc, formatClassName, normalizeNotes } from './format.js';
 import { normalizePaiDiscipline } from './pai.js';
-import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
+import { signaturePeopleHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
 function round1(v) { return Math.round(v * 10) / 10; }
 
@@ -343,23 +343,21 @@ export function renderBilanTrimestrielHTML({
           ${['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'].map(label => {
             const signers = (conseilByClass && conseilByClass[label])
               || (label === classColumn ? (teacherSigners || []) : []);
-            const imgs = (signers || []).map(person => signatureImageHTML(signatureUrlForProfile(person), 'Signature de ' + (person.full_name || label))).join('<br>');
-            const names = (signers || []).map(person => esc(person.full_name || '')).join('<br>');
-            return `<div style="border:1px solid #000;padding:4px;min-height:48px">
-              <div style="font-weight:700;text-decoration:underline">${esc(label)}</div>
-              <div style="min-height:48px;margin-top:2px">${imgs}</div>
-              <div>${names}</div>
-            </div>`;
+            const stacks = (signers || []).map(person => signatureStackHTML({
+              label,
+              name: person.full_name || '',
+              signatureUrl: signatureUrlForProfile(person),
+              alt: 'Signature de ' + (person.full_name || label)
+            })).join('');
+            return `<div style="border:1px solid #000;padding:4px;min-height:48px">${stacks}</div>`;
           }).join('')}
         </div>
         <div style="display:flex;justify-content:space-between;gap:24px">
           <div style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:4px;font-weight:700">Le Maître chargé du cours</div>
-            <div style="margin-top:4px">${signaturePeopleHTML(teacherSigners, teacherStr)}</div>
+            <div style="border-top:1px solid #333;padding-top:4px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
           </div>
           <div style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:4px;font-weight:700">Monsieur le Directeur de l'école</div>
-            <div style="margin-top:4px">${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur')}${esc(visaDirecteur || '')}</div>
+            <div style="border-top:1px solid #333;padding-top:4px">${signatureStackHTML({ label: "Monsieur le Directeur de l'école", name: visaDirecteur, signatureUrl: visaDirecteurSignatureUrl, alt: 'Signature du Directeur' })}</div>
           </div>
         </div>
       </div>

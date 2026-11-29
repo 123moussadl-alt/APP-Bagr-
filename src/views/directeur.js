@@ -9,6 +9,7 @@ import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
+import { fetchClassTeacherProfiles } from '../utils/teachers.js';
 import { computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML } from '../utils/synthese.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
 import {
@@ -665,6 +666,7 @@ export function setupDirecteur(container, state, render, supabase) {
       isoDate: agentCurrentDate,
       agents,
       signerLabel: 'Le Directeur',
+      signerName: state.profile ? (state.profile.full_name || '') : '',
       signatureUrl: state.profile ? signatureUrlForProfile(state.profile) : '',
       actionName: 'data-action="agent-set-presence"',
       agentAttr: 'data-agent-id',
@@ -776,6 +778,7 @@ export function setupDirecteur(container, state, render, supabase) {
           annee: `${agentSchoolYearStart}-${agentSchoolYearStart + 1}`,
           rows,
           signerLabel: 'Le Directeur',
+          signerName: state.profile ? (state.profile.full_name || '') : '',
           signatureUrl: state.profile ? signatureUrlForProfile(state.profile) : '',
           editable: true,
           agentAttr: 'data-agent'
@@ -1125,7 +1128,7 @@ export function setupDirecteur(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', classId);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, classId, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name);
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }
@@ -1584,9 +1587,7 @@ export function setupDirecteur(container, state, render, supabase) {
       });
     } else if (schoolTermClassId) {
       classData = classesData.find(item => String(item.cls.id) === String(schoolTermClassId));
-      const linksResult = await supabase.from('class_teachers')
-        .select('teacher_id, profiles(id,full_name,signature_url)')
-        .eq('class_id', schoolTermClassId);
+      const linksResult = await fetchClassTeacherProfiles(supabase, schoolTermClassId, classData?.cls || {});
       if (linksResult.error) {
         viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les titulaires : ${esc(linksResult.error.message)}</div>`;
         return;

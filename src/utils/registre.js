@@ -4,7 +4,7 @@
  */
 
 import { esc } from './format.js';
-import { profileMatchesVisa, signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
+import { profileMatchesVisa, signaturePeopleHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
 const MOIS_NAMES = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
 
@@ -165,19 +165,20 @@ export function renderMonthlyRegisterTable(rows, options = {}) {
   };
   const group = (g, f, t) => cell(g, 'M') + cell(f, 'F') + cell(t, 'T');
 
-  const stampCell = (month, byMonth, stamps, profile, altLabel) => {
+  const stampCell = (month, byMonth, stamps, profile, altLabel, label) => {
     const stamp = stamps[month] || null;
     const storedValue = byMonth[month] || '';
     const name = (stamp && stamp.nom) || storedValue || '';
     const date = (stamp && stamp.date) || '';
     const signatureUrl = (stamp && stamp.signatureUrl) || signatureUrlForProfile(profile);
-    const img = signatureImageHTML(signatureUrl, altLabel, 'max-height:36px;width:auto;height:auto;object-fit:contain;margin:4px auto 0;display:block');
     if (!stamp && !storedValue) {
       return `<td style="border:1px solid #333;padding:4px;text-align:center;min-width:120px"><span style="color:#64748b">En attente de visa</span></td>`;
     }
-    const dateLine = date ? `Vu ce jour ${esc(date)}` : '';
-    const nameLine = name ? esc(name) : '';
-    return `<td style="border:1px solid #333;padding:4px;text-align:center;min-width:120px">${dateLine ? dateLine + '<br/>' : ''}${nameLine}${img}</td>`;
+    const signer = signatureStackHTML({ label: label || altLabel, name, signatureUrl, alt: altLabel });
+    return `<td style="border:1px solid #333;padding:4px;text-align:center;min-width:120px">
+      ${signer}
+      ${date ? `<div style="margin-top:4px">Vu ce jour ${esc(date)}</div>` : ''}
+    </td>`;
   };
 
   const monthRows = (rows || []).map(r => `
@@ -192,8 +193,8 @@ export function renderMonthlyRegisterTable(rows, options = {}) {
       ${group(r.ge3AbsG, r.ge3AbsF, (r.ge3AbsG || 0) + (r.ge3AbsF || 0))}
       ${group(formatRatePercent(r.pctPresG), formatRatePercent(r.pctPresF), formatRatePercent(r.pctPresT))}
       ${group(formatRatePercent(r.pctAbsG), formatRatePercent(r.pctAbsF), formatRatePercent(r.pctAbsT))}
-      ${stampCell(r.name, visaDirecteurByMonth, visaDirectorStamps, visaDirecteurProfile, 'Signature du Directeur')}
-      ${stampCell(r.name, visaEncadreurByMonth, visaEncadreurStamps, visaEncadreurProfile, "Signature de l'Encadreur")}
+      ${stampCell(r.name, visaDirecteurByMonth, visaDirectorStamps, visaDirecteurProfile, 'Signature du Directeur', 'Le Directeur / La Directrice')}
+      ${stampCell(r.name, visaEncadreurByMonth, visaEncadreurStamps, visaEncadreurProfile, "Signature de l'Encadreur", "L'Encadreur")}
     </tr>
   `).join('');
 
@@ -332,11 +333,9 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
   const directorName = (stamp && stamp.nom) || visaDirecteur || '';
   const directorDate = (stamp && stamp.date) || '';
   const directorSignature = (stamp && stamp.signatureUrl) || signatureUrlForProfile(visaDirecteurSignatureProfile);
-  const directorImg = signatureImageHTML(directorSignature, 'Signature du Directeur', 'max-height:42px;width:auto;height:auto;object-fit:contain;margin:4px auto;display:block');
-  const directorFooter = `<div style="border-top:1px solid #cbd5e1;padding-top:6px;font-weight:700">
-    <div>${esc(directorName)}</div>
-    ${directorImg || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400">Signature non configurée dans Mes paramètres</div>'}
-    <div>${directorDate ? 'Vu ce jour ' + esc(directorDate) : ''}</div>
+  const directorFooter = `<div style="border-top:1px solid #cbd5e1;padding-top:6px">
+    ${signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directorName, signatureUrl: directorSignature, alt: 'Signature du Directeur' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
+    ${directorDate ? `<div style="margin-top:4px;text-align:center">Vu ce jour ${esc(directorDate)}</div>` : ''}
   </div>`;
   return `
     <div class="arret-mois" style="font-family:inherit;width:100%;max-width:100%;background:#ffffff;color:#111827;padding:8px;box-sizing:border-box;font-size:14px;line-height:1.6">
@@ -419,11 +418,9 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
 
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-top:20px;font-size:14px">
         <div style="min-width:220px;text-align:center">
-          <div style="font-weight:800;margin-bottom:6px">Le(s) Titulaire(s)</div>
-          <div style="border-top:1px solid #cbd5e1;padding-top:6px;font-weight:700">${signaturePeopleHTML(teacherSigners, teacherTxt)}</div>
+          <div style="border-top:1px solid #cbd5e1;padding-top:6px">${signaturePeopleHTML(teacherSigners, teacherTxt, 'Le(s) Titulaire(s)')}</div>
         </div>
         <div style="min-width:220px;text-align:center">
-          <div style="font-weight:800;margin-bottom:6px">Le Directeur / La Directrice</div>
           ${directorFooter}
         </div>
       </div>

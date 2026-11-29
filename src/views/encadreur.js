@@ -9,6 +9,7 @@ import { openPreview } from '../utils/preview.js';
 import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary } from '../utils/synthese.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, formatVisaStampDate, computeFicheArretMensuel, renderFicheArretMensuelHTML, schoolMonths, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
+import { fetchClassTeacherProfiles } from '../utils/teachers.js';
 import { loadPaiRecord, normalizePaiDiscipline } from '../utils/pai.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import {
@@ -421,7 +422,7 @@ export function setupEncadreur(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', classId);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, classId, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }
@@ -652,7 +653,7 @@ export function setupEncadreur(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', classId);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, classId, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }
@@ -827,7 +828,7 @@ export function setupEncadreur(container, state, render, supabase) {
     let teacherNames = [];
     let teacherSigners = [];
     try {
-      const { data: links } = await supabase.from('class_teachers').select('teacher_id, profiles(id,full_name,signature_url)').eq('class_id', classId);
+      const { data: links } = await fetchClassTeacherProfiles(supabase, classId, cls);
       teacherSigners = (links || []).map(link => link.profiles).filter(person => person && person.full_name && !String(person.full_name).includes('Aperçu'));
       teacherNames = teacherSigners.map(person => person.full_name);
     } catch (e) { /* ignore */ }

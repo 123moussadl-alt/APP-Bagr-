@@ -3,7 +3,7 @@
  */
 
 import { esc } from './format.js';
-import { signatureImageHTML } from './signature.js';
+import { signatureStackHTML } from './signature.js';
 
 const GRAY = '#d9d9d9';
 
@@ -54,17 +54,16 @@ function metaBox(label, value, isInput = false, inputProps = '') {
     </div>`;
 }
 
-function footer(structureLabel, date, signerLabel, signatureUrl, leftNote) {
-  const img = signatureImageHTML(signatureUrl, 'Signature', 'max-height:42px;width:auto;height:auto;object-fit:contain;margin:2px auto 0;display:block');
+function footer(structureLabel, date, signerLabel, signatureUrl, leftNote, signerName = '') {
+  const signer = signatureStackHTML({ label: signerLabel, name: signerName, signatureUrl, alt: 'Signature' });
   return `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-top:16px;font-size:9pt">
       <div style="flex:1;text-align:left">
         ${leftNote}
       </div>
-      <div style="flex:1;text-align:right">
+      <div style="flex:1;display:flex;flex-direction:column;align-items:center;text-align:center">
         <div>Fait à ${esc(structureLabel || 'Bagré')}, le ${esc(date)}</div>
-        <div style="margin-top:14px;font-weight:700;text-decoration:underline">${esc(signerLabel)}</div>
-        ${img}
+        <div style="margin-top:14px">${signer}</div>
       </div>
     </div>`;
 }
@@ -79,6 +78,7 @@ export function renderFicheA({
   isoDate = '',   // ISO date (YYYY-MM-DD) used to auto-compute hours if heure is absent
   agents = [],
   signerLabel = 'Le Directeur',
+  signerName = '',
   signatureUrl = '',
   actionName = 'data-action="agent-set-presence"',
   agentAttr = 'data-agent-id',
@@ -168,12 +168,12 @@ export function renderFicheA({
       ${footer(structure, date, signerLabel, signatureUrl, `
         <div style="text-decoration:underline;font-weight:700">NB :</div>
         <div>la colonne <span style="text-decoration:underline">Heure</span> indique la situation où l'absence est inférieure à la journée du travail</div>
-        <div>la colonne <span style="text-decoration:underline">Jour</span> renseigne la situation où l'absence est égale à la journée du travail</div>`)}
+        <div>la colonne <span style="text-decoration:underline">Jour</span> renseigne la situation où l'absence est égale à la journée du travail</div>`, signerName)}
     </div>`;
 }
 
 export function renderFicheB({
-  structure, date, mois, annee, rows = [], signerLabel = 'Le Directeur', signatureUrl = '', editable = false,
+  structure, date, mois, annee, rows = [], signerLabel = 'Le Directeur', signerName = '', signatureUrl = '', editable = false,
   agentAttr = 'data-agent'
 }) {
   const body = (rows || []).map((row, index) => {
@@ -230,6 +230,6 @@ export function renderFicheB({
       </table>
       ${footer(structure, date, signerLabel, signatureUrl, `
         <div style="text-decoration:underline;font-weight:700">NB :</div>
-        <div>Il s'agit d'indiquer dans cette colonne <span style="text-decoration:underline">Heure</span> la sommation des absences inférieures à une journée du travail au cours du mois</div>`)}
+        <div>Il s'agit d'indiquer dans cette colonne <span style="text-decoration:underline">Heure</span> la sommation des absences inférieures à une journée du travail au cours du mois</div>`, signerName)}
     </div>`;
 }
