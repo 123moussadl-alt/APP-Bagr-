@@ -15,11 +15,12 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   modal.style.cssText = 'background:#fff;border-radius:8px;width:100%;max-width:920px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.35)';
 
   const header = document.createElement('div');
-  header.className = 'preview-header';
+  header.className = 'preview-header no-print';
   header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #e2e8f0;gap:8px;flex-wrap:wrap';
   header.innerHTML = '<strong style="font-size:15px">' + (title || 'Aperçu') + '</strong>';
 
   const actions = document.createElement('div');
+  actions.className = 'preview-actions no-print';
   actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
 
   const printBtn = document.createElement('button');
@@ -48,7 +49,17 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   const paper = document.createElement('div');
   paper.id = 'previewPaper';
   paper.style.cssText = 'background:#fff;padding:24px;box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:800px;min-height:500px';
-  paper.innerHTML = html;
+
+  // La feuille A4 ne contient jamais les actions : elles restent dans la barre ci-dessus.
+  const sheet = document.createElement('div');
+  sheet.innerHTML = html || '';
+  sheet.querySelectorAll('button, .no-print').forEach(node => node.remove());
+  sheet.querySelectorAll('div, span, p, a').forEach(node => {
+    if (node.querySelector('button, .no-print')) return;
+    const text = (node.textContent || '').trim().replace(/^[^\p{L}\p{N}]+/u, '');
+    if (/^(Exporter Excel|Imprimer(?:\s*\/\s*PDF)?|Excel\/CSV)\s*$/.test(text)) node.remove();
+  });
+  paper.innerHTML = sheet.innerHTML;
 
   body.appendChild(paper);
   modal.appendChild(header);

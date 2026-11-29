@@ -5,7 +5,7 @@ import { openPreview } from '../utils/preview.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { fetchClassTeacherProfiles } from '../utils/teachers.js';
-import { stampHTMLForProfile } from '../utils/stamp.js';
+import { loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import { computeSubjectRows, renderBilanTrimestrielHTML } from '../utils/synthese.js';
@@ -77,7 +77,7 @@ export function setupChefCEB(container, state, render, supabase) {
     if (!selectedClassId) { target.innerHTML = '<p style="color:#64748b">Sélectionnez une classe pour afficher le BILAN trimestriel.</p>'; return; }
     try {
       const [classR, studentsR, subjectsR, notesR, directorR, configsR] = await Promise.all([
-        supabase.from('classes').select('*').eq('id', selectedClassId).single(), supabase.from('students').select('*').eq('class_id', selectedClassId).order('full_name'), supabase.from('matieres').select('*').eq('class_id', selectedClassId), supabase.from('notes').select('*').eq('classe_id', selectedClassId), supabase.from('profiles').select('id,full_name,signature_url').eq('role', 'directeur').eq('school_id', selectedSchoolId).order('full_name').limit(1).maybeSingle(), supabase.from('registre_configs').select('visa_directeur').eq('classe_id', selectedClassId)
+        supabase.from('classes').select('*').eq('id', selectedClassId).single(), supabase.from('students').select('*').eq('class_id', selectedClassId).order('full_name'), supabase.from('matieres').select('*').eq('class_id', selectedClassId), supabase.from('notes').select('*').eq('classe_id', selectedClassId), supabase.from('profiles').select('id,full_name,signature_url,sexe').eq('role', 'directeur').eq('school_id', selectedSchoolId).order('full_name').limit(1).maybeSingle(), supabase.from('registre_configs').select('visa_directeur').eq('classe_id', selectedClassId)
       ]);
       const queryError = classR.error || studentsR.error || subjectsR.error || notesR.error || directorR.error || configsR.error; if (queryError) throw queryError;
       const cls = classR.data;
@@ -86,12 +86,16 @@ export function setupChefCEB(container, state, render, supabase) {
       let teachers = (linksR.data || []).map(row => row.profiles).filter(Boolean);
       if (!teachers.length && cls.titulaire_id) { const teacherR = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle(); if (teacherR.error) throw teacherR.error; if (teacherR.data) teachers = [teacherR.data]; }
       const pai = await loadPaiRecord(supabase, selectedClassId, selectedTerm); const visa = (configsR.data || []).map(row => row.visa_directeur).find(Boolean) || ''; const director = directorR.data;
+      const schoolName = selectedSchool()?.name || '—';
+      const directorMetadata = director ? await loadStampMetadata(supabase, director.id) : {};
+      const directorStampSVG = director
+        ? stampHTMLForProfile({ ...director, ...directorMetadata, role: 'directeur' }, schoolName)
+        : '';
       const students = studentsR.data || [];
       const subjects = (subjectsR.data || []).map(row => ({ id: row.id, name: row.nom, max: row.bareme, coef: row.coefficient ?? 1 }));
       const notes = notesR.data || [];
-      const schoolName = selectedSchool()?.name || '—';
       currentFiche = { schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teachers };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', cebStampSVG: chefStamp, cebSignatureUrl: signatureUrlForProfile(actualProfile), cebName: actualProfile.full_name || '', editable: false, activeSchoolYear: state.activeSchoolYear })}`;
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', directorStampSVG, editable: false, activeSchoolYear: state.activeSchoolYear })}`;
     } catch (error) { target.innerHTML = errorCard(error, 'charger le BILAN trimestriel'); }
   }
 

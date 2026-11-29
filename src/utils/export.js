@@ -134,6 +134,10 @@ export async function exportPDF(element, filename, options = {}) {
     .monthly-register-table th, .monthly-register-table td { padding: 1px !important; white-space: normal !important; overflow-wrap: anywhere !important; }
     .monthly-register-table td[style*="min-width"] { min-width: 0 !important; }
     .arret-mois, .synthese-sheet { max-width: 100% !important; break-inside: avoid; }
+    .synthese-average-grid { display: grid !important; grid-template-columns: 1.35fr 0.65fr !important; gap: 14px !important; width: 100% !important; align-items: start !important; }
+    .synthese-average-grid > div { min-width: 0 !important; }
+    .synthese-average-grid table { width: 100% !important; table-layout: fixed !important; }
+    .synthese-sheet select { border: none !important; background: transparent !important; }
     .arret-table-wrap { width: 92% !important; max-width: 680px !important; margin: 16px auto !important; overflow: visible !important; }
     .arret-mois { padding: 6px !important; font-size: 13px !important; line-height: 1.3 !important; break-inside: avoid !important; page-break-inside: avoid !important; }
     .arret-mois table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; table-layout: fixed !important; font-size: 13px !important; line-height: 1.3 !important; }
@@ -215,6 +219,10 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #333; padding: 5px; }
     .synthese-sheet { width: 100%; }
+    .synthese-average-grid { display: grid !important; grid-template-columns: 1.35fr 0.65fr !important; gap: 14px !important; width: 100% !important; align-items: start !important; }
+    .synthese-average-grid > div { min-width: 0 !important; }
+    .synthese-average-grid table { width: 100% !important; table-layout: fixed !important; }
+    .synthese-sheet select { border: none !important; background: transparent !important; }
     .arret-mois { background: #ffffff; color: #111827; padding: 6px !important; font-size: 13px !important; line-height: 1.3 !important; }
     .arret-table-wrap { width: 92% !important; max-width: 680px !important; margin: 16px auto !important; overflow: visible !important; }
     .arret-mois table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; table-layout: fixed; font-size: 13px !important; line-height: 1.3 !important; }

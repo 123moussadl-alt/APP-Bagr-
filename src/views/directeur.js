@@ -1644,7 +1644,7 @@ export function setupDirecteur(container, state, render, supabase) {
     schoolTermExport = { mode: schoolTermMode, school, summary, classData };
     viewContainer.innerHTML = `
       <div class="card">
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:190px">
             <label>École</label>
             <input type="text" value="${esc(school.name)}" readonly>

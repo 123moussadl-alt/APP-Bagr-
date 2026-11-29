@@ -13,6 +13,7 @@ import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFic
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles } from '../utils/teachers.js';
+import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import {
   EXAM_LEVELS,
   computeExamRows,
@@ -1476,14 +1477,17 @@ export function setupTitulaire(container, state, render, supabase) {
     const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', cls.id);
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
     if (!teacherSigners.length && titularSigners.length && teacherNames.join(', ').includes(titularSigners[0].full_name)) teacherSigners = titularSigners;
-    const directorSignatureUrl = actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
-      ? signatureUrlForProfile(actualProfile)
-      : '';
-    currentSynthese = { schoolName, cls, list, subjects, allNotes, teacherNames, teacherSigners, term, pai, visaDirecteur, directorSignatureUrl };
+    const directorCtx = await directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName });
+    const directorIsSelf = actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile);
+    const directorSignatureUrl = directorCtx.signatureUrl
+      || (directorIsSelf ? signatureUrlForProfile(actualProfile) : '');
+    const directorStampSVG = directorCtx.stampHTML
+      || (directorIsSelf ? stampHTMLForProfile(actualProfile, schoolName) : '');
+    currentSynthese = { schoolName, cls, list, subjects, allNotes, teacherNames, teacherSigners, term, pai, visaDirecteur, directorSignatureUrl, directorStampSVG };
 
     viewContainer.innerHTML = `
       <div class="card">
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:180px">
             <label>Trimestre</label>
             <select id="synthTerm">
@@ -1502,7 +1506,7 @@ export function setupTitulaire(container, state, render, supabase) {
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
       </div>
       <div class="card" style="margin-top:16px">
-        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, editable: true, activeSchoolYear: state.activeSchoolYear })}</div>
+        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, editable: true, activeSchoolYear: state.activeSchoolYear })}</div>
       </div>`;
 
     wirePDFExportButton(
@@ -1563,11 +1567,11 @@ export function setupTitulaire(container, state, render, supabase) {
     const updateEcart = () => {
       const ecartEl = viewContainer.querySelector('#paiEcart');
       if (!ecartEl) return;
-      const tauxTrim = tauxTrimInput && tauxTrimInput.value !== '' ? Number(tauxTrimInput.value) : null;
-      const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? Number(tauxDepartInput.value) : null;
-      if (tauxTrim != null && tauxDepart != null && Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
-        const ec = Math.round((tauxTrim - tauxDepart) * 10) / 10;
-        ecartEl.textContent = (ec >= 0 ? '+' : '') + ec.toFixed(1) + '%';
+      const tauxTrim = tauxTrimInput && tauxTrimInput.value !== '' ? parseFloat(tauxTrimInput.value) : NaN;
+      const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(tauxDepartInput.value) : NaN;
+      if (Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
+        const ec = tauxTrim - tauxDepart;
+        ecartEl.textContent = (ec >= 0 ? '+' : '') + ec.toFixed(2) + '%';
         ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
       } else { ecartEl.textContent = '—'; }
     };
@@ -1596,7 +1600,7 @@ export function setupTitulaire(container, state, render, supabase) {
         ? match.pctT
         : parseRate(tauxTrimInput, 'Le taux du trimestre');
       const ecart = tauxDepart != null && tauxTrimestre != null
-        ? Math.round((tauxTrimestre - tauxDepart) * 10) / 10
+        ? Math.round((tauxTrimestre - tauxDepart) * 100) / 100
         : null;
       return {
         classe_id: classId,
@@ -1606,6 +1610,7 @@ export function setupTitulaire(container, state, render, supabase) {
         taux_depart: tauxDepart,
         taux_trimestre: tauxTrimestre,
         ecart,
+        decision: viewContainer.querySelector('#paiDecision')?.value || 'Poursuivre',
         difficultes: viewContainer.querySelector('#syntheseDifficultes')?.value || '',
         suggestions: viewContainer.querySelector('#syntheseSuggestions')?.value || ''
       };
@@ -1673,6 +1678,7 @@ export function setupTitulaire(container, state, render, supabase) {
         saveDraftLocally();
       });
     });
+    viewContainer.querySelector('#paiDecision')?.addEventListener('change', saveDraftLocally);
     ['#syntheseDifficultes', '#syntheseSuggestions'].forEach(selector => {
       viewContainer.querySelector(selector)?.addEventListener('input', saveDraftLocally);
     });

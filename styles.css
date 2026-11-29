@@ -1931,12 +1931,32 @@ body.bg-mint {
 }
 
 /* BILAN TRIMESTRIEL  impression A4 portrait propre */
+.synthese-average-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 0.65fr;
+  gap: 14px;
+  width: 100%;
+  align-items: start;
+}
+.synthese-average-grid > div { min-width: 0; }
+.synthese-average-grid table { width: 100%; table-layout: fixed; }
+.preview-header.no-print, .preview-actions.no-print { display: flex !important; }
+
 @media print {
   .synthese-sheet {
     page-break-inside: avoid;
     break-inside: avoid;
     font-size: 9pt;
   }
+  .synthese-average-grid {
+    display: grid !important;
+    grid-template-columns: 1.35fr 0.65fr !important;
+    gap: 14px !important;
+    width: 100% !important;
+  }
+  .synthese-average-grid > div { min-width: 0 !important; }
+  .synthese-average-grid table { width: 100% !important; table-layout: fixed !important; }
+  .preview-header.no-print, .preview-actions.no-print { display: none !important; }
   .synthese-sheet input,
   .synthese-sheet select,
   .synthese-sheet textarea,

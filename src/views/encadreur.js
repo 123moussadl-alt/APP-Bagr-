@@ -10,6 +10,7 @@ import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, com
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, formatVisaStampDate, computeFicheArretMensuel, renderFicheArretMensuelHTML, schoolMonths, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles } from '../utils/teachers.js';
+import { directorStampContext } from '../utils/stamp.js';
 import { loadPaiRecord, normalizePaiDiscipline } from '../utils/pai.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import {
@@ -667,12 +668,14 @@ export function setupEncadreur(container, state, render, supabase) {
     const pai = await loadPaiForEncadreur(classId, term);
     const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId);
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
-    const visaDirecteurSignatureUrl = actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
-      ? signatureUrlForProfile(actualProfile)
-      : '';
+    const directorCtx = await directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName });
+    const visaDirecteurSignatureUrl = directorCtx.signatureUrl
+      || (actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
+        ? signatureUrlForProfile(actualProfile)
+        : '');
     currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai };
     currentEncQuarterlySheetId = 'fsSheet';
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl, editable: false, activeSchoolYear: state.activeSchoolYear });
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
   }
 
   async function renderEcoles() {
@@ -844,10 +847,12 @@ export function setupEncadreur(container, state, render, supabase) {
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
     currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai };
     currentEncQuarterlySheetId = 'encSynthSheet';
-    const visaDirecteurSignatureUrl = actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
-      ? signatureUrlForProfile(actualProfile)
-      : '';
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl, editable: false, activeSchoolYear: state.activeSchoolYear });
+    const directorCtx = await directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName });
+    const visaDirecteurSignatureUrl = directorCtx.signatureUrl
+      || (actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
+        ? signatureUrlForProfile(actualProfile)
+        : '');
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
   }
 
   async function renderSynthese() {

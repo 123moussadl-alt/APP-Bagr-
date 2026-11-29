@@ -527,7 +527,7 @@ async function openSettings() {
   const isSchoolRole = profileRole === 'titulaire' || profileRole === 'directeur';
   const isStampRole = profileRole === 'chef_ceb' || profileRole === 'directeur';
   const stampCenterOptions = profileRole === 'chef_ceb'
-    ? ['LE CHEF DE LA CEB', 'LA CHEFFE DE LA CEB']
+    ? ['LE CEB', 'LA CHEFFE DE LA CEB']
     : ['LE DIRECTEUR', 'LA DIRECTRICE'];
   const isEncadreur = profileRole === 'encadreur';
   const isDistrictRole = ['chef_ceb', 'chef_personnel', 'chef-personnel', 'statisticien'].includes(profileRole);
