@@ -26,6 +26,16 @@ import {
   renderExamEntryTable,
   renderExamSyntheseHTML
 } from '../utils/examens-blancs.js';
+import {
+  computeSportRows,
+  isExamClass,
+  loadSportRecords,
+  normalizeExamSubjects,
+  renderSportSheetHTML,
+  sportCSVRows,
+  sportExamNotes,
+  sportSubjectFor
+} from '../utils/examens-blancs-sport.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import {
   computeSchoolTermSynthesis, loadSchoolTermData, renderSchoolTermSynthesisHTML,
@@ -135,6 +145,9 @@ export function setupDirecteur(container, state, render, supabase) {
   let schoolTermMode = 'school';
   let schoolTerm = 1;
   let schoolTermExport = null;
+  let dirExamTab = 'notes';
+  let dirExamSportRows = [];
+  let dirExamSportContext = {};
   let effectifsRows = [];
   let dirFicheMonthIdx = 0;
   let dirCurrentFiche = null;
@@ -168,6 +181,9 @@ export function setupDirecteur(container, state, render, supabase) {
     else if (activeView === 'school-synthese') exportSchoolTermCSV();
     else if (activeView === 'agents' && agentAttendanceTab === 'monthly') exportAgentMonthlyCSV();
     else if (activeView === 'agents') exportAgentDailyCSV();
+    else if (activeView === 'examens-blancs' && dirExamTab === 'sport' && dirExamSportRows.length) {
+      downloadCSV('epreuve_sport_eps.csv', sportCSVRows(dirExamSportRows, dirExamSportContext));
+    }
     else exportEffectifsCSV();
   }
 
@@ -239,6 +255,26 @@ export function setupDirecteur(container, state, render, supabase) {
     }
     if (e.target.closest('[data-action="bilan-excel"]')) {
       exportBilansCSV();
+      return;
+    }
+    const examTab = e.target.closest('[data-action="dir-exam-tab"]');
+    if (examTab) {
+      dirExamTab = examTab.dataset.tab || 'notes';
+      renderDirExamSheet(viewContainer.querySelector('#dirExamClass')?.value);
+      return;
+    }
+    if (e.target.closest('[data-action="dir-exam-sport-preview"]') || e.target.closest('[data-action="dir-exam-sport-print"]')) {
+      const sheet = viewContainer.querySelector('#dirExamSportSheet');
+      if (sheet) openPreview({
+        title: 'Épreuve de Sport — Vitesse & Saut',
+        html: sheet.innerHTML,
+        onPrint: printPage,
+        onCSV: () => downloadCSV('epreuve_sport_eps.csv', sportCSVRows(dirExamSportRows, dirExamSportContext))
+      });
+      return;
+    }
+    if (e.target.closest('[data-action="dir-exam-sport-csv"]')) {
+      downloadCSV('epreuve_sport_eps.csv', sportCSVRows(dirExamSportRows, dirExamSportContext));
       return;
     }
     const agentTab = e.target.closest('[data-agent-tab]');
@@ -951,10 +987,7 @@ export function setupDirecteur(container, state, render, supabase) {
 
   async function renderDirExamensBlancs() {
     const classes = await getClasses();
-    const cm2Classes = (classes || []).filter(cls => {
-      const level = String(cls.level || cls.niveau || cls.name || '').toUpperCase();
-      return level.includes('CM1') || level.includes('CM2');
-    });
+    const cmClasses = (classes || []).filter(isExamClass);
     viewContainer.innerHTML = `
       <div class="card">
         <h3 style="margin-top:0">🎓 Examens Blancs — CM1 / CM2</h3>
@@ -963,24 +996,34 @@ export function setupDirecteur(container, state, render, supabase) {
             <label>Classe (CM1 / CM2)</label>
             <select id="dirExamClass">
               <option value="">-- Choisir une classe --</option>
-              ${cm2Classes.map(cls => `<option value="${esc(cls.id)}">${esc(formatClassName(cls))}</option>`).join('')}
+              ${cmClasses.map(cls => `<option value="${esc(cls.id)}">${esc(formatClassName(cls))}</option>`).join('')}
             </select>
           </div>
+        </div>
+        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button type="button" class="btn ${dirExamTab === 'notes' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="notes">📊 Notes & Résultats</button>
+          <button type="button" class="btn ${dirExamTab === 'sport' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
         </div>
       </div>
       <div id="dirExamArea" style="margin-top:16px"></div>
     `;
     const select = viewContainer.querySelector('#dirExamClass');
-    if (select) select.addEventListener('change', () => renderDirExamSheet(select.value));
-    if (cm2Classes.length) {
-      select.value = cm2Classes[0].id;
-      await renderDirExamSheet(cm2Classes[0].id);
+    if (select) {
+      select.addEventListener('change', () => renderDirExamSheet(select.value));
+    }
+    if (cmClasses.length) {
+      select.value = cmClasses[0].id;
+      await renderDirExamSheet(cmClasses[0].id);
+    } else {
+      viewContainer.querySelector('#dirExamArea').innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans cette école.</p></div>';
     }
   }
 
   async function renderDirExamSheet(classId) {
     const area = viewContainer.querySelector('#dirExamArea');
     if (!area) return;
+    dirExamSportRows = [];
+    dirExamSportContext = {};
     if (!classId) { area.innerHTML = ''; return; }
     const { data: examRows } = await supabase
       .from('exam_blancs')
@@ -998,10 +1041,47 @@ export function setupDirecteur(container, state, render, supabase) {
       supabase.from('matieres').select('*').eq('class_id', classId).order('created_at'),
       supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id)
     ]);
-    const subjects = subjectsRes.data || [];
-    const rows = computeExamRows(sortStudents(studentsRes.data || []), subjects, notesRes.data || []);
-    const tables = renderExamEntryTable(rows, subjects, subjects[0] || null);
+    const students = sortStudents(studentsRes.data || []);
+    const subjects = normalizeExamSubjects(subjectsRes.data || []);
+    const sportSubject = sportSubjectFor(subjects);
+    const records = await loadSportRecords(supabase, exam.id);
+    dirExamSportRows = computeSportRows(students, records);
     const classe = (await getClasses()).find(cls => cls.id === classId) || {};
+    dirExamSportContext = {
+      classeLabel: formatClassName(classe),
+      sessionLabel: examSessionLabel(exam),
+      niveau: examLevelLabel(exam.niveau),
+      schoolName: state.profile ? (state.profile.ecole_nom || 'CEB de Bagré') : 'CEB de Bagré',
+      activeSchoolYear: state.activeSchoolYear || ''
+    };
+    const examNotes = [
+      ...(notesRes.data || []),
+      ...sportExamNotes(dirExamSportRows, sportSubject ? sportSubject.id : null)
+    ];
+    const rows = computeExamRows(students, subjects, examNotes);
+
+    if (dirExamTab === 'sport') {
+      area.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <h3 style="margin:0">🏃 Épreuve de Sport — Vitesse & Saut</h3>
+            <div class="top-actions">
+              <button type="button" class="btn secondary" data-action="dir-exam-sport-preview">👁 Aperçu</button>
+              <button type="button" class="btn secondary" data-action="dir-exam-sport-print">🖨️ Imprimer / PDF</button>
+              <button type="button" class="btn" data-action="dir-exam-sport-csv">📊 Exporter Excel</button>
+            </div>
+          </div>
+          <div id="dirExamSportSheet" style="margin-top:12px">
+            ${renderSportSheetHTML(dirExamSportRows, dirExamSportContext)}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const tables = renderExamEntryTable(rows, subjects, subjects[0] || null, {
+      autoSubjectIds: sportSubject ? [sportSubject.id] : []
+    });
     const context = {
       rows,
       subjects,

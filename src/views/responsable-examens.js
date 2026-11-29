@@ -6,6 +6,14 @@
 import { esc } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton, downloadWord } from '../utils/export.js';
+import {
+  computeSportRows,
+  isExamClass,
+  loadSportRecords,
+  renderSportSheetHTML,
+  sportCSVRows
+} from '../utils/examens-blancs-sport.js';
+import { examSessionLabel } from '../utils/examens-blancs.js';
 
 const CEP_OPTIONS = ['CEP seul', 'CEP + EG', 'CEP + BP'];
 
@@ -30,30 +38,53 @@ export function renderResponsableExamens(state, render, supabase) {
         </header>
 
         <main class="role-main">
-          <div class="card">
-            <h3 style="margin-top:0">🎓 Espace Responsable des Examens et Concours — Candidats au CEP</h3>
-            <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-              <div class="form-group" style="margin:0;min-width:300px">
-                <label>École</label>
-                <select id="reSchoolFilter">
-                  <option value="">Toutes les écoles de la CEB (Liste globale)</option>
-                </select>
+          <div class="card no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" data-action="re-tab" data-tab="candidats">🎓 Candidats CEP</button>
+            <button class="btn secondary" data-action="re-tab" data-tab="sport">🏃 Épreuve de Sport (EPS) — CM1 / CM2</button>
+          </div>
+          <div id="reCandidatePanel" style="margin-top:16px">
+            <div class="card">
+              <h3 style="margin-top:0">🎓 Espace Responsable des Examens et Concours — Candidats au CEP</h3>
+              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+                <div class="form-group" style="margin:0;min-width:300px">
+                  <label>École</label>
+                  <select id="reSchoolFilter">
+                    <option value="">Toutes les écoles de la CEB (Liste globale)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;min-width:220px">
+                  <label>Option CEP</label>
+                  <select id="reOptionFilter">
+                    <option value="">Toutes les options</option>
+                    <option value="CEP seul">CEP seul</option>
+                    <option value="CEP + EG">CEP + EG</option>
+                    <option value="CEP + BP">CEP + BP</option>
+                  </select>
+                </div>
               </div>
-              <div class="form-group" style="margin:0;min-width:220px">
-                <label>Option CEP</label>
-                <select id="reOptionFilter">
-                  <option value="">Toutes les options</option>
-                  <option value="CEP seul">CEP seul</option>
-                  <option value="CEP + EG">CEP + EG</option>
-                  <option value="CEP + BP">CEP + BP</option>
-                </select>
+
+              <div id="reKpis" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"></div>
+
+              <div class="table-wrap" style="margin-top:16px">
+                <div id="reSheet"></div>
               </div>
             </div>
-
-            <div id="reKpis" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:16px"></div>
-
-            <div class="table-wrap" style="margin-top:16px">
-              <div id="reSheet"></div>
+          </div>
+          <div id="reSportPanel" style="display:none;margin-top:16px">
+            <div class="card">
+              <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;justify-content:space-between">
+                <div class="form-group" style="margin:0;min-width:280px">
+                  <label>Classe (CM1 / CM2 uniquement)</label>
+                  <select id="reSportClass">
+                    <option value="">-- Choisir une classe --</option>
+                  </select>
+                </div>
+                <div class="top-actions">
+                  <button type="button" class="btn secondary" data-action="re-sport-print">🖨️ Imprimer / PDF</button>
+                  <button type="button" class="btn" data-action="re-sport-csv">📊 Exporter Excel</button>
+                </div>
+              </div>
+              <div id="reSportSheet" style="margin-top:12px"></div>
             </div>
           </div>
         </main>
@@ -67,16 +98,24 @@ export function setupResponsableExamens(container, state, render, supabase) {
   const kpiEl = container.querySelector('#reKpis');
   const schoolFilter = container.querySelector('#reSchoolFilter');
   const optionFilter = container.querySelector('#reOptionFilter');
+  const candidatePanel = container.querySelector('#reCandidatePanel');
+  const sportPanel = container.querySelector('#reSportPanel');
+  const sportSheetEl = container.querySelector('#reSportSheet');
+  const sportClassSelect = container.querySelector('#reSportClass');
   const session = state.activeSchoolYear || '';
 
   let schools = [];
   let candidates = [];
   let filtered = [];
+  let reTab = 'candidats';
+  let sportClasses = [];
+  let sportRows = [];
+  let sportContext = {};
 
   wirePDFExportButton(
     container.querySelector('[data-action="re-export-pdf"]'),
-    () => sheetEl,
-    () => 'liste_candidats_cep.pdf',
+    () => (reTab === 'sport' ? sportSheetEl : sheetEl),
+    () => (reTab === 'sport' ? 'epreuve_sport_eps.pdf' : 'liste_candidats_cep.pdf'),
     { orientation: 'landscape', format: 'a4', margin: 10 }
   );
   container.querySelector('[data-action="re-export-csv"]')?.addEventListener('click', exportCSV);
@@ -85,6 +124,30 @@ export function setupResponsableExamens(container, state, render, supabase) {
 
   schoolFilter?.addEventListener('change', applyFilters);
   optionFilter?.addEventListener('change', applyFilters);
+  sportClassSelect?.addEventListener('change', () => loadSportForClass(sportClassSelect.value));
+  container.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-action="re-tab"]');
+    if (tab) {
+      setTab(tab.dataset.tab || 'candidats');
+      return;
+    }
+    if (e.target.closest('[data-action="re-sport-print"]')) {
+      if (sportSheetEl && sportSheetEl.innerHTML.trim()) printPage();
+      return;
+    }
+    if (e.target.closest('[data-action="re-sport-csv"]')) {
+      downloadCSV('epreuve_sport_eps.csv', sportCSVRows(sportRows, sportContext));
+    }
+  });
+
+  function setTab(tab) {
+    reTab = tab === 'sport' ? 'sport' : 'candidats';
+    if (candidatePanel) candidatePanel.style.display = reTab === 'sport' ? 'none' : '';
+    if (sportPanel) sportPanel.style.display = reTab === 'sport' ? '' : 'none';
+    container.querySelectorAll('[data-action="re-tab"]').forEach(button => {
+      button.classList.toggle('secondary', button.dataset.tab !== reTab);
+    });
+  }
 
   function formatDob(iso) {
     if (!iso) return '';
@@ -178,6 +241,7 @@ export function setupResponsableExamens(container, state, render, supabase) {
   }
 
   function currentRows() {
+    if (reTab === 'sport') return sportCSVRows(sportRows, sportContext);
     return [
       ['BURKINA FASO', '', '', '', '', '', '', ''],
       ['La Patrie ou la Mort, nous vaincrons', '', '', '', '', '', '', ''],
@@ -196,8 +260,52 @@ export function setupResponsableExamens(container, state, render, supabase) {
   }
 
   function exportWord() {
-    if (!sheetEl) return;
-    downloadWord(sheetEl, 'liste_candidats_cep.doc', 'Liste des Candidats au CEP — Session ' + session);
+    const target = reTab === 'sport' ? sportSheetEl : sheetEl;
+    if (!target || !target.innerHTML.trim()) return;
+    downloadWord(
+      target,
+      reTab === 'sport' ? 'epreuve_sport_eps.doc' : 'liste_candidats_cep.doc',
+      reTab === 'sport' ? 'Épreuve de Sport — Vitesse & Saut' : 'Liste des Candidats au CEP — Session ' + session
+    );
+  }
+
+  async function loadSportForClass(classId) {
+    sportRows = [];
+    sportContext = {};
+    if (!sportSheetEl) return;
+    if (!classId) {
+      sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Sélectionnez une classe CM1 ou CM2.</p>';
+      return;
+    }
+    const { data: examRows } = await supabase
+      .from('exam_blancs')
+      .select('*')
+      .eq('class_id', classId)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    const exam = (examRows || [])[0];
+    if (!exam) {
+      sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe.</p>';
+      return;
+    }
+    const { data: studentsData } = await supabase
+      .from('students')
+      .select('*')
+      .eq('class_id', classId)
+      .order('full_name');
+    const records = await loadSportRecords(supabase, exam.id);
+    sportRows = computeSportRows(studentsData || [], records);
+    const cls = sportClasses.find(item => String(item.id) === String(classId)) || {};
+    const parts = [cls.name || cls.level || '', examSessionLabel(exam), session].filter(Boolean).join(' — ');
+    sportContext = {
+      classeLabel: parts,
+      sessionLabel: examSessionLabel(exam),
+      niveau: exam.niveau || '',
+      schoolName: schools.find(school => String(school.id) === String(cls.school_id))?.name
+        || (state.profile && (state.profile.ecole_nom || state.profile.schoolName)) || 'CEB de Bagré',
+      activeSchoolYear: session
+    };
+    sportSheetEl.innerHTML = renderSportSheetHTML(sportRows, sportContext);
   }
 
   async function loadData() {
@@ -208,8 +316,10 @@ export function setupResponsableExamens(container, state, render, supabase) {
         schools.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
     }
 
-    const { data: classesData } = await supabase.from('classes').select('id,name,level,school_id').order('name');
-    const cm2Classes = (classesData || []).filter(c => String(c.level || c.niveau || c.name || '').toUpperCase().includes('CM2'));
+    const { data: classesData } = await supabase.from('classes').select('id,name,level,niveau,school_id').order('name');
+    const allClasses = classesData || [];
+    sportClasses = allClasses.filter(isExamClass);
+    const cm2Classes = allClasses.filter(c => String(c.level || c.niveau || c.name || '').toUpperCase().includes('CM2'));
     const classIds = cm2Classes.map(c => c.id);
     let students = [];
     if (classIds.length) {
@@ -237,6 +347,16 @@ export function setupResponsableExamens(container, state, render, supabase) {
       };
     });
     applyFilters();
+    if (sportClassSelect) {
+      sportClassSelect.innerHTML = '<option value="">-- Choisir une classe --</option>' +
+        sportClasses.map(cls => `<option value="${esc(cls.id)}">${esc(cls.level || cls.name || cls.id)} — ${esc(schools.find(s => String(s.id) === String(cls.school_id))?.name || '')}</option>`).join('');
+      if (sportClasses.length) {
+        sportClassSelect.value = sportClasses[0].id;
+        await loadSportForClass(sportClasses[0].id);
+      } else if (sportSheetEl) {
+        sportSheetEl.innerHTML = '<p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans la CEB.</p>';
+      }
+    }
   }
 
   loadData().catch(error => {

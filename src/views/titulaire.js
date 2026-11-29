@@ -31,6 +31,22 @@ import {
   renderExamSyntheseHTML,
   splitStudentName
 } from '../utils/examens-blancs.js';
+import {
+  applySportResultToDOM,
+  computeSportRows,
+  isExamClass,
+  loadSportRecords,
+  normalizeExamSubjects,
+  renderSportSheetHTML,
+  saveSportAge,
+  saveSportRecords,
+  sportCSVRows,
+  sportExamNotes,
+  sportSubjectFor,
+  studentAgeValue,
+  updateSportRecord
+} from '../utils/examens-blancs-sport.js';
+import { normalizeStudentAge } from '../utils/baremeSportCEP.js';
 
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
@@ -107,6 +123,10 @@ export function setupTitulaire(container, state, render, supabase) {
   let examSubjects = [];
   let examNotes = [];
   let examSubjectId = null;
+  let examSportRecords = {};
+  let examSportRows = [];
+  let examSportSubjectId = null;
+  let examSportTab = 'notes';
   let editingId = null;
   let localClass = null;
   let myClassLevel = null;
@@ -2525,6 +2545,10 @@ export function setupTitulaire(container, state, render, supabase) {
           <button type="button" class="btn" data-action="create-exam">➕ Créer / Ouvrir l'examen blanc</button>
         </div>
       </div>
+      <div class="card no-print" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn ${examSportTab === 'notes' ? '' : 'secondary'}" data-action="exam-tab" data-tab="notes">📊 Notes & Résultats</button>
+        <button type="button" class="btn ${examSportTab === 'sport' ? '' : 'secondary'}" data-action="exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
+      </div>
       <div id="examBlancArea" style="margin-top:16px"></div>
     `;
 
@@ -2532,8 +2556,38 @@ export function setupTitulaire(container, state, render, supabase) {
     if (examSession) {
       await renderExamBlancSession(area, cls);
     } else {
-      area.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Sélectionnez le niveau puis cliquez sur « ➕ Créer / Ouvrir l\'examen blanc ».</p></div>';
+      area.innerHTML = `<div class="card"><p style="color:#64748b;margin:0">${examSportTab === 'sport'
+        ? "Créez d'abord un examen blanc pour saisir l'épreuve de sport."
+        : 'Sélectionnez le niveau puis cliquez sur « ➕ Créer / Ouvrir l\'examen blanc ».'}</p></div>`;
     }
+  }
+
+  function currentSportContext() {
+    return {
+      classeLabel: currentClass ? formatClassName(currentClass) : '',
+      sessionLabel: examSessionLabel(examSession),
+      niveau: examLevelLabel(examSession ? examSession.niveau : ''),
+      schoolName: state.profile ? (state.profile.ecole_nom || state.profile.schoolName || 'CEB de Bagré') : 'CEB de Bagré',
+      activeSchoolYear: state.activeSchoolYear || ''
+    };
+  }
+
+  function renderExamSportTab(area) {
+    area.innerHTML = `
+      <div class="card">
+        <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <h3 style="margin:0">🏃 Épreuve de Sport — Vitesse & Saut</h3>
+          <div class="top-actions">
+            <button type="button" class="btn" data-action="exam-sport-save">💾 Enregistrer les performances</button>
+            <button type="button" class="btn secondary" data-action="exam-sport-print">🖨️ Imprimer / PDF</button>
+            <button type="button" class="btn secondary" data-action="exam-sport-csv">📊 Exporter Excel</button>
+          </div>
+        </div>
+        <div id="examSportSheet" style="margin-top:12px">
+          ${renderSportSheetHTML(examSportRows, { ...currentSportContext(), editable: true })}
+        </div>
+      </div>
+    `;
   }
 
   async function renderExamBlancSession(area, cls) {
@@ -2543,15 +2597,25 @@ export function setupTitulaire(container, state, render, supabase) {
       supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', examSession.id)
     ]);
     examStudents = sortStudents(studentsRes.data || []);
-    examSubjects = subjectsRes.data || [];
-    examNotes = notesRes.data || [];
+    examSubjects = normalizeExamSubjects(subjectsRes.data || []);
+    examSportSubjectId = sportSubjectFor(examSubjects) ? sportSubjectFor(examSubjects).id : null;
+    examSportRecords = await loadSportRecords(supabase, examSession.id);
+    examSportRows = computeSportRows(examStudents, examSportRecords);
+    examNotes = [...(notesRes.data || []), ...sportExamNotes(examSportRows, examSportSubjectId)];
     if (!examSubjectId || !examSubjects.some(subject => subject.id === examSubjectId)) {
       examSubjectId = examSubjects.length ? examSubjects[0].id : null;
     }
 
+    if (examSportTab === 'sport') {
+      renderExamSportTab(area);
+      return;
+    }
+
     const rows = computeExamRows(examStudents, examSubjects, examNotes);
     const selected = examSubjects.find(subject => subject.id === examSubjectId) || examSubjects[0] || null;
-    const tables = renderExamEntryTable(rows, examSubjects, selected);
+    const tables = renderExamEntryTable(rows, examSubjects, selected, {
+      autoSubjectIds: examSportSubjectId ? [examSportSubjectId] : []
+    });
     const sessionLabel = examSessionLabel(examSession);
     const niveauLabel = examLevelLabel(examSession.niveau);
 
@@ -2700,6 +2764,7 @@ export function setupTitulaire(container, state, render, supabase) {
       const eleveId = input.dataset.student;
       const matiereId = input.dataset.subject;
       if (!eleveId || !matiereId) continue;
+      if (matiereId === examSportSubjectId) continue;
       const payload = {
         exam_blanc_id: examSession.id,
         eleve_id: eleveId,
@@ -2739,6 +2804,60 @@ export function setupTitulaire(container, state, render, supabase) {
     downloadCSV('fiche_synthese_examen_blanc.csv', rows);
   }
 
+  async function recomputeSportRow(studentId) {
+    const row = examSportRows.find(item => String(item.id) === String(studentId));
+    if (!row) return null;
+    const fresh = computeSportRows([row.student], examSportRecords)[0];
+    if (!fresh) return null;
+    fresh.index = row.index;
+    Object.assign(row, fresh);
+    examNotes = examNotes.filter(note => note.source !== 'sport-eps')
+      .concat(sportExamNotes(examSportRows, examSportSubjectId));
+    applySportResultToDOM(viewContainer, row, examSportSubjectId);
+    return row;
+  }
+
+  async function onSportInputChange(input) {
+    const studentId = input.dataset.student;
+    if (!studentId || !examSession) return;
+    const field = input.dataset.sportAge !== undefined ? 'age'
+      : (input.dataset.sportVitesse !== undefined ? 'vitesse' : 'saut');
+    updateSportRecord(examSportRecords, studentId, field, input.value);
+    const row = await recomputeSportRow(studentId);
+    recomputeExamAverages();
+    if (field === 'age' && row) {
+      await saveSportAge(supabase, studentId, row.age);
+      if (row.age == null || row.age === '') input.value = '';
+    }
+    await saveSportRecords(supabase, examSession.id, examSportRecords);
+  }
+
+  async function saveExamSport() {
+    if (!examSession) { alert('Créez ou ouvrez un examen blanc.'); return; }
+    const result = await saveSportRecords(supabase, examSession.id, examSportRecords);
+    gradeToast(result.ok && !result.skipped
+      ? 'Performances EPS enregistrées.'
+      : 'Performances EPS enregistrées localement.');
+  }
+
+  function examSportHTML() {
+    return renderSportSheetHTML(examSportRows, currentSportContext());
+  }
+
+  function openExamSportPreview() {
+    if (!examSession) { alert('Créez ou ouvrez un examen blanc.'); return; }
+    openPreview({
+      title: 'Épreuve de Sport — Vitesse & Saut',
+      html: examSportHTML(),
+      onPrint: () => window.print()
+    });
+  }
+
+  function exportExamSportCSV() {
+    if (!examSession) { alert('Créez ou ouvrez un examen blanc.'); return; }
+    downloadCSV('epreuve_sport_eps.csv', sportCSVRows(examSportRows, currentSportContext()));
+  }
+
   async function renderExports() {
     viewContainer.innerHTML = `
       <div class="card">
@@ -2764,6 +2883,10 @@ export function setupTitulaire(container, state, render, supabase) {
     const clsLevel = String(currentClass?.level || localClass?.level || myClassLevel || '').toUpperCase();
     const clsName = String(currentClass?.name || localClass?.name || '').toUpperCase();
     const isCM2 = clsLevel === 'CM2' || clsName.includes('CM2');
+    const isCm12 = isExamClass({ level: clsLevel, name: clsName });
+    const ageValue = isEdit
+      ? (student.age != null ? student.age : (studentAgeValue(student) ?? ''))
+      : '';
     const handicapChecked = isEdit && student.handicap && String(student.handicap).trim() !== '';
     const nameParts = isEdit ? studentNameParts(student) : { nom: '', prenom: '' };
     const currentStatus = isEdit && student.status === 'Redoublant' ? 'Redoublant' : 'Nouveau';
@@ -2794,6 +2917,12 @@ export function setupTitulaire(container, state, render, supabase) {
               <option value="Redoublant" ${currentStatus === 'Redoublant' ? 'selected' : ''}>Redoublant</option>
             </select>
           </div>
+          ${isCm12 ? `
+          <div class="form-group">
+            <label>Âge de l'élève (années)</label>
+            <input type="number" id="stuAge" min="6" max="25" step="1" value="${esc(ageValue)}" placeholder="Ex: 11">
+          </div>
+          ` : ''}
           ${isCM2 ? `
           <div class="form-group">
             <label>Date de naissance (obligatoire en CM2)</label>
@@ -2858,6 +2987,9 @@ export function setupTitulaire(container, state, render, supabase) {
       ? ((viewContainer.querySelector('#stuHandicapType').value || '').trim() || 'Oui')
       : '';
     const isCM2Class = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
+    const isExamCls = isExamClass(cls);
+    const ageInput = viewContainer.querySelector('#stuAge');
+    const age = isExamCls ? normalizeStudentAge(ageInput && ageInput.value) : null;
     const dobInput = viewContainer.querySelector('#stuDob');
     const lieuInput = viewContainer.querySelector('#stuLieuNaissance');
     const optionCepInput = viewContainer.querySelector('#stuOptionCep');
@@ -2871,6 +3003,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (editingId) {
       const { error } = await supabase.from('students').update({
         full_name, gender, status, edi, handicap,
+        ...(isExamCls ? { age } : {}),
         ...(isCM2Class ? { date_naissance: dateNaissance || null, lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
       }).eq('id', editingId);
       if (error) alert(error.message);
@@ -2879,6 +3012,7 @@ export function setupTitulaire(container, state, render, supabase) {
         class_id: cls.id,
         school_id: cls.school_id,
         full_name, gender, status, edi, handicap,
+        ...(isExamCls ? { age } : {}),
         ...(isCM2Class ? { date_naissance: dateNaissance || null, lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
       });
       if (error) alert(error.message);
@@ -3157,9 +3291,13 @@ export function setupTitulaire(container, state, render, supabase) {
     else if (action === 'cancel-student') renderSubView('eleves');
     else if (action === 'eval-save-notes') saveEvalNotes();
     else if (action === 'create-exam') createExamBlanc();
+    else if (action === 'exam-tab') { examSportTab = btn.dataset.tab || 'notes'; renderExamBlanc(); }
     else if (action === 'exam-save-notes') saveExamNotes();
     else if (action === 'exam-synthese-preview') openExamBlancPreview();
     else if (action === 'exam-synthese-csv') exportExamSyntheseCSV();
+    else if (action === 'exam-sport-save') saveExamSport();
+    else if (action === 'exam-sport-print') openExamSportPreview();
+    else if (action === 'exam-sport-csv') exportExamSportCSV();
     else if (action === 'export-students') exportStudentsCSV();
     else if (action === 'export-grades') exportGradesCSV();
   });
@@ -3185,6 +3323,10 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     if (e.target.classList.contains('exam-grade-input')) {
       recomputeExamAverages();
+      return;
+    }
+    if (e.target.classList.contains('sport-input')) {
+      onSportInputChange(e.target);
       return;
     }
     if (e.target.classList.contains('grade-input')) {

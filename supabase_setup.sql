@@ -670,6 +670,7 @@ alter table public.registre_configs add column if not exists visa_encadreur_sign
 alter table public.students add column if not exists date_naissance date;
 alter table public.students add column if not exists lieu_naissance text;
 alter table public.students add column if not exists option_cep text;
+alter table public.students add column if not exists age integer;
 alter table public.profiles add column if not exists est_actif boolean default true;
 alter table public.profiles add column if not exists lieu_travail text;
 alter table public.profiles add column if not exists division_classe text;
@@ -685,6 +686,16 @@ create table if not exists public.notes_examens_blancs (
   created_at timestamptz default now(),
   updated_at timestamptz default now(),
   unique(exam_blanc_id, eleve_id, matiere_id)
+);
+create table if not exists public.notes_sport_examens_blancs (
+  id uuid primary key default gen_random_uuid(),
+  exam_blanc_id uuid references public.exam_blancs(id) on delete cascade,
+  eleve_id uuid references public.students(id) on delete cascade,
+  vitesse numeric,
+  saut numeric,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  unique(exam_blanc_id, eleve_id)
 );
 create table if not exists public.annees_scolaires (
   id uuid primary key default gen_random_uuid(),

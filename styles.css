@@ -1121,6 +1121,9 @@ th {
 @page portrait { size: A4 portrait; margin: 12mm; }
 .landscape-sheet { page: landscape; }
 .monthly-register-sheet { page: landscape; }
+.sport-sheet { page: landscape; }
+.sport-sheet .table-wrap { overflow-x: auto; }
+.sport-sheet .sport-input { width: 68px; padding: 2px 3px; text-align: center; border: 1px solid #94a3b8; }
 .portrait-sheet, .bulletin-sheet, .arret-mois { page: portrait; }
 .synthese-sheet { page: syntheseLandscape; }
 .monthly-register-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }

@@ -157,13 +157,14 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
   const body = rows.map((row, index) => {
     const st = row.gender === 'F' ? EXAM_GIRL_STYLE : '';
     const { nom, prenom } = splitStudentName(row.full_name);
+    const auto = !!(subject && Array.isArray(options.autoSubjectIds) && options.autoSubjectIds.includes(subject.id));
     return `
       <tr data-exam-row="${esc(row.id)}" data-gender="${esc(row.gender)}">
         <td style="${st}">${index + 1}</td>
         <td style="${st}">${esc(nom)}</td>
         <td style="${st}">${esc(prenom)}</td>
         <td style="${st}">${row.gender === 'M' ? 'M' : (row.gender === 'F' ? 'F' : '')}</td>
-        <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="${esc(subject ? (row.values[subject.id] ?? '') : '')}" class="exam-grade-input" data-student="${esc(row.id)}" data-subject="${esc(subject ? subject.id : '')}"></td>
+        <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="${esc(subject ? (row.values[subject.id] ?? '') : '')}" class="exam-grade-input" data-student="${esc(row.id)}" data-subject="${esc(subject ? subject.id : '')}"${auto ? ' readonly title="Note calculée automatiquement depuis l\'épreuve de sport"' : ''}></td>
       </tr>`;
   }).join('') || '<tr><td colspan="5">Aucun élève</td></tr>';
 
@@ -186,7 +187,7 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
         <td style="${st}">${index + 1}</td>
         <td style="${st}"><strong>${esc(row.full_name)}</strong>${row.abandon ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
         <td style="${st}">${row.gender === 'M' ? 'M' : (row.gender === 'F' ? 'F' : '')}</td>
-        ${subjects.map(item => `<td style="${st}">${esc(row.values[item.id] ?? '')}</td>`).join('')}
+        ${subjects.map(item => `<td data-exam-subject="${esc(item.id)}" style="${st}">${esc(row.values[item.id] ?? '')}</td>`).join('')}
         <td data-exam-total="${esc(row.id)}" style="${EXAM_TOTAL_STYLE}${st}">${row.total != null ? row.total : '—'}</td>
         <td data-exam-moyenne="${esc(row.id)}" style="${EXAM_MOYENNE_STYLE}${st}">${row.moyenne != null ? row.moyenne.toFixed(2) : '—'}</td>
         <td data-exam-rang="${esc(row.id)}" style="${EXAM_RANG_STYLE}${st}">${esc(rangLabel(row))}</td>
