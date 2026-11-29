@@ -4,6 +4,7 @@
  */
 
 import * as XLSX from 'xlsx';
+import { sortStudents } from './students.js';
 
 const ROLE_LABELS = {
   titulaire: 'Titulaire',
@@ -51,7 +52,7 @@ export async function buildBackupPack(state, supabase) {
 
   try {
     if (role === 'titulaire' && profile.class_id) {
-      const students = await fetchAll(supabase, () => supabase.from('students').select('*').eq('class_id', profile.class_id).order('full_name'));
+      const students = sortStudents(await fetchAll(supabase, () => supabase.from('students').select('*').eq('class_id', profile.class_id).order('full_name')));
       addSheet(workbook, 'Eleves', students);
 
       const { data: subjects } = await supabase.from('matieres').select('*').eq('class_id', profile.class_id);
@@ -70,9 +71,9 @@ export async function buildBackupPack(state, supabase) {
       addSheet(workbook, 'Classes', classes);
 
       const classIds = classes.map(item => item.id);
-      const students = classIds.length
+      const students = sortStudents(classIds.length
         ? await fetchAll(supabase, () => supabase.from('students').select('*').in('class_id', classIds))
-        : [];
+        : []);
       addSheet(workbook, 'Eleves', students);
     } else if (role === 'encadreur') {
       const followed = profile.ecoles_encadrees || profile.followed_schools || [];

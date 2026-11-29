@@ -4,6 +4,7 @@
  */
 
 import { esc, formatClassName } from '../utils/format.js';
+import { sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary } from '../utils/synthese.js';
@@ -263,7 +264,7 @@ export function setupEncadreur(container, state, render, supabase) {
       supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id)
     ]);
     const subjects = subjectsRes.data || [];
-    const rows = computeExamRows(studentsRes.data || [], subjects, notesRes.data || []);
+    const rows = computeExamRows(sortStudents(studentsRes.data || []), subjects, notesRes.data || []);
     const tables = renderExamEntryTable(rows, subjects, subjects[0] || null);
     const classes = await supabase.from('classes').select('id,name,level,school_id').eq('id', classId).limit(1);
     const classe = (classes.data || [])[0] || {};
@@ -397,7 +398,7 @@ export function setupEncadreur(container, state, render, supabase) {
       configByMonth[c.mois] = c;
     });
     const closedMonths = months.filter(m => closedSet.has(m.name));
-    encMonthlyRows = computeMonthlyRegister(students || [], absences, startYear, joursPointesByMonth).filter(r => closedSet.has(r.name));
+    encMonthlyRows = computeMonthlyRegister(sortStudents(students || []), absences, startYear, joursPointesByMonth).filter(r => closedSet.has(r.name));
     encVisaDirecteurByMonth = {};
     encVisaEncadreurByMonth = {};
     encVisaDirectorStamps = {};
@@ -509,7 +510,7 @@ export function setupEncadreur(container, state, render, supabase) {
       return;
     }
     const { cls, schoolName, students, subjects, notes, term, pai } = currentEncQuarterly;
-    const list = students || [];
+    const list = sortStudents(students || []);
     const subjectRows = computeSubjectRows(list, subjects, notes, term);
     const averageSummary = computeClassAverageSummary(list, subjects, notes, term);
     const boys = list.filter(student => student.gender === 'M').length;
@@ -646,7 +647,7 @@ export function setupEncadreur(container, state, render, supabase) {
     const { data: cls } = await supabase.from('classes').select('*').eq('id', classId).single();
     if (!cls) { currentEncQuarterly = null; currentEncQuarterlySheetId = null; sheetEl.innerHTML = ''; return; }
     const { data: students } = await supabase.from('students').select('*').eq('class_id', classId).order('full_name');
-    const list = students || [];
+    const list = sortStudents(students || []);
     let subjects = (cls.subjects || []).map(s => ({ id: s.id, name: s.name, max: s.max, coef: s.coef || 1 }));
     const { data: matieres } = await supabase.from('matieres').select('*').eq('class_id', classId);
     if (matieres && matieres.length) subjects = matieres.map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
@@ -708,7 +709,7 @@ export function setupEncadreur(container, state, render, supabase) {
     ]);
     const titulaires = tituRes.data || [];
     const classes = classRes.data || [];
-    const students = stuRes.data || [];
+    const students = sortStudents(stuRes.data || []);
     const boys = students.filter(s => s.gender === 'M').length;
     const girls = students.filter(s => s.gender === 'F').length;
 
@@ -834,7 +835,7 @@ export function setupEncadreur(container, state, render, supabase) {
     const { data: cls } = await supabase.from('classes').select('*').eq('id', classId).single();
     if (!cls) { currentEncQuarterly = null; currentEncQuarterlySheetId = null; sheetEl.innerHTML = ''; return; }
     const { data: students } = await supabase.from('students').select('*').eq('class_id', classId).order('full_name');
-    const list = students || [];
+    const list = sortStudents(students || []);
     let subjects = (cls.subjects || []).map(s => ({ id: s.id, name: s.name, max: s.max, coef: s.coef || 1 }));
     const { data: matieres } = await supabase.from('matieres').select('*').eq('class_id', classId);
     if (matieres && matieres.length) subjects = matieres.map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));

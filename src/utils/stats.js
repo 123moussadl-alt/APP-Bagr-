@@ -5,6 +5,7 @@
  */
 
 import { normalizeNotes } from './format.js';
+import { sortStudents } from './students.js';
 
 function summarize(avgs) {
   if (!avgs.length) return { avg: null, passRate: 0, high: null, low: null, count: 0 };
@@ -89,7 +90,7 @@ export async function getStudentAnnual(supabase, cls, students) {
     notes = normalizeNotes(data || []);
   } catch (e) { notes = []; }
 
-  const list = students || [];
+  const list = sortStudents(students || []);
   const result = list.map(s => {
     const termAvg = (term) => {
       let sumPN = 0, sumCoef = 0, count = 0;

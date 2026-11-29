@@ -3,6 +3,7 @@
  */
 
 import { esc, formatClassName } from '../utils/format.js';
+import { sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { signatureBlockHTML } from '../utils/signature.js';
@@ -248,7 +249,7 @@ export function setupStatisticien(container, state, render, supabase) {
       ]);
       const failedResult = [studentsResult, schoolsResult, classesResult].find(result => result.error);
       if (failedResult) throw failedResult.error;
-      students = (studentsResult.data || []).filter(student => student.status !== 'A');
+      students = sortStudents(studentsResult.data || []).filter(student => student.status !== 'A');
       schools = mergeSchoolChoices(schoolsResult.data || []);
       classes = classesResult.data || [];
       renderView();

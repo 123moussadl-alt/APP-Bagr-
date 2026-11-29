@@ -1,4 +1,5 @@
 import { esc, normalizeNotes } from './format.js';
+import { sortStudents } from './students.js';
 import { computeSubjectRows } from './synthese.js';
 import { signatureBlockHTML } from './signature.js';
 
@@ -38,7 +39,7 @@ export async function loadSchoolTermData(supabase, schoolId) {
 
     return {
       cls,
-      students: studentsResult.data || [],
+      students: sortStudents(studentsResult.data || []),
       subjects,
       notes: normalizeNotes(notesResult.data || [])
     };

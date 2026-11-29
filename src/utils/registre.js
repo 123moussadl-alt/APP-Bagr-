@@ -4,6 +4,7 @@
  */
 
 import { esc } from './format.js';
+import { sortStudents } from './students.js';
 import { profileMatchesVisa, signaturePeopleHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
 const MOIS_NAMES = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
@@ -67,7 +68,7 @@ export function schoolMonths(startYear) {
 }
 
 export function computeMonthlyRegister(students, absences, startYear, joursPointesByMonth) {
-  const list = (students || []).filter(s => s.status !== 'A');
+  const list = sortStudents(students || []).filter(s => s.status !== 'A');
   const boys = list.filter(s => s.gender === 'M').length;
   const girls = list.filter(s => s.gender === 'F').length;
   const total = list.length;
@@ -296,7 +297,7 @@ export function halfDaysForMonthLabel(startYear, monthName) {
 }
 
 export function computeFicheArretMensuel(students, absences, monthInfo, joursValides) {
-  const list = (students || []).filter(s => s.status !== 'A');
+  const list = sortStudents(students || []).filter(s => s.status !== 'A');
   const boys = list.filter(s => s.gender === 'M').length;
   const girls = list.filter(s => s.gender === 'F').length;
   const total = list.length;

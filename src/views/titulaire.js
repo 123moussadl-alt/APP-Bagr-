@@ -4,6 +4,7 @@
  */
 
 import { esc, formatNumber, defaultSubjects, formatClassName } from '../utils/format.js';
+import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import { openPreview } from '../utils/preview.js';
@@ -274,7 +275,7 @@ export function setupTitulaire(container, state, render, supabase) {
       .map(link => link.profiles && link.profiles.full_name)
       .filter(Boolean);
 
-    const list = students || [];
+    const list = sortStudents(students || []);
     const boys = list.filter(s => s.gender === 'M').length;
     const girls = list.filter(s => s.gender === 'F').length;
 
@@ -301,7 +302,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td>${i + 1}</td>
                   <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td>${s.status === 'A' ? '<strong>A</strong>' : esc(s.status || 'Actif')}</td>
+                  <td>${esc(studentStatusLabel(s))}</td>
                   <td><button class="btn small danger" data-action="delete-student" data-id="${esc(s.id)}">🗑</button></td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
@@ -447,7 +448,7 @@ export function setupTitulaire(container, state, render, supabase) {
       .eq('class_id', cls.id)
       .order('full_name');
 
-    const list = students || [];
+    const list = sortStudents(students || []);
     currentStudents = list;
     const isCM2Class = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
 
@@ -466,7 +467,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td>${i + 1}</td>
                   <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td>${s.status === 'A' ? '<strong>A</strong>' : esc(s.status || 'Actif')}</td>
+                  <td>${esc(studentStatusLabel(s))}</td>
                   <td>${s.edi ? 'Oui' : '—'}</td>
                   <td>${s.handicap && String(s.handicap).trim() ? esc(s.handicap) : '—'}</td>
                   ${isCM2Class ? `<td>${esc(s.date_naissance || '—')}</td><td>${esc(s.lieu_naissance || '—')}</td><td>${esc(s.option_cep || '—')}</td>` : ''}
@@ -499,7 +500,7 @@ export function setupTitulaire(container, state, render, supabase) {
       .eq('class_id', cls.id)
       .order('full_name');
 
-    const list = students || [];
+    const list = sortStudents(students || []);
 
     const girlRowStyle = 'color:#dc2626;font-weight:600;';
     const splitName = (fullName) => {
@@ -906,7 +907,7 @@ export function setupTitulaire(container, state, render, supabase) {
     updateExamBlancNav();
     const subjects = await getSubjectsForClass(cls);
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
-    const list = students || [];
+    const list = sortStudents(students || []);
     const { data: notes } = await supabase.from('notes').select('*').eq('classe_id', cls.id);
     const allNotes = notes || [];
     let schoolName = '';
@@ -1265,7 +1266,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function loadAnnualData(cls) {
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
-    const list = students || [];
+    const list = sortStudents(students || []);
     return await getStudentAnnual(supabase, cls, list);
   }
 
@@ -1449,7 +1450,7 @@ export function setupTitulaire(container, state, render, supabase) {
     updateExamBlancNav();
     const subjects = await getSubjectsForClass(cls);
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
-    const list = students || [];
+    const list = sortStudents(students || []);
     const { data: notes } = await supabase.from('notes').select('*').eq('classe_id', cls.id);
     const allNotes = notes || [];
     let schoolName = '';
@@ -1834,7 +1835,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const wd = new Date(dateStr + 'T00:00:00').getDay();
     const isFullDay = (wd !== 3);
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
-    const all = students || [];
+    const all = sortStudents(students || []);
     const list = all.filter(s => s.status !== 'A');
     const excluded = all.filter(s => s.status === 'A').length;
     if (!pendingDayAttendance || pendingDayAttendance.date !== dateStr) {
@@ -2058,7 +2059,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) return renderClassSetup();
     currentClass = cls;
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id);
-    const allStudents = students || [];
+    const allStudents = sortStudents(students || []);
 
     const { data: presences } = await supabase.from('presences').select('*').eq('classe_id', cls.id);
     const absences = (presences || []).filter(p => p.statut === 'A');
@@ -2418,7 +2419,7 @@ export function setupTitulaire(container, state, render, supabase) {
       .select('*')
       .eq('class_id', evalClass.id)
       .order('full_name');
-    evalStudents = students || [];
+    evalStudents = sortStudents(students || []);
     if (!evalSubjectId || !evalSubjects.some(s => String(s.id) === String(evalSubjectId))) {
       evalSubjectId = evalSubjects[0] ? evalSubjects[0].id : null;
     }
@@ -2507,7 +2508,7 @@ export function setupTitulaire(container, state, render, supabase) {
       supabase.from('matieres').select('*').eq('class_id', cls.id).order('created_at'),
       supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', examSession.id)
     ]);
-    examStudents = studentsRes.data || [];
+    examStudents = sortStudents(studentsRes.data || []);
     examSubjects = subjectsRes.data || [];
     examNotes = notesRes.data || [];
     if (!examSubjectId || !examSubjects.some(subject => subject.id === examSubjectId)) {
@@ -2730,14 +2731,20 @@ export function setupTitulaire(container, state, render, supabase) {
     const clsName = String(currentClass?.name || localClass?.name || '').toUpperCase();
     const isCM2 = clsLevel === 'CM2' || clsName.includes('CM2');
     const handicapChecked = isEdit && student.handicap && String(student.handicap).trim() !== '';
+    const nameParts = isEdit ? studentNameParts(student) : { nom: '', prenom: '' };
+    const currentStatus = isEdit && student.status === 'Redoublant' ? 'Redoublant' : 'Nouveau';
 
     viewContainer.innerHTML = `
       <div class="card">
         <h3>${isEdit ? "Modifier l'élève" : 'Ajouter un élève'}</h3>
         <form id="studentForm">
           <div class="form-group">
-            <label>Nom et prénoms</label>
-            <input type="text" id="stuName" value="${isEdit ? esc(student.full_name) : ''}" required>
+            <label>Nom</label>
+            <input type="text" id="stuNom" value="${esc(nameParts.nom)}" required placeholder="Ex: KOUAME">
+          </div>
+          <div class="form-group">
+            <label>Prénom(s)</label>
+            <input type="text" id="stuPrenom" value="${esc(nameParts.prenom)}" required placeholder="Ex: Jean">
           </div>
           <div class="form-group">
             <label>Sexe</label>
@@ -2748,7 +2755,10 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <div class="form-group">
             <label>Statut</label>
-            <input type="text" id="stuStatus" value="${isEdit ? esc(student.status || 'Nouveau') : 'Nouveau'}">
+            <select id="stuStatus">
+              <option value="Nouveau" ${currentStatus === 'Nouveau' ? 'selected' : ''}>Nouveau</option>
+              <option value="Redoublant" ${currentStatus === 'Redoublant' ? 'selected' : ''}>Redoublant</option>
+            </select>
           </div>
           ${isCM2 ? `
           <div class="form-group">
@@ -2801,11 +2811,13 @@ export function setupTitulaire(container, state, render, supabase) {
     const cls = await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return; }
 
-    const full_name = (viewContainer.querySelector('#stuName').value || '').trim();
-    if (!full_name) { alert('Le nom est requis.'); return; }
+    const nom = (viewContainer.querySelector('#stuNom').value || '').trim();
+    const prenom = (viewContainer.querySelector('#stuPrenom').value || '').trim();
+    if (!nom || !prenom) { alert('Le nom et le prénom sont requis.'); return; }
+    const full_name = `${nom} ${prenom}`;
     const gender = viewContainer.querySelector('#stuGender').value;
     const abandon = viewContainer.querySelector('#stuAbandon') ? viewContainer.querySelector('#stuAbandon').checked : false;
-    const status = abandon ? 'A' : ((viewContainer.querySelector('#stuStatus').value || 'Nouveau').trim() || 'Nouveau');
+    const status = abandon ? 'A' : (viewContainer.querySelector('#stuStatus').value === 'Redoublant' ? 'Redoublant' : 'Nouveau');
     const edi = viewContainer.querySelector('#stuEdi').checked;
     const handicapChecked = viewContainer.querySelector('#stuHandicap').checked;
     const handicap = handicapChecked
@@ -2976,7 +2988,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (error || !exam) { alert('Erreur : ' + (error ? error.message : 'création impossible')); return; }
 
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id);
-    const rows = (students || []).map(student => ({
+    const rows = sortStudents(students || []).map(student => ({
       exam_blanc_id: exam.id,
       student_id: student.id,
       composed: false
@@ -2992,7 +3004,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) { alert('Aucune classe assignée.'); return; }
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
     const rows = [['N°', 'Nom et prénoms', 'Sexe', 'Statut']];
-    (students || []).forEach((s, i) => rows.push([i + 1, s.full_name, s.gender, s.status === 'A' ? 'A' : (s.status || 'Actif')]));
+    sortStudents(students || []).forEach((s, i) => rows.push([i + 1, studentFullName(s), s.gender, studentStatusLabel(s)]));
     downloadCSV(`eleves_${cls.name || 'classe'}.csv`, rows);
   }
 
@@ -3007,8 +3019,8 @@ export function setupTitulaire(container, state, render, supabase) {
 
     const header = ['N°', 'Élève', 'Sexe', 'Statut', ...subjects.map(s => s.name)];
     const rows = [header];
-    (students || []).forEach((s, i) => {
-      const cells = [i + 1, s.full_name, s.gender, s.status === 'A' ? 'A' : 'Actif'];
+    sortStudents(students || []).forEach((s, i) => {
+      const cells = [i + 1, studentFullName(s), s.gender, studentStatusLabel(s)];
       subjects.forEach(sub => {
         const v = map[`${s.id}:${sub.id}`];
         cells.push(v !== undefined && v !== null ? String(v) : '');

@@ -4,6 +4,7 @@
  */
 
 import { esc } from '../utils/format.js';
+import { sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton, downloadWord } from '../utils/export.js';
 
 const CEP_OPTIONS = ['CEP seul', 'CEP + EG', 'CEP + BP'];
@@ -213,7 +214,7 @@ export function setupResponsableExamens(container, state, render, supabase) {
     let students = [];
     if (classIds.length) {
       const { data: studentsData } = await supabase.from('students').select('*').in('class_id', classIds).order('full_name');
-      students = studentsData || [];
+      students = sortStudents(studentsData || []);
     }
     const classById = {};
     cm2Classes.forEach(c => { classById[c.id] = c; });

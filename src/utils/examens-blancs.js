@@ -5,6 +5,7 @@
  */
 
 import { esc } from './format.js';
+import { sortStudents } from './students.js';
 import { signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
 export const EXAM_LEVELS = ['Niveau École', 'Niveau CEB', 'Niveau Provincial'];
@@ -41,7 +42,7 @@ export function normalizeExamNotes(notes) {
 
 export function computeExamRows(students, subjects, notes) {
   const noteMap = normalizeExamNotes(notes);
-  const rows = (students || []).map(student => {
+  const rows = sortStudents(students || []).map(student => {
     let sumPoints = 0;
     let sumPN = 0;
     let sumCoef = 0;

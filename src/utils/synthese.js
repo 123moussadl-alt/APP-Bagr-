@@ -4,6 +4,7 @@
  */
 
 import { esc, formatClassName, normalizeNotes } from './format.js';
+import { sortStudents } from './students.js';
 import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
 import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
@@ -12,7 +13,7 @@ function round1(v) { return Math.round(v * 10) / 10; }
 
 export function computeSubjectRows(students, subjects, notes, term) {
   notes = normalizeNotes(notes);
-  const list = students || [];
+  const list = sortStudents(students || []);
   return (subjects || []).map(sub => {
     const subNotes = (notes || []).filter(n => n.trimestre === term && (n.matiere_id === sub.id || n.subject_id === sub.id));
     const max = parseFloat(sub.max) || 10;
@@ -39,7 +40,7 @@ export function computeSubjectRows(students, subjects, notes, term) {
 }
 
 export function computeClassAverageSummary(students, subjects, notes, term) {
-  const activeStudents = (students || []).filter(student => student.status !== 'A');
+  const activeStudents = sortStudents(students || []).filter(student => student.status !== 'A');
   const normalizedNotes = normalizeNotes(notes);
   const averages = [];
 
@@ -105,7 +106,7 @@ export function renderBilanTrimestrielHTML({
   directorStampSVG = '',
   editable, activeSchoolYear, conseilByClass, attendanceRate: attendanceRateProp, registres
 }) {
-  const list = students || [];
+  const list = sortStudents(students || []);
   const boys = list.filter(s => s.gender === 'M');
   const girls = list.filter(s => s.gender === 'F');
   const year = activeSchoolYear || '';

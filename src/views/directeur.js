@@ -4,6 +4,7 @@
  */
 
 import { esc, formatClassName, normalizeNotes } from '../utils/format.js';
+import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -478,7 +479,7 @@ export function setupDirecteur(container, state, render, supabase) {
     let totalStudents = 0, totalBoys = 0, totalGirls = 0;
     for (const cls of classes) {
       const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id);
-      const list = students || [];
+      const list = sortStudents(students || []);
       const boys = list.filter(s => s.gender === 'M').length;
       const girls = list.filter(s => s.gender === 'F').length;
       totalStudents += list.length;
@@ -994,7 +995,7 @@ export function setupDirecteur(container, state, render, supabase) {
       supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id)
     ]);
     const subjects = subjectsRes.data || [];
-    const rows = computeExamRows(studentsRes.data || [], subjects, notesRes.data || []);
+    const rows = computeExamRows(sortStudents(studentsRes.data || []), subjects, notesRes.data || []);
     const tables = renderExamEntryTable(rows, subjects, subjects[0] || null);
     const classe = (await getClasses()).find(cls => cls.id === classId) || {};
     const context = {
@@ -1100,7 +1101,7 @@ export function setupDirecteur(container, state, render, supabase) {
       if (c.mois_cloture) closed.push(c.mois);
     });
     const closedMonths = months.filter(m => closed.includes(m.name));
-    dirMonthlyRows = computeMonthlyRegister(students || [], absences, startYear, joursByMonth).filter(r => closed.includes(r.name));
+    dirMonthlyRows = computeMonthlyRegister(sortStudents(students || []), absences, startYear, joursByMonth).filter(r => closed.includes(r.name));
     dirVisaDirecteurByMonth = {};
     dirVisaEncadreurByMonth = {};
     closedMonths.forEach(m => {
@@ -1285,7 +1286,7 @@ export function setupDirecteur(container, state, render, supabase) {
     const { data: cls } = await supabase.from('classes').select('*').eq('id', clsId).single();
     if (!cls) { sheetsEl.innerHTML = ''; return; }
     const { data: students } = await supabase.from('students').select('*').eq('class_id', clsId).order('full_name');
-    const list = students || [];
+    const list = sortStudents(students || []);
     let subjects = (cls.subjects || []).map(s => ({ id: s.id, name: s.name, max: s.max, coef: s.coef || 1 }));
     const { data: matieres } = await supabase.from('matieres').select('*').eq('class_id', clsId);
     if (matieres && matieres.length) subjects = matieres.map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
@@ -1372,7 +1373,7 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       bilanClassesData.push({
         cls,
-        students: studentsResult.data || [],
+        students: sortStudents(studentsResult.data || []),
         subjects,
         notes: normalizeNotes(notesResult.data || [])
       });
@@ -1756,7 +1757,7 @@ export function setupDirecteur(container, state, render, supabase) {
       supabase.from('students').select('*').eq('school_id', sid).order('full_name')
     ]);
     const school = schoolRes.data;
-    const studentList = studentsRes.data || [];
+    const studentList = sortStudents(studentsRes.data || []);
     const boys = studentList.filter(s => s.gender === 'M').length;
     const girls = studentList.filter(s => s.gender === 'F').length;
 
@@ -1838,7 +1839,7 @@ export function setupDirecteur(container, state, render, supabase) {
                   <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}</td>
                   <td>${s.gender === 'M' ? 'M' : `<span style="color:#dc2626">F</span>`}</td>
                   <td>${esc(className[s.class_id] || '—')}</td>
-                  <td>${s.status === 'A' ? '<strong>A</strong>' : esc(s.status || 'Actif')}</td>
+                  <td>${esc(studentStatusLabel(s))}</td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
             </tbody>
