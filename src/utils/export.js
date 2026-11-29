@@ -156,6 +156,9 @@ export async function exportPDF(element, filename, options = {}) {
     .digital-signature-person { display: flex !important; flex-direction: column !important; align-items: center !important; text-align: center !important; }
     .digital-signature-title, .digital-signature-name { font-weight: 700 !important; text-align: center !important; }
     .digital-signature-stamp { display: block !important; margin: 4px auto !important; max-height: 44px !important; width: auto !important; height: auto !important; object-fit: contain !important; }
+    .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%) !important; }
+    .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 48px !important; }
+    .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 82px !important; height: 82px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
     .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 12px !important; }
     .bulletin-sheet { width: 100% !important; max-width: 100% !important; break-inside: avoid; page-break-after: always; }
     .bulletin-sheet:last-child { break-after: auto; page-break-after: auto; }
@@ -222,6 +225,9 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .digital-signature-person { display: flex !important; flex-direction: column !important; align-items: center !important; text-align: center !important; }
     .digital-signature-title, .digital-signature-name { font-weight: 700 !important; text-align: center !important; }
     .digital-signature-stamp { display: block !important; margin: 4px auto !important; max-height: 44px !important; width: auto !important; height: auto !important; object-fit: contain !important; }
+    .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%) !important; }
+    .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 48px !important; }
+    .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 82px !important; height: 82px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
     .digital-signature-people { text-align: center !important; }
     .arret-mois > div:last-child { margin-top: 12px !important; gap: 12px !important; font-size: 12px !important; }
     .arret-mois > div:last-child > div { min-width: 0 !important; }

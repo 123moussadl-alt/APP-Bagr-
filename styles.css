@@ -1417,6 +1417,15 @@ body.comfortable .role-main .card { padding: 22px; }
 .digital-signature-name { font-weight: 700; line-height: 1.3; }
 .digital-signature-block { text-align: center; }
 .digital-signature-people { display: flex; justify-content: center; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.digital-signature-ink { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 48px; }
+.digital-signature-ink .digital-signature-stamp { position: relative; z-index: 2; }
+.blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%); }
+.blue-circular-stamp { position: absolute; left: 50%; top: 50%; width: 82px; height: 82px; transform: translate(-50%, -50%); opacity: .92; pointer-events: none; z-index: 1; }
+.settings-stamp-layout { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.settings-stamp-preview { width: 125px; height: 125px; flex: 0 0 125px; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; }
+.settings-stamp-preview .blue-circular-stamp { position: static; width: 125px; height: 125px; transform: none; opacity: 1; }
+.settings-stamp-controls { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 10px; }
+.settings-stamp-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 @media (max-height: 520px) {
   #signatureModalOverlay { align-items: flex-start; }
 }

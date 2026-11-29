@@ -325,7 +325,7 @@ export function computeFicheArretMensuel(students, absences, monthInfo, joursVal
   };
 }
 
-export function renderFicheArretMensuelHTML({ schoolName, className, monthName, data, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureProfile, showVisaButton, onVisaLabel, directorStamp }) {
+export function renderFicheArretMensuelHTML({ schoolName, className, monthName, data, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureProfile, showVisaButton, onVisaLabel, directorStamp, directorStampSVG = '', cebStampSVG = '', cebSignatureUrl = '', cebName = '' }) {
   const r = data;
   const fmt = (v) => v == null ? '0' : String(v);
   const teacherTxt = (teacherNames && teacherNames.length) ? teacherNames.join(', ') : 'Le(s) Titulaire(s)';
@@ -334,9 +334,14 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
   const directorDate = (stamp && stamp.date) || '';
   const directorSignature = (stamp && stamp.signatureUrl) || signatureUrlForProfile(visaDirecteurSignatureProfile);
   const directorFooter = `<div style="border-top:1px solid #cbd5e1;padding-top:6px">
-    ${signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directorName, signatureUrl: directorSignature, alt: 'Signature du Directeur' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
+    ${signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directorName, signatureUrl: directorSignature, stamp: directorStampSVG, alt: 'Signature du Directeur' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
     ${directorDate ? `<div style="margin-top:4px;text-align:center">Vu ce jour ${esc(directorDate)}</div>` : ''}
   </div>`;
+  const cebBlock = cebStampSVG
+    ? `<div style="min-width:220px;text-align:center">
+        <div style="border-top:1px solid #cbd5e1;padding-top:6px">${signatureStackHTML({ label: 'Le Chef de la CEB', name: cebName, signatureUrl: cebSignatureUrl, stamp: cebStampSVG, alt: 'Signature du Chef de la CEB' })}</div>
+      </div>`
+    : '';
   return `
     <div class="arret-mois" style="font-family:inherit;width:100%;max-width:100%;background:#ffffff;color:#111827;padding:8px;box-sizing:border-box;font-size:14px;line-height:1.6">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px">
@@ -423,6 +428,7 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
         <div style="min-width:220px;text-align:center">
           ${directorFooter}
         </div>
+        ${cebBlock}
       </div>
     </div>`;
 }

@@ -54,8 +54,8 @@ function metaBox(label, value, isInput = false, inputProps = '') {
     </div>`;
 }
 
-function footer(structureLabel, date, signerLabel, signatureUrl, leftNote, signerName = '') {
-  const signer = signatureStackHTML({ label: signerLabel, name: signerName, signatureUrl, alt: 'Signature' });
+function footer(structureLabel, date, signerLabel, signatureUrl, leftNote, signerName = '', signerStamp = '') {
+  const signer = signatureStackHTML({ label: signerLabel, name: signerName, signatureUrl, stamp: signerStamp, alt: 'Signature' });
   return `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-top:16px;font-size:9pt">
       <div style="flex:1;text-align:left">
@@ -79,6 +79,7 @@ export function renderFicheA({
   agents = [],
   signerLabel = 'Le Directeur',
   signerName = '',
+  signerStamp = '',
   signatureUrl = '',
   actionName = 'data-action="agent-set-presence"',
   agentAttr = 'data-agent-id',
@@ -168,12 +169,12 @@ export function renderFicheA({
       ${footer(structure, date, signerLabel, signatureUrl, `
         <div style="text-decoration:underline;font-weight:700">NB :</div>
         <div>la colonne <span style="text-decoration:underline">Heure</span> indique la situation où l'absence est inférieure à la journée du travail</div>
-        <div>la colonne <span style="text-decoration:underline">Jour</span> renseigne la situation où l'absence est égale à la journée du travail</div>`, signerName)}
+        <div>la colonne <span style="text-decoration:underline">Jour</span> renseigne la situation où l'absence est égale à la journée du travail</div>`, signerName, signerStamp)}
     </div>`;
 }
 
 export function renderFicheB({
-  structure, date, mois, annee, rows = [], signerLabel = 'Le Directeur', signerName = '', signatureUrl = '', editable = false,
+  structure, date, mois, annee, rows = [], signerLabel = 'Le Directeur', signerName = '', signerStamp = '', signatureUrl = '', editable = false,
   agentAttr = 'data-agent'
 }) {
   const body = (rows || []).map((row, index) => {
@@ -230,6 +231,6 @@ export function renderFicheB({
       </table>
       ${footer(structure, date, signerLabel, signatureUrl, `
         <div style="text-decoration:underline;font-weight:700">NB :</div>
-        <div>Il s'agit d'indiquer dans cette colonne <span style="text-decoration:underline">Heure</span> la sommation des absences inférieures à une journée du travail au cours du mois</div>`, signerName)}
+        <div>Il s'agit d'indiquer dans cette colonne <span style="text-decoration:underline">Heure</span> la sommation des absences inférieures à une journée du travail au cours du mois</div>`, signerName, signerStamp)}
     </div>`;
 }

@@ -10,6 +10,7 @@ import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTa
 import { openPreview } from '../utils/preview.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles } from '../utils/teachers.js';
+import { stampHTMLForProfile } from '../utils/stamp.js';
 import { computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML } from '../utils/synthese.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
 import {
@@ -98,6 +99,8 @@ export function setupDirecteur(container, state, render, supabase) {
   const pageTitle = container.querySelector('#pageTitle');
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const actualProfile = state.realProfile || state.profile || {};
+  const stampProfile = { ...actualProfile, role: state.profile?.role || actualProfile.role };
+  const directorStampSVG = stampHTMLForProfile(stampProfile, actualProfile.ecole_nom || actualProfile.school_id || '');
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
@@ -667,6 +670,7 @@ export function setupDirecteur(container, state, render, supabase) {
       agents,
       signerLabel: 'Le Directeur',
       signerName: state.profile ? (state.profile.full_name || '') : '',
+      signerStamp: directorStampSVG,
       signatureUrl: state.profile ? signatureUrlForProfile(state.profile) : '',
       actionName: 'data-action="agent-set-presence"',
       agentAttr: 'data-agent-id',
@@ -779,6 +783,7 @@ export function setupDirecteur(container, state, render, supabase) {
           rows,
           signerLabel: 'Le Directeur',
           signerName: state.profile ? (state.profile.full_name || '') : '',
+          signerStamp: directorStampSVG,
           signatureUrl: state.profile ? signatureUrlForProfile(state.profile) : '',
           editable: true,
           agentAttr: 'data-agent'
@@ -1154,7 +1159,8 @@ export function setupDirecteur(container, state, render, supabase) {
       visaDirecteurSignatureProfile: directorSigners.length && profileMatchesVisa(dirCurrentFiche.visaDirecteur, actualProfile) ? actualProfile : null,
       showVisaButton: true,
       onVisaLabel: 'visa-directeur',
-      directorStamp: dirVisaDirectorStamps[dirCurrentFiche.monthName] || null
+      directorStamp: dirVisaDirectorStamps[dirCurrentFiche.monthName] || null,
+      directorStampSVG
     });
     renderDirRegSummaryPanel(cls);
   }
@@ -1630,6 +1636,7 @@ export function setupDirecteur(container, state, render, supabase) {
         teacherSigners,
         visaDirecteur,
         visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
+        directorStampSVG,
         editable: false,
         activeSchoolYear: state.activeSchoolYear
       });

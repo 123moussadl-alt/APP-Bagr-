@@ -101,6 +101,7 @@ export function latestClosedMonthAttendanceRate(registres, term) {
 export function renderBilanTrimestrielHTML({
   schoolName, cls, students, subjects, notes, term, pai,
   teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl,
+  directorStampSVG = '', cebStampSVG = '', cebSignatureUrl = '', cebName = '',
   editable, activeSchoolYear, conseilByClass, attendanceRate: attendanceRateProp, registres
 }) {
   const list = students || [];
@@ -108,6 +109,9 @@ export function renderBilanTrimestrielHTML({
   const girls = list.filter(s => s.gender === 'F');
   const year = activeSchoolYear || '';
   const className = formatClassName(cls || {});
+  const cebBlock = cebStampSVG
+    ? signatureStackHTML({ label: 'Le Chef de la CEB', name: cebName, signatureUrl: cebSignatureUrl, stamp: cebStampSVG, alt: 'Signature du Chef de la CEB' })
+    : '';
   const termLabel = term === 1 ? '1' : (term === 2 ? '2' : '3');
 
   // élèves ayant composé (au moins une note ce trimestre, hors abandon)
@@ -352,13 +356,16 @@ export function renderBilanTrimestrielHTML({
             return `<div style="border:1px solid #000;padding:4px;min-height:48px">${stacks}</div>`;
           }).join('')}
         </div>
-        <div style="display:flex;justify-content:space-between;gap:24px">
+        <div style="display:flex;justify-content:space-between;gap:${cebBlock ? '12px' : '24px'}">
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
           </div>
           <div style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:4px">${signatureStackHTML({ label: "Monsieur le Directeur de l'école", name: visaDirecteur, signatureUrl: visaDirecteurSignatureUrl, alt: 'Signature du Directeur' })}</div>
+            <div style="border-top:1px solid #333;padding-top:4px">${signatureStackHTML({ label: "Monsieur le Directeur de l'école", name: visaDirecteur, signatureUrl: visaDirecteurSignatureUrl, stamp: directorStampSVG, alt: 'Signature du Directeur' })}</div>
           </div>
+          ${cebBlock ? `<div style="flex:1;text-align:center">
+            <div style="border-top:1px solid #333;padding-top:4px">${cebBlock}</div>
+          </div>` : ''}
         </div>
       </div>
     </div>`;
