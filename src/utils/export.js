@@ -1,12 +1,14 @@
 /**
  * Utilitaires d'export universels (sans macros VBA).
- * - downloadCSV : CSV compatible Excel / WPS Office / Excel Mobile.
- * - exportPDF   : téléchargement PDF côté client.
- * - downloadWord: document Word compatible au format HTML .doc.
- * - printPage   : impression via le navigateur.
+ * - downloadCSV  : CSV compatible Excel / WPS Office / Excel Mobile.
+ * - downloadXLSX : classeur .xlsx natif, sans macros.
+ * - exportPDF    : téléchargement PDF côté client.
+ * - downloadWord : document Word compatible au format HTML .doc.
+ * - printPage    : impression via le navigateur.
  */
 
 import html2pdf from 'html2pdf.js';
+import * as XLSX from 'xlsx';
 
 export function downloadCSV(filename, rows, sep = ';') {
   const csv = rows.map(r => r.map(c => {
@@ -23,6 +25,51 @@ export function downloadCSV(filename, rows, sep = ';') {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Télécharge un classeur Excel .xlsx (sans macros) construit à partir de
+ * feuilles { name, rows }, où rows est un tableau de tableaux (AOA).
+ * La première ligne de chaque feuille sert d'en-tête.
+ */
+export function downloadXLSX(filename, sheets, options = {}) {
+  const definitions = Array.isArray(sheets)
+    ? sheets
+    : [{ name: options.sheetName || 'Donnees', rows: sheets }];
+
+  const workbook = XLSX.utils.book_new();
+  definitions.forEach((definition, index) => {
+    const rows = Array.isArray(definition?.rows) ? definition.rows : [];
+    const worksheet = XLSX.utils.aoa_to_sheet(rows.length ? rows : [['Aucune donnée']]);
+
+    const widths = (rows[0] || []).map((_, columnIndex) => {
+      const longest = rows.slice(0, 30).reduce((max, row) => {
+        const value = row[columnIndex];
+        return Math.max(max, value == null ? 0 : String(value).length);
+      }, 0);
+      return { wch: Math.min(60, Math.max(10, longest + 2)) };
+    });
+    if (widths.length) worksheet['!cols'] = widths;
+
+    const fallbackName = `Feuille${index + 1}`;
+    const sheetName = String(definition?.name || fallbackName)
+      .replace(/[\\/?*[\]:]/g, '_')
+      .slice(0, 31) || fallbackName;
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+  });
+
+  const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = safeFilename(filename, 'xlsx');
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 function safeFilename(filename, extension) {

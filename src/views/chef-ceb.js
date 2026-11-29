@@ -1,12 +1,12 @@
 /** Espace Chef de la CEB : consultation centralisée des fiches, registres et agents. */
 import { esc, formatClassName } from '../utils/format.js';
-import { downloadCSV, printPage } from '../utils/export.js';
+import { downloadXLSX, printPage } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
-import { renderBilanTrimestrielHTML } from '../utils/synthese.js';
+import { computeSubjectRows, renderBilanTrimestrielHTML } from '../utils/synthese.js';
 import { computeFicheArretMensuel, computeMonthlyRegister, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, schoolMonths } from '../utils/registre.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
 
@@ -16,7 +16,7 @@ const OFFICE_ROLES = ['encadreur', 'chef_personnel', 'chef-personnel', 'statisti
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses (École &amp; Classe)</button><button class="nav-item" data-view="registres">📅 Registres d'appels &amp; Arrêts mensuels</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses (École &amp; Classe)</h1><p id="pageSubtitle">BILAN trimestriel officiel — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses</h1><p id="pageSubtitle">Filtrées par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
@@ -27,11 +27,12 @@ export function setupChefCEB(container, state, render, supabase) {
   let selectedMonth = REGISTER_MONTHS.includes(monthName()) ? monthName() : 'Octobre', registerMode = 'daily';
   let staffProfiles = [], staffSchools = [], staffClasses = [], staffSearch = '', staffSchoolFilter = '';
   let presenceProfiles = [], presenceSchools = [], presenceDate = isoToday(), presenceMonth = monthName(), presenceRecords = [], presenceMonthRecords = [];
+  let currentFiche = null, currentRegister = null, currentDirectors = [];
   const headings = {
-    fiches: ['Fiches Synthèses (École & Classe)', 'BILAN trimestriel officiel — lecture seule'],
-    registres: ["Registres d'appels & Arrêts mensuels", 'Consultation par école, classe et mois'],
+    fiches: ['Fiches Synthèses', 'Filtrées par École, Classe et Trimestre — lecture seule'],
+    registres: ["Registre d'appel journalier & Fiche d'arrêt mensuel", 'Filtrés par École, Classe et Mois'],
     agents: ['Liste de tous les agents de la CEB', 'Répertoire complet des agents et enseignants enregistrés'],
-    directeurs: ['Liste des Directeurs et Contacts', 'Répertoire automatiquement chargé depuis public.profiles'],
+    directeurs: ['Liste des Directeurs et Contacts', 'Chargement automatique — aucun enregistrement requis'],
     presence: ['Présence des agents (Fiches A & B)', 'Directeurs et agents du bureau de la CEB — Chef de la CEB exclu']
   };
   function isoToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
@@ -39,6 +40,8 @@ export function setupChefCEB(container, state, render, supabase) {
   function errorCard(error, label = 'charger les données') { return `<div class="card" role="alert" style="color:#b91c1c">Impossible de ${esc(label)} : ${esc(error?.message || error || 'Erreur inconnue')}</div>`; }
   function selectedSchool() { return schools.find(school => String(school.id) === String(selectedSchoolId)) || null; }
   function phoneOf(profile) { return profile.whatsapp || profile.whatsapp_phone || profile.telephone || '—'; }
+  function agentGender(profile) { const value = String(profile.sexe || profile.gender || '').toUpperCase(); return value === 'M' || value === 'F' ? value : '—'; }
+  function directorPhone(profile) { return profile.telephone || '—'; }
   function profileSchoolName(profile, list = staffSchools) { const id = profile.school_id || profile.ecole_id; return profile.ecole_nom || list.find(s => String(s.id) === String(id))?.name || (profile.structure && profile.structure !== 'CEB de Bagré' ? profile.structure : 'CEB de Bagré'); }
   function profileClassName(profile) { const cls = staffClasses.find(row => String(row.id) === String(profile.class_id || profile.classe_id)); return profile.classe_tenue || profile.classe_niveau || (cls ? formatClassName(cls) : '—'); }
   function printSheet(selector, title) { const sheet = viewContainer.querySelector(selector); if (sheet) openPreview({ title, html: sheet.innerHTML, onPrint: printPage }); }
@@ -76,8 +79,53 @@ export function setupChefCEB(container, state, render, supabase) {
       const cls = classR.data; let teachers = (linksR.data || []).map(row => row.profiles).filter(Boolean);
       if (!teachers.length && cls.titulaire_id) { const teacherR = await supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle(); if (teacherR.error) throw teacherR.error; if (teacherR.data) teachers = [teacherR.data]; }
       const pai = await loadPaiRecord(supabase, selectedClassId, selectedTerm); const visa = (configsR.data || []).map(row => row.visa_directeur).find(Boolean) || ''; const director = directorR.data;
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName: selectedSchool()?.name || '—', cls, students: studentsR.data || [], subjects: (subjectsR.data || []).map(row => ({ id: row.id, name: row.nom, max: row.bareme, coef: row.coefficient ?? 1 })), notes: notesR.data || [], term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', editable: false, activeSchoolYear: state.activeSchoolYear })}`;
+      const students = studentsR.data || [];
+      const subjects = (subjectsR.data || []).map(row => ({ id: row.id, name: row.nom, max: row.bareme, coef: row.coefficient ?? 1 }));
+      const notes = notesR.data || [];
+      const schoolName = selectedSchool()?.name || '—';
+      currentFiche = { schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teachers };
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term: selectedTerm, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', editable: false, activeSchoolYear: state.activeSchoolYear })}`;
     } catch (error) { target.innerHTML = errorCard(error, 'charger le BILAN trimestriel'); }
+  }
+
+  function exportFicheExcel() {
+    if (!currentFiche) return;
+    const { schoolName, cls, students, subjects, notes, term, teachers } = currentFiche;
+    const className = formatClassName(cls) || 'Classe';
+    const subjectRows = computeSubjectRows(students, subjects, notes, term);
+    const sheetRows = [
+      ['École', schoolName],
+      ['Classe', className],
+      ['Trimestre', `T${term}`],
+      ['Année scolaire', state.activeSchoolYear || ''],
+      ['Enseignant(s)', teachers.map(p => p.full_name).filter(Boolean).join(', ') || '—'],
+      [],
+      ['Matière', 'Barème', 'Composants G', 'Réussis G', 'Composants F', 'Réussis F', 'Total composé', 'Total réussis', '% G', '% F', '% T'],
+      ...subjectRows.map(row => [row.name, row.max, row.bComp, row.bPass, row.gComp, row.gPass, row.tComp, row.tPass, row.pctG, row.pctF, row.pctT])
+    ];
+    const averages = (students || []).filter(student => student.status !== 'A').map(student => {
+      let weighted = 0, totalCoef = 0, count = 0;
+      (subjects || []).forEach(subject => {
+        const note = (notes || []).find(row =>
+          (row.eleve_id || row.student_id) === student.id &&
+          (row.matiere_id || row.subject_id) === subject.id &&
+          row.trimestre === term && row.note != null && row.note !== ''
+        );
+        if (!note) return;
+        const value = parseFloat(note.note);
+        if (!Number.isFinite(value)) return;
+        const coefficient = parseFloat(subject.coef) || 1;
+        weighted += (value / (parseFloat(subject.max) || 10)) * coefficient;
+        totalCoef += coefficient;
+        count++;
+      });
+      if (!count || !totalCoef) return null;
+      return [student.full_name || '', student.gender || '', Math.round((weighted / totalCoef) * 1000) / 100];
+    }).filter(Boolean);
+    downloadXLSX(`fiche_synthese_${String(className).replace(/\s+/g, '_')}_T${term}.xlsx`, [
+      { name: 'Fiche synthese', rows: sheetRows },
+      { name: 'Moyennes eleves', rows: [['Nom et Prénom(s)', 'Sexe', 'Moyenne /10'], ...averages] }
+    ]);
   }
 
   function monthInfo() { const start = parseInt(String(state.activeSchoolYear || '2026-2027').split('-')[0], 10) || new Date().getFullYear(); const found = schoolMonths(start).find(row => row.name === selectedMonth); return found ? { ...found, monthName: found.name } : { name: 'Juin', monthName: 'Juin', year: start + 1, month: 5 }; }
@@ -98,11 +146,66 @@ export function setupChefCEB(container, state, render, supabase) {
   }
   function renderDailyRegister(target, ctx) {
     const info = monthInfo(), config = ctx.configs.find(row => row.mois === selectedMonth) || {}, dates = (config.jours_valides?.length ? config.jours_valides : (config.jours_pointes?.length ? config.jours_pointes : weekdays(info))).slice(0, 31), absent = new Set(ctx.presences.filter(row => row.statut === 'A').map(row => `${row.eleve_id}|${row.date_jour}`)), students = ctx.students.filter(row => row.status !== 'A');
-    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn secondary" data-action="register-print">🖨️ Imprimer / PDF</button></div><section class="monthly-register-sheet"><h3 style="margin-top:0">📋 Registre d'appel journalier — ${esc(selectedMonth)}</h3><p><strong>École :</strong> ${esc(ctx.schoolName)} &nbsp; <strong>Classe :</strong> ${esc(formatClassName(ctx.cls))}</p><div class="table-wrap" style="overflow-x:auto"><table style="min-width:${Math.max(900, 260 + dates.length * 42)}px"><thead><tr><th rowspan="2">N°</th><th rowspan="2">Nom et Prénom(s)</th><th rowspan="2">Sexe</th><th colspan="${dates.length}">Jours pointés</th><th rowspan="2">Abs.</th></tr><tr>${dates.map(d => `<th>${esc(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${students.map((student, index) => { const count = dates.filter(d => absent.has(`${student.id}|${d}`)).length, female = String(student.gender || '').toUpperCase() === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${index + 1}</td><td>${esc(student.full_name || '')}</td><td>${esc(student.gender || '—')}</td>${dates.map(d => `<td style="text-align:center;color:${absent.has(`${student.id}|${d}`) ? '#dc2626' : '#16a34a'};font-weight:700">${absent.has(`${student.id}|${d}`) ? 'A' : 'P'}</td>`).join('')}<td style="text-align:center;color:#dc2626;font-weight:700">${count}</td></tr>`; }).join('') || `<tr><td colspan="${dates.length + 4}">Aucun élève enregistré.</td></tr>`}</tbody></table></div><p style="margin-bottom:0;color:#64748b">P = Présent · A = Absent. Consultation en lecture seule.</p></section>`;
+    currentRegister = { mode: 'daily', ctx, dates, absent };
+    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="register-print">🖨️ Imprimer / PDF</button></div><section class="monthly-register-sheet"><h3 style="margin-top:0">📋 Registre d'appel journalier — ${esc(selectedMonth)}</h3><p><strong>École :</strong> ${esc(ctx.schoolName)} &nbsp; <strong>Classe :</strong> ${esc(formatClassName(ctx.cls))}</p><div class="table-wrap" style="overflow-x:auto"><table style="min-width:${Math.max(900, 260 + dates.length * 42)}px"><thead><tr><th rowspan="2">N°</th><th rowspan="2">Nom et Prénom(s)</th><th rowspan="2">Sexe</th><th colspan="${dates.length}">Jours pointés</th><th rowspan="2">Abs.</th></tr><tr>${dates.map(d => `<th>${esc(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${students.map((student, index) => { const count = dates.filter(d => absent.has(`${student.id}|${d}`)).length, female = String(student.gender || '').toUpperCase() === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${index + 1}</td><td>${esc(student.full_name || '')}</td><td>${esc(student.gender || '—')}</td>${dates.map(d => `<td style="text-align:center;color:${absent.has(`${student.id}|${d}`) ? '#dc2626' : '#16a34a'};font-weight:700">${absent.has(`${student.id}|${d}`) ? 'A' : 'P'}</td>`).join('')}<td style="text-align:center;color:#dc2626;font-weight:700">${count}</td></tr>`; }).join('') || `<tr><td colspan="${dates.length + 4}">Aucun élève enregistré.</td></tr>`}</tbody></table></div><p style="margin-bottom:0;color:#64748b">P = Présent · A = Absent. Consultation en lecture seule.</p></section>`;
   }
   function renderMonthlyRegister(target, ctx) {
     const info = monthInfo(), byMonth = Object.fromEntries(ctx.configs.map(row => [row.mois, row])), config = byMonth[selectedMonth] || {}, data = computeFicheArretMensuel(ctx.students, ctx.presences, info, config.jours_valides || config.jours_pointes || []), year = info.year - (info.month >= 9 ? 0 : 1), rows = computeMonthlyRegister(ctx.students, ctx.presences, year, Object.fromEntries(REGISTER_MONTHS.map(m => [m, byMonth[m]?.jours_valides || byMonth[m]?.jours_pointes || []]))).filter(row => row.name === selectedMonth), directorStamp = config.visa_directeur_nom ? { date: config.visa_directeur_date || '', nom: config.visa_directeur_nom, signatureUrl: config.visa_directeur_signature || '' } : null, encadreurStamp = config.visa_encadreur_nom ? { date: config.visa_encadreur_date || '', nom: config.visa_encadreur_nom, signatureUrl: config.visa_encadreur_signature || '' } : null;
-    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn secondary" data-action="register-print">🖨️ Imprimer / PDF</button></div><div class="portrait-sheet">${renderFicheArretMensuelHTML({ schoolName: ctx.schoolName, className: formatClassName(ctx.cls), monthName: selectedMonth, data, teacherNames: ctx.teachers.map(p => p.full_name), teacherSigners: ctx.teachers, visaDirecteur: config.visa_directeur || '', visaDirecteurSignatureProfile: ctx.director && profileMatchesVisa(config.visa_directeur || '', ctx.director) ? ctx.director : null, showVisaButton: false, onVisaLabel: '', directorStamp })}</div><section class="monthly-register-sheet" style="margin-top:16px"><h3>Visa du Directeur et de l'Encadreur — ${esc(selectedMonth)}</h3>${renderMonthlyRegisterTable(rows, { visaDirecteurByMonth: { [selectedMonth]: config.visa_directeur || '' }, visaEncadreurByMonth: { [selectedMonth]: config.visa_encadreur || '' }, visaDirectorStamps: { [selectedMonth]: directorStamp }, visaEncadreurStamps: { [selectedMonth]: encadreurStamp } })}</section>`;
+    currentRegister = { mode: 'monthly', ctx, data, rows };
+    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="register-print">🖨️ Imprimer / PDF</button></div><div class="portrait-sheet">${renderFicheArretMensuelHTML({ schoolName: ctx.schoolName, className: formatClassName(ctx.cls), monthName: selectedMonth, data, teacherNames: ctx.teachers.map(p => p.full_name), teacherSigners: ctx.teachers, visaDirecteur: config.visa_directeur || '', visaDirecteurSignatureProfile: ctx.director && profileMatchesVisa(config.visa_directeur || '', ctx.director) ? ctx.director : null, showVisaButton: false, onVisaLabel: '', directorStamp })}</div><section class="monthly-register-sheet" style="margin-top:16px"><h3>Visa du Directeur et de l'Encadreur — ${esc(selectedMonth)}</h3>${renderMonthlyRegisterTable(rows, { visaDirecteurByMonth: { [selectedMonth]: config.visa_directeur || '' }, visaEncadreurByMonth: { [selectedMonth]: config.visa_encadreur || '' }, visaDirectorStamps: { [selectedMonth]: directorStamp }, visaEncadreurStamps: { [selectedMonth]: encadreurStamp } })}</section>`;
+  }
+
+  function exportRegisterExcel() {
+    if (!currentRegister) return;
+    const { mode, ctx, dates, absent } = currentRegister;
+    const className = formatClassName(ctx.cls) || 'Classe';
+    const contextRows = [
+      ['École', ctx.schoolName],
+      ['Classe', className],
+      ['Mois', selectedMonth],
+      ['Mode', mode === 'daily' ? "Registre d'appel journalier" : "Fiche d'arrêt mensuel"]
+    ];
+    const baseName = String(className).replace(/\s+/g, '_');
+
+    if (mode === 'daily') {
+      const students = ctx.students.filter(student => student.status !== 'A');
+      const rows = [
+        ...contextRows,
+        [],
+        ['N°', 'Nom et Prénom(s)', 'Sexe', ...dates.map(date => date.slice(8)), 'Absences'],
+        ...students.map((student, index) => [
+          index + 1,
+          student.full_name || '',
+          student.gender || '',
+          ...dates.map(date => absent.has(`${student.id}|${date}`) ? 'A' : 'P'),
+          dates.filter(date => absent.has(`${student.id}|${date}`)).length
+        ])
+      ];
+      downloadXLSX(`registre_appel_${baseName}_${String(selectedMonth).toLowerCase()}.xlsx`, [
+        { name: 'Registre journalier', rows }
+      ]);
+      return;
+    }
+
+    const r = currentRegister.data || {};
+    const rows = [
+      ...contextRows,
+      [],
+      ['Effectif G', r.boys, 'Effectif F', r.girls, 'Effectif total', r.total],
+      ['Demi-journées validées', r.demi],
+      [],
+      ['Indicateur', 'Garçons', 'Filles', 'Total'],
+      ['Présences possibles', r.possG, r.possF, r.possT],
+      ['Présences effectives', r.effG, r.effF, r.effT],
+      ['Absences', r.absG, r.absF, r.absT],
+      ['Taux de présence (%)', r.pctPresG, r.pctPresF, r.pctPresT],
+      ['Taux d’absence (%)', r.pctAbsG, r.pctAbsF, r.pctAbsT]
+    ];
+    const detailRows = [['Indicateur', 'Valeur'], ...Object.entries(currentRegister.rows?.[0] || {}).map(([key, value]) => [key, value])];
+    downloadXLSX(`arret_mensuel_${baseName}_${String(selectedMonth).toLowerCase()}.xlsx`, [
+      { name: 'Arrete mensuel', rows },
+      { name: 'Detail mensuel', rows: detailRows }
+    ]);
   }
 
   async function renderAgents() {
@@ -110,19 +213,55 @@ export function setupChefCEB(container, state, render, supabase) {
   }
   function filteredStaff() { const search = staffSearch.trim().toLocaleLowerCase('fr-FR'); return staffProfiles.filter(profile => { const school = profileSchoolName(profile).toLocaleLowerCase('fr-FR'), text = [profile.full_name, profile.nom, profile.prenom, profile.matricule, getAgentEmployment(profile), getAgentFunction(profile), school, profileClassName(profile), phoneOf(profile)].join(' ').toLocaleLowerCase('fr-FR'); const schoolMatches = !staffSchoolFilter || String(profile.school_id || profile.ecole_id || '') === staffSchoolFilter || school === staffSchoolFilter.toLocaleLowerCase('fr-FR'); return schoolMatches && (!search || text.includes(search)); }); }
   function renderAgentTable() {
-    const rows = filteredStaff(); viewContainer.innerHTML = `<section id="agentsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px"><div class="form-group" style="margin:0;min-width:240px;flex:1"><label for="staffSearch">Rechercher</label><input id="staffSearch" value="${esc(staffSearch)}" placeholder="Nom, matricule, emploi, contact…"></div><div class="form-group" style="margin:0;min-width:240px"><label for="staffSchoolFilter">École / Structure</label><select id="staffSchoolFilter"><option value="">Toutes les écoles / structures</option>${staffSchools.map(s => `<option value="${esc(s.id)}"${staffSchoolFilter === String(s.id) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="CEB de Bagré"${staffSchoolFilter === 'CEB de Bagré' ? ' selected' : ''}>CEB de Bagré</option></select></div><button class="btn" data-action="agents-export">📥 Exporter CSV</button><button class="btn secondary" data-action="agents-print">🖨️ Imprimer / PDF</button></div><h3>👥 Liste de tous les agents de la CEB</h3><div class="table-wrap"><table><thead><tr><th>N°</th><th>Nom et Prénom(s)</th><th>Matricule</th><th>Emploi</th><th>Fonction</th><th>École / Structure</th><th>Classe</th><th>Contact</th></tr></thead><tbody>${rows.map((p, i) => { const female = String(p.sexe || p.gender || '').toUpperCase() === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${i + 1}</td><td><strong>${esc(p.full_name || [p.nom, p.prenom].filter(Boolean).join(' ') || '—')}</strong></td><td>${esc(p.matricule || '—')}</td><td>${esc(getAgentEmployment(p))}</td><td>${esc(getAgentFunction(p))}</td><td>${esc(profileSchoolName(p))}</td><td>${esc(profileClassName(p))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="8">Aucun agent correspondant.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="7">TOTAL DES AGENTS AFFICHÉS</td><td>${rows.length}</td></tr></tfoot></table></div></section>`;
+    const rows = filteredStaff(); viewContainer.innerHTML = `<section id="agentsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px"><div class="form-group" style="margin:0;min-width:240px;flex:1"><label for="staffSearch">Rechercher</label><input id="staffSearch" value="${esc(staffSearch)}" placeholder="Nom, matricule, emploi, contact…"></div><div class="form-group" style="margin:0;min-width:240px"><label for="staffSchoolFilter">École / Structure</label><select id="staffSchoolFilter"><option value="">Toutes les écoles / structures</option>${staffSchools.map(s => `<option value="${esc(s.id)}"${staffSchoolFilter === String(s.id) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="CEB de Bagré"${staffSchoolFilter === 'CEB de Bagré' ? ' selected' : ''}>CEB de Bagré</option></select></div><button class="btn" data-action="agents-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="agents-print">🖨️ Imprimer / PDF</button></div><h3>👥 Liste de tous les agents de la CEB</h3><div class="table-wrap"><table><thead><tr><th>Matricule</th><th>Nom &amp; Prénom(s)</th><th>Sexe</th><th>Emploi</th><th>Fonction</th><th>École / Structure</th><th>Classe tenue</th><th>Contact</th></tr></thead><tbody>${rows.map(p => { const female = agentGender(p) === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${esc(p.matricule || '—')}</td><td><strong>${esc(p.full_name || [p.nom, p.prenom].filter(Boolean).join(' ') || '—')}</strong></td><td>${esc(agentGender(p))}</td><td>${esc(getAgentEmployment(p))}</td><td>${esc(getAgentFunction(p))}</td><td>${esc(profileSchoolName(p))}</td><td>${esc(profileClassName(p))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="8">Aucun agent correspondant.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="7">TOTAL DES AGENTS AFFICHÉS</td><td>${rows.length}</td></tr></tfoot></table></div></section>`;
   }
-  function exportAgents() { const rows = filteredStaff(); downloadCSV('liste_agents_ceb_bagre.csv', [['N°', 'Nom et Prénom(s)', 'Matricule', 'Emploi', 'Fonction', 'École / Structure', 'Classe', 'Contact'], ...rows.map((p, i) => [i + 1, p.full_name || [p.nom, p.prenom].filter(Boolean).join(' '), p.matricule || '', getAgentEmployment(p), getAgentFunction(p), profileSchoolName(p), profileClassName(p), phoneOf(p)]), ['', 'TOTAL DES AGENTS AFFICHÉS', '', '', '', '', '', rows.length]]); }
+  function exportAgentsExcel() {
+    const rows = filteredStaff();
+    downloadXLSX('liste_agents_ceb_bagre.xlsx', [
+      {
+        name: 'Agents CEB',
+        rows: [
+          ['Matricule', 'Nom & Prénom(s)', 'Sexe', 'Emploi', 'Fonction', 'École / Structure', 'Classe tenue', 'Contact'],
+          ...rows.map(p => [
+            p.matricule || '',
+            p.full_name || [p.nom, p.prenom].filter(Boolean).join(' '),
+            agentGender(p),
+            getAgentEmployment(p),
+            getAgentFunction(p),
+            profileSchoolName(p),
+            profileClassName(p),
+            phoneOf(p)
+          ])
+        ]
+      }
+    ]);
+  }
 
   async function renderDirecteurs() {
-    try { const [directorsR, schoolsR] = await Promise.all([supabase.from('profiles').select('id,role,full_name,nom,prenom,matricule,school_id,ecole_id,ecole_nom,whatsapp,whatsapp_phone,telephone').eq('role', 'directeur').order('full_name'), supabase.from('schools').select('id,name,ceb').order('name')]); const error = directorsR.error || schoolsR.error; if (error) throw error; const schoolList = mergeSchoolChoices(schoolsR.data || []), directors = directorsR.data || []; viewContainer.innerHTML = `<section id="directorsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn secondary" data-action="directors-print">🖨️ Imprimer / PDF</button></div><h3>🏫 Liste des Directeurs et Contacts</h3><p style="color:#64748b">Chargement automatique depuis <code>public.profiles</code> — aucun enregistrement n'est requis.</p><div class="table-wrap"><table><thead><tr><th>N°</th><th>Nom</th><th>Prénom(s)</th><th>Matricule</th><th>École</th><th>Contact téléphonique</th></tr></thead><tbody>${directors.map((p, i) => { const names = getAgentNameParts(p); return `<tr><td>${i + 1}</td><td>${esc(names.nom || '—')}</td><td>${esc(names.prenom || '—')}</td><td>${esc(p.matricule || '—')}</td><td>${esc(profileSchoolName(p, schoolList))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="6">Aucun Directeur enregistré.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="5">TOTAL DES DIRECTEURS</td><td>${directors.length}</td></tr></tfoot></table></div></section>`; } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger les Directeurs'); }
+    try { const [directorsR, schoolsR] = await Promise.all([supabase.from('profiles').select('id,role,full_name,nom,prenom,matricule,school_id,ecole_id,ecole_nom,telephone').eq('role', 'directeur').order('full_name'), supabase.from('schools').select('id,name,ceb').order('name')]); const error = directorsR.error || schoolsR.error; if (error) throw error; const schoolList = mergeSchoolChoices(schoolsR.data || []), directors = directorsR.data || []; currentDirectors = { directors, schools: schoolList }; viewContainer.innerHTML = `<section id="directorsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="directors-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="directors-print">🖨️ Imprimer / PDF</button></div><h3>🏫 Liste des Directeurs et Contacts</h3><p style="color:#64748b">Chargement automatique depuis <code>public.profiles</code> — aucun enregistrement n'est requis.</p><div class="table-wrap"><table><thead><tr><th>N°</th><th>Nom</th><th>Prénom(s)</th><th>Matricule</th><th>École</th><th>Contact téléphonique</th></tr></thead><tbody>${directors.map((p, i) => { const names = getAgentNameParts(p); return `<tr><td>${i + 1}</td><td>${esc(names.nom || '—')}</td><td>${esc(names.prenom || '—')}</td><td>${esc(p.matricule || '—')}</td><td>${esc(profileSchoolName(p, schoolList))}</td><td>${esc(directorPhone(p))}</td></tr>`; }).join('') || '<tr><td colspan="6">Aucun Directeur enregistré.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="5">TOTAL DES DIRECTEURS</td><td>${directors.length}</td></tr></tfoot></table></div></section>`; } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger les Directeurs'); }
+  }
+
+  function exportDirectorsExcel() {
+    const context = currentDirectors || { directors: [], schools: staffSchools };
+    downloadXLSX('liste_directeurs_contacts_ceb_bagre.xlsx', [
+      {
+        name: 'Directeurs',
+        rows: [
+          ['N°', 'Nom', 'Prénom(s)', 'Matricule', 'École', 'Contact'],
+          ...(context.directors || []).map((p, index) => {
+            const names = getAgentNameParts(p);
+            return [index + 1, names.nom || '', names.prenom || '', p.matricule || '', profileSchoolName(p, context.schools), directorPhone(p)];
+          })
+        ]
+      }
+    ]);
   }
 
   function attendanceProfiles() { return presenceProfiles.filter(p => p.role !== 'chef_ceb' && p.role !== 'super_admin' && (p.role === 'directeur' || OFFICE_ROLES.includes(p.role) || String(p.lieu_travail || '').toLowerCase() === 'ceb')); }
   function attendanceStructure(profile) { return profile.role === 'directeur' ? profileSchoolName(profile, presenceSchools) : 'Bureau de la CEB'; }
   function recordFor(agentId) { return presenceRecords.find(row => String(row.agent_id) === String(agentId) && String(row.date_jour) === presenceDate) || null; }
   async function renderPresence() {
-    try { const [profilesR, schoolsR] = await Promise.all([supabase.from('profiles').select('*').order('full_name'), supabase.from('schools').select('id,name,ceb').order('name')]); const error = profilesR.error || schoolsR.error; if (error) throw error; presenceProfiles = profilesR.data || []; presenceSchools = mergeSchoolChoices(schoolsR.data || []); viewContainer.innerHTML = `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="form-group" style="margin:0;min-width:190px"><label for="presenceDate">Date du jour (FICHE A)</label><input id="presenceDate" type="date" value="${esc(presenceDate)}"></div><div class="form-group" style="margin:0;min-width:190px"><label for="presenceMonth">Mois du bilan (FICHE B)</label><select id="presenceMonth">${agentMonths.map(m => `<option value="${esc(m)}"${m === presenceMonth ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div><button class="btn" data-action="presence-save">💾 Enregistrer FICHE A</button><button class="btn" data-action="presence-b-save">💾 Enregistrer FICHE B</button><button class="btn secondary" data-action="presence-print">🖨️ Imprimer / PDF</button></div><p id="presenceStatus" role="status"></p></div><div class="card" style="margin-top:16px"><div id="presenceSheetA"></div></div><div class="card" style="margin-top:16px"><div id="presenceSheetB"></div></div>`; await loadPresence(); } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger les Fiches A et B'); }
+    try { const [profilesR, schoolsR] = await Promise.all([supabase.from('profiles').select('*').order('full_name'), supabase.from('schools').select('id,name,ceb').order('name')]); const error = profilesR.error || schoolsR.error; if (error) throw error; presenceProfiles = profilesR.data || []; presenceSchools = mergeSchoolChoices(schoolsR.data || []); viewContainer.innerHTML = `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="form-group" style="margin:0;min-width:190px"><label for="presenceDate">Date du jour (FICHE A)</label><input id="presenceDate" type="date" value="${esc(presenceDate)}"></div><div class="form-group" style="margin:0;min-width:190px"><label for="presenceMonth">Mois du bilan (FICHE B)</label><select id="presenceMonth">${agentMonths.map(m => `<option value="${esc(m)}"${m === presenceMonth ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div><button class="btn" data-action="presence-save">💾 Enregistrer FICHE A</button><button class="btn" data-action="presence-b-save">💾 Enregistrer FICHE B</button><button class="btn" data-action="presence-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="presence-print">🖨️ Imprimer / PDF</button></div><p id="presenceStatus" role="status"></p></div><div class="card" style="margin-top:16px"><div id="presenceSheetA"></div></div><div class="card" style="margin-top:16px"><div id="presenceSheetB"></div></div>`; await loadPresence(); } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger les Fiches A et B'); }
   }
   async function loadPresence() { const [daily, monthly] = await Promise.all([supabase.from('presences_agents').select('*').eq('date_jour', presenceDate), supabase.from('presences_agents').select('*').eq('mois', presenceMonth)]); const error = daily.error || monthly.error; if (error) throw error; presenceRecords = daily.data || []; presenceMonthRecords = monthly.data || []; renderPresenceSheets(); }
   function renderPresenceSheets() {
@@ -130,6 +269,42 @@ export function setupChefCEB(container, state, render, supabase) {
     a.innerHTML = renderFicheA({ structure: 'CEB de Bagré / Boulgou', date: dateFr, isoDate: presenceDate, heure: presenceRecords[0]?.heure_appel || regulatoryHoursForDate(presenceDate), signerLabel: 'Le Chef de la CEB', signatureUrl: signatureUrlForProfile(actualProfile), editable: true, actionName: 'data-action="presence-toggle"', agentAttr: 'data-agent', agents: agents.map(p => { const r = recordFor(p.id), present = !r || (r.present !== false && !r.absent); return { id: p.id, full_name: p.full_name, gender: p.sexe || p.gender, matricule: p.matricule, emploi: getAgentEmployment(p), fonction: getAgentFunction(p), present, absent: !present, heure: r?.heure || 0, jour: r?.jour ?? (present ? 0 : 1) }; }) });
     b.innerHTML = renderFicheB({ structure: 'CEB de Bagré / Boulgou', date: dateFr, mois: presenceMonth, annee: presenceDate.slice(0, 4), signerLabel: 'Le Chef de la CEB', signatureUrl: signatureUrlForProfile(actualProfile), editable: true, agentAttr: 'data-agent', rows: agents.map(p => { const rows = presenceMonthRecords.filter(r => String(r.agent_id) === String(p.id)); return { id: p.id, full_name: p.full_name, gender: p.sexe || p.gender, matricule: p.matricule, emploi: getAgentEmployment(p), fonction: getAgentFunction(p), structure: attendanceStructure(p), heure: rows.reduce((sum, r) => sum + (Number(r.heure) || 0), 0), jour: rows.reduce((sum, r) => sum + (Number(r.jour) || 0), 0), mesures: rows.find(r => r.mesures_prises)?.mesures_prises || '', references: rows.find(r => r.references_pieces)?.references_pieces || '' }; }) });
   }
+
+  function printPresence() {
+    const a = viewContainer.querySelector('#presenceSheetA'), b = viewContainer.querySelector('#presenceSheetB');
+    if (!a || !b) return;
+    openPreview({ title: 'Présence des agents — Fiches A & B', html: a.innerHTML + b.innerHTML, onPrint: printPage });
+  }
+
+  function exportPresenceExcel() {
+    const agents = attendanceProfiles();
+    const sheetA = [
+      ['N°', 'Matricule', 'Nom & Prénom(s)', 'Sexe', 'Emploi', 'Fonction', 'Structure', 'Date', 'Présence', 'Observation'],
+      ...agents.map((p, index) => {
+        const record = recordFor(p.id);
+        const present = !record || (record.present !== false && !record.absent);
+        return [index + 1, p.matricule || '', p.full_name || '', agentGender(p), getAgentEmployment(p), getAgentFunction(p), attendanceStructure(p), presenceDate, present ? 'Présent' : 'Absent', record?.observation || ''];
+      })
+    ];
+    const sheetB = [
+      ['N°', 'Matricule', 'Nom & Prénom(s)', 'Sexe', 'Emploi', 'Fonction', 'Structure', 'Mois', 'Heures', 'Jours', 'Mesures prises', 'Références pièces'],
+      ...agents.map((p, index) => {
+        const rows = presenceMonthRecords.filter(record => String(record.agent_id) === String(p.id));
+        return [
+          index + 1, p.matricule || '', p.full_name || '', agentGender(p), getAgentEmployment(p), getAgentFunction(p), attendanceStructure(p), presenceMonth,
+          rows.reduce((sum, record) => sum + (Number(record.heure) || 0), 0),
+          rows.reduce((sum, record) => sum + (Number(record.jour) || 0), 0),
+          rows.find(record => record.mesures_prises)?.mesures_prises || '',
+          rows.find(record => record.references_pieces)?.references_pieces || ''
+        ];
+      })
+    ];
+    downloadXLSX(`presence_agents_${presenceDate}_FicheA_${String(presenceMonth).toLowerCase()}_FicheB.xlsx`, [
+      { name: 'Fiche A', rows: sheetA },
+      { name: 'Fiche B', rows: sheetB }
+    ]);
+  }
+
   async function togglePresence(cell) { const agent = cell.dataset.agent, existing = recordFor(agent) || {}, present = cell.dataset.targetPresent === 'true', profile = presenceProfiles.find(p => String(p.id) === String(agent)) || {}; const payload = { agent_id: agent, date_jour: presenceDate, mois: presenceMonth, ecole_id: profile.school_id || profile.ecole_id || null, ecole_nom: attendanceStructure(profile), present, absent: !present, heure: present ? 0 : (existing.heure || 0), jour: present ? 0 : (existing.jour || 1), heure_appel: viewContainer.querySelector('.fiche-heure-appel')?.value.trim() || regulatoryHoursForDate(presenceDate), observation: existing.observation || '' }; const result = existing.id ? await supabase.from('presences_agents').update(payload).eq('id', existing.id) : await supabase.from('presences_agents').insert(payload); if (result.error) throw result.error; await loadPresence(); }
   async function savePresence(kind) {
     const status = viewContainer.querySelector('#presenceStatus'); try { const agents = attendanceProfiles(); if (kind === 'A') { const callHour = viewContainer.querySelector('.fiche-heure-appel')?.value.trim() || regulatoryHoursForDate(presenceDate), rows = agents.map(p => { const r = recordFor(p.id) || {}, present = r.present !== false && !r.absent; return { agent_id: p.id, date_jour: presenceDate, mois: presenceMonth, ecole_id: p.school_id || p.ecole_id || null, ecole_nom: attendanceStructure(p), present, absent: !present, heure: present ? 0 : Number(viewContainer.querySelector(`.fiche-heure[data-agent="${p.id}"]`)?.value ?? r.heure ?? 0), jour: present ? 0 : Number(viewContainer.querySelector(`.fiche-jour[data-agent="${p.id}"]`)?.value ?? r.jour ?? 1), heure_appel: callHour, observation: r.observation || '' }; }); const result = await supabase.from('presences_agents').upsert(rows, { onConflict: 'agent_id,date_jour' }); if (result.error) throw result.error; status.textContent = '✅ FICHE A enregistrée.'; } else { const results = await Promise.all(agents.map(p => supabase.from('presences_agents').update({ mesures_prises: viewContainer.querySelector(`.fiche-mesures[data-agent="${p.id}"]`)?.value.trim() || '', references_pieces: viewContainer.querySelector(`.fiche-references[data-agent="${p.id}"]`)?.value.trim() || '' }).eq('agent_id', p.id).eq('mois', presenceMonth))); const failed = results.find(r => r.error); if (failed) throw failed.error; status.textContent = '✅ FICHE B enregistrée.'; } status.style.color = '#16a34a'; await loadPresence(); } catch (error) { if (status) { status.textContent = `❌ ${error.message || error}`; status.style.color = '#dc2626'; } }
@@ -139,6 +314,30 @@ export function setupChefCEB(container, state, render, supabase) {
   navItems.forEach(item => item.addEventListener('click', () => { navItems.forEach(node => node.classList.remove('active')); item.classList.add('active'); renderSubView(item.dataset.view); }));
   viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; fillClasses(await loadClasses()); if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderBilan(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'presenceDate') { presenceDate = event.target.value || presenceDate; await loadPresence(); } else if (event.target.id === 'presenceMonth') { presenceMonth = event.target.value; await loadPresence(); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
   viewContainer.addEventListener('input', event => { if (event.target.id === 'staffSearch') { staffSearch = event.target.value; renderAgentTable(); } });
-  viewContainer.addEventListener('click', async event => { const button = event.target.closest('[data-action]'); if (!button) return; try { const action = button.dataset.action; if (action === 'fiche-print') printSheet('#chefFicheSheet', 'BILAN Trimestriel'); else if (action === 'register-mode') { registerMode = button.dataset.mode === 'monthly' ? 'monthly' : 'daily'; await renderRegistres(); } else if (action === 'register-print') printSheet('#chefRegisterSheet', registerMode === 'daily' ? "Registre d'appel journalier" : 'Arrêt mensuel'); else if (action === 'agents-export') exportAgents(); else if (action === 'agents-print') printSheet('#agentsSheet', 'Liste de tous les agents de la CEB'); else if (action === 'directors-print') printSheet('#directorsSheet', 'Liste des Directeurs et Contacts'); else if (action === 'presence-toggle') await togglePresence(button); else if (action === 'presence-save') await savePresence('A'); else if (action === 'presence-b-save') await savePresence('B'); else if (action === 'presence-print') printSheet('#presenceSheetA', 'FICHE A — Présence des agents'); } catch (error) { const status = viewContainer.querySelector('#presenceStatus'); if (status) { status.textContent = `❌ ${error.message || error}`; status.style.color = '#dc2626'; } else viewContainer.innerHTML = errorCard(error); } });
+  viewContainer.addEventListener('click', async event => {
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+    try {
+      const action = button.dataset.action;
+      if (action === 'fiche-print') printSheet('#chefFicheSheet', 'BILAN Trimestriel');
+      else if (action === 'fiche-excel') exportFicheExcel();
+      else if (action === 'register-mode') { registerMode = button.dataset.mode === 'monthly' ? 'monthly' : 'daily'; await renderRegistres(); }
+      else if (action === 'register-print') printSheet('#chefRegisterSheet', registerMode === 'daily' ? "Registre d'appel journalier" : "Fiche d'arrêt mensuel");
+      else if (action === 'register-excel') exportRegisterExcel();
+      else if (action === 'agents-excel') exportAgentsExcel();
+      else if (action === 'agents-print') printSheet('#agentsSheet', 'Liste de tous les agents de la CEB');
+      else if (action === 'directors-excel') exportDirectorsExcel();
+      else if (action === 'directors-print') printSheet('#directorsSheet', 'Liste des Directeurs et Contacts');
+      else if (action === 'presence-toggle') await togglePresence(button);
+      else if (action === 'presence-save') await savePresence('A');
+      else if (action === 'presence-b-save') await savePresence('B');
+      else if (action === 'presence-print') printPresence();
+      else if (action === 'presence-excel') exportPresenceExcel();
+    } catch (error) {
+      const status = viewContainer.querySelector('#presenceStatus');
+      if (status) { status.textContent = `❌ ${error.message || error}`; status.style.color = '#dc2626'; }
+      else viewContainer.innerHTML = errorCard(error);
+    }
+  });
   renderSubView('fiches');
 }
