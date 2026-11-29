@@ -48,3 +48,78 @@ export async function fetchClassTeacherProfiles(supabase, classId, classInfo = {
 
   return { data, error: null };
 }
+
+export const CONSEIL_CLASS_LABELS = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
+
+/** Normalise une classe vers CP1…CM2, quelle que soit la colonne utilisée. */
+export function normalizeConseilClassLabel(value) {
+  const match = text(value).toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/);
+  return match ? match[1] : '';
+}
+
+/**
+ * Tous les enseignants de l'école, regroupés par classe, pour « Le conseil des maîtres ».
+ * Les profils directeurs sont inclus lorsqu'ils ont une classe attribuée
+ * (`classe_nom`, `class_id` / `classe_id`, liaison `class_teachers`).
+ */
+export async function fetchSchoolConseilByClass(supabase, schoolId) {
+  if (!supabase || !schoolId) return {};
+  const [classesResult, profilesResult] = await Promise.all([
+    supabase.from('classes').select('*').eq('school_id', schoolId),
+    supabase.from('profiles').select('*')
+  ]);
+  const classes = classesResult.error ? [] : (classesResult.data || []);
+  const profiles = profilesResult.error ? [] : (profilesResult.data || []);
+  const labelById = new Map();
+  const grouped = new Map();
+  const classIds = [];
+
+  const classLabel = row => normalizeConseilClassLabel(formatClassName(row))
+    || normalizeConseilClassLabel(row?.name || row?.nom || row?.class_name || row?.level);
+
+  classes.forEach(row => {
+    const label = classLabel(row);
+    if (row?.id) {
+      labelById.set(String(row.id), label);
+      classIds.push(String(row.id));
+    }
+  });
+
+  const add = (person, label) => {
+    if (!person || !label) return;
+    const id = String(person.id || person.full_name || '');
+    if (!id) return;
+    const key = normalizeConseilClassLabel(label);
+    if (!key) return;
+    if (!grouped.has(key)) grouped.set(key, new Map());
+    const people = grouped.get(key);
+    if (!people.has(id)) people.set(id, person);
+  };
+
+  profiles.forEach(person => {
+    if (!person || !person.full_name || String(person.full_name).includes('Aperçu')) return;
+    const personSchool = text(person.school_id || person.ecole_id);
+    if (personSchool && personSchool !== text(schoolId)) return;
+    const idLabel = labelById.get(String(person.class_id || person.classe_id || ''));
+    const nameLabel = [
+      person.classe_nom, person.classe_tenue, person.classe_niveau,
+      person.niveau_etude, person.classe, person.class_name
+    ].map(normalizeConseilClassLabel).find(Boolean);
+    add(person, idLabel || nameLabel);
+  });
+
+  if (classIds.length) {
+    try {
+      const linksResult = await supabase.from('class_teachers').select('*').in('class_id', classIds);
+      const links = linksResult.error ? [] : (linksResult.data || []);
+      links.forEach(link => {
+        const person = profiles.find(item => sameId(item.id, link.teacher_id));
+        add(person, labelById.get(String(link.class_id || '')) || link.class_label);
+      });
+    } catch (error) {
+      // La table class_teachers peut ne pas exister dans certaines installations.
+    }
+  }
+
+  return Object.fromEntries(Array.from(grouped, ([label, people]) => [label, Array.from(people.values())]));
+}

@@ -6,6 +6,7 @@
 import { esc, formatClassName, normalizeNotes } from './format.js';
 import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
+import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
 function round1(v) { return Math.round(v * 10) / 10; }
 
@@ -217,7 +218,11 @@ export function renderBilanTrimestrielHTML({
 
   const subjectRows = computeSubjectRows(list, subjects, notes, term);
 
-  const classColumn = String(className || '').toUpperCase();
+  const classColumn = normalizeConseilClassLabel(className) || String(className || '').toUpperCase();
+  const conseilLabels = Array.from(new Set([
+    ...CONSEIL_CLASS_LABELS,
+    ...Object.keys(conseilByClass || {}).map(normalizeConseilClassLabel)
+  ].filter(Boolean)));
 
   return `
     <div class="synthese-sheet">
@@ -322,29 +327,29 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
 
-      <div class="synthese-average-grid" style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;width:100%;margin:0 0 10px">
-        <section class="synthese-average-panel synthese-average-distribution" style="flex:2 1 380px;min-width:360px;border:1px solid #000;padding:6px;background:#fff">
-          <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:9pt">Nombre d'élèves par moyenne</div>
-          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:9pt">
+      <div class="synthese-average-grid" style="display:flex;flex-direction:column;gap:12px;width:100%;margin:0 0 10px">
+        <section class="synthese-average-panel synthese-average-distribution" style="width:100%;border:1px solid #000;padding:6px;background:#fff">
+          <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">Nombre d'élèves par moyenne</div>
+          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:10pt">
             <tbody>
               <tr>
-                <td style="width:88px;border:1px solid #000;padding:4px 5px;background:#f1f5f9;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Moyenne</td>
-                ${brackets.map(b => `<td class="${averageBandClass(b.label)}" style="border:1px solid #000;padding:4px 5px;text-align:center;font-size:9pt">${b.label}</td>`).join('')}
+                <td style="width:88px;border:1px solid #000;padding:6px 4px;background:#f1f5f9;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne</td>
+                ${brackets.map(b => `<td class="${averageBandClass(b.label)}" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${b.label}</td>`).join('')}
               </tr>
               <tr>
-                <td style="width:88px;border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Nombre</td>
-                ${brackets.map(b => `<td class="${averageBandClass(b.label)}" style="border:1px solid #000;padding:4px 5px;text-align:center;font-size:9pt">${b.count}</td>`).join('')}
+                <td style="width:88px;border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Nombre</td>
+                ${brackets.map(b => `<td class="${averageBandClass(b.label)} average-score-number" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:12pt">${b.count}</td>`).join('')}
               </tr>
             </tbody>
           </table>
         </section>
-        <section class="synthese-average-panel synthese-mini-table" style="flex:1 1 220px;min-width:210px;border:1px solid #000;padding:6px;background:#fff">
-          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:9pt">
+        <section class="synthese-average-panel synthese-mini-table" style="width:100%;border:1px solid #000;padding:6px;background:#fff">
+          <table class="synthese-average-table" style="width:100%;max-width:420px;margin:0 auto;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:10pt">
             <tbody>
-              <tr><td style="width:60%;border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Forte moyenne</td><td style="border:1px solid #000;padding:4px 5px;text-align:center;font-size:9pt">${fmtAvg(forte)}</td></tr>
-              <tr><td style="border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Faible moyenne</td><td style="border:1px solid #000;padding:4px 5px;text-align:center;font-size:9pt">${fmtAvg(faible)}</td></tr>
-              <tr><td style="border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Moyenne de la classe</td><td style="border:1px solid #000;padding:4px 5px;text-align:center;font-size:9pt"><strong>${fmtAvg(moyenne)}</strong></td></tr>
-              <tr><td style="border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9pt">Taux de fréquentation</td><td style="border:1px solid #000;padding:4px 5px;text-align:center;font-size:9pt">${esc(attendanceText)}</td></tr>
+              <tr><td style="width:60%;border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Forte moyenne</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(forte)}</td></tr>
+              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Faible moyenne</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(faible)}</td></tr>
+              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne de la classe</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${fmtAvg(moyenne)}</strong></td></tr>
+              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Taux de fréquentation</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${esc(attendanceText)}</td></tr>
             </tbody>
           </table>
         </section>
@@ -359,8 +364,8 @@ export function renderBilanTrimestrielHTML({
 
       <div style="margin-top:16px">
         <div style="text-align:center;font-weight:800;text-decoration:underline;font-size:12pt">Le conseil des maîtres</div>
-        <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:6px 0 12px;font-size:9pt;text-align:center">
-          ${['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'].map(label => {
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px;margin:6px 0 12px;font-size:9pt;text-align:center">
+          ${conseilLabels.map(label => {
             const signers = (conseilByClass && conseilByClass[label])
               || (label === classColumn ? (teacherSigners || []) : []);
             const stacks = (signers || []).map(person => signatureImageHTML(
@@ -368,7 +373,10 @@ export function renderBilanTrimestrielHTML({
               `Signature de ${person.full_name || label}`,
               'display:block;margin:2px auto;max-height:32px;width:auto;height:auto;object-fit:contain;'
             )).join('');
-            return `<div style="border:1px solid #000;padding:4px;min-height:48px;display:flex;flex-direction:column;align-items:center;text-align:center">${stacks}</div>`;
+            return `<div style="border:1px solid #000;padding:4px 4px 6px;min-height:58px;display:flex;flex-direction:column;align-items:center;text-align:center">
+              <div style="font-weight:800;text-decoration:underline;margin-bottom:3px">${esc(label)}</div>
+              <div style="display:flex;flex-direction:column;align-items:center;width:100%">${stacks}</div>
+            </div>`;
           }).join('')}
         </div>
         <div style="display:flex;justify-content:space-between;gap:24px">

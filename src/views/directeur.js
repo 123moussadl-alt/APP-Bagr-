@@ -9,7 +9,7 @@ import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
-import { fetchClassTeacherProfiles } from '../utils/teachers.js';
+import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { stampHTMLForProfile } from '../utils/stamp.js';
 import { computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML } from '../utils/synthese.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
@@ -1615,6 +1615,10 @@ export function setupDirecteur(container, state, render, supabase) {
         }
         if (teacherResult.data) teacherSigners = [teacherResult.data];
       }
+      let conseilByClass = {};
+      try {
+        conseilByClass = await fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id);
+      } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
       let pai = null;
       try {
         pai = await loadPaiRecord(supabase, schoolTermClassId, schoolTerm);
@@ -1640,6 +1644,7 @@ export function setupDirecteur(container, state, render, supabase) {
         pai,
         teacherNames: teacherSigners.map(person => person.full_name),
         teacherSigners,
+        conseilByClass,
         visaDirecteur,
         visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
         directorStampSVG,

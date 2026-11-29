@@ -1,7 +1,7 @@
 /**
  * Cachet numérique circulaire bleu — Educ CEB Bagré.
  *
- * Le cachet est un SVG vectoriel (155 × 155) généré côté client. Sa
+ * Le cachet est un SVG vectoriel (195 × 195) généré côté client. Sa
  * configuration est sauvegardée dans le profil (`stamp_enabled`,
  * `stamp_center_label`, `stamp_top_text`) et en localStorage comme source
  * locale de repli.
@@ -110,7 +110,7 @@ export function saveStampConfig(userId, config) {
   }
 }
 
-/** SVG vectoriel 155 × 155, double cercle et textes dans la bande annulaire. */
+/** SVG vectoriel 195 × 195, double cercle et textes dans la bande annulaire. */
 export function stampSVG(config = {}) {
   const isDirector = config.role === 'directeur';
   const topText = isDirector ? DIRECTOR_TOP_TEXT : String(config.topText || CHEF_TOP_TEXT);
@@ -130,7 +130,7 @@ export function stampSVG(config = {}) {
   const bottomArcId = `stamp-bottom-arc-${arcIdCounter}`;
   const left = (STAMP_CENTER - ARC_RADIUS).toFixed(1);
   const right = (STAMP_CENTER + ARC_RADIUS).toFixed(1);
-  return `<svg class="blue-circular-stamp" width="155" height="155" viewBox="0 0 160 160" role="img" aria-label="Cachet numérique circulaire bleu" xmlns="http://www.w3.org/2000/svg">
+  return `<svg class="blue-circular-stamp" width="195" height="195" viewBox="0 0 160 160" style="width:195px;height:195px;min-width:195px;min-height:195px" role="img" aria-label="Cachet numérique circulaire bleu" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <path id="${topArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},${STAMP_CENTER}" />
       <path id="${bottomArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 0 ${right},${STAMP_CENTER}" />

@@ -9,7 +9,7 @@ import { openPreview } from '../utils/preview.js';
 import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary } from '../utils/synthese.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, formatVisaStampDate, computeFicheArretMensuel, renderFicheArretMensuelHTML, schoolMonths, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
-import { fetchClassTeacherProfiles } from '../utils/teachers.js';
+import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { directorStampContext } from '../utils/stamp.js';
 import { loadPaiRecord, normalizePaiDiscipline } from '../utils/pai.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
@@ -665,6 +665,10 @@ export function setupEncadreur(container, state, render, supabase) {
         teacherSigners = [t];
       }
     }
+    let conseilByClass = {};
+    try {
+      conseilByClass = await fetchSchoolConseilByClass(supabase, cls.school_id);
+    } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
     const pai = await loadPaiForEncadreur(classId, term);
     const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId);
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
@@ -675,7 +679,7 @@ export function setupEncadreur(container, state, render, supabase) {
         : '');
     currentEncQuarterly = { cls, schoolName, students: list, subjects, notes: notes || [], term, pai };
     currentEncQuarterlySheetId = 'fsSheet';
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
   }
 
   async function renderEcoles() {
@@ -842,6 +846,10 @@ export function setupEncadreur(container, state, render, supabase) {
         teacherSigners = [t];
       }
     }
+    let conseilByClass = {};
+    try {
+      conseilByClass = await fetchSchoolConseilByClass(supabase, cls.school_id);
+    } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
     const pai = await loadPaiForEncadreur(classId, term);
     const { data: visaConfigs } = await supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId);
     const visaDirecteur = (visaConfigs || []).map(config => config.visa_directeur).find(Boolean) || '';
@@ -852,7 +860,7 @@ export function setupEncadreur(container, state, render, supabase) {
       || (actualProfile.role === 'directeur' && profileMatchesVisa(visaDirecteur, actualProfile)
         ? signatureUrlForProfile(actualProfile)
         : '');
-    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
+    sheetEl.innerHTML = renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: notes || [], term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl, directorStampSVG: directorCtx.stampHTML, editable: false, activeSchoolYear: state.activeSchoolYear });
   }
 
   async function renderSynthese() {

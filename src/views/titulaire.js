@@ -12,7 +12,7 @@ import { renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, com
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
-import { fetchClassTeacherProfiles } from '../utils/teachers.js';
+import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import {
   EXAM_LEVELS,
@@ -1465,6 +1465,10 @@ export function setupTitulaire(container, state, render, supabase) {
     } catch (e) { /* ignore */ }
     const profileName = (state.realProfile && state.realProfile.full_name) || (state.profile && state.profile.full_name);
     if (!teacherNames.length && profileName && !String(profileName).includes('Aperçu')) teacherNames = [profileName];
+    let conseilByClass = {};
+    try {
+      conseilByClass = await fetchSchoolConseilByClass(supabase, cls.school_id);
+    } catch (e) { /* Le conseil reste limité à la classe courante si la requête échoue. */ }
 
     const term = parseInt((viewContainer.querySelector('#synthTerm') && viewContainer.querySelector('#synthTerm').value) || '1', 10);
     let pai = null;
@@ -1506,7 +1510,7 @@ export function setupTitulaire(container, state, render, supabase) {
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
       </div>
       <div class="card" style="margin-top:16px">
-        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, editable: true, activeSchoolYear: state.activeSchoolYear })}</div>
+        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, editable: true, activeSchoolYear: state.activeSchoolYear })}</div>
       </div>`;
 
     wirePDFExportButton(
