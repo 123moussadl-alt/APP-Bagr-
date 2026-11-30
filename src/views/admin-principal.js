@@ -4,7 +4,7 @@ import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from '../utils/scho
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 
 const ADMIN_ROLES = [
-  ['titulaire', 'Agent'],
+  ['titulaire', 'Agent / Titulaire'],
   ['directeur', 'Directeur'],
   ['encadreur', 'Encadreur'],
   ['chef_personnel', 'Chef du Personnel'],
@@ -13,74 +13,202 @@ const ADMIN_ROLES = [
   ['responsable_examens', 'Responsable des Examens et Concours']
 ];
 
+const CLOSURE_TABLES = [
+  'notes',
+  'notes_examens_blancs',
+  'examens_blancs',
+  'examen_blanc',
+  'presences',
+  'registres_appel',
+  'registre_configs',
+  'registres_mensuels',
+  'arrets_mensuels',
+  'bilans_agents_mensuels',
+  'presence_agents',
+  'presences_agents',
+  'students',
+  'eleves',
+  'matieres',
+  'class_teachers',
+  'classes',
+  'bilans',
+  'syntheses'
+];
+
+function roleLabel(role) {
+  const r = role === 'chef-personnel' ? 'chef_personnel' : role;
+  return (ADMIN_ROLES.find(([v]) => v === r) || [null, r === 'super_admin' ? 'Super Admin' : (r || '—')])[1];
+}
+
 export function renderAdminPrincipal(state) {
   if (state.authenticatedAppRole !== 'super_admin') {
     return '<div class="card" role="alert">Accès réservé à l’Administrateur Principal.</div>';
   }
 
   return `
-    <div class="role-layout">
+    <div class="role-layout admin-modern">
+      <style>
+        .admin-modern .admin-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+        .admin-modern .admin-kpi{background:linear-gradient(145deg,#ffffff,#ecfdf5);border:1px solid #bbf7d0;border-radius:16px;padding:14px;box-shadow:0 8px 20px rgba(22,163,74,.08),inset 0 1px 0 rgba(255,255,255,.9)}
+        .admin-modern .admin-kpi .kpi-label{font-size:12px;color:#475569;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+        .admin-modern .admin-kpi .kpi-value{font-size:28px;font-weight:900;color:#14532d;line-height:1.2;margin-top:4px}
+        .admin-modern .admin-kpi .kpi-sub{font-size:12px;color:#475569;margin-top:4px;line-height:1.35}
+        .admin-modern .admin-kpi.blue{background:linear-gradient(145deg,#ffffff,#eff6ff);border-color:#bfdbfe;box-shadow:0 8px 20px rgba(37,99,235,.08),inset 0 1px 0 rgba(255,255,255,.9)}
+        .admin-modern .admin-kpi.blue .kpi-value{color:#1e3a8a}
+        .admin-modern .admin-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+        .admin-modern .admin-tab{border:none;border-radius:12px;padding:10px 14px;font-weight:700;cursor:pointer;background:linear-gradient(180deg,#e0f2fe,#bfdbfe);color:#1e3a8a;box-shadow:0 4px 0 #93c5fd,0 8px 14px rgba(37,99,235,.12);transition:transform .08s,box-shadow .08s}
+        .admin-modern .admin-tab:hover{transform:translateY(-1px)}
+        .admin-modern .admin-tab:active{transform:translateY(3px);box-shadow:0 1px 0 #93c5fd}
+        .admin-modern .admin-tab.active{background:linear-gradient(180deg,#86efac,#4ade80);color:#14532d;box-shadow:0 4px 0 #22c55e,0 8px 14px rgba(22,163,74,.18)}
+        .admin-modern .admin-panel{display:none}
+        .admin-modern .admin-panel.active{display:block}
+        .admin-modern .admin-card{background:#fff;border:1px solid #dbeafe;border-radius:18px;padding:18px;box-shadow:0 10px 28px rgba(15,23,42,.05)}
+        .admin-modern .admin-card h2{margin-top:0;color:#0f172a}
+        .admin-modern .admin-muted{color:#475569}
+        .admin-modern .admin-danger{background:linear-gradient(180deg,#fff1f2,#ffe4e6);border:1px solid #fecdd3;border-radius:16px;padding:16px}
+        .admin-modern .admin-modal-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:1200;padding:16px}
+        .admin-modern .admin-modal-backdrop.show{display:flex}
+        .admin-modern .admin-modal{background:#fff;max-width:560px;width:100%;border-radius:18px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.25);border:1px solid #fecaca}
+        .admin-modern .admin-table td,.admin-modern .admin-table th{vertical-align:middle}
+        .admin-modern .btn-3d{box-shadow:0 4px 0 rgba(15,23,42,.15);transform:translateY(0)}
+        .admin-modern .btn-3d:active{transform:translateY(2px);box-shadow:0 2px 0 rgba(15,23,42,.15)}
+        @media (max-width:720px){.admin-modern .admin-kpi .kpi-value{font-size:24px}}
+      </style>
       <div class="role-content">
         <header class="role-topbar">
           <div>
-            <h1>🛡️ Administrateur Principal</h1>
-            <p>Gestion protégée des comptes et de l’année scolaire</p>
+            <h1>🛡️ Espace Administrateur Principal</h1>
+            <p>Tableau de bord moderne — CEB de Bagré</p>
           </div>
           <div class="top-actions">
-            <button type="button" class="btn secondary" data-action="admin-return">Retour à mon espace</button>
+            <button type="button" class="btn secondary btn-3d" data-action="admin-return">Retour à mon espace</button>
             <button type="button" class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
           </div>
         </header>
         <main class="role-main">
-          <section class="card" id="schoolYearCard">
-            <h2>Gestion de l’année scolaire</h2>
-            <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-              <div class="form-group" style="margin:0;min-width:240px">
-                <label for="schoolYearSelect">Année scolaire</label>
-                <select id="schoolYearSelect">
-                  <option value="2025-2026">2025-2026</option>
-                  <option value="2026-2027">2026-2027</option>
-                  <option value="2027-2028">2027-2028</option>
-                  <option value="2028-2029">2028-2029</option>
-                  <option value="2029-2030">2029-2030</option>
-                  <option value="__custom__">Autre / Saisir une nouvelle année...</option>
-                </select>
-              </div>
-              <div class="form-group" style="margin:0;min-width:220px">
-                <label for="schoolYearCustom">Nouvelle année (AAAA-AAAA)</label>
-                <input id="schoolYearCustom" type="text" inputmode="numeric" placeholder="Ex: 2026-2027">
-              </div>
-              <button type="button" class="btn" id="schoolYearSave">💾 Enregistrer et activer l'année</button>
-            </div>
-            <p id="schoolYearStatus" role="status" aria-live="polite"></p>
+          <section class="admin-kpis" id="adminKpis">
+            <div class="admin-kpi"><div class="kpi-label">Année scolaire active</div><div class="kpi-value" id="kpiYear" style="font-size:22px">—</div></div>
+            <div class="admin-kpi blue"><div class="kpi-label">Écoles</div><div class="kpi-value" id="kpiSchools">—</div></div>
+            <div class="admin-kpi"><div class="kpi-label">Agents / Comptes</div><div class="kpi-value" id="kpiUsers">—</div><div class="kpi-sub" id="kpiUsersDetail">—</div></div>
+            <div class="admin-kpi blue"><div class="kpi-label">Classes actives</div><div class="kpi-value" id="kpiClasses">—</div></div>
+            <div class="admin-kpi"><div class="kpi-label">Élèves</div><div class="kpi-value" id="kpiStudents">—</div></div>
           </section>
-          <section class="card" id="accountsCard">
-            <h2>Gestion des comptes utilisateurs</h2>
-            <p>Les privilèges Administrateur Principal ne peuvent pas être attribués ici.</p>
-            <p id="accountsStatus" role="status" aria-live="polite">Chargement des comptes…</p>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Compte</th><th>Fonction</th><th>Emploi</th><th>École / Structure</th><th>Actions</th></tr>
-                </thead>
-                <tbody id="adminAccounts"></tbody>
-              </table>
+
+          <div class="admin-tabs" role="tablist" aria-label="Sections administrateur">
+            <button type="button" class="admin-tab active btn-3d" data-admin-tab="year">📅 Année Scolaire & Clôture</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="users">👥 Comptes Utilisateurs & Mots de passe</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="schools">🏫 Écoles de la CEB</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres Plateforme</button>
+          </div>
+
+          <section class="admin-panel active" id="panel-year">
+            <div class="admin-card">
+              <h2>📅 Gestion de l’année scolaire</h2>
+              <p class="admin-muted">Activez la nouvelle année scolaire pour la CEB. L’activation n’efface pas les comptes ni les écoles.</p>
+              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+                <div class="form-group" style="margin:0;min-width:240px">
+                  <label for="schoolYearSelect">Année scolaire</label>
+                  <select id="schoolYearSelect">
+                    <option value="2025-2026">2025-2026</option>
+                    <option value="2026-2027">2026-2027</option>
+                    <option value="2027-2028">2027-2028</option>
+                    <option value="2028-2029">2028-2029</option>
+                    <option value="2029-2030">2029-2030</option>
+                    <option value="__custom__">Autre / Saisir une nouvelle année...</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;min-width:220px">
+                  <label for="schoolYearCustom">Nouvelle année (AAAA-AAAA)</label>
+                  <input id="schoolYearCustom" type="text" inputmode="numeric" placeholder="Ex: 2027-2028">
+                </div>
+                <button type="button" class="btn btn-3d" id="schoolYearSave">💾 Enregistrer et activer l'année</button>
+              </div>
+              <p id="schoolYearStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
+            </div>
+
+            <div class="admin-card admin-danger" style="margin-top:16px">
+              <h2>🔒 Clôturer l’année scolaire</h2>
+              <p class="admin-muted" style="color:#7f1d1d">Action sensible. Elle supprime les <strong>données académiques/opérationnelles</strong> de l’année terminée : notes, élèves, présences/registres d’appel, arrêts mensuels, bilans mensuels agents, présences agents, examens blancs et scores, matières, classes/liaisons enseignants, bilans/synthèses. <strong>TOUS les comptes utilisateurs (profiles/auth), identifiants/mots de passe, rôles, signatures bleues, cachets numériques, écoles et paramètres plateforme sont strictement conservés.</strong> Les liens de classe obsolètes des profils sont nettoyés pour que les enseignants puissent choisir/créer leur nouvelle classe.</p>
+              <button type="button" class="btn btn-3d" id="closureOpenBtn" style="background:#b91c1c;color:#fff">🔒 Clôturer l'année scolaire</button>
+              <p id="closureStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
+              <div id="closureSummary" style="margin-top:10px"></div>
             </div>
           </section>
-          <section class="card" id="closureCard">
-            <h2>🔒 Clôturer l'année scolaire</h2>
-            <p style="color:#475569">Cette opération efface les données transactionnelles de l'année (notes, examens blancs, présences, registres mensuels, élèves, présences des agents). Les comptes (<code>profiles</code>), écoles, classes et matières sont conservés. Tapez <strong>CLOTURER</strong> pour confirmer.</p>
-            <div class="form-group" style="max-width:280px">
-              <label for="closureConfirm">Confirmation</label>
-              <input id="closureConfirm" type="text" placeholder="CLOTURER" autocomplete="off">
+
+          <section class="admin-panel" id="panel-users">
+            <div class="admin-card">
+              <h2>👥 Comptes Utilisateurs & Mots de passe</h2>
+              <p class="admin-muted">Recherchez, filtrez par école/rôle, réinitialisez les mots de passe oubliés ou supprimez les comptes de test. Les privilèges Super Admin ne sont pas attribuables ici.</p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+                <input id="userSearch" type="search" placeholder="Rechercher nom, identifiant, matricule..." style="flex:1;min-width:220px">
+                <select id="userRoleFilter" style="min-width:180px"><option value="">Tous les rôles</option>${ADMIN_ROLES.map(([v,l]) => `<option value="${v}">${esc(l)}</option>`).join('')}<option value="super_admin">Super Admin</option></select>
+                <select id="userSchoolFilter" style="min-width:220px"><option value="">Toutes les écoles / structures</option></select>
+              </div>
+              <p id="accountsStatus" role="status" aria-live="polite" class="admin-muted">Chargement des comptes…</p>
+              <div class="table-wrap">
+                <table class="admin-table">
+                  <thead><tr><th>Compte</th><th>Rôle</th><th>Emploi</th><th>École / Structure</th><th>Actions</th></tr></thead>
+                  <tbody id="adminAccounts"></tbody>
+                </table>
+              </div>
             </div>
-            <button type="button" class="btn" id="closureBtn" style="background:#b91c1c">🔒 Clôturer l'année scolaire</button>
-            <p id="closureStatus" role="status" aria-live="polite"></p>
+          </section>
+
+          <section class="admin-panel" id="panel-schools">
+            <div class="admin-card">
+              <h2>🏫 Écoles de la CEB</h2>
+              <p class="admin-muted">Ajoutez ou modifiez les écoles de la CEB de Bagré avec les informations de contact du directeur.</p>
+              <form id="schoolForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin-bottom:14px">
+                <input type="hidden" id="schoolId">
+                <div class="form-group" style="margin:0"><label for="schoolName">Nom de l’école</label><input id="schoolName" required placeholder="Ex: École A de Bagré"></div>
+                <div class="form-group" style="margin:0"><label for="schoolDirector">Directeur (contact)</label><input id="schoolDirector" placeholder="Nom du directeur"></div>
+                <div class="form-group" style="margin:0"><label for="schoolPhone">Téléphone</label><input id="schoolPhone" placeholder="Téléphone"></div>
+                <div style="display:flex;gap:8px"><button type="submit" class="btn btn-3d" id="schoolSaveBtn">💾 Enregistrer</button><button type="button" class="btn secondary btn-3d" id="schoolResetBtn">Annuler</button></div>
+              </form>
+              <p id="schoolsStatus" role="status" aria-live="polite" class="admin-muted"></p>
+              <div class="table-wrap"><table class="admin-table"><thead><tr><th>École</th><th>Directeur</th><th>Contact</th><th>Actions</th></tr></thead><tbody id="schoolsBody"></tbody></table></div>
+            </div>
+          </section>
+
+          <section class="admin-panel" id="panel-settings">
+            <div class="admin-card">
+              <h2>⚙️ Paramètres Plateforme</h2>
+              <p class="admin-muted">Paramètres globaux. Le code d’accès inscription et les réglages d’arrière-plan/thème sont stockés localement sur cet appareil administrateur.</p>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
+                <div class="admin-card" style="background:#f8fafc">
+                  <h3 style="margin-top:0">Code d’accès inscription</h3>
+                  <div class="form-group"><label for="settingRegCode">Code</label><input id="settingRegCode" placeholder="Code d'accès"></div>
+                  <button type="button" class="btn btn-3d" id="saveRegCodeBtn">💾 Enregistrer le code</button>
+                </div>
+                <div class="admin-card" style="background:#f8fafc">
+                  <h3 style="margin-top:0">Arrière-plan / Thème</h3>
+                  <div class="form-group"><label for="settingBg">Image de fond (URL ou vide)</label><input id="settingBg" placeholder="https://... ou vide"></div>
+                  <div class="form-group"><label for="settingTheme">Thème</label>
+                    <select id="settingTheme"><option value="light">Clair (vert/bleu)</option><option value="soft">Doux</option></select>
+                  </div>
+                  <button type="button" class="btn btn-3d" id="saveThemeBtn">💾 Appliquer</button>
+                </div>
+              </div>
+              <p id="settingsStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
+            </div>
           </section>
         </main>
       </div>
-    </div>
-  `;
+
+      <div class="admin-modal-backdrop" id="closureModal" aria-hidden="true">
+        <div class="admin-modal" role="dialog" aria-modal="true" aria-labelledby="closureModalTitle">
+          <h3 id="closureModalTitle" style="margin-top:0;color:#991b1b">Confirmer la clôture de l’année scolaire</h3>
+          <p style="color:#475569">Cette action est irréversible. Toutes les données académiques/opérationnelles de l’année seront supprimées. <strong>Tous les comptes utilisateurs, identifiants/mots de passe, rôles, signatures bleues, cachets numériques, écoles et paramètres plateforme seront strictement conservés.</strong></p>
+          <p style="color:#475569">Tapez <strong>CLOTURER</strong> pour confirmer.</p>
+          <input id="closureConfirmInput" type="text" placeholder="CLOTURER" autocomplete="off" style="width:100%;margin-bottom:12px">
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+            <button type="button" class="btn secondary btn-3d" id="closureCancelBtn">Annuler</button>
+            <button type="button" class="btn btn-3d" id="closureConfirmBtn" style="background:#b91c1c;color:#fff">Confirmer la clôture</button>
+          </div>
+          <p id="closureModalStatus" role="status" aria-live="polite" style="margin-top:10px;color:#b91c1c"></p>
+        </div>
+      </div>
+    </div>`;
 }
 
 export function setupAdminPrincipal(container, state, render, supabase) {
@@ -92,7 +220,15 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   const schoolYearCustom = container.querySelector('#schoolYearCustom');
   const schoolYearSave = container.querySelector('#schoolYearSave');
   const schoolYearStatus = container.querySelector('#schoolYearStatus');
+  const schoolsBody = container.querySelector('#schoolsBody');
+  const schoolsStatus = container.querySelector('#schoolsStatus');
+  const userSearch = container.querySelector('#userSearch');
+  const userRoleFilter = container.querySelector('#userRoleFilter');
+  const userSchoolFilter = container.querySelector('#userSchoolFilter');
   let schools = [];
+  let profiles = [];
+  let classesCount = 0;
+  let studentsCount = 0;
 
   container.querySelector('[data-action="admin-return"]')?.addEventListener('click', () => {
     if (state.profile) {
@@ -101,6 +237,15 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       state.view = 'dashboard';
     }
     render();
+  });
+
+  container.querySelectorAll('[data-admin-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      container.querySelectorAll('[data-admin-tab]').forEach(b => b.classList.remove('active'));
+      container.querySelectorAll('.admin-panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      container.querySelector('#panel-' + btn.dataset.adminTab)?.classList.add('active');
+    });
   });
 
   function employmentOptions(role, selected) {
@@ -114,12 +259,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     const raw = profile.ecoles_encadrees || profile.followed_schools || [];
     if (Array.isArray(raw)) return raw.map(String);
     if (typeof raw === 'string') {
-      try {
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed.map(String) : [];
-      } catch {
-        return [];
-      }
+      try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed.map(String) : []; } catch { return []; }
     }
     return [];
   }
@@ -133,18 +273,51 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       ).join('')}</select>`;
     }
     if (['titulaire', 'directeur'].includes(role)) {
-      return `<select data-user-school aria-label="École">
-        <option value="">-- Choisir une école --</option>
-        ${schools.map(school =>
-          `<option value="${esc(school.id)}" ${String(school.id) === String(schoolId) ? 'selected' : ''}>${esc(school.name)}</option>`
-        ).join('')}
-      </select>`;
+      return `<select data-user-school aria-label="École"><option value="">-- Choisir une école --</option>${schools.map(school =>
+        `<option value="${esc(school.id)}" ${String(school.id) === String(schoolId) ? 'selected' : ''}>${esc(school.name)}</option>`
+      ).join('')}</select>`;
     }
     return '<span>CEB de Bagré</span>';
   }
 
-  function renderAccounts(profiles) {
-    accountBody.innerHTML = (profiles || []).map(profile => {
+  function updateKpis() {
+    container.querySelector('#kpiYear').textContent = state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
+    container.querySelector('#kpiSchools').textContent = String(schools.length);
+    const byRole = {};
+    profiles.forEach(p => { const r = p.role === 'chef-personnel' ? 'chef_personnel' : (p.role || 'autre'); byRole[r] = (byRole[r] || 0) + 1; });
+    container.querySelector('#kpiUsers').textContent = String(profiles.length);
+    const detail = ['directeur', 'titulaire', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin']
+      .filter(r => byRole[r]).map(r => `${roleLabel(r)}: ${byRole[r]}`).join(' · ');
+    container.querySelector('#kpiUsersDetail').textContent = detail || '—';
+    container.querySelector('#kpiClasses').textContent = String(classesCount);
+    container.querySelector('#kpiStudents').textContent = String(studentsCount);
+  }
+
+  function fillSchoolFilters() {
+    const opts = '<option value="">Toutes les écoles / structures</option><option value="__ceb__">CEB de Bagré</option>' +
+      schools.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    if (userSchoolFilter) userSchoolFilter.innerHTML = opts;
+  }
+
+  function filteredProfiles() {
+    const q = (userSearch?.value || '').trim().toLocaleLowerCase('fr-FR');
+    const rf = userRoleFilter?.value || '';
+    const sf = userSchoolFilter?.value || '';
+    return profiles.filter(p => {
+      const role = p.role === 'chef-personnel' ? 'chef_personnel' : p.role;
+      if (rf && role !== rf) return false;
+      const sid = String(p.school_id || p.ecole_id || '');
+      if (sf === '__ceb__' && sid) return false;
+      if (sf && sf !== '__ceb__' && sid !== String(sf)) return false;
+      if (!q) return true;
+      const hay = [p.full_name, p.identifiant, p.matricule, p.telephone, p.whatsapp, p.ecole_nom, roleLabel(role)].join(' ').toLocaleLowerCase('fr-FR');
+      return hay.includes(q);
+    });
+  }
+
+  function renderAccounts() {
+    const list = filteredProfiles();
+    accountBody.innerHTML = list.map(profile => {
       const profileRole = profile.role === 'chef-personnel' ? 'chef_personnel' : profile.role;
       const readOnly = profile.role === 'super_admin' || (state.user && state.user.id ? profile.id === state.user.id : false);
       const roleOptions = ADMIN_ROLES.map(([value, label]) =>
@@ -154,47 +327,50 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const lastSeen = profile.derniere_activite ? new Date(profile.derniere_activite) : null;
       const hasValidLastSeen = lastSeen && !isNaN(lastSeen.getTime());
       const isOnline = hasValidLastSeen && (Date.now() - lastSeen.getTime()) < 3 * 60 * 1000;
-      const presenceLabel = isOnline
-        ? '🟢 En ligne'
-        : (hasValidLastSeen
-          ? `⚪ Hors ligne (vu le ${lastSeen.toLocaleDateString('fr-FR')} à ${lastSeen.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })})`
-          : '⚪ Hors ligne');
+      const presenceLabel = isOnline ? '🟢 En ligne' : (hasValidLastSeen ? `⚪ Hors ligne (vu le ${lastSeen.toLocaleDateString('fr-FR')})` : '⚪ Hors ligne');
       return `
         <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}">
-          <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || profile.id)}</small><br><span data-user-presence>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${profile.est_actif === false ? '#b45309' : '#15803d'}">${profile.est_actif === false ? '⏳ En attente' : '✅ Accès autorisé'}</span></td>
-          <td><select data-user-role aria-label="Fonction de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${roleOptions}</select></td>
-          <td><select data-user-employment aria-label="Emploi de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${employmentOptions(profileRole, profile.emploi)}</select></td>
+          <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${profile.est_actif === false ? '#b45309' : '#15803d'}">${profile.est_actif === false ? '⏳ En attente' : '✅ Accès autorisé'}</span></td>
+          <td><select data-user-role aria-label="Rôle" ${readOnly ? 'disabled' : ''}>${roleOptions}</select></td>
+          <td><select data-user-employment aria-label="Emploi" ${readOnly ? 'disabled' : ''}>${employmentOptions(profileRole, profile.emploi)}</select></td>
           <td data-user-school-cell>${renderSchoolAssignment(profileRole, profile)}</td>
-          <td>
-            ${readOnly ? '<span>Protégé</span>' : `
-              <button type="button" class="btn" data-action="save-user">💾 Enregistrer</button>
-              <button type="button" class="btn" data-action="toggle-access">${profile.est_actif === false ? '✅ Donner accès' : '⛔ Suspendre'}</button>
-              <button type="button" class="btn secondary" data-action="reset-mdp">🔑 Réinitialiser MDP</button>
-              <button type="button" class="btn secondary" data-action="delete-user">🗑️ Supprimer</button>`}
-          </td>
+          <td>${readOnly ? '<span>Protégé</span>' : `
+            <button type="button" class="btn btn-3d" data-action="save-user">💾 Enregistrer</button>
+            <button type="button" class="btn btn-3d" data-action="toggle-access">${profile.est_actif === false ? '✅ Donner accès' : '⛔ Suspendre'}</button>
+            <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser MDP</button>
+            <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c">🗑️ Supprimer</button>`}</td>
         </tr>`;
-    }).join('') || '<tr><td colspan="5">Aucun compte trouvé.</td></tr>';
+    }).join('') || '<tr><td colspan="5">Aucun compte correspondant.</td></tr>';
+    accountStatus.textContent = `${list.length} compte(s) affiché(s) sur ${profiles.length}.`;
 
     accountBody.querySelectorAll('[data-user-role]').forEach(select => {
       select.addEventListener('change', () => {
         const row = select.closest('tr');
-        const employment = row.querySelector('[data-user-employment]');
-        employment.innerHTML = employmentOptions(select.value, '');
+        row.querySelector('[data-user-employment]').innerHTML = employmentOptions(select.value, '');
         row.querySelector('[data-user-school-cell]').innerHTML = renderSchoolAssignment(select.value);
       });
     });
-
     accountBody.querySelectorAll('[data-user-school-cell] select').forEach(select => {
       if (select.closest('tr').querySelector('[data-user-role]').disabled) select.disabled = true;
     });
   }
 
+  function renderSchools() {
+    schoolsBody.innerHTML = schools.map(s => `
+      <tr data-school-id="${esc(s.id)}">
+        <td><strong>${esc(s.name || '')}</strong></td>
+        <td>${esc(s.directeur_nom || s.director_name || '—')}</td>
+        <td>${esc(s.telephone || s.phone || s.directeur_telephone || '—')}</td>
+        <td><button type="button" class="btn secondary btn-3d" data-action="edit-school">✏️ Modifier</button></td>
+      </tr>`).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
+  }
+
   async function loadAdminData() {
-    const [profilesResult, schoolsResult, activeSchoolYear] = await Promise.all([
-      supabase.from('profiles')
-        .select('id,identifiant,full_name,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite')
-        .order('full_name'),
-      supabase.from('schools').select('id,name').order('name'),
+    const [profilesResult, schoolsResult, classesResult, studentsResult, activeSchoolYear] = await Promise.all([
+      supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name'),
+      supabase.from('schools').select('*').order('name'),
+      supabase.from('classes').select('id', { count: 'exact', head: true }),
+      supabase.from('students').select('id', { count: 'exact', head: true }),
       fetchActiveSchoolYear(supabase)
     ]);
     const error = profilesResult.error || schoolsResult.error;
@@ -203,21 +379,29 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       accountStatus.style.color = '#b91c1c';
       return;
     }
+    profiles = profilesResult.data || [];
     schools = schoolsResult.data || [];
+    classesCount = classesResult.count || 0;
+    studentsCount = studentsResult.count || 0;
     if (schoolYearSelect) {
       const activeYear = activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
       const exists = Array.from(schoolYearSelect.options).some(option => option.value === activeYear);
       if (!exists) {
-        const opt = document.createElement('option');
-        opt.value = activeYear;
-        opt.textContent = activeYear;
+        const opt = document.createElement('option'); opt.value = activeYear; opt.textContent = activeYear;
         schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]'));
       }
       schoolYearSelect.value = activeYear;
     }
-    renderAccounts(profilesResult.data || []);
-    accountStatus.textContent = `${(profilesResult.data || []).length} compte(s).`;
+    state.activeSchoolYear = schoolYearSelect?.value !== '__custom__' ? schoolYearSelect.value : state.activeSchoolYear;
+    fillSchoolFilters();
+    updateKpis();
+    renderAccounts();
+    renderSchools();
   }
+
+  userSearch?.addEventListener('input', renderAccounts);
+  userRoleFilter?.addEventListener('change', renderAccounts);
+  userSchoolFilter?.addEventListener('change', renderAccounts);
 
   accountBody.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
@@ -225,8 +409,9 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     const row = button.closest('tr');
     if (!row) return;
     const profileId = row.dataset.profileId;
+    const action = button.dataset.action;
 
-    if (button.dataset.action === 'save-user') {
+    if (action === 'save-user') {
       button.disabled = true;
       const role = row.querySelector('[data-user-role]').value;
       const schoolSelect = row.querySelector('[data-user-school]');
@@ -236,166 +421,202 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         p_role: role,
         p_emploi: row.querySelector('[data-user-employment]').value,
         p_school_id: schoolSelect ? schoolSelect.value || null : null,
-        p_followed_schools: followedSelect
-          ? Array.from(followedSelect.selectedOptions).map(option => option.value)
-          : []
+        p_followed_schools: followedSelect ? Array.from(followedSelect.selectedOptions).map(option => option.value) : []
       });
-      // Les RPC ne passent pas par supabase.from() : on invalide à la main.
-      invalidateTable('profiles');
-      invalidateTable('classes');
+      invalidateTable('profiles'); invalidateTable('classes');
       const { error } = await request;
       button.disabled = false;
-      if (error) {
-        accountStatus.textContent = `Échec de la mise à jour : ${error.message}`;
-        accountStatus.style.color = '#b91c1c';
-        return;
-      }
-      accountStatus.textContent = 'Profil mis à jour.';
-      accountStatus.style.color = '#15803d';
+      if (error) { accountStatus.textContent = `Échec de la mise à jour : ${error.message}`; accountStatus.style.color = '#b91c1c'; return; }
+      accountStatus.textContent = 'Profil mis à jour.'; accountStatus.style.color = '#15803d';
       await loadAdminData();
-    } else if (button.dataset.action === 'toggle-access') {
+    } else if (action === 'toggle-access') {
       const isActive = row.dataset.estActif === '1';
       const nextActive = !isActive;
       button.disabled = true;
       const { error } = await supabase.from('profiles').update({ est_actif: nextActive }).eq('id', profileId);
-      if (error) {
-        button.disabled = false;
-        accountStatus.textContent = `Échec de la mise à jour de l'accès : ${error.message}`;
-        accountStatus.style.color = '#b91c1c';
-        return;
-      }
+      button.disabled = false;
+      if (error) { accountStatus.textContent = `Échec de la mise à jour de l'accès : ${error.message}`; accountStatus.style.color = '#b91c1c'; return; }
       row.dataset.estActif = nextActive ? '1' : '0';
-      const toggleBtn = row.querySelector('[data-action="toggle-access"]');
-      if (toggleBtn) toggleBtn.textContent = nextActive ? '⛔ Suspendre' : '✅ Donner accès';
+      row.querySelector('[data-action="toggle-access"]').textContent = nextActive ? '⛔ Suspendre' : '✅ Donner accès';
       const statusEl = row.querySelector('[data-user-status]');
-      if (statusEl) {
-        statusEl.textContent = nextActive ? '✅ Accès autorisé' : '⏳ En attente';
-        statusEl.style.color = nextActive ? '#15803d' : '#b45309';
-      }
-      accountStatus.textContent = nextActive ? 'Accès accordé à l’utilisateur.' : 'Accès suspendu pour l’utilisateur.';
-      accountStatus.style.color = '#15803d';
-    } else if (button.dataset.action === 'reset-mdp') {
+      statusEl.textContent = nextActive ? '✅ Accès autorisé' : '⏳ En attente';
+      statusEl.style.color = nextActive ? '#15803d' : '#b45309';
+      accountStatus.textContent = nextActive ? 'Accès accordé.' : 'Accès suspendu.'; accountStatus.style.color = '#15803d';
+    } else if (action === 'reset-mdp') {
       const newPassword = window.prompt('Nouveau mot de passe pour ce compte (minimum 6 caractères) :');
-      if (!newPassword || newPassword.trim().length < 6) {
-        accountStatus.textContent = '❌ Mot de passe trop court (6 caractères minimum).';
-        accountStatus.style.color = '#b91c1c';
-        return;
-      }
+      if (!newPassword || newPassword.trim().length < 6) { accountStatus.textContent = '❌ Mot de passe trop court (6 caractères minimum).'; accountStatus.style.color = '#b91c1c'; return; }
       button.disabled = true;
       const request = supabase.rpc('admin_reset_password', { target_user_id: profileId, new_password: newPassword.trim() });
       invalidateTable('profiles');
       const { error } = await request;
       button.disabled = false;
-      if (error) {
-        accountStatus.textContent = `Échec : ${error.message}`;
-        accountStatus.style.color = '#b91c1c';
-        return;
-      }
-      accountStatus.textContent = '✅ Mot de passe réinitialisé.';
-      accountStatus.style.color = '#15803d';
-    } else if (button.dataset.action === 'delete-user') {
+      if (error) { accountStatus.textContent = `Échec : ${error.message}`; accountStatus.style.color = '#b91c1c'; return; }
+      accountStatus.textContent = '✅ Mot de passe réinitialisé.'; accountStatus.style.color = '#15803d';
+    } else if (action === 'delete-user') {
       const name = row.querySelector('strong')?.textContent || profileId;
-      if (!window.confirm(`Supprimer définitivement le compte « ${name} » et son profil ?`)) return;
+      if (!window.confirm(`Supprimer définitivement le compte « ${name} » ? Cette action est irréversible.`)) return;
       button.disabled = true;
       const request = supabase.rpc('admin_delete_user', { target_user_id: profileId });
-      invalidateTable('profiles');
-      invalidateTable('classes');
+      invalidateTable('profiles'); invalidateTable('classes');
       const { error } = await request;
-      if (error) {
-        button.disabled = false;
-        accountStatus.textContent = `Échec de la suppression : ${error.message}`;
-        accountStatus.style.color = '#b91c1c';
-        return;
-      }
-      row.remove();
-      accountStatus.textContent = 'Compte supprimé.';
-      accountStatus.style.color = '#15803d';
+      if (error) { button.disabled = false; accountStatus.textContent = `Échec de la suppression : ${error.message}`; accountStatus.style.color = '#b91c1c'; return; }
+      profiles = profiles.filter(p => String(p.id) !== String(profileId));
+      updateKpis(); renderAccounts();
+      accountStatus.textContent = 'Compte supprimé.'; accountStatus.style.color = '#15803d';
     }
   });
 
+  // School year
   function syncSchoolYearCustom() {
     const isCustom = schoolYearSelect && schoolYearSelect.value === '__custom__';
-    if (schoolYearCustom) {
-      schoolYearCustom.style.display = isCustom ? '' : 'none';
-      schoolYearCustom.required = !!isCustom;
-    }
+    if (schoolYearCustom) { schoolYearCustom.style.display = isCustom ? '' : 'none'; schoolYearCustom.required = !!isCustom; }
   }
-  if (schoolYearSelect) schoolYearSelect.addEventListener('change', syncSchoolYearCustom);
+  schoolYearSelect?.addEventListener('change', syncSchoolYearCustom);
   syncSchoolYearCustom();
 
   async function saveActiveSchoolYear() {
-    const year = schoolYearSelect && schoolYearSelect.value === '__custom__'
-      ? (schoolYearCustom ? schoolYearCustom.value.trim() : '')
-      : (schoolYearSelect ? schoolYearSelect.value : '');
-    if (!/^\d{4}-\d{4}$/.test(year)) {
-      schoolYearStatus.textContent = 'Format attendu : AAAA-AAAA (ex. 2026-2027).';
-      schoolYearStatus.style.color = '#b91c1c';
-      return;
-    }
-    if (schoolYearSave) schoolYearSave.disabled = true;
+    const year = schoolYearSelect && schoolYearSelect.value === '__custom__' ? (schoolYearCustom?.value.trim() || '') : (schoolYearSelect?.value || '');
+    if (!/^\d{4}-\d{4}$/.test(year)) { schoolYearStatus.textContent = 'Format attendu : AAAA-AAAA (ex. 2026-2027).'; schoolYearStatus.style.color = '#b91c1c'; return; }
+    schoolYearSave.disabled = true;
     const request = supabase.rpc('admin_set_school_year', { p_year: year });
     invalidateTable('annees_scolaires');
     const { data, error } = await request;
-    if (error) {
-      schoolYearStatus.textContent = `Échec : ${error.message}`;
-      schoolYearStatus.style.color = '#b91c1c';
-      if (schoolYearSave) schoolYearSave.disabled = false;
-      return;
-    }
+    if (error) { schoolYearStatus.textContent = `Échec : ${error.message}`; schoolYearStatus.style.color = '#b91c1c'; schoolYearSave.disabled = false; return; }
     const activeYear = data || year;
     state.activeSchoolYear = activeYear;
-    try { localStorage.setItem('educ_ceb_active_school_year', activeYear); } catch (e) {}
-    try {
-      const { error: anneesError } = await supabase.from('annees_scolaires').upsert({ year: activeYear, is_active: true }, { onConflict: 'year' });
-      if (anneesError) console.warn('annees_scolaires indisponible :', anneesError.message);
-    } catch (e) { console.warn(e); }
-    schoolYearStatus.textContent = `Année active : ${activeYear}`;
-    schoolYearStatus.style.color = '#15803d';
-    if (schoolYearSave) schoolYearSave.disabled = false;
+    try { localStorage.setItem('educ_ceb_active_school_year', activeYear); } catch {}
+    try { await supabase.from('annees_scolaires').upsert({ year: activeYear, is_active: true }, { onConflict: 'year' }); } catch {}
+    schoolYearStatus.textContent = `Année active : ${activeYear}`; schoolYearStatus.style.color = '#15803d';
+    schoolYearSave.disabled = false;
     if (schoolYearSelect) {
       const exists = Array.from(schoolYearSelect.options).some(option => option.value === activeYear);
-      if (!exists) {
-        const opt = document.createElement('option');
-        opt.value = activeYear;
-        opt.textContent = activeYear;
-        schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]'));
-      }
-      schoolYearSelect.value = activeYear;
-      syncSchoolYearCustom();
+      if (!exists) { const opt = document.createElement('option'); opt.value = activeYear; opt.textContent = activeYear; schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]')); }
+      schoolYearSelect.value = activeYear; syncSchoolYearCustom();
     }
+    updateKpis();
   }
-  if (schoolYearSave) schoolYearSave.addEventListener('click', saveActiveSchoolYear);
+  schoolYearSave?.addEventListener('click', saveActiveSchoolYear);
 
-  container.querySelector('#closureBtn')?.addEventListener('click', async (event) => {
-    const input = container.querySelector('#closureConfirm');
-    const status = container.querySelector('#closureStatus');
-    const confirmation = (input && input.value ? input.value : '').trim();
-    if (confirmation !== 'CLOTURER') {
-      status.textContent = 'Tapez CLOTURER pour confirmer la clôture.';
-      status.style.color = '#b91c1c';
-      return;
-    }
-    if (!window.confirm('Confirmez-vous la clôture de l’année scolaire ? Cette action est irréversible.')) return;
-    event.currentTarget.disabled = true;
-    const tables = ['notes', 'notes_examens_blancs', 'examens_blancs', 'presences', 'registres_mensuels', 'eleves', 'presences_agents'];
+  // Closure
+  const closureModal = container.querySelector('#closureModal');
+  const closureConfirmInput = container.querySelector('#closureConfirmInput');
+  const closureModalStatus = container.querySelector('#closureModalStatus');
+  const closureStatus = container.querySelector('#closureStatus');
+  const closureSummary = container.querySelector('#closureSummary');
+  container.querySelector('#closureOpenBtn')?.addEventListener('click', () => { closureConfirmInput.value = ''; closureModalStatus.textContent = ''; closureModal.classList.add('show'); closureModal.setAttribute('aria-hidden','false'); closureConfirmInput.focus(); });
+  container.querySelector('#closureCancelBtn')?.addEventListener('click', () => { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); });
+  closureModal?.addEventListener('click', (e) => { if (e.target === closureModal) { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); } });
+
+  container.querySelector('#closureConfirmBtn')?.addEventListener('click', async (event) => {
+    const confirmation = (closureConfirmInput.value || '').trim();
+    if (confirmation !== 'CLOTURER') { closureModalStatus.textContent = 'Tapez CLOTURER pour confirmer.'; return; }
+    if (!window.confirm('Dernière confirmation : clôturer l’année scolaire et supprimer les données académiques/opérationnelles ? Les comptes utilisateurs seront conservés.')) return;
+    const btn = event.currentTarget;
+    btn.disabled = true; closureModalStatus.textContent = 'Clôture en cours…'; closureModalStatus.style.color = '#475569';
     const errors = [];
-    for (const table of tables) {
+    const deleted = [];
+    for (const table of CLOSURE_TABLES) {
       const request = supabase.from(table).delete().neq('id', '00000000-0000-0000-0000-000000000000');
       invalidateTable(table);
       const { error } = await request;
-      if (error) errors.push(`${table} : ${error.message}`);
+      if (error) {
+        const msg = String(error.message || '');
+        if (/does not exist|relation|schema cache|Could not find|404/i.test(msg)) {
+          // ignore missing table
+        } else {
+          errors.push(`${table}: ${error.message}`);
+        }
+      } else {
+        deleted.push(table);
+      }
     }
-    // La clôture touche toutes les données : aucun stale ne doit subsister.
+    // Clear stale class links on profiles; preserve accounts, roles, signatures, stamps, schools.
+    const profileCleanup = await supabase.from('profiles').update({ class_id: null, classe_id: null }).not('id', 'is', null);
+    invalidateTable('profiles'); invalidateTable('classes');
+    if (profileCleanup.error) {
+      const msg = String(profileCleanup.error.message || '');
+      if (!/column .* does not exist|schema cache|Could not find/i.test(msg)) errors.push(`profiles(class links): ${profileCleanup.error.message}`);
+    }
     clearCacheByPrefix('');
-    event.currentTarget.disabled = false;
+    btn.disabled = false;
+    closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true');
     if (errors.length) {
-      status.textContent = 'Clôture partielle — ' + errors.join(' | ');
-      status.style.color = '#b91c1c';
-      return;
+      closureStatus.textContent = 'Clôture partielle — voir détails.'; closureStatus.style.color = '#b91c1c';
+      closureSummary.innerHTML = `<div style="background:#fff1f2;border:1px solid #fecaca;padding:10px;border-radius:10px;color:#991b1b"><strong>Erreurs :</strong><br>${errors.map(e=>esc(e)).join('<br>')}</div>`;
+    } else {
+      closureStatus.textContent = '✅ Année scolaire clôturée. Les comptes, signatures, cachets, écoles et paramètres sont conservés.'; closureStatus.style.color = '#15803d';
+      closureSummary.innerHTML = `<div style="background:#ecfdf5;border:1px solid #bbf7d0;padding:12px;border-radius:10px;color:#166534">
+        <strong>Résumé de clôture</strong><ul style="margin:8px 0 0 18px">
+          <li>Données académiques/opérationnelles supprimées : ${deleted.length} table(s) traitée(s).</li>
+          <li>Comptes utilisateurs (profiles/auth), rôles, signatures bleues, cachets numériques : <strong>strictement conservés</strong>.</li>
+          <li>Écoles et paramètres plateforme : <strong>conservés</strong>.</li>
+          <li>Liens de classe des profils : nettoyés pour la nouvelle année.</li>
+        </ul>
+        <div style="margin-top:8px;font-weight:700">Vous pouvez maintenant activer la nouvelle année scolaire ci-dessus.</div>
+      </div>`;
     }
-    status.textContent = 'Année scolaire clôturée.';
-    status.style.color = '#15803d';
     await loadAdminData();
+  });
+
+  // Schools CRUD
+  container.querySelector('#schoolResetBtn')?.addEventListener('click', () => {
+    container.querySelector('#schoolId').value = '';
+    container.querySelector('#schoolName').value = '';
+    container.querySelector('#schoolDirector').value = '';
+    container.querySelector('#schoolPhone').value = '';
+  });
+  container.querySelector('#schoolForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = container.querySelector('#schoolId').value.trim();
+    const name = container.querySelector('#schoolName').value.trim();
+    const directeur_nom = container.querySelector('#schoolDirector').value.trim();
+    const telephone = container.querySelector('#schoolPhone').value.trim();
+    if (!name) return;
+    const payload = { name, directeur_nom, telephone, ceb: 'CEB de Bagré' };
+    const btn = container.querySelector('#schoolSaveBtn'); btn.disabled = true;
+    let error;
+    if (id) {
+      ({ error } = await supabase.from('schools').update(payload).eq('id', id));
+      if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').update({ name }).eq('id', id));
+    } else {
+      ({ error } = await supabase.from('schools').insert(payload));
+      if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').insert({ name, ceb: 'CEB de Bagré' }));
+    }
+    btn.disabled = false;
+    if (error) { schoolsStatus.textContent = `Échec : ${error.message}`; schoolsStatus.style.color = '#b91c1c'; return; }
+    schoolsStatus.textContent = id ? 'École mise à jour.' : 'École ajoutée.'; schoolsStatus.style.color = '#15803d';
+    container.querySelector('#schoolResetBtn').click();
+    invalidateTable('schools'); await loadAdminData();
+  });
+  schoolsBody.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="edit-school"]'); if (!btn) return;
+    const id = btn.closest('tr').dataset.schoolId;
+    const s = schools.find(x => String(x.id) === String(id)); if (!s) return;
+    container.querySelector('#schoolId').value = s.id;
+    container.querySelector('#schoolName').value = s.name || '';
+    container.querySelector('#schoolDirector').value = s.directeur_nom || s.director_name || '';
+    container.querySelector('#schoolPhone').value = s.telephone || s.phone || s.directeur_telephone || '';
+    container.querySelector('[data-admin-tab="schools"]').click();
+  });
+
+  // Settings (local)
+  const regCodeInput = container.querySelector('#settingRegCode');
+  const bgInput = container.querySelector('#settingBg');
+  const themeInput = container.querySelector('#settingTheme');
+  const settingsStatus = container.querySelector('#settingsStatus');
+  try { regCodeInput.value = localStorage.getItem('educ_ceb_registration_code') || localStorage.getItem('educ_ceb_access_code') || ''; } catch {}
+  try { bgInput.value = localStorage.getItem('educ_ceb_bg_image') || ''; } catch {}
+  try { themeInput.value = localStorage.getItem('educ_ceb_theme') || 'light'; } catch {}
+  container.querySelector('#saveRegCodeBtn')?.addEventListener('click', () => {
+    try { localStorage.setItem('educ_ceb_registration_code', regCodeInput.value.trim()); localStorage.setItem('educ_ceb_access_code', regCodeInput.value.trim()); } catch {}
+    settingsStatus.textContent = 'Code d’accès inscription enregistré localement.'; settingsStatus.style.color = '#15803d';
+  });
+  container.querySelector('#saveThemeBtn')?.addEventListener('click', () => {
+    try { localStorage.setItem('educ_ceb_bg_image', bgInput.value.trim()); localStorage.setItem('educ_ceb_theme', themeInput.value); } catch {}
+    const bg = bgInput.value.trim();
+    document.body.style.backgroundImage = bg ? `url("${bg}")` : '';
+    document.body.style.backgroundSize = bg ? 'cover' : '';
+    settingsStatus.textContent = 'Paramètres d’arrière-plan/thème appliqués.'; settingsStatus.style.color = '#15803d';
   });
 
   loadAdminData();
