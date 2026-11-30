@@ -76,58 +76,60 @@ function blankGroup() {
   return { boys: 0, girls: 0, total: 0 };
 }
 
+function isExistingClass(item) {
+  if (!item || !item.cls) return false;
+  // Only classes actually created/opened in the school: must have a class record and at least
+  // students or a titulaire/teacher assignment. We keep classes with students or teacher.
+  const hasStudents = Array.isArray(item.students) && item.students.length > 0;
+  const hasTeacher = !!(item.cls.titulaire_id || item.cls.titulaireId);
+  const hasSubjects = Array.isArray(item.subjects) && item.subjects.length > 0;
+  const hasNotes = Array.isArray(item.notes) && item.notes.length > 0;
+  return hasStudents || hasTeacher || hasSubjects || hasNotes || !!item.cls.id;
+}
+
+export function filterExistingClasses(classesData) {
+  // Strict: only classes that exist in this school records and have evidence of being opened.
+  // A class record created in DB is "opened"; to be extra strict, require students or titulaire or subjects/notes.
+  return (classesData || []).filter(item => {
+    if (!item || !item.cls) return false;
+    const hasStudents = Array.isArray(item.students) && item.students.length > 0;
+    const hasTeacher = !!(item.cls.titulaire_id || item.cls.titulaireId);
+    const hasSubjects = Array.isArray(item.subjects) && item.subjects.length > 0;
+    const hasNotes = Array.isArray(item.notes) && item.notes.length > 0;
+    return hasStudents || hasTeacher || hasSubjects || hasNotes;
+  });
+}
+
 export function computeSchoolTermSynthesis(classesData, term) {
-  const rows = SCHOOL_LEVELS.map(level => {
-    const levelClasses = (classesData || []).filter(item =>
-      String(item.cls.level || '').trim().toUpperCase() === level
-    );
+  const existing = filterExistingClasses(classesData);
+  const rows = existing.map(classData => {
+    const level = String(classData.cls.level || classData.cls.name || '').trim().toUpperCase();
     const row = {
       level,
+      className: classData.cls.name || level,
+      cls: classData.cls,
       enrollment: blankGroup(),
       composed: blankGroup(),
       passed: blankGroup(),
       rate: { boys: null, girls: null, total: null },
       subjects: []
     };
-    const subjectByName = new Map();
+    const effectifs = (classData.effectifsByTerm && classData.effectifsByTerm[term])
+      || computeEffectifDefaults(classData.students, classData.notes, term);
+    row.enrollment.boys = effectifs.debutGarcons;
+    row.enrollment.girls = effectifs.debutFilles;
+    row.enrollment.total = effectifs.debutGarcons + effectifs.debutFilles;
+    row.composed.boys = effectifs.composeGarcons;
+    row.composed.girls = effectifs.composeFilles;
+    row.composed.total = effectifs.composeGarcons + effectifs.composeFilles;
 
-    levelClasses.forEach(classData => {
-      const effectifs = (classData.effectifsByTerm && classData.effectifsByTerm[term])
-        || computeEffectifDefaults(classData.students, classData.notes, term);
-      row.enrollment.boys += effectifs.debutGarcons;
-      row.enrollment.girls += effectifs.debutFilles;
-      row.enrollment.total += effectifs.debutGarcons + effectifs.debutFilles;
-      row.composed.boys += effectifs.composeGarcons;
-      row.composed.girls += effectifs.composeFilles;
-      row.composed.total += effectifs.composeGarcons + effectifs.composeFilles;
-
-      termStudentAverages(classData, term).forEach(({ student, composed, average }) => {
-        if (!composed) return;
-        if (average == null || average < 5) return;
-        const groups = ['total'];
-        if (student.gender === 'M') groups.push('boys');
-        if (student.gender === 'F') groups.push('girls');
-        groups.forEach(group => { row.passed[group]++; });
-      });
-
-      computeSubjectRows(classData.students, classData.subjects, classData.notes, term, effectifs)
-        .filter(subject => subject.tComp > 0)
-        .forEach(subject => {
-          const key = String(subject.name || '').trim().toLocaleLowerCase();
-          const aggregate = subjectByName.get(key) || {
-            name: String(subject.name || '').trim(),
-            boysPassed: 0, boysComposed: 0,
-            girlsPassed: 0, girlsComposed: 0,
-            totalPassed: 0, totalComposed: 0
-          };
-          aggregate.boysPassed += subject.bPass;
-          aggregate.boysComposed += effectifs.composeGarcons;
-          aggregate.girlsPassed += subject.gPass;
-          aggregate.girlsComposed += effectifs.composeFilles;
-          aggregate.totalPassed += subject.tPass;
-          aggregate.totalComposed += effectifs.composeGarcons + effectifs.composeFilles;
-          subjectByName.set(key, aggregate);
-        });
+    termStudentAverages(classData, term).forEach(({ student, composed, average }) => {
+      if (!composed) return;
+      if (average == null || average < 5) return;
+      const groups = ['total'];
+      if (student.gender === 'M') groups.push('boys');
+      if (student.gender === 'F') groups.push('girls');
+      groups.forEach(group => { row.passed[group]++; });
     });
 
     ['boys', 'girls', 'total'].forEach(group => {
@@ -135,12 +137,29 @@ export function computeSchoolTermSynthesis(classesData, term) {
         ? Math.round(row.passed[group] / row.composed[group] * 1000) / 10
         : null;
     });
-    row.subjects = [...subjectByName.values()].map(subject => ({
-      ...subject,
-      boysRate: subject.boysComposed ? Math.round(subject.boysPassed / subject.boysComposed * 1000) / 10 : 0,
-      girlsRate: subject.girlsComposed ? Math.round(subject.girlsPassed / subject.girlsComposed * 1000) / 10 : 0,
-      totalRate: subject.totalComposed ? Math.round(subject.totalPassed / subject.totalComposed * 1000) / 10 : 0
-    }));
+
+    row.subjects = computeSubjectRows(classData.students, classData.subjects, classData.notes, term, effectifs)
+      .filter(subject => subject.tComp > 0)
+      .map(subject => {
+        const bComp = Number(effectifs.composeGarcons || 0);
+        const gComp = Number(effectifs.composeFilles || 0);
+        const tComp = bComp + gComp;
+        const bPass = Number(subject.bPass || 0);
+        const gPass = Number(subject.gPass || 0);
+        const tPass = Number(subject.tPass || 0);
+        const bFail = Math.max(0, bComp - bPass);
+        const gFail = Math.max(0, gComp - gPass);
+        const tFail = Math.max(0, tComp - tPass);
+        const pct = (n, d) => d ? Math.round(n / d * 1000) / 10 : 0;
+        return {
+          name: String(subject.name || '').trim(),
+          bComp, gComp, tComp,
+          bPass, gPass, tPass,
+          bFail, gFail, tFail,
+          bPassPct: pct(bPass, bComp), gPassPct: pct(gPass, gComp), tPassPct: pct(tPass, tComp),
+          bFailPct: pct(bFail, bComp), gFailPct: pct(gFail, gComp), tFailPct: pct(tFail, tComp)
+        };
+      });
     return row;
   });
 
@@ -171,7 +190,7 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
     { key: 'total', label: 'T', color: '#16a34a' }
   ];
   const border = 'border:1px solid #cbd5e1;padding:6px 8px';
-  const rate = value => value == null ? '—' : `${value.toFixed(1)}%`;
+  const rate = value => value == null ? '?' : `${value.toFixed(1)}%`;
   const renderOverviewCells = (values, isRate = false) => groups.map(group =>
     `<td style="${border};text-align:center;color:${group.color};${group.key === 'total' ? 'font-weight:700' : ''}">${isRate ? rate(values[group.key]) : values[group.key]}</td>`
   ).join('');
@@ -180,62 +199,72 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
   const cebBlock = signatureBlockHTML('Le Chef de la CEB', cebSigners) ||
     '<div class="school-synthesis-signature"><strong>Le Chef de la CEB</strong></div>';
 
+  const perClassTables = (summary.rows || []).map(row => {
+    const subjects = row.subjects || [];
+    const headCols = subjects.map(s => `<th style="${border};text-align:center;vertical-align:middle">${esc(s.name || '?')}</th>`).join('');
+    const countPctCell = (n, pct, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${n} <span style="font-weight:400">(${Number(pct||0).toFixed(1)}%)</span></td>`;
+    const rowCells = (kind, gKey, gPct, fKey, fPct, tKey, tPct) => subjects.map(s => `${countPctCell(s[gKey], s[gPct], '#111827')}${countPctCell(s[fKey], s[fPct], '#dc2626')}${countPctCell(s[tKey], s[tPct], '#16a34a', true)}`).join('');
+    // But we want one cell per discipline with count+%? "Row Gar?ons: count + percentage (%)" across disciplines as columns.
+    const simpleCell = (n, pct, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${n} (${Number(pct||0).toFixed(1)}%)</td>`;
+    const passRow = (label, color, bold, nK, pK) => `<tr><th style="${border};text-align:left;color:${color};${bold?'font-weight:700':''}">${label}</th>${subjects.map(s => simpleCell(s[nK], s[pK], color, bold)).join('') || '<td style="'+border+';text-align:center">?</td>'}</tr>`;
+    return `
+      <div style="break-inside:avoid;margin-bottom:18px">
+        <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin:0 0 6px;font-weight:700">
+          <span>Classe : ${esc(row.className || row.level)}</span>
+          <span>Effectif : Gar?ons : ${row.enrollment.boys} | Filles : <span style="color:#dc2626">${row.enrollment.girls}</span> | Total : <span style="color:#16a34a">${row.enrollment.total}</span></span>
+        </div>
+        <div class="table-wrap">
+          <table style="width:100%;border-collapse:collapse;font-size:11px">
+            <thead>
+              <tr>
+                <th style="${border};text-align:left;min-width:140px">Indicateur</th>
+                ${headCols || `<th style="${border}">?</th>`}
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th colspan="${1 + Math.max(subjects.length,1)}" style="${border};text-align:left;background:#f8fafc;font-weight:800">Ayant eu la moyenne (? 5)</th></tr>
+              ${passRow('Gar?ons', '#111827', false, 'bPass', 'bPassPct')}
+              ${passRow('Filles', '#dc2626', false, 'gPass', 'gPassPct')}
+              ${passRow('Total', '#16a34a', true, 'tPass', 'tPassPct')}
+              <tr><th colspan="${1 + Math.max(subjects.length,1)}" style="${border};text-align:left;background:#f8fafc;font-weight:800">N'ayant pas eu la moyenne (&lt; 5)</th></tr>
+              ${passRow('Gar?ons', '#111827', false, 'bFail', 'bFailPct')}
+              ${passRow('Filles', '#dc2626', false, 'gFail', 'gFailPct')}
+              ${passRow('Total', '#16a34a', true, 'tFail', 'tFailPct')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }).join('') || '<p>Aucune classe existante/ouverte pour cette ?cole.</p>';
+
   return `
     <div class="landscape-sheet wide-sheet school-synthesis-sheet" style="background:#fff;color:#111827;padding:18px">
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;align-items:start;border-bottom:2px solid #111827;padding-bottom:10px">
-        <div style="font-size:14px;line-height:1.5"><strong>CEB de Bagré</strong><br><strong>École : ${esc(schoolName || '')}</strong><br><strong>Trimestre : ${esc(termLabel)}</strong></div>
+        <div style="font-size:14px;line-height:1.5"><strong>CEB de Bagr?</strong><br><strong>?cole : ${esc(schoolName || '')}</strong><br><strong>Trimestre : ${esc(termLabel)}</strong></div>
         <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.5"><strong>Burkina Faso</strong><em>La Patrie ou la Mort, nous vaincrons</em></div>
         <div></div>
       </div>
-      <h2 style="margin:14px 0;text-align:center;font-size:19px">SYNTHÈSE TRIMESTRIELLE DE L'ÉCOLE — ${esc(termLabel.toUpperCase())}</h2>
-      <h3 style="margin:12px 0 6px">Tableau 1 — Résultats de l'ensemble des classes</h3>
+      <h2 style="margin:14px 0;text-align:center;font-size:19px">SYNTH?SE TRIMESTRIELLE DE L'?COLE ? ${esc(termLabel.toUpperCase())}</h2>
+      <h3 style="margin:12px 0 6px">Tableau 1 ? R?sultats de l'ensemble des classes</h3>
       <div class="table-wrap">
         <table style="width:100%;border-collapse:collapse;font-size:11px">
           <thead>
             <tr>
               <th rowspan="2" style="${border};vertical-align:middle">Classe</th>
               <th colspan="3" style="${border}">Effectif inscrit</th>
-              <th colspan="3" style="${border}">Ayant composé</th>
-              <th colspan="3" style="${border}">Ayant eu la moyenne (≥ 5/10)</th>
-              <th colspan="3" style="${border}">Taux de réussite (%)</th>
+              <th colspan="3" style="${border}">Ayant compos?</th>
+              <th colspan="3" style="${border}">Ayant eu la moyenne (? 5/10)</th>
+              <th colspan="3" style="${border}">Taux de r?ussite (%)</th>
             </tr>
             <tr>${Array.from({ length: 4 }, () => groups.map(group => `<th style="${border};color:${group.color}">${group.label}</th>`).join('')).join('')}</tr>
           </thead>
           <tbody>
-            ${summary.rows.map(row => `<tr><th style="${border};text-align:left">${row.level}</th>${renderOverviewCells(row.enrollment)}${renderOverviewCells(row.composed)}${renderOverviewCells(row.passed)}${renderOverviewCells(row.rate, true)}</tr>`).join('')}
-            <tr style="font-weight:800;background:#f8fafc"><th style="${border};text-align:left">TOTAL ÉCOLE</th>${renderOverviewCells(summary.totals.enrollment)}${renderOverviewCells(summary.totals.composed)}${renderOverviewCells(summary.totals.passed)}${renderOverviewCells(summary.totals.rate, true)}</tr>
+            ${(summary.rows || []).map(row => `<tr><th style="${border};text-align:left">${esc(row.className || row.level)}</th>${renderOverviewCells(row.enrollment)}${renderOverviewCells(row.composed)}${renderOverviewCells(row.passed)}${renderOverviewCells(row.rate, true)}</tr>`).join('') || `<tr><td colspan="13" style="${border};text-align:center">Aucune classe existante/ouverte.</td></tr>`}
+            <tr style="font-weight:800;background:#f8fafc"><th style="${border};text-align:left">TOTAL ?COLE</th>${renderOverviewCells(summary.totals.enrollment)}${renderOverviewCells(summary.totals.composed)}${renderOverviewCells(summary.totals.passed)}${renderOverviewCells(summary.totals.rate, true)}</tr>
           </tbody>
         </table>
       </div>
-      <h3 style="margin:18px 0 6px">Tableau 2 — Réussite par discipline et par classe</h3>
-      <div class="table-wrap">
-        <table style="width:100%;border-collapse:collapse;font-size:11px">
-          <thead><tr>
-            <th style="${border};text-align:left">Classe</th>
-            <th style="${border};text-align:left">Discipline</th>
-            <th colspan="2" style="${border}">Garçons ayant la moyenne</th>
-            <th colspan="2" style="${border};color:#dc2626">Filles ayant la moyenne</th>
-            <th colspan="2" style="${border};color:#16a34a">Total ayant la moyenne</th>
-          </tr><tr>
-            <th colspan="2" style="${border}"></th>
-            <th style="${border}">Nbre</th><th style="${border}">%</th>
-            <th style="${border};color:#dc2626">Nbre</th><th style="${border};color:#dc2626">%</th>
-            <th style="${border};color:#16a34a">Nbre</th><th style="${border};color:#16a34a">%</th>
-          </tr></thead>
-          <tbody>
-            ${summary.rows.map(row => row.subjects.length
-              ? row.subjects.map((subject, index) => `<tr>
-                  ${index === 0 ? `<th rowspan="${row.subjects.length}" style="${border};text-align:left;vertical-align:top">${row.level}</th>` : ''}
-                  <td style="${border}">${esc(subject.name || '—')}</td>
-                  <td style="${border};text-align:center">${subject.boysPassed}</td><td style="${border};text-align:center">${subject.boysRate.toFixed(1)}%</td>
-                  <td style="${border};text-align:center;color:#dc2626">${subject.girlsPassed}</td><td style="${border};text-align:center;color:#dc2626">${subject.girlsRate.toFixed(1)}%</td>
-                  <td style="${border};text-align:center;color:#16a34a;font-weight:700">${subject.totalPassed}</td><td style="${border};text-align:center;color:#16a34a;font-weight:700">${subject.totalRate.toFixed(1)}%</td>
-                </tr>`).join('')
-              : `<tr><th style="${border};text-align:left">${row.level}</th><td colspan="7" style="${border};text-align:center">Aucune discipline évaluée</td></tr>`
-            ).join('')}
-          </tbody>
-        </table>
-      </div>
+      <h3 style="margin:18px 0 6px">R?ussite par discipline et par classe</h3>
+      ${perClassTables}
       <div class="school-synthesis-signatures" style="display:flex;justify-content:space-between;align-items:flex-start;gap:32px;margin-top:30px">
         <div style="width:45%;text-align:center">${directorBlock}</div>
         <div style="width:45%;text-align:center">${cebBlock}</div>
@@ -247,12 +276,13 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
 export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
   const termLabel = term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
   const rows = [
-    ['Synthèse Trimestrielle de l’École', schoolName, termLabel],
+    ['Synth?se Trimestrielle de l??cole', schoolName, termLabel],
     [],
-    ['Classe', 'Effectif inscrit G', 'Effectif inscrit F', 'Effectif inscrit T', 'Ayant composé G', 'Ayant composé F', 'Ayant composé T', 'Ayant eu la moyenne G', 'Ayant eu la moyenne F', 'Ayant eu la moyenne T', 'Réussite G (%)', 'Réussite F (%)', 'Réussite T (%)']
+    ['Tableau 1 - R?sultats de l\'ensemble des classes'],
+    ['Classe', 'Effectif inscrit G', 'Effectif inscrit F', 'Effectif inscrit T', 'Ayant compos? G', 'Ayant compos? F', 'Ayant compos? T', 'Ayant eu la moyenne G', 'Ayant eu la moyenne F', 'Ayant eu la moyenne T', 'R?ussite G (%)', 'R?ussite F (%)', 'R?ussite T (%)']
   ];
-  summary.rows.forEach(row => rows.push([
-    row.level, row.enrollment.boys, row.enrollment.girls, row.enrollment.total,
+  (summary.rows || []).forEach(row => rows.push([
+    row.className || row.level, row.enrollment.boys, row.enrollment.girls, row.enrollment.total,
     row.composed.boys, row.composed.girls, row.composed.total,
     row.passed.boys, row.passed.girls, row.passed.total,
     row.rate.boys == null ? '' : row.rate.boys,
@@ -260,21 +290,27 @@ export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
     row.rate.total == null ? '' : row.rate.total
   ]));
   rows.push([
-    'TOTAL ÉCOLE',
-    summary.totals.enrollment.boys, summary.totals.enrollment.girls, summary.totals.enrollment.total,
+    'TOTAL ?COLE', summary.totals.enrollment.boys, summary.totals.enrollment.girls, summary.totals.enrollment.total,
     summary.totals.composed.boys, summary.totals.composed.girls, summary.totals.composed.total,
     summary.totals.passed.boys, summary.totals.passed.girls, summary.totals.passed.total,
     summary.totals.rate.boys == null ? '' : summary.totals.rate.boys,
     summary.totals.rate.girls == null ? '' : summary.totals.rate.girls,
     summary.totals.rate.total == null ? '' : summary.totals.rate.total
   ]);
-  rows.push([]);
-  rows.push(['Classe', 'Discipline', 'Garçons ayant la moyenne', 'Garçons (%)', 'Filles ayant la moyenne', 'Filles (%)', 'Total ayant la moyenne', 'Total (%)']);
-  summary.rows.forEach(row => {
-    row.subjects.forEach(subject => rows.push([
-      row.level, subject.name, subject.boysPassed, subject.boysRate,
-      subject.girlsPassed, subject.girlsRate, subject.totalPassed, subject.totalRate
-    ]));
+  (summary.rows || []).forEach(row => {
+    rows.push([]);
+    rows.push([`Classe : ${row.className || row.level} | Effectif G=${row.enrollment.boys} F=${row.enrollment.girls} T=${row.enrollment.total}`]);
+    rows.push(['Section', 'Indicateur', ...(row.subjects || []).map(s => s.name || '?')]);
+    ['Ayant eu la moyenne (>= 5)', "N'ayant pas eu la moyenne (< 5)"].forEach(section => {
+      const pass = section.startsWith('Ayant');
+      [['Gar?ons','b','G','#111827'],['Filles','g','F','#dc2626'],['Total','t','T','#16a34a']].forEach(([label,prefix]) => {
+        rows.push([section, label, ...(row.subjects || []).map(s => {
+          const n = s[`${prefix}${pass ? 'Pass' : 'Fail'}`];
+          const pct = s[`${prefix}${pass ? 'Pass' : 'Fail'}Pct`];
+          return `${n} (${Number(pct||0).toFixed(1)}%)`;
+        })]);
+      });
+    });
   });
   return rows;
 }

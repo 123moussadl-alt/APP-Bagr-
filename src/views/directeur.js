@@ -41,7 +41,7 @@ import {
 import { loadPaiRecord } from '../utils/pai.js';
 import {
   computeSchoolTermSynthesis, loadSchoolTermData, renderSchoolTermSynthesisHTML,
-  schoolTermSynthesisCSVRows
+  schoolTermSynthesisCSVRows, filterExistingClasses
 } from '../utils/synthese-ecole.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
@@ -2152,16 +2152,20 @@ export function setupDirecteur(container, state, render, supabase) {
         return;
       }
       const { school, classesData, details } = data;
+      const existingClassesData = filterExistingClasses(classesData);
+      if (!existingClassesData.some(item => String(item.cls.id) === String(data.selectedClassId))) {
+        data.selectedClassId = existingClassesData.length ? existingClassesData[0].cls.id : '';
+      }
       schoolTermClassId = data.selectedClassId;
       const classData = mode === 'class'
-        ? classesData.find(item => String(item.cls.id) === String(schoolTermClassId)) || null
+        ? existingClassesData.find(item => String(item.cls.id) === String(schoolTermClassId)) || null
         : null;
       const cebSigners = data.ceb ? [data.ceb] : [];
       let summary = null;
       let classEffectifs = null;
-      let reportHTML = '<div class="empty">Aucune classe enregistrée pour cette école.</div>';
+      let reportHTML = '<div class="empty">Aucune classe existante/ouverte pour cette école.</div>';
       if (mode === 'school') {
-        summary = computeSchoolTermSynthesis(classesData, term);
+        summary = computeSchoolTermSynthesis(existingClassesData, term);
         reportHTML = renderSchoolTermSynthesisHTML({
           schoolName: school.name,
           term,
@@ -2228,7 +2232,7 @@ export function setupDirecteur(container, state, render, supabase) {
             ${mode === 'class' ? `<div class="form-group" style="margin:0;min-width:190px">
               <label for="schoolTermClass">Classe</label>
               <select id="schoolTermClass">
-                ${classesData.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('')}
+                ${existingClassesData.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('') || '<option value="">Aucune classe ouverte</option>'}
               </select>
             </div>` : ''}
             <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
