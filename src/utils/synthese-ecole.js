@@ -190,7 +190,7 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
     { key: 'total', label: 'T', color: '#16a34a' }
   ];
   const border = 'border:1px solid #cbd5e1;padding:6px 8px';
-  const rate = value => value == null ? '?' : `${value.toFixed(1)}%`;
+  const rate = value => value == null ? '—' : `${value.toFixed(1)}%`;
   const renderOverviewCells = (values, isRate = false) => groups.map(group =>
     `<td style="${border};text-align:center;color:${group.color};${group.key === 'total' ? 'font-weight:700' : ''}">${isRate ? rate(values[group.key]) : values[group.key]}</td>`
   ).join('');
@@ -201,73 +201,64 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
 
   const perClassTables = (summary.rows || []).map(row => {
     const subjects = row.subjects || [];
-    const headCols = subjects.map(s => `<th style="${border};text-align:center;vertical-align:middle">${esc(s.name || '?')}</th>`).join('');
-    const simpleCell = (n, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${n}</td>`;
-    const pctCell = (pct, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${Number(pct||0).toFixed(1)}%</td>`;
-    const countRow = (label, color, bold, key) => `<tr><th style="${border};text-align:left;color:${color};${bold?'font-weight:700':''}">${label}</th>${subjects.map(s => simpleCell(s[key], color, bold)).join('') || `<td style="${border};text-align:center">?</td>`}</tr>`;
-    const rateRow = (label, color, bold, key) => `<tr><th style="${border};text-align:left;color:${color};${bold?'font-weight:700':''}">${label}</th>${subjects.map(s => pctCell(s[key], color, bold)).join('') || `<td style="${border};text-align:center">?</td>`}</tr>`;
-    const sectionHead = (title) => `<tr><th colspan="${1 + Math.max(subjects.length,1)}" style="${border};text-align:left;background:#f8fafc;font-weight:800">${title}</th></tr>`;
+    const subjectHead = subjects.map(s => `<th colspan="3" style="${border};text-align:center;vertical-align:middle">${esc(s.name || '—')}</th>`).join('');
+    const gftHead = subjects.map(() => `<th style="${border};text-align:center;color:#111827">G</th><th style="${border};text-align:center;color:#dc2626">F</th><th style="${border};text-align:center;color:#16a34a;font-weight:700">T</th>`).join('');
+    const gftCells = (b, g, t, fmt = v => v) => `<td style="${border};text-align:center;color:#111827">${fmt(b)}</td><td style="${border};text-align:center;color:#dc2626">${fmt(g)}</td><td style="${border};text-align:center;color:#16a34a;font-weight:700">${fmt(t)}</td>`;
+    const countRow = (label, bKey, gKey, tKey) => `<tr><th style="${border};text-align:left">${label}</th>${subjects.map(s => gftCells(s[bKey], s[gKey], s[tKey])).join('') || `<td colspan="3" style="${border};text-align:center">—</td>`}</tr>`;
+    const pctRow = (label) => `<tr><th style="${border};text-align:left">${label}</th>${subjects.map(s => gftCells(s.bPassPct, s.gPassPct, s.tPassPct, v => `${Number(v||0).toFixed(1)}%`)).join('') || `<td colspan="3" style="${border};text-align:center">—</td>`}</tr>`;
     return `
       <div style="break-inside:avoid;margin-bottom:18px">
         <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin:0 0 6px;font-weight:700">
           <span>Classe : ${esc(row.className || row.level)}</span>
-          <span>Effectif : Gar?ons : ${row.enrollment.boys} | Filles : <span style="color:#dc2626">${row.enrollment.girls}</span> | Total : <span style="color:#16a34a">${row.enrollment.total}</span></span>
+          <span>Effectif : Garçons : ${row.enrollment.boys} | Filles : <span style="color:#dc2626">${row.enrollment.girls}</span> | Total : <span style="color:#16a34a">${row.enrollment.total}</span></span>
         </div>
         <div class="table-wrap">
           <table style="width:100%;border-collapse:collapse;font-size:11px">
             <thead>
               <tr>
-                <th style="${border};text-align:left;min-width:170px">Indicateur</th>
-                ${headCols || `<th style="${border}">?</th>`}
+                <th rowspan="2" style="${border};text-align:left;vertical-align:middle;min-width:190px">Indicateurs</th>
+                ${subjectHead || `<th colspan="3" style="${border}">—</th>`}
               </tr>
+              <tr>${gftHead || `<th style="${border}">G</th><th style="${border}">F</th><th style="${border}">T</th>`}</tr>
             </thead>
             <tbody>
-              ${sectionHead('Ont eu la moyenne (? 5)')}
-              ${countRow('Gar?ons', '#111827', false, 'bPass')}
-              ${countRow('Filles', '#dc2626', false, 'gPass')}
-              ${countRow('Total', '#16a34a', true, 'tPass')}
-              ${sectionHead("N'ont pas eu la moyenne (< 5)")}
-              ${countRow('Gar?ons', '#111827', false, 'bFail')}
-              ${countRow('Filles', '#dc2626', false, 'gFail')}
-              ${countRow('Total', '#16a34a', true, 'tFail')}
-              ${sectionHead('Taux de r?ussite (%)')}
-              ${rateRow('Taux Gar?ons (%)', '#111827', false, 'bPassPct')}
-              ${rateRow('Taux Filles (%)', '#dc2626', false, 'gPassPct')}
-              ${rateRow('Taux Total (%)', '#16a34a', true, 'tPassPct')}
+              ${countRow('Ayant eu la moyenne (≥ 5)', 'bPass', 'gPass', 'tPass')}
+              ${countRow("N'ayant pas eu la moyenne (< 5)", 'bFail', 'gFail', 'tFail')}
+              ${pctRow('Taux de réussite (%)')}
             </tbody>
           </table>
         </div>
       </div>`;
-  }).join('') || '<p>Aucune classe existante/ouverte pour cette ?cole.</p>';
+  }).join('') || '<p>Aucune classe existante/ouverte pour cette école.</p>';
 
   return `
     <div class="landscape-sheet wide-sheet school-synthesis-sheet" style="background:#fff;color:#111827;padding:18px">
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;align-items:start;border-bottom:2px solid #111827;padding-bottom:10px">
-        <div style="font-size:14px;line-height:1.5"><strong>CEB de Bagr?</strong><br><strong>?cole : ${esc(schoolName || '')}</strong><br><strong>Trimestre : ${esc(termLabel)}</strong></div>
+        <div style="font-size:14px;line-height:1.5"><strong>CEB de Bagré</strong><br><strong>École : ${esc(schoolName || '')}</strong><br><strong>Trimestre : ${esc(termLabel)}</strong></div>
         <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.5"><strong>Burkina Faso</strong><em>La Patrie ou la Mort, nous vaincrons</em></div>
         <div></div>
       </div>
-      <h2 style="margin:14px 0;text-align:center;font-size:19px">SYNTH?SE TRIMESTRIELLE DE L'?COLE ? ${esc(termLabel.toUpperCase())}</h2>
-      <h3 style="margin:12px 0 6px">Tableau 1 ? R?sultats de l'ensemble des classes</h3>
+      <h2 style="margin:14px 0;text-align:center;font-size:19px">SYNTHÈSE TRIMESTRIELLE DE L'ÉCOLE — ${esc(termLabel.toUpperCase())}</h2>
+      <h3 style="margin:12px 0 6px">Tableau 1 — Résultats de l'ensemble des classes</h3>
       <div class="table-wrap">
         <table style="width:100%;border-collapse:collapse;font-size:11px">
           <thead>
             <tr>
               <th rowspan="2" style="${border};vertical-align:middle">Classe</th>
               <th colspan="3" style="${border}">Effectif inscrit</th>
-              <th colspan="3" style="${border}">Ayant compos?</th>
-              <th colspan="3" style="${border}">Ayant eu la moyenne (? 5/10)</th>
-              <th colspan="3" style="${border}">Taux de r?ussite (%)</th>
+              <th colspan="3" style="${border}">Ayant composé</th>
+              <th colspan="3" style="${border}">Ayant eu la moyenne (≥ 5/10)</th>
+              <th colspan="3" style="${border}">Taux de réussite (%)</th>
             </tr>
             <tr>${Array.from({ length: 4 }, () => groups.map(group => `<th style="${border};color:${group.color}">${group.label}</th>`).join('')).join('')}</tr>
           </thead>
           <tbody>
             ${(summary.rows || []).map(row => `<tr><th style="${border};text-align:left">${esc(row.className || row.level)}</th>${renderOverviewCells(row.enrollment)}${renderOverviewCells(row.composed)}${renderOverviewCells(row.passed)}${renderOverviewCells(row.rate, true)}</tr>`).join('') || `<tr><td colspan="13" style="${border};text-align:center">Aucune classe existante/ouverte.</td></tr>`}
-            <tr style="font-weight:800;background:#f8fafc"><th style="${border};text-align:left">TOTAL ?COLE</th>${renderOverviewCells(summary.totals.enrollment)}${renderOverviewCells(summary.totals.composed)}${renderOverviewCells(summary.totals.passed)}${renderOverviewCells(summary.totals.rate, true)}</tr>
+            <tr style="font-weight:800;background:#f8fafc"><th style="${border};text-align:left">TOTAL ÉCOLE</th>${renderOverviewCells(summary.totals.enrollment)}${renderOverviewCells(summary.totals.composed)}${renderOverviewCells(summary.totals.passed)}${renderOverviewCells(summary.totals.rate, true)}</tr>
           </tbody>
         </table>
       </div>
-      <h3 style="margin:18px 0 6px">Taux de r?ussite par classe et par discipline</h3>
+      <h3 style="margin:18px 0 6px">Taux de réussite par classe et par discipline</h3>
       ${perClassTables}
       <div class="school-synthesis-signatures" style="display:flex;justify-content:space-between;align-items:flex-start;gap:32px;margin-top:30px">
         <div style="width:45%;text-align:center">${directorBlock}</div>
@@ -280,10 +271,10 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
 export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
   const termLabel = term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
   const rows = [
-    ['Synth?se Trimestrielle de l??cole', schoolName, termLabel],
+    ['Synthèse Trimestrielle de l’École', schoolName, termLabel],
     [],
-    ['Tableau 1 - R?sultats de l\'ensemble des classes'],
-    ['Classe', 'Effectif inscrit G', 'Effectif inscrit F', 'Effectif inscrit T', 'Ayant compos? G', 'Ayant compos? F', 'Ayant compos? T', 'Ayant eu la moyenne G', 'Ayant eu la moyenne F', 'Ayant eu la moyenne T', 'R?ussite G (%)', 'R?ussite F (%)', 'R?ussite T (%)']
+    ["Tableau 1 - Résultats de l'ensemble des classes"],
+    ['Classe', 'Effectif inscrit G', 'Effectif inscrit F', 'Effectif inscrit T', 'Ayant composé G', 'Ayant composé F', 'Ayant composé T', 'Ayant eu la moyenne G', 'Ayant eu la moyenne F', 'Ayant eu la moyenne T', 'Réussite G (%)', 'Réussite F (%)', 'Réussite T (%)']
   ];
   (summary.rows || []).forEach(row => rows.push([
     row.className || row.level, row.enrollment.boys, row.enrollment.girls, row.enrollment.total,
@@ -294,7 +285,7 @@ export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
     row.rate.total == null ? '' : row.rate.total
   ]));
   rows.push([
-    'TOTAL ?COLE', summary.totals.enrollment.boys, summary.totals.enrollment.girls, summary.totals.enrollment.total,
+    'TOTAL ÉCOLE', summary.totals.enrollment.boys, summary.totals.enrollment.girls, summary.totals.enrollment.total,
     summary.totals.composed.boys, summary.totals.composed.girls, summary.totals.composed.total,
     summary.totals.passed.boys, summary.totals.passed.girls, summary.totals.passed.total,
     summary.totals.rate.boys == null ? '' : summary.totals.rate.boys,
@@ -304,17 +295,19 @@ export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
   (summary.rows || []).forEach(row => {
     rows.push([]);
     rows.push([`Classe : ${row.className || row.level} | Effectif G=${row.enrollment.boys} F=${row.enrollment.girls} T=${row.enrollment.total}`]);
-    rows.push(['Section', 'Indicateur', ...(row.subjects || []).map(s => s.name || '?')]);
-    ['Ont eu la moyenne (? 5)', "N'ont pas eu la moyenne (< 5)"].forEach(section => {
-      const pass = section.startsWith('Ayant');
-      [['Gar?ons','b','G','#111827'],['Filles','g','F','#dc2626'],['Total','t','T','#16a34a']].forEach(([label,prefix]) => {
-        rows.push([section, label, ...(row.subjects || []).map(s => {
-          const n = s[`${prefix}${pass ? 'Pass' : 'Fail'}`];
-          const pct = s[`${prefix}${pass ? 'Pass' : 'Fail'}Pct`];
-          return `${n} (${Number(pct||0).toFixed(1)}%)`;
-        })]);
-      });
-    });
+    const header = ['Indicateurs'];
+    const sub = [''];
+    (row.subjects || []).forEach(s => { header.push(s.name || '—', '', ''); sub.push('G', 'F', 'T'); });
+    rows.push(header);
+    rows.push(sub);
+    const dataRow = (label, bK, gK, tK, fmt) => {
+      const r = [label];
+      (row.subjects || []).forEach(s => { r.push(fmt(s[bK]), fmt(s[gK]), fmt(s[tK])); });
+      rows.push(r);
+    };
+    dataRow('Ayant eu la moyenne (≥ 5)', 'bPass', 'gPass', 'tPass', v => v);
+    dataRow("N'ayant pas eu la moyenne (< 5)", 'bFail', 'gFail', 'tFail', v => v);
+    dataRow('Taux de réussite (%)', 'bPassPct', 'gPassPct', 'tPassPct', v => `${Number(v || 0).toFixed(1)}%`);
   });
   return rows;
 }
