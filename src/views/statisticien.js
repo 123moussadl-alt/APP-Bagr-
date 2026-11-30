@@ -5,6 +5,11 @@
 import { esc, formatClassName } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton } from '../utils/export.js';
+import {
+  buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
+  loadFinAnneeState, renderFinAnneeStatsHTML, readStatsOverridesFromDOM, applyStatsOverrides
+} from '../utils/fin-annee.js';
+import { getStudentAnnual } from '../utils/stats.js';
 import { openPreview } from '../utils/preview.js';
 import { signatureBlockHTML } from '../utils/signature.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
@@ -25,7 +30,8 @@ export function renderStatisticien(state) {
           <span>Statisticien — ${esc(profile.full_name)}</span>
         </div>
         <nav class="role-nav">
-          <button class="nav-item active" data-view="stats">📊 Statistiques de la CEB</button>
+          <button class="nav-item active" data-view="stats">📊 ESH / EDF</button>
+          <button class="nav-item" data-view="fin-annee">🎓 Tableau Stat. Fin d'Année</button>
         </nav>
         <div class="role-footer">
           <button class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
@@ -63,6 +69,9 @@ export function setupStatisticien(container, state, render, supabase) {
   let classes = [];
   let activeCategory = 'esh';
   let selectedSchoolId = ALL_SCHOOLS_VALUE;
+  let activeView = 'stats';
+  let finAnneeStats = null;
+  let finAnneeOverrides = {};
 
   const categoryInfo = () => activeCategory === 'edf'
     ? { key: 'edf', acronym: 'EDF', title: 'ÉLÈVES DÉPLACÉS FORCÉS (EDF)', label: 'Élèves déplacés forcés', description: 'Élèves Déplacés Forcés (EDF)' }
@@ -70,13 +79,38 @@ export function setupStatisticien(container, state, render, supabase) {
 
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
-    () => viewContainer.querySelector('#statDocument'),
-    () => `Statistiques_${categoryInfo().acronym}_${selectedSchoolId || 'CEB_Bagre'}.pdf`,
+    () => activeView === 'fin-annee' ? viewContainer.querySelector('#statFinAnneeStatsSheet') : viewContainer.querySelector('#statDocument'),
+    () => activeView === 'fin-annee' ? `Tableau_statistique_fin_annee_statisticien.pdf` : `Statistiques_${categoryInfo().acronym}_${selectedSchoolId || 'CEB_Bagre'}.pdf`,
     { orientation: 'landscape', format: 'a4', margin: 10 }
   );
-  container.querySelector('[data-action="print-stats"]')?.addEventListener('click', printPage);
-  container.querySelector('[data-action="export-stats"]')?.addEventListener('click', exportStatsCSV);
-  container.querySelector('[data-action="preview-stats"]')?.addEventListener('click', previewStats);
+  container.querySelector('[data-action="print-stats"]')?.addEventListener('click', () => {
+    if (activeView === 'fin-annee') { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#statFinAnneeStatsSheet')); }
+    printPage();
+  });
+  container.querySelector('[data-action="export-stats"]')?.addEventListener('click', () => {
+    if (activeView === 'fin-annee') {
+      finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#statFinAnneeStatsSheet'));
+      exportFinAnneeStatsXLSX({ stats: applyStatsOverrides(finAnneeStats, finAnneeOverrides), schoolName: selectedSchoolId ? (schools.find(s=>String(s.id)===String(selectedSchoolId))?.name || '') : 'Toute la CEB de Bagré', className: selectedSchoolId ? "Toutes les classes de l'école" : 'Toutes les classes', schoolYear: state.activeSchoolYear || '', filename: 'tableau_statistique_fin_annee_statisticien.xlsx' });
+    } else exportStatsCSV();
+  });
+  container.querySelector('[data-action="preview-stats"]')?.addEventListener('click', () => {
+    if (activeView === 'fin-annee') {
+      finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#statFinAnneeStatsSheet'));
+      const sheet = viewContainer.querySelector('#statFinAnneeWrap');
+      if (sheet) openPreview({ title: "Tableau Statistique de Fin d'Année", html: sheet.innerHTML, onPrint: printPage, onCSV: () => exportFinAnneeStatsXLSX({ stats: applyStatsOverrides(finAnneeStats, finAnneeOverrides), schoolName: selectedSchoolId ? (schools.find(s=>String(s.id)===String(selectedSchoolId))?.name||'') : 'Toute la CEB de Bagré', className: selectedSchoolId ? "Toutes les classes de l'école" : 'Toutes les classes', schoolYear: state.activeSchoolYear || '' }) });
+    } else previewStats();
+  });
+
+  container.querySelectorAll('.nav-item[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      container.querySelectorAll('.nav-item[data-view]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeView = btn.dataset.view || 'stats';
+      container.querySelector('#pageTitle').textContent = activeView === 'fin-annee' ? "Tableau Statistique de Fin d'Année" : 'Statistiques de la CEB';
+      container.querySelector('#pageSubtitle').textContent = activeView === 'fin-annee' ? "Par école et pour toute la CEB — 3 blocs + Grand Total (G/F/T)" : 'Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés (EDF)';
+      if (activeView === 'fin-annee') renderFinAnneeView(); else renderView();
+    });
+  });
 
   viewContainer.addEventListener('click', event => {
     const tab = event.target.closest('[data-category]');
@@ -84,10 +118,10 @@ export function setupStatisticien(container, state, render, supabase) {
     activeCategory = tab.dataset.category;
     renderView();
   });
-  viewContainer.addEventListener('change', event => {
-    if (event.target.id !== 'statSchoolFilter') return;
-    selectedSchoolId = event.target.value;
-    renderView();
+  viewContainer.addEventListener('change', async event => {
+    if (event.target.id === 'statSchoolFilter') { selectedSchoolId = event.target.value; renderView(); return; }
+    if (event.target.id === 'finSchoolStat') { selectedSchoolId = event.target.value; finAnneeOverrides = {}; await renderFinAnneeView(); return; }
+    if (event.target.closest && event.target.closest('#statFinAnneeStatsSheet')) { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#statFinAnneeStatsSheet')); }
   });
 
   function isSelectedCategory(student) {
@@ -241,6 +275,37 @@ export function setupStatisticien(container, state, render, supabase) {
     });
   }
 
+  async function renderFinAnneeView() {
+    viewContainer.innerHTML = `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;min-width:260px"><label for="finSchoolStat">École</label>
+        <select id="finSchoolStat"><option value="${ALL_SCHOOLS_VALUE}" ${selectedSchoolId===ALL_SCHOOLS_VALUE?'selected':''}>Toute la CEB de Bagré</option>${schools.map(s=>`<option value="${esc(s.id)}" ${String(s.id)===String(selectedSchoolId)?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+      </div>
+      <p style="margin:0;color:#64748b;font-size:13px">Ajustez les valeurs si besoin, puis utilisez les boutons du haut pour Imprimer / PDF ou Exporter Excel.</p>
+    </div></div><div id="statFinAnneeWrap" style="margin-top:16px"><div class="card"><p style="color:#64748b">Chargement…</p></div></div>`;
+    try {
+      const targetSchools = !selectedSchoolId ? schools : schools.filter(s => String(s.id) === String(selectedSchoolId));
+      const classResults = await Promise.all(targetSchools.map(async sch => {
+        const { data: clsList } = await supabase.from('classes').select('*').eq('school_id', sch.id).order('name');
+        return Promise.all((clsList || []).map(async cls => {
+          const { data: stList } = await supabase.from('students').select('*').eq('class_id', cls.id);
+          const annual = await getStudentAnnual(supabase, cls, stList || []).catch(() => []);
+          const st = loadFinAnneeState(cls.id);
+          return computeFinAnneeStats(buildFinAnneeRows(annual || [], st));
+        }));
+      }));
+      finAnneeStats = aggregateFinAnneeStats(classResults.flat());
+      const stats = applyStatsOverrides(finAnneeStats, finAnneeOverrides);
+      const schoolName = !selectedSchoolId ? 'Toute la CEB de Bagré' : (schools.find(s=>String(s.id)===String(selectedSchoolId))?.name || '');
+      viewContainer.querySelector('#statFinAnneeWrap').innerHTML = renderFinAnneeStatsHTML({
+        stats, schoolName, className: !selectedSchoolId ? 'Toutes les classes' : "Toutes les classes de l'école",
+        schoolYear: state.activeSchoolYear || '', directorName: activeProfile?.full_name || '',
+        teacherName: '', directorSignatureUrl: '', editable: true, idPrefix: 'statFinAnnee'
+      });
+    } catch (error) {
+      viewContainer.querySelector('#statFinAnneeWrap').innerHTML = `<div class="card" role="alert" style="color:#b91c1c">${esc(error?.message || error)}</div>`;
+    }
+  }
+
   async function load() {
     const key = cacheKey('statisticien_rapports', {
       periode: 'ceb', annee: state.activeSchoolYear || ''
@@ -263,7 +328,7 @@ export function setupStatisticien(container, state, render, supabase) {
         students = sortStudents((data.students || []).slice()).filter(student => student.status !== 'A');
         schools = mergeSchoolChoices(data.schools || []);
         classes = data.classes || [];
-        renderView();
+        if (activeView === 'fin-annee') renderFinAnneeView(); else renderView();
       });
     } catch (error) {
       console.error('Impossible de charger les statistiques ESH/EDF.', error);

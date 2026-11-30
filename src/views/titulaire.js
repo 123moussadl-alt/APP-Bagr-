@@ -7,6 +7,10 @@ import { esc, formatNumber, defaultSubjects, formatClassName } from '../utils/fo
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
+import {
+  FIN_ANNEE_DECISIONS, buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
+  loadFinAnneeState, renderFinAnneeStatsHTML, saveFinAnneeState, setStudentDecision, setStudentFlag
+} from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
 import { exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import {
@@ -147,7 +151,8 @@ export function setupTitulaire(container, state, render, supabase) {
   let currentAnnualBulletinSchool = '';
   let currentPropRows = [];
   let currentPropSchoolName = '';
-  let propRedoublants = new Set();
+  let finAnneeTab = 'liste';
+  let finAnneeState = { decisions: {}, flags: {} };
   let currentSynthese = null;
   let registreMode = 'appel';
   let currentMonthRows = [];
@@ -201,7 +206,7 @@ export function setupTitulaire(container, state, render, supabase) {
     'bulletins-annuels': ['Bulletins Annuels', 'Bulletins annuels imprimables par élève'],
     synthese: ['Fiche Synthèse Trimestrielle', 'Synthèse officielle + PAI'],
     annuel: ['Moyenne annuelle', 'Récapitulatif annuel (T1 · T2 · T3)'],
-    proposition: ["Proposition de fin d'année", 'Classement et décision de passage'],
+    proposition: ["Propositions de fin d'année", 'Feuille 1 : Liste nominative · Feuille 2 : Tableau statistique'],
     evaluer: ['Évaluer une classe', 'Saisie de notes pour une autre classe'],
     examblanc: ['Examen Blanc CM1/CM2', 'Évaluation et résultats'],
     export: ['Exports', 'Télécharger les données (CSV)']
@@ -1088,13 +1093,8 @@ export function setupTitulaire(container, state, render, supabase) {
     myClassLevel = cls.level || null;
     updateExamBlancNav();
     const previousStudentId = viewContainer.querySelector('#annualBulletinStudent')?.value || '';
-    currentAnnualBulletinRows = (await loadAnnualData(cls)).map(row => ({ ...row, decision: decisionFor(row) }));
-    const bulletinRedoublants = loadPropRedoublants(cls.id);
-    currentAnnualBulletinRows.forEach(row => {
-      if (bulletinRedoublants.has(String(row.s.id)) && !(row.abandon || (row.s && row.s.status === 'A'))) {
-        row.decision = 'Redouble';
-      }
-    });
+    const annualState = loadFinAnneeState(cls.id);
+    currentAnnualBulletinRows = buildFinAnneeRows(await loadAnnualData(cls), annualState);
 
     let schoolName = '';
     if (cls.school_id) {
@@ -1249,14 +1249,42 @@ export function setupTitulaire(container, state, render, supabase) {
       </table></div>`;
   }
 
+  function finAnneeDecisionStyle(decision) {
+    const d = String(decision || '');
+    if (d === 'Redoublant') return 'color:#dc2626;font-weight:700;';
+    if (d === 'Abandon') return 'color:#64748b;font-weight:700;';
+    if (d === 'Transf?r?') return 'color:#d97706;font-weight:700;';
+    if (d === 'D?c?d?') return 'color:#475569;font-weight:700;';
+    return 'color:#16a34a;font-weight:700;';
+  }
+
+  function syncFinAnneeRowsFromUI() {
+    viewContainer.querySelectorAll('.fin-annee-decision').forEach(sel => {
+      setStudentDecision(finAnneeState, sel.dataset.id, sel.value);
+    });
+    viewContainer.querySelectorAll('.fin-annee-flag').forEach(box => {
+      setStudentFlag(finAnneeState, box.dataset.id, box.dataset.flag, box.checked);
+    });
+    if (currentClass) saveFinAnneeState(currentClass.id, finAnneeState);
+    currentPropRows = buildFinAnneeRows(currentAnnualRows || [], finAnneeState);
+  }
+
   function propSheetsHTML(rows, cls, editable = false) {
-    const summary = computePropSummary(rows.map(row => ({ ...row, decision: row.decision || decisionFor(row) })));
+    const list = rows || [];
     return `
-      <div class="proposition-sheet landscape-sheet">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;border-bottom:2px solid #111827;padding-bottom:10px">
+      <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet">
+      <style>
+        @page finAnneeListe { size: A4 landscape; margin: 8mm; }
+        .fin-annee-liste-sheet { page: finAnneeListe; }
+        .fin-annee-liste-sheet table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:10px; }
+        .fin-annee-liste-sheet th,.fin-annee-liste-sheet td { border:1px solid #334155; padding:4px; overflow-wrap:anywhere; }
+        .fin-annee-liste-sheet th { background:#f1f5f9; }
+        @media print { .fin-annee-liste-sheet .no-print { display:none !important; } }
+      </style>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;border-bottom:2px solid #111827;padding-bottom:8px">
         <div style="font-weight:700;line-height:1.55">
-          <strong>CEB de Bagré</strong><br>
-          <strong>École : ${esc(currentPropSchoolName || '—')}</strong><br>
+          <strong>CEB de Bagr?</strong><br>
+          <strong>?cole : ${esc(currentPropSchoolName || '?')}</strong><br>
           <strong>Classe : ${esc(classLabel(cls))}</strong>
         </div>
         <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center;font-weight:700;line-height:1.55">
@@ -1264,136 +1292,59 @@ export function setupTitulaire(container, state, render, supabase) {
           <em>La Patrie ou la Mort, nous vaincrons</em>
         </div>
       </div>
-      <div style="width:100%;text-align:center;margin:14px 0;font-size:21px;font-weight:800;text-transform:uppercase">
-        PROPOSITION DE FIN D'ANNÉE
-      </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px">
-        <div style="flex:1;min-width:190px;border:1px solid #333;padding:8px;text-align:center">
-          <div style="font-weight:700;margin-bottom:4px">Admis / Passent</div>
-          <div style="font-weight:700"><span style="color:#0f172a">G : ${summary.boysPass}</span> · <span style="color:#dc2626">F : ${summary.girlsPass}</span> · <span style="color:#16a34a">T : ${summary.totalPass}</span></div>
-        </div>
-        <div style="flex:1;min-width:190px;border:1px solid #333;padding:8px;text-align:center">
-          <div style="font-weight:700;margin-bottom:4px">Redoublants</div>
-          <div style="font-weight:700"><span style="color:#0f172a">G : ${summary.boysRedouble}</span> · <span style="color:#dc2626">F : ${summary.girlsRedouble}</span> · <span style="color:#dc2626">T : ${summary.totalRedouble}</span></div>
-        </div>
-        <div style="flex:1;min-width:190px;border:1px solid #333;padding:8px;text-align:center">
-          <div style="font-weight:700;margin-bottom:4px">Abandons</div>
-          <div style="font-weight:700"><span style="color:#0f172a">G : ${summary.boysAbandon}</span> · <span style="color:#dc2626">F : ${summary.girlsAbandon}</span> · <span style="color:#16a34a">T : ${summary.totalAbandon}</span></div>
-        </div>
+      <div style="width:100%;text-align:center;margin:10px 0 8px;font-size:19px;font-weight:800;text-transform:uppercase">
+        FEUILLE 1 ? PROPOSITIONS DE FIN D'ANN?E
       </div>
       <div class="table-wrap" style="overflow-x:auto">
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed">
+      <table>
         <thead><tr>
-          <th style="border:1px solid #333;padding:6px">N°</th>
-          <th style="border:1px solid #333;padding:6px">Rang</th>
-          <th style="border:1px solid #333;padding:6px">Nom et Prénom</th>
-          <th style="border:1px solid #333;padding:6px">Sexe</th>
-          <th style="border:1px solid #333;padding:6px">T1</th>
-          <th style="border:1px solid #333;padding:6px">T2</th>
-          <th style="border:1px solid #333;padding:6px">T3</th>
-          <th style="border:1px solid #333;padding:6px">Moyenne Annuelle</th>
-          <th style="border:1px solid #333;padding:6px">Statut (A = Abandon)</th>
-          <th style="border:1px solid #333;padding:6px">Proposition du Conseil des Maîtres : Passe / Redouble / Abandon (A)</th>
-          <th style="border:1px solid #333;padding:6px;min-width:110px">Décision du CCEB</th>
+          <th style="width:34px">N?</th>
+          <th style="width:52px">Rang</th>
+          <th>Nom et Pr?nom</th>
+          <th style="width:44px">Sexe</th>
+          <th style="width:46px">T1</th>
+          <th style="width:46px">T2</th>
+          <th style="width:46px">T3</th>
+          <th style="width:62px">Moy. ann.</th>
+          <th style="width:150px">D?cision du Conseil</th>
+          <th style="width:48px">EDF</th>
+          <th style="width:64px">Handicap</th>
         </tr></thead>
         <tbody>
-          ${rows.map((r, i) => {
-            const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
+          ${list.map((r, i) => {
+            const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '?');
             const nameStyle = r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
-            const annualTxt = r.abandon ? '0.00' : (r.annual != null ? r.annual : '—');
-            const statutTxt = (r.abandon || r.s.status === 'A') ? 'A' : 'Actif';
+            const annualTxt = r.abandon ? '0.00' : (r.annual != null ? r.annual : '?');
+            const decision = String(r.decision || 'Promu / Passe');
             return `<tr>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${i + 1}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${rg}</td>
-              <td style="border:1px solid #333;padding:6px;${nameStyle}">${esc(r.s.full_name)}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${r.s.gender === 'M' ? 'M' : 'F'}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${r.t1 != null ? r.t1 : '—'}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${r.t2 != null ? r.t2 : '—'}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${r.t3 != null ? r.t3 : '—'}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center"><strong>${annualTxt}</strong></td>
-              <td style="border:1px solid #333;padding:6px;text-align:center">${statutTxt}</td>
-              <td style="border:1px solid #333;padding:6px;text-align:center;word-wrap:break-word;overflow-wrap:anywhere;white-space:normal">${editable
-                ? `<input class="prop-conseil" data-id="${esc(r.s.id)}" value="${esc(decisionLabel(r.decision))}" style="width:100%;min-width:0;${decisionStyle(r.decision)}">`
-                : `<span style="${decisionStyle(r.decision)}">${esc(decisionLabel(r.decision))}</span>`}</td>
-              <td style="border:1px solid #333;padding:6px">${editable
-                ? `<input class="prop-cceb" data-id="${esc(r.s.id)}" placeholder="—" style="width:100%;min-width:0">`
-                : ''}</td>
+              <td style="text-align:center">${i + 1}</td>
+              <td style="text-align:center">${esc(rg)}</td>
+              <td style="${nameStyle}">${esc(r.s.full_name)}</td>
+              <td style="text-align:center">${r.s.gender === 'M' ? 'M' : 'F'}</td>
+              <td style="text-align:center">${r.t1 != null ? r.t1 : '?'}</td>
+              <td style="text-align:center">${r.t2 != null ? r.t2 : '?'}</td>
+              <td style="text-align:center">${r.t3 != null ? r.t3 : '?'}</td>
+              <td style="text-align:center"><strong>${annualTxt}</strong></td>
+              <td style="text-align:center">${editable
+                ? `<select class="fin-annee-decision" data-id="${esc(r.s.id)}" style="width:100%;min-width:0;${finAnneeDecisionStyle(decision)}">${FIN_ANNEE_DECISIONS.map(d => `<option value="${esc(d)}" ${d===decision?'selected':''}>${esc(d)}</option>`).join('')}</select>`
+                : `<span style="${finAnneeDecisionStyle(decision)}">${esc(decision)}</span>`}</td>
+              <td style="text-align:center">${editable
+                ? `<input type="checkbox" class="fin-annee-flag" data-id="${esc(r.s.id)}" data-flag="edf" ${r.edf ? 'checked' : ''}>`
+                : (r.edf ? 'Oui' : '?')}</td>
+              <td style="text-align:center">${editable
+                ? `<input type="checkbox" class="fin-annee-flag" data-id="${esc(r.s.id)}" data-flag="handicap" ${r.handicap ? 'checked' : ''}>`
+                : (r.handicap ? 'Oui' : '?')}</td>
             </tr>`;
-          }).join('') || '<tr><td colspan="11" style="border:1px solid #333;padding:6px;text-align:center">Aucun élève</td></tr>'}
+          }).join('') || '<tr><td colspan="11" style="text-align:center">Aucun ?l?ve</td></tr>'}
         </tbody>
       </table>
       </div>
-      <div style="display:flex;justify-content:space-between;gap:18px;margin-top:30px;text-align:center">
+      <div style="display:flex;justify-content:space-between;gap:18px;margin-top:22px;text-align:center">
         <div style="flex:1">${signatureBlockHTML('Le(s) Titulaire(s)', actualProfile.role === 'titulaire' ? [actualProfile] : []) || '<strong>Le(s) Titulaire(s)</strong>'}</div>
         <div style="flex:1">${signatureBlockHTML('Le Directeur / La Directrice', actualProfile.role === 'directeur' ? [actualProfile] : []) || '<strong>Le Directeur / La Directrice</strong>'}</div>
         <div style="flex:1">${signatureBlockHTML('Le Chef de la CEB', actualProfile.role === 'chef_ceb' ? [actualProfile] : []) || '<strong>Le Chef de la CEB</strong>'}</div>
       </div>
       </div>`;
-  }
-
-  function decisionFor(r) {
-    if (r && (r.abandon || (r.s && r.s.status === 'A'))) return 'Abandon (A)';
-    return 'Passe';
-  }
-
-  function decisionLabel(value) {
-    const raw = String(value || '').trim();
-    if (!raw) return 'Passe';
-    if (raw === 'Abandon (A)') return 'Abandon (A)';
-    if (raw === 'Redouble') return 'Redouble';
-    return 'Passe';
-  }
-
-  function decisionStyle(value) {
-    const raw = String(value || '').trim();
-    if (raw === 'Redouble') return 'color:#dc2626;font-weight:700;';
-    if (raw === 'Abandon (A)') return 'color:#64748b;font-weight:700;';
-    return 'color:#16a34a;font-weight:700;';
-  }
-
-  function propStorageKey(classId) {
-    return `educ_ceb_redoublants_${classId || 'classe'}`;
-  }
-
-  function loadPropRedoublants(classId) {
-    try {
-      const raw = localStorage.getItem(propStorageKey(classId));
-      const parsed = raw ? JSON.parse(raw) : [];
-      return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
-    } catch (error) {
-      return new Set();
-    }
-  }
-
-  function savePropRedoublants(classId) {
-    try {
-      localStorage.setItem(propStorageKey(classId), JSON.stringify(Array.from(propRedoublants)));
-    } catch (error) {
-      console.warn('Sauvegarde des redoublants impossible.', error);
-    }
-  }
-
-  function computePropSummary(rows) {
-    const summary = {
-      boysPass: 0, girlsPass: 0, totalPass: 0,
-      boysRedouble: 0, girlsRedouble: 0, totalRedouble: 0,
-      boysAbandon: 0, girlsAbandon: 0, totalAbandon: 0
-    };
-    (rows || []).forEach(row => {
-      const decision = decisionLabel(row.decision);
-      const isGirl = row.isGirl || row.s.gender === 'F';
-      if (decision === 'Redouble') {
-        if (isGirl) summary.girlsRedouble += 1; else summary.boysRedouble += 1;
-        summary.totalRedouble += 1;
-      } else if (decision === 'Abandon (A)') {
-        if (isGirl) summary.girlsAbandon += 1; else summary.boysAbandon += 1;
-        summary.totalAbandon += 1;
-      } else {
-        if (isGirl) summary.girlsPass += 1; else summary.boysPass += 1;
-        summary.totalPass += 1;
-      }
-    });
-    return summary;
   }
 
   async function loadAnnualData(cls) {
@@ -1463,120 +1414,68 @@ export function setupTitulaire(container, state, render, supabase) {
     downloadCSV('moyenne_annuelle.csv', rows);
   }
 
-  function openRedoublerPanel() {
-    if (!currentPropRows.length || !currentClass) { alert('Ouvrez la Proposition d\'abord.'); return; }
-    const existing = document.getElementById('redoublerOverlay');
-    if (existing) { existing.remove(); return; }
-    const candidates = currentPropRows
-      .map((row, index) => ({ row, order: index + 1 }))
-      .filter(item => !(item.row.abandon || (item.row.s && item.row.s.status === 'A')));
-    const overlay = document.createElement('div');
-    overlay.id = 'redoublerOverlay';
-    overlay.innerHTML = `
-      <div id="redoublerModal" style="max-width:760px;width:100%">
-        <h3>🔁 Redoubler un élève</h3>
-        <p style="color:#475569">Cochez les élèves qui doivent redoubler, puis validez la décision du conseil.</p>
-        <div class="table-wrap" style="max-height:52vh;overflow-y:auto">
-          <table>
-            <thead>
-              <tr><th>Cocher</th><th>N° d'ordre</th><th>Nom et Prénom</th><th>Moyenne annuelle</th></tr>
-            </thead>
-            <tbody>
-              ${candidates.map(({ row, order }) => `
-                <tr>
-                  <td style="text-align:center"><input type="checkbox" class="redoubler-check" data-id="${esc(row.s.id)}" ${propRedoublants.has(String(row.s.id)) ? 'checked' : ''}></td>
-                  <td style="text-align:center">${order}</td>
-                  <td>${row.isGirl || row.s.gender === 'F' ? `<strong style="color:#dc2626">${esc(row.s.full_name)}</strong>` : `<strong>${esc(row.s.full_name)}</strong>`}</td>
-                  <td style="text-align:center">${row.annual != null ? row.annual.toFixed(2) + ' / 10' : '—'}</td>
-                </tr>`).join('') || '<tr><td colspan="4" style="text-align:center">Aucun élève</td></tr>'}
-            </tbody>
-          </table>
-        </div>
-        <div class="settings-actions">
-          <button type="button" class="btn" id="redoublerValidate">✅ Valider la décision du conseil</button>
-          <button type="button" class="btn secondary" id="redoublerCancel">Fermer</button>
-        </div>
-      </div>`;
-    document.body.appendChild(overlay);
-    overlay.querySelector('#redoublerCancel')?.addEventListener('click', () => overlay.remove());
-    overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
-    overlay.querySelector('#redoublerValidate')?.addEventListener('click', () => {
-      const selected = new Set();
-      overlay.querySelectorAll('.redoubler-check').forEach(box => {
-        if (box.checked) selected.add(String(box.dataset.id));
-      });
-      propRedoublants = selected;
-      savePropRedoublants(currentClass ? currentClass.id : '');
-      currentPropRows.forEach(row => {
-        const key = String(row.s.id);
-        if (row.abandon || (row.s && row.s.status === 'A')) return;
-        row.decision = selected.has(key) ? 'Redouble' : 'Passe';
-      });
-      overlay.remove();
-      renderProposition();
-      showToast('Décision du conseil enregistrée.');
-    });
-  }
-
   async function renderProposition() {
     const cls = await getMyClass();
     if (!cls) return renderClassSetup();
     currentClass = cls;
     currentPropSchoolName = '';
     if (cls.school_id) {
-      const { data: school, error } = await supabase.from('schools').select('name').eq('id', cls.school_id).single();
-      if (error) {
-        console.error('Impossible de charger le nom de l’école pour la proposition.', error);
-        alert('Impossible de charger le nom de l’école : ' + error.message);
-      } else {
-        currentPropSchoolName = (school && school.name) || '';
-      }
+      const { data: school } = await supabase.from('schools').select('name').eq('id', cls.school_id).single();
+      currentPropSchoolName = (school && school.name) || '';
     }
-    const rows = (await loadAnnualData(cls)).map(r => ({ ...r, decision: decisionFor(r) }));
-    propRedoublants = loadPropRedoublants(cls.id);
-    rows.forEach(row => {
-      const key = String(row.s.id);
-      if (!propRedoublants.has(key)) return;
-      if (row.abandon || (row.s && row.s.status === 'A')) return;
-      row.decision = 'Redouble';
+    currentAnnualRows = await loadAnnualData(cls);
+    finAnneeState = loadFinAnneeState(cls.id);
+    currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState);
+    const teacherSigners = [actualProfile].filter(Boolean);
+    const statsHTML = renderFinAnneeStatsHTML({
+      rows: currentPropRows,
+      schoolName: currentPropSchoolName || state.profile?.ecole_nom || '',
+      className: classLabel(cls),
+      schoolYear: cls.year || state.activeSchoolYear || '',
+      directorName: '',
+      teacherName: (state.profile && state.profile.full_name) || '',
+      directorStampHTML: '',
+      directorSignatureUrl: '',
+      teacherSignatureUrl: signatureUrlForProfile(actualProfile),
+      editable: false,
+      idPrefix: 'titFinAnnee'
     });
-    rows.sort((a, b) => {
-      // Élèves abandonnés (A) toujours en dernière position
-      if (a.abandon && !b.abandon) return 1;
-      if (!a.abandon && b.abandon) return -1;
-      if (a.annual == null && b.annual == null) return 0;
-      if (a.annual == null) return 1;
-      if (b.annual == null) return -1;
-      return b.annual - a.annual;
-    });
-    currentPropRows = rows;
     viewContainer.innerHTML = `
       <div class="card">
-        <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <h3 style="margin:0;flex:1">Proposition de fin d'année — ${esc(classLabel(cls))}</h3>
-          <button class="btn" data-action="prop-redoubler">🔁 Redoubler un élève</button>
-          <button class="btn" data-action="preview-prop">👁 Aperçu</button>
-          <button class="btn" data-action="csv-prop">📥 Excel/CSV</button>
-          <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+        <div class="no-print" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+          <h3 style="margin:0;flex:1">Propositions de fin d'ann?e ? ${esc(classLabel(cls))}</h3>
+          <button class="btn ${finAnneeTab==='liste'?'':'secondary'}" data-action="fin-annee-tab" data-tab="liste">?? Feuille 1 ? Liste nominative</button>
+          <button class="btn ${finAnneeTab==='stats'?'':'secondary'}" data-action="fin-annee-tab" data-tab="stats">?? Feuille 2 ? Tableau Statistique</button>
         </div>
-        <div id="propSheet" class="landscape-sheet" style="margin-top:12px">${propSheetsHTML(rows, cls, true)}</div>
+        <div id="finAnneeListePanel" style="margin-top:12px;${finAnneeTab==='liste'?'':'display:none'}">
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <button class="btn" data-action="preview-prop">?? Aper?u</button>
+            <button class="btn" data-action="csv-prop">?? Excel/CSV</button>
+            <button class="btn secondary" data-action="print-page">??? Imprimer / PDF</button>
+          </div>
+          <div id="propSheet" class="landscape-sheet">${propSheetsHTML(currentPropRows, cls, true)}</div>
+        </div>
+        <div id="finAnneeStatsPanel" style="margin-top:12px;${finAnneeTab==='stats'?'':'display:none'}">
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <button class="btn" data-action="fin-annee-stats-preview">?? Aper?u</button>
+            <button class="btn" data-action="fin-annee-stats-print">??? Imprimer / PDF</button>
+            <button class="btn" data-action="fin-annee-stats-excel">?? Exporter Excel</button>
+          </div>
+          <div id="finAnneeStatsSheetWrap">${statsHTML}</div>
+        </div>
       </div>`;
   }
 
   function exportPropCSV() {
-    if (!currentPropRows.length || !currentClass) { alert('Ouvrez la Proposition d\'abord.'); return; }
-    const rows = [['N°', 'Rang', 'Nom et Prénom', 'Sexe', 'T1', 'T2', 'T3', 'Moyenne Annuelle', 'Statut (A = Abandon)', 'Proposition du Conseil des Maîtres : Passe / Redouble / Abandon (A)', 'Décision du CCEB']];
+    syncFinAnneeRowsFromUI();
+    if (!currentPropRows.length || !currentClass) { alert('Ouvrez les Propositions de fin d\'ann?e d\'abord.'); return; }
+    const rows = [['N?', 'Rang', 'Nom et Pr?nom', 'Sexe', 'T1', 'T2', 'T3', 'Moyenne Annuelle', 'D?cision du Conseil', 'EDF', 'Handicap']];
     currentPropRows.forEach((r, i) => {
       const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '');
       const annualTxt = r.abandon ? '0.00' : (r.annual != null ? r.annual : '');
-      const statutTxt = (r.abandon || r.s.status === 'A') ? 'A' : 'Actif';
-      const conseilEl = viewContainer.querySelector('.prop-conseil[data-id="' + r.s.id + '"]');
-      const ccebEl = viewContainer.querySelector('.prop-cceb[data-id="' + r.s.id + '"]');
-      const conseil = conseilEl ? conseilEl.value : r.decision;
-      const cceb = ccebEl ? ccebEl.value : '';
-      rows.push([i + 1, rg, r.s.full_name, r.s.gender === 'M' ? 'M' : 'F', r.t1, r.t2, r.t3, annualTxt, statutTxt, conseil, cceb]);
+      rows.push([i + 1, rg, r.s.full_name, r.s.gender === 'M' ? 'M' : 'F', r.t1, r.t2, r.t3, annualTxt, r.decision || '', r.edf ? 'Oui' : 'Non', r.handicap ? 'Oui' : 'Non']);
     });
-    downloadCSV('proposition_fin_annee.csv', rows);
+    downloadCSV('propositions_fin_annee.csv', rows);
   }
 
   async function loadPai(classId, term) {
@@ -3395,7 +3294,38 @@ export function setupTitulaire(container, state, render, supabase) {
     else if (action === 'save-all-notes') saveAllNotes();
     else if (action === 'print-bulletins') window.print();
     else if (action === 'print-page') window.print();
-    else if (action === 'prop-redoubler') openRedoublerPanel();
+    else if (action === 'fin-annee-tab') {
+      finAnneeTab = btn.dataset.tab || 'liste';
+      syncFinAnneeRowsFromUI();
+      renderProposition();
+    }
+    else if (action === 'fin-annee-stats-preview') {
+      syncFinAnneeRowsFromUI();
+      const sheet = viewContainer.querySelector('#finAnneeStatsSheetWrap');
+      if (sheet && currentClass) openPreview({
+        title: "Tableau Statistique de Fin d'Année",
+        html: sheet.innerHTML,
+        onPrint: () => window.print(),
+        onCSV: () => exportFinAnneeStatsXLSX({ rows: currentPropRows, schoolName: currentPropSchoolName, className: classLabel(currentClass), schoolYear: currentClass.year || state.activeSchoolYear || '' })
+      });
+    }
+    else if (action === 'fin-annee-stats-print') {
+      syncFinAnneeRowsFromUI();
+      const panel = viewContainer.querySelector('#finAnneeStatsPanel');
+      const liste = viewContainer.querySelector('#finAnneeListePanel');
+      if (panel && liste) { liste.style.display = 'none'; panel.style.display = 'block'; }
+      window.print();
+    }
+    else if (action === 'fin-annee-stats-excel') {
+      syncFinAnneeRowsFromUI();
+      if (!currentClass) return;
+      exportFinAnneeStatsXLSX({
+        rows: currentPropRows,
+        schoolName: currentPropSchoolName,
+        className: classLabel(currentClass),
+        schoolYear: currentClass.year || state.activeSchoolYear || ''
+      });
+    }
     else if (action === 'preview-bulletins') {
       const sheets = viewContainer.querySelector('#bulletinSheets');
       if (sheets) openPreview({ title: 'Bulletins trimestriels', html: sheets.innerHTML, onPrint: () => window.print() });
@@ -3416,7 +3346,8 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     else if (action === 'csv-annual-bulletins') exportAnnualBulletinsCSV();
     else if (action === 'preview-prop') {
-      if (currentClass) openPreview({ title: "Proposition de fin d'année", html: propSheetsHTML(currentPropRows, currentClass), onPrint: () => window.print(), onCSV: exportPropCSV });
+      syncFinAnneeRowsFromUI();
+      if (currentClass) openPreview({ title: "Propositions de fin d'année", html: propSheetsHTML(currentPropRows, currentClass, false), onPrint: () => window.print(), onCSV: exportPropCSV });
     }
     else if (action === 'csv-prop') exportPropCSV();
     else if (action === 'preview-synth') {
@@ -3468,6 +3399,23 @@ export function setupTitulaire(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('change', (e) => {
+    if (e.target.classList.contains('fin-annee-decision') || e.target.classList.contains('fin-annee-flag')) {
+      syncFinAnneeRowsFromUI();
+      const statsWrap = viewContainer.querySelector('#finAnneeStatsSheetWrap');
+      if (statsWrap && currentClass) {
+        statsWrap.innerHTML = renderFinAnneeStatsHTML({
+          rows: currentPropRows,
+          schoolName: currentPropSchoolName || state.profile?.ecole_nom || '',
+          className: classLabel(currentClass),
+          schoolYear: currentClass.year || state.activeSchoolYear || '',
+          teacherName: (state.profile && state.profile.full_name) || '',
+          teacherSignatureUrl: signatureUrlForProfile(actualProfile),
+          editable: false,
+          idPrefix: 'titFinAnnee'
+        });
+      }
+      return;
+    }
     if (e.target.classList.contains('eval-grade-input')) {
       saveEvalGradeInput(e.target);
       return;

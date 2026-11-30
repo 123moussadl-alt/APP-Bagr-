@@ -14,6 +14,11 @@ import {
   computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
   renderEffectifsToolbarHTML, wireEffectifsInputs
 } from '../utils/synthese.js';
+import {
+  buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
+  loadFinAnneeState, renderFinAnneeStatsHTML, readStatsOverridesFromDOM, applyStatsOverrides
+} from '../utils/fin-annee.js';
+import { getStudentAnnual } from '../utils/stats.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { computeFicheArretMensuel, computeMonthlyRegister, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, schoolMonths } from '../utils/registre.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
@@ -26,7 +31,7 @@ const OFFICE_ROLES = ['encadreur', 'chef_personnel', 'chef-personnel', 'statisti
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses</h1><p id="pageSubtitle">Filtrées par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Tableau Stat. Fin d'Année</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses</h1><p id="pageSubtitle">Filtrées par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
@@ -40,11 +45,13 @@ export function setupChefCEB(container, state, render, supabase) {
   let staffProfiles = [], staffSchools = [], staffClasses = [], staffSearch = '', staffSchoolFilter = '';
   let presenceProfiles = [], presenceSchools = [], presenceDate = isoToday(), presenceMonth = monthName(), presenceRecords = [], presenceMonthRecords = [];
   let currentFiche = null, currentRegister = null, currentDirectors = [];
+  let finAnneeStats = null; let finAnneeOverrides = {};
   const headings = {
     fiches: ['Fiches Synthèses', 'Filtrées par École, Classe et Trimestre — lecture seule'],
     registres: ["Registre d'appel journalier & Fiche d'arrêt mensuel", 'Filtrés par École, Classe et Mois'],
     agents: ['Liste de tous les agents de la CEB', 'Répertoire complet des agents et enseignants enregistrés'],
     directeurs: ['Liste des Directeurs et Contacts', 'Chargement automatique — aucun enregistrement requis'],
+    'fin-annee': ["Tableau Statistique de Fin d'Année", "Par école et pour toute la CEB — 3 blocs + Grand Total (G/F/T)"],
     presence: ['Présence des agents (Fiches A & B)', 'Directeurs et agents du bureau de la CEB — Chef de la CEB exclu']
   };
   function isoToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
@@ -510,9 +517,50 @@ export function setupChefCEB(container, state, render, supabase) {
     try { const agents = attendanceProfiles(); if (kind === 'A') { const callHour = viewContainer.querySelector('.fiche-heure-appel')?.value.trim() || regulatoryHoursForDate(presenceDate), rows = agents.map(p => { const r = recordFor(p.id) || {}, present = r.present !== false && !r.absent; return { agent_id: p.id, date_jour: presenceDate, mois: presenceMonth, ecole_id: p.school_id || p.ecole_id || null, ecole_nom: attendanceStructure(p), present, absent: !present, heure: present ? 0 : Number(viewContainer.querySelector(`.fiche-heure[data-agent="${p.id}"]`)?.value ?? r.heure ?? 0), jour: present ? 0 : Number(viewContainer.querySelector(`.fiche-jour[data-agent="${p.id}"]`)?.value ?? r.jour ?? 1), heure_appel: callHour, observation: r.observation || '' }; }); const result = await supabase.from('presences_agents').upsert(rows, { onConflict: 'agent_id,date_jour' }); if (result.error) throw result.error; status.textContent = '✅ FICHE A enregistrée.'; } else { const results = await Promise.all(agents.map(p => supabase.from('presences_agents').update({ mesures_prises: viewContainer.querySelector(`.fiche-mesures[data-agent="${p.id}"]`)?.value.trim() || '', references_pieces: viewContainer.querySelector(`.fiche-references[data-agent="${p.id}"]`)?.value.trim() || '' }).eq('agent_id', p.id).eq('mois', presenceMonth))); const failed = results.find(r => r.error); if (failed) throw failed.error; status.textContent = '✅ FICHE B enregistrée.'; } status.style.color = '#16a34a'; await loadPresence(); } catch (error) { if (status) { status.textContent = `❌ ${error.message || error}`; status.style.color = '#dc2626'; } } finally { if (button) { button.disabled = false; button.innerHTML = originalLabel; } }
   }
 
-  async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'fiches') return renderFiches(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); return renderPresence(); }
+  async function renderFinAnnee() {
+    try {
+      await loadSchools();
+      viewContainer.innerHTML = `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div class="form-group" style="margin:0;min-width:260px"><label for="finSchool">École</label>
+          <select id="finSchool"><option value="__all__" ${selectedSchoolId==='__all__'?'selected':''}>Toute la CEB de Bagré</option>${schools.map(s=>`<option value="${esc(s.id)}" ${String(s.id)===String(selectedSchoolId)?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
+        </div>
+        <button class="btn" data-action="fin-annee-preview">👁 Aperçu</button>
+        <button class="btn" data-action="fin-annee-print">🖨️ Imprimer / PDF</button>
+        <button class="btn secondary" data-action="fin-annee-excel">📊 Exporter Excel</button>
+      </div></div><div id="chefFinAnneeWrap" style="margin-top:16px"><div class="card"><p style="color:#64748b">Chargement…</p></div></div>`;
+      await renderFinAnneeSheet();
+    } catch (error) { viewContainer.innerHTML = errorCard(error, "charger le tableau statistique de fin d'année"); }
+  }
+
+  async function renderFinAnneeSheet() {
+    const wrap = viewContainer.querySelector('#chefFinAnneeWrap');
+    if (!wrap) return;
+    const schoolFilter = viewContainer.querySelector('#finSchool')?.value || selectedSchoolId || '__all__';
+    selectedSchoolId = schoolFilter;
+    const targetSchools = schoolFilter === '__all__' ? schools.filter(s=>!s.isFallback) : schools.filter(s => String(s.id) === String(schoolFilter));
+    const classResults = await Promise.all(targetSchools.map(async sch => {
+      const { data: classes } = await supabase.from('classes').select('*').eq('school_id', sch.id).order('name');
+      return Promise.all((classes || []).map(async cls => {
+        const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id);
+        const annual = await getStudentAnnual(supabase, cls, students || []).catch(() => []);
+        const st = loadFinAnneeState(cls.id);
+        return computeFinAnneeStats(buildFinAnneeRows(annual || [], st));
+      }));
+    }));
+    finAnneeStats = aggregateFinAnneeStats(classResults.flat());
+    const stats = applyStatsOverrides(finAnneeStats, finAnneeOverrides);
+    const schoolName = schoolFilter === '__all__' ? 'Toute la CEB de Bagré' : (targetSchools[0]?.name || '');
+    wrap.innerHTML = renderFinAnneeStatsHTML({
+      stats, schoolName, className: schoolFilter === '__all__' ? 'Toutes les classes' : 'Toutes les classes de l\'école',
+      schoolYear: state.activeSchoolYear || '', directorName: actualProfile?.full_name || '',
+      teacherName: '', directorSignatureUrl: signatureUrlForProfile(actualProfile),
+      editable: true, idPrefix: 'chefFinAnnee'
+    });
+  }
+
+  async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'fiches') return renderFiches(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); if (view === 'fin-annee') return renderFinAnnee(); return renderPresence(); }
   navItems.forEach(item => item.addEventListener('click', () => { navItems.forEach(node => node.classList.remove('active')); item.classList.add('active'); renderSubView(item.dataset.view); }));
-  viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; fillClasses(await loadClasses()); if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderBilan(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'presenceDate') { presenceDate = event.target.value || presenceDate; await loadPresence(); } else if (event.target.id === 'presenceMonth') { presenceMonth = event.target.value; await loadPresence(); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
+  viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; fillClasses(await loadClasses()); if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderBilan(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'presenceDate') { presenceDate = event.target.value || presenceDate; await loadPresence(); } else if (event.target.id === 'presenceMonth') { presenceMonth = event.target.value; await loadPresence(); } else if (event.target.id === 'finSchool') { selectedSchoolId = event.target.value; finAnneeOverrides = {}; await renderFinAnneeSheet(); } else if (event.target.closest && event.target.closest('#chefFinAnneeStatsSheet')) { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
   viewContainer.addEventListener('input', event => { if (event.target.id === 'staffSearch') { staffSearch = event.target.value; renderAgentTable(); } });
   viewContainer.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
@@ -528,6 +576,9 @@ export function setupChefCEB(container, state, render, supabase) {
       else if (action === 'agents-print') printSheet('#agentsSheet', 'Liste de tous les agents de la CEB');
       else if (action === 'directors-excel') exportDirectorsExcel();
       else if (action === 'directors-print') printSheet('#directorsSheet', 'Liste des Directeurs et Contacts');
+      else if (action === 'fin-annee-preview') { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); const sheet = viewContainer.querySelector('#chefFinAnneeWrap'); if (sheet) openPreview({ title: "Tableau Statistique de Fin d'Année", html: sheet.innerHTML, onPrint: printPage, onCSV: () => exportFinAnneeStatsXLSX({ stats: applyStatsOverrides(finAnneeStats, finAnneeOverrides), schoolName: selectedSchoolId==='__all__'?'Toute la CEB de Bagré':(schools.find(s=>String(s.id)===String(selectedSchoolId))?.name||''), className: 'Toutes les classes', schoolYear: state.activeSchoolYear || '' }) }); }
+      else if (action === 'fin-annee-print') { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); printPage(); }
+      else if (action === 'fin-annee-excel') { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); exportFinAnneeStatsXLSX({ stats: applyStatsOverrides(finAnneeStats, finAnneeOverrides), schoolName: selectedSchoolId==='__all__'?'Toute la CEB de Bagré':(schools.find(s=>String(s.id)===String(selectedSchoolId))?.name||''), className: 'Toutes les classes', schoolYear: state.activeSchoolYear || '', filename: 'tableau_statistique_fin_annee_chef_ceb.xlsx' }); }
       else if (action === 'presence-toggle') await togglePresence(button);
       else if (action === 'presence-save') await savePresence('A');
       else if (action === 'presence-b-save') await savePresence('B');

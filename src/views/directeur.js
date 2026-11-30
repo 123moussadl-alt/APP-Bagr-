@@ -7,7 +7,7 @@ import { esc, formatClassName, normalizeNotes } from '../utils/format.js';
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
-import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
@@ -43,6 +43,10 @@ import {
   computeSchoolTermSynthesis, loadSchoolTermData, renderSchoolTermSynthesisHTML,
   schoolTermSynthesisCSVRows
 } from '../utils/synthese-ecole.js';
+import {
+  buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
+  loadFinAnneeState, renderFinAnneeStatsHTML, readStatsOverridesFromDOM, applyStatsOverrides
+} from '../utils/fin-annee.js';
 import {
   agentMonths, computeAgentMonthlyRows, formatISODate, getAgentEmployment, getAgentFunction, getAgentNameParts,
   getCurrentSchoolYearStart, getSchoolMonthPeriod, isWeekday, mergeAgentAttendanceRecords,
@@ -143,6 +147,10 @@ export function setupDirecteur(container, state, render, supabase) {
   let selectedBilanTerm = 1;
   let bilanSchoolName = '';
   let bilanLoadErrors = [];
+  let bilanTab = 'trimestriel';
+  let bilanFinAnneeRows = [];
+  let bilanFinAnneeStats = null;
+  let bilanFinAnneeOverrides = {};
   let schoolTermClassId = '';
   let schoolTermMode = 'school';
   let schoolTerm = 1;
@@ -179,6 +187,16 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   function exportCurrent() {
+    if (activeView === 'bilans' && bilanTab === 'fin-annee' && bilanFinAnneeStats) {
+      exportFinAnneeStatsXLSX({
+        stats: applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides),
+        schoolName: bilanSchoolName,
+        className: selectedBilanClassId === 'all' ? 'Toute l\'école' : (bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)) ? formatClassName(bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)).cls) : ''),
+        schoolYear: state.activeSchoolYear || '',
+        filename: `tableau_statistique_fin_annee_directeur.xlsx`
+      });
+      return;
+    }
     if (activeView === 'bilans' && bilansRows.length) exportBilansCSV();
     else if (activeView === 'school-synthese') exportSchoolTermCSV();
     else if (activeView === 'agents' && agentAttendanceTab === 'monthly') exportAgentMonthlyCSV();
@@ -235,28 +253,45 @@ export function setupDirecteur(container, state, render, supabase) {
       exportSchoolTermCSV();
       return;
     }
-    if (e.target.closest('[data-action="bilan-preview"]')) {
-      const report = viewContainer.querySelector('#bilansReport');
-      if (report) openPreview({
-        title: 'Bilan et Synthèse des Trimestres',
-        html: report.outerHTML,
-        onPrint: printPage,
-        onCSV: exportBilansCSV
-      });
+    if (e.target.closest('[data-action="bilan-tab"]')) {
+      bilanTab = e.target.closest('[data-action="bilan-tab"]').dataset.tab || 'trimestriel';
+      renderBilans();
       return;
     }
-    if (e.target.closest('[data-action="bilan-print"]')) {
-      const report = viewContainer.querySelector('#bilansReport');
-      if (report) openPreview({
-        title: 'Bilan et Synthèse des Trimestres',
-        html: report.outerHTML,
-        onPrint: printPage,
-        onCSV: exportBilansCSV
-      });
+    if (e.target.closest('[data-action="bilan-preview"]')) {
+      if (bilanTab === 'fin-annee') {
+        bilanFinAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#dirFinAnneeStatsSheet'));
+        const sheet = viewContainer.querySelector('#dirFinAnneeReport');
+        if (sheet) openPreview({
+          title: "Tableau Statistique de Fin d'Année",
+          html: sheet.innerHTML,
+          onPrint: printPage,
+          onCSV: () => exportFinAnneeStatsXLSX({ stats: applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides), schoolName: bilanSchoolName, className: selectedBilanClassId === 'all' ? "Toute l'école" : '', schoolYear: state.activeSchoolYear || '' })
+        });
+      } else {
+        const report = viewContainer.querySelector('#bilansReport');
+        if (report) openPreview({
+          title: 'Bilan et Synthèse des Trimestres',
+          html: report.outerHTML,
+          onPrint: printPage,
+          onCSV: exportBilansCSV
+        });
+      }
       return;
     }
     if (e.target.closest('[data-action="bilan-excel"]')) {
-      exportBilansCSV();
+      if (bilanTab === 'fin-annee') {
+        bilanFinAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#dirFinAnneeStatsSheet'));
+        exportFinAnneeStatsXLSX({
+          stats: applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides),
+          schoolName: bilanSchoolName,
+          className: selectedBilanClassId === 'all' ? "Toute l'école" : (bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)) ? formatClassName(bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)).cls) : ''),
+          schoolYear: state.activeSchoolYear || '',
+          filename: 'tableau_statistique_fin_annee_directeur.xlsx'
+        });
+      } else {
+        exportBilansCSV();
+      }
       return;
     }
     const examTab = e.target.closest('[data-action="dir-exam-tab"]');
@@ -430,6 +465,8 @@ export function setupDirecteur(container, state, render, supabase) {
     } else if (e.target.id === 'bilanTerm') {
       selectedBilanTerm = parseInt(e.target.value, 10) || 1;
       renderBilans();
+    } else if (e.target.closest && e.target.closest('#dirFinAnneeStatsSheet')) {
+      bilanFinAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#dirFinAnneeStatsSheet'));
     } else if (e.target.id === 'schoolTerm') {
       schoolTerm = parseInt(e.target.value, 10) || 1;
       renderSchoolTermSynthesis();
@@ -1713,6 +1750,18 @@ export function setupDirecteur(container, state, render, supabase) {
     downloadCSV('bilans_cebe.csv', rows);
   }
 
+  async function loadBilanFinAnneeStats() {
+    const entries = selectedBilanClassId === 'all'
+      ? bilanClassesData
+      : bilanClassesData.filter(item => String(item.cls.id) === String(selectedBilanClassId));
+    const statsList = await Promise.all(entries.map(async item => {
+      const annual = await getStudentAnnual(supabase, item.cls, item.students).catch(() => []);
+      const st = loadFinAnneeState(item.cls.id);
+      return computeFinAnneeStats(buildFinAnneeRows(annual || [], st));
+    }));
+    bilanFinAnneeStats = aggregateFinAnneeStats(statsList);
+  }
+
   async function renderBilans() {
     const sid = schoolId();
     await swrQuery(cacheKey('synthese', { sheet: 'dir_bilans', school_id: sid }), async () => {
@@ -1764,7 +1813,7 @@ export function setupDirecteur(container, state, render, supabase) {
         schoolError: schoolResult.error ? schoolResult.error.message : '',
         classesData
       };
-    }, (data, meta) => {
+    }, async (data, meta) => {
       if (activeView !== 'bilans') return;
       bilanClassesData = data.classesData || [];
       bilanLoadErrors = data.schoolError ? [data.schoolError] : [];
@@ -1776,18 +1825,23 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       const selectedBilanEntry = selectedBilanClassId === 'all' ? null
         : bilanClassesData.find(item => String(item.cls.id) === String(selectedBilanClassId));
+      const classLabelFin = selectedBilanClassId === 'all' ? "Toute l'?cole" : (selectedBilanEntry ? formatClassName(selectedBilanEntry.cls) : '');
       viewContainer.innerHTML = `
         <div class="card">
-          <h3>Bilan et Synthèse des Trimestres</h3>
+          <h3>Bilans &amp; Synth?ses</h3>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+            <button class="btn ${bilanTab==='trimestriel'?'':'secondary'}" data-action="bilan-tab" data-tab="trimestriel">?? Bilan trimestriel</button>
+            <button class="btn ${bilanTab==='fin-annee'?'':'secondary'}" data-action="bilan-tab" data-tab="fin-annee">?? Tableau Statistique de Fin d'Ann?e</button>
+          </div>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:220px">
               <label for="bilanClass">Classe</label>
               <select id="bilanClass">
-                <option value="all" ${selectedBilanClassId === 'all' ? 'selected' : ''}>Toutes les classes de l'école</option>
+                <option value="all" ${selectedBilanClassId === 'all' ? 'selected' : ''}>Toutes les classes de l'?cole</option>
                 ${classes.map(cls => `<option value="${esc(cls.id)}" ${String(selectedBilanClassId) === String(cls.id) ? 'selected' : ''}>${esc(formatClassName(cls))}</option>`).join('')}
               </select>
             </div>
-            <div class="form-group" style="margin:0;min-width:200px">
+            <div class="form-group" id="bilanTermGroup" style="margin:0;min-width:200px;${bilanTab==='fin-annee'?'display:none':''}">
               <label for="bilanTerm">Trimestre</label>
               <select id="bilanTerm">
                 <option value="1" ${selectedBilanTerm === 1 ? 'selected' : ''}>1er Trimestre</option>
@@ -1795,36 +1849,58 @@ export function setupDirecteur(container, state, render, supabase) {
                 <option value="3" ${selectedBilanTerm === 3 ? 'selected' : ''}>3e Trimestre</option>
               </select>
             </div>
-            <button type="button" class="btn" data-action="bilan-preview">👁 Aperçu</button>
-            <button type="button" class="btn" id="bilanExportPdf">📄 Exporter en PDF</button>
-            <button type="button" class="btn secondary" data-action="bilan-print">🖨️ Imprimer</button>
-            <button type="button" class="btn secondary" data-action="bilan-excel">📥 Exporter en Excel</button>
+            <button type="button" class="btn" data-action="bilan-preview">?? Aper?u</button>
+            <button type="button" class="btn" id="bilanExportPdf">??? Imprimer / PDF</button>
+            <button type="button" class="btn secondary" data-action="bilan-excel">?? Exporter Excel</button>
           </div>
-          ${selectedBilanEntry ? renderEffectifsToolbarHTML({ effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm], term: selectedBilanTerm }) : ''}
+          <div id="bilanTrimEffectifs">${bilanTab!=='fin-annee' && selectedBilanEntry ? renderEffectifsToolbarHTML({ effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm], term: selectedBilanTerm }) : ''}</div>
         </div>
-        <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px"></div>
+        <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px;${bilanTab==='fin-annee'?'display:none':''}"></div>
+        <div id="dirFinAnneeReport" style="margin-top:16px;${bilanTab==='fin-annee'?'':'display:none'}"></div>
       `;
       wirePDFExportButton(
         viewContainer.querySelector('#bilanExportPdf'),
-        () => viewContainer.querySelector('#bilansReport'),
-        () => `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
+        () => bilanTab === 'fin-annee' ? viewContainer.querySelector('#dirFinAnneeStatsSheet') : viewContainer.querySelector('#bilansReport'),
+        () => bilanTab === 'fin-annee' ? `Tableau_statistique_fin_annee_directeur.pdf` : `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
         { orientation: 'landscape', format: 'a4', margin: 10 }
       );
-      renderBilanCards();
-      if (selectedBilanEntry) {
-        wireEffectifsInputs({
-          container: viewContainer,
-          classId: selectedBilanEntry.cls.id,
-          term: selectedBilanTerm,
-          effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm],
-          supabase,
-          getNumbers: values => computeBilanNumbers({
-            students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
-            notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
-          }),
-          onSaved: () => renderBilanCards()
-        });
+      if (bilanTab === 'fin-annee') {
+        await loadBilanFinAnneeStats();
+        renderBilanFinAnnee(classLabelFin);
+      } else {
+        renderBilanCards();
+        if (selectedBilanEntry) {
+          wireEffectifsInputs({
+            container: viewContainer,
+            classId: selectedBilanEntry.cls.id,
+            term: selectedBilanTerm,
+            effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm],
+            supabase,
+            getNumbers: values => computeBilanNumbers({
+              students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
+              notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
+            }),
+            onSaved: () => renderBilanCards()
+          });
+        }
       }
+    });
+  }
+
+  function renderBilanFinAnnee(classLabelFin) {
+    const wrap = viewContainer.querySelector('#dirFinAnneeReport');
+    if (!wrap) return;
+    const stats = applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides);
+    wrap.innerHTML = renderFinAnneeStatsHTML({
+      stats,
+      schoolName: bilanSchoolName || state.profile?.ecole_nom || '',
+      className: classLabelFin || "Toute l'?cole",
+      schoolYear: state.activeSchoolYear || '',
+      directorName: actualProfile?.full_name || '',
+      teacherName: '',
+      directorSignatureUrl: signatureUrlForProfile(actualProfile),
+      editable: true,
+      idPrefix: 'dirFinAnnee'
     });
   }
 
