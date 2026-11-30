@@ -40,6 +40,32 @@ export function formatVisaStampDate(date = new Date()) {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+export function renderDailyVisaBlock({ dateStr, dailyVisas = {}, canVisaDirecteur = false, canVisaEncadreur = false }) {
+  const day = (dailyVisas && dailyVisas[dateStr]) || {};
+  const renderOne = (role, label, visa, action, canVisa) => {
+    const stamp = visa && visa.nom ? visa : null;
+    const signed = !!(stamp && (stamp.nom || stamp.signatureUrl || stamp.date));
+    const signer = signed
+      ? signatureStackHTML({ label, name: stamp.nom || '', signatureUrl: stamp.signatureUrl || '', alt: `Signature ${label}` })
+      : `<div style="color:#64748b;font-style:italic">En attente de visa</div>`;
+    const dateLine = stamp && stamp.date ? `<div style="margin-top:4px">Vu ce jour : ${esc(stamp.date)}</div>` : '';
+    const btn = canVisa ? `<div class="no-print" style="margin-top:6px"><button type="button" class="btn" data-action="${esc(action)}" data-date="${esc(dateStr)}">✍️ Viser (${esc(role)})</button></div>` : '';
+    return `<div style="flex:1;min-width:220px;text-align:center;border:1px solid #cbd5e1;border-radius:10px;padding:10px;background:#fff">
+      <div style="font-weight:700;margin-bottom:4px">${esc(label)}</div>
+      ${signer}
+      ${dateLine}
+      ${btn}
+    </div>`;
+  };
+  return `<div style="margin-top:14px">
+    <h4 style="margin:0 0 8px">Visas du registre journalier</h4>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      ${renderOne('Directeur', 'Le Directeur / La Directrice', day.directeur, 'visa-jour-directeur', canVisaDirecteur)}
+      ${renderOne('Encadreur', "L'Encadreur pédagogique", day.encadreur, 'visa-jour-encadreur', canVisaEncadreur)}
+    </div>
+  </div>`;
+}
+
 export function formatRatePercent(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return '0.00%';
@@ -166,19 +192,26 @@ export function renderMonthlyRegisterTable(rows, options = {}) {
   };
   const group = (g, f, t) => cell(g, 'M') + cell(f, 'F') + cell(t, 'T');
 
-  const stampCell = (month, byMonth, stamps, profile, altLabel, label) => {
+  const visaActionDirecteur = options.visaActionDirecteur || options.visaAction || '';
+  const visaActionEncadreur = options.visaActionEncadreur || '';
+  const stampCell = (month, byMonth, stamps, profile, altLabel, label, action) => {
     const stamp = stamps[month] || null;
     const storedValue = byMonth[month] || '';
     const name = (stamp && stamp.nom) || storedValue || '';
     const date = (stamp && stamp.date) || '';
     const signatureUrl = (stamp && stamp.signatureUrl) || signatureUrlForProfile(profile);
+    const actionBtn = action
+      ? `<div class="no-print" style="margin-top:4px"><button type="button" class="btn" data-action="${esc(action)}" data-mois="${esc(month)}" style="padding:2px 8px;font-size:11px">✍️ Viser</button></div>`
+      : '';
     if (!stamp && !storedValue) {
-      return `<td style="border:1px solid #333;padding:4px;text-align:center;min-width:120px"><span style="color:#64748b">En attente de visa</span></td>`;
+      return `<td style="border:1px solid #333;padding:4px;text-align:center;min-width:120px"><span style="color:#64748b">En attente de visa</span>${actionBtn}</td>`;
     }
-    const signer = signatureStackHTML({ label: label || altLabel, name, signatureUrl, alt: altLabel });
+    // Annual/monthly synthesis visa cell: blue touch signature + "Vu ce jour: [date]" only, NO circular stamp.
+    const signer = signatureStackHTML({ label: label || altLabel, name, signatureUrl, alt: altLabel, stamp: '' });
     return `<td style="border:1px solid #333;padding:4px;text-align:center;min-width:120px">
       ${signer}
-      ${date ? `<div style="margin-top:4px">Vu ce jour ${esc(date)}</div>` : ''}
+      ${date ? `<div style="margin-top:4px">Vu ce jour : ${esc(date)}</div>` : ''}
+      ${actionBtn}
     </td>`;
   };
 
@@ -194,8 +227,8 @@ export function renderMonthlyRegisterTable(rows, options = {}) {
       ${group(r.ge3AbsG, r.ge3AbsF, (r.ge3AbsG || 0) + (r.ge3AbsF || 0))}
       ${group(formatRatePercent(r.pctPresG), formatRatePercent(r.pctPresF), formatRatePercent(r.pctPresT))}
       ${group(formatRatePercent(r.pctAbsG), formatRatePercent(r.pctAbsF), formatRatePercent(r.pctAbsT))}
-      ${stampCell(r.name, visaDirecteurByMonth, visaDirectorStamps, visaDirecteurProfile, 'Signature du Directeur', 'Le Directeur / La Directrice')}
-      ${stampCell(r.name, visaEncadreurByMonth, visaEncadreurStamps, visaEncadreurProfile, "Signature de l'Encadreur", "L'Encadreur")}
+      ${stampCell(r.name, visaDirecteurByMonth, visaDirectorStamps, visaDirecteurProfile, 'Signature du Directeur', 'Le Directeur / La Directrice', visaActionDirecteur)}
+      ${stampCell(r.name, visaEncadreurByMonth, visaEncadreurStamps, visaEncadreurProfile, "Signature de l'Encadreur", "L'Encadreur", visaActionEncadreur)}
     </tr>
   `).join('');
 
@@ -248,6 +281,8 @@ export function renderMonthlyRegisterTable(rows, options = {}) {
 export function monthlyRegisterCSVRows(rows, options = {}) {
   const visaDirecteurByMonth = options.visaDirecteurByMonth || {};
   const visaEncadreurByMonth = options.visaEncadreurByMonth || {};
+  const visaDirectorDates = options.visaDirectorDates || {};
+  const visaEncadreurDates = options.visaEncadreurDates || {};
   const header = [
     'Mois', 'Nombre de demi-journées',
     'Effectif - Garçons', 'Effectif - Filles', 'Effectif - Total',
@@ -270,8 +305,8 @@ export function monthlyRegisterCSVRows(rows, options = {}) {
     r.ge3AbsG, r.ge3AbsF, (r.ge3AbsG || 0) + (r.ge3AbsF || 0),
     formatRatePercent(r.pctPresG), formatRatePercent(r.pctPresF), formatRatePercent(r.pctPresT),
     formatRatePercent(r.pctAbsG), formatRatePercent(r.pctAbsF), formatRatePercent(r.pctAbsT),
-    visaDirecteurByMonth[r.name] || 'Non visé',
-    visaEncadreurByMonth[r.name] || 'Non visé'
+      visaDirecteurByMonth[r.name] ? `Vu ce jour : ${visaDirectorDates[r.name] || ''} — ${visaDirecteurByMonth[r.name]}` : 'Non visé',
+      visaEncadreurByMonth[r.name] ? `Vu ce jour : ${visaEncadreurDates[r.name] || ''} — ${visaEncadreurByMonth[r.name]}` : 'Non visé'
   ]);
   const totals = computeAnnualTotals(rows);
   const totalRow = (rows && rows.length) ? [[

@@ -18,7 +18,7 @@ import {
   computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
-import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent } from '../utils/registre.js';
+import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
@@ -159,6 +159,8 @@ export function setupTitulaire(container, state, render, supabase) {
   let currentClosedMonthRows = [];
   let currentClosedVisaDirecteur = {};
   let currentClosedVisaEncadreur = {};
+  let currentClosedDirectorStamps = {};
+  let currentClosedEncadreurStamps = {};
   let regMonthIdx = 0;
   let selectedDate = null;
   let pendingDayAttendance = null;
@@ -1909,13 +1911,15 @@ export function setupTitulaire(container, state, render, supabase) {
     const wd = new Date(dateStr + 'T00:00:00').getDay();
     const isFullDay = (wd !== 3);
     const needPresences = !pendingDayAttendance || pendingDayAttendance.date !== dateStr;
-    const [students, presences] = await Promise.all([
+    const [students, presences, cfgRows] = await Promise.all([
       cachedRows(cacheKeys.students(cls.id), () => supabase
         .from('students').select('*').eq('class_id', cls.id).order('full_name')),
       needPresences
         ? cachedRows(cacheKeys.presences(cls.id, { date: dateStr }), () => supabase
           .from('presences').select('*').eq('classe_id', cls.id).eq('date_jour', dateStr))
-        : Promise.resolve(null)
+        : Promise.resolve(null),
+      cachedRows(cacheKeys.registre(cls.id, { mois: moisFromDate(dateStr) }), () => supabase
+        .from('registre_configs').select('*').eq('classe_id', cls.id).eq('mois', moisFromDate(dateStr)).limit(1))
     ]);
     const all = sortStudents(students || []);
     const list = all.filter(s => s.status !== 'A');
@@ -1955,6 +1959,8 @@ export function setupTitulaire(container, state, render, supabase) {
     const rateG = ratePair(dayEffG, possG, absG);
     const rateF = ratePair(dayEffF, possF, absF);
     const rateT = ratePair(dayEffT, possT, absT);
+    const cfgRow = (cfgRows && cfgRows[0]) || {};
+    const dailyVisas = (cfgRow && typeof cfgRow.visas_journaliers === 'object' && cfgRow.visas_journaliers) ? cfgRow.visas_journaliers : {};
     return `
       <div class="card" style="margin-top:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
@@ -2002,6 +2008,7 @@ export function setupTitulaire(container, state, render, supabase) {
             </tbody>
           </table>
         </div>
+        ${renderDailyVisaBlock({ dateStr, dailyVisas, canVisaDirecteur: actualProfile.role === 'directeur', canVisaEncadreur: actualProfile.role === 'encadreur' })}
       </div>`;
   }
 
@@ -2179,9 +2186,14 @@ export function setupTitulaire(container, state, render, supabase) {
     currentClosedMonthRows = computeMonthlyRegister(allStudents, absences, startYear, joursValidesByMonth).filter(r => closedSet.has(r.name));
     currentClosedVisaDirecteur = {};
     currentClosedVisaEncadreur = {};
+    currentClosedDirectorStamps = {};
+    currentClosedEncadreurStamps = {};
     closedMonths.forEach(m => {
-      currentClosedVisaDirecteur[m.name] = configByMonth[m.name]?.visa_directeur || '';
-      currentClosedVisaEncadreur[m.name] = configByMonth[m.name]?.visa_encadreur || '';
+      const cfg = configByMonth[m.name] || {};
+      currentClosedVisaDirecteur[m.name] = cfg.visa_directeur || '';
+      currentClosedVisaEncadreur[m.name] = cfg.visa_encadreur || '';
+      currentClosedDirectorStamps[m.name] = cfg.visa_directeur_nom ? { date: cfg.visa_directeur_date || '', nom: cfg.visa_directeur_nom, signatureUrl: cfg.visa_directeur_signature || '' } : null;
+      currentClosedEncadreurStamps[m.name] = cfg.visa_encadreur_nom ? { date: cfg.visa_encadreur_date || '', nom: cfg.visa_encadreur_nom, signatureUrl: cfg.visa_encadreur_signature || '' } : null;
     });
     currentMonthRows = activeMonth ? [computeFicheArretMensuel(allStudents, absences, activeMonth, joursValidesByMonth[activeMonth.name] || [])] : [];
 
@@ -2277,6 +2289,8 @@ export function setupTitulaire(container, state, render, supabase) {
         <div id="closedMonthsSummary" style="margin-top:12px">${renderMonthlyRegisterTable(currentClosedMonthRows, {
           visaDirecteurByMonth: currentClosedVisaDirecteur,
           visaEncadreurByMonth: currentClosedVisaEncadreur,
+          visaDirectorStamps: currentClosedDirectorStamps,
+          visaEncadreurStamps: currentClosedEncadreurStamps,
           visaDirecteurProfile: actualProfile.role === 'directeur' ? actualProfile : null,
           visaEncadreurProfile: actualProfile.role === 'encadreur' ? actualProfile : null
         })}${signatureBlockHTML('Le(s) Titulaire(s)', titularSigners, currentFicheData ? currentFicheData.teacherNames.join(', ') : (teacherNames || []).join(', '))}</div>
@@ -3280,7 +3294,31 @@ export function setupTitulaire(container, state, render, supabase) {
 
   // ----- Délégation d'événements -----
 
-  viewContainer.addEventListener('click', (e) => {
+  async function handleDailyVisa(action, dateStr) {
+    if (!currentClass || !dateStr) return;
+    const mois = moisFromDate(dateStr);
+    const stampDate = formatVisaStampDate();
+    const isDir = action === 'visa-jour-directeur';
+    const roleKey = isDir ? 'directeur' : 'encadreur';
+    const profile = actualProfile;
+    const entry = { date: stampDate, nom: profile.full_name || '', signatureUrl: signatureUrlForProfile(profile) };
+    const { data: existing } = await supabase.from('registre_configs').select('*').eq('classe_id', currentClass.id).eq('mois', mois).limit(1);
+    const row = (existing && existing[0]) || {};
+    const visas = (row.visas_journaliers && typeof row.visas_journaliers === 'object') ? { ...row.visas_journaliers } : {};
+    visas[dateStr] = { ...(visas[dateStr] || {}), [roleKey]: entry };
+    if (row.id) await supabase.from('registre_configs').update({ visas_journaliers: visas }).eq('id', row.id);
+    else await supabase.from('registre_configs').insert({ classe_id: currentClass.id, mois, visas_journaliers: visas });
+    invalidateTable('registre_configs');
+    await renderAppelJournalier(currentClass);
+  }
+
+  viewContainer.addEventListener('click', async (e) => {
+    const dailyVisaBtn = e.target.closest('[data-action="visa-jour-directeur"],[data-action="visa-jour-encadreur"]');
+    if (dailyVisaBtn) {
+      dailyVisaBtn.disabled = true;
+      try { await handleDailyVisa(dailyVisaBtn.dataset.action, dailyVisaBtn.dataset.date); } catch (err) { alert(err?.message || err); }
+      return;
+    }
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     const action = btn.dataset.action;

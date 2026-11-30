@@ -405,7 +405,7 @@ export function setupDirecteur(container, state, render, supabase) {
     const btn = e.target.closest('[data-action="visa-directeur"]');
     if (!btn) return;
     const classId = viewContainer.querySelector('#dirRegClass')?.value;
-    const mois = (viewContainer.querySelector('#dirRegMonth')?.value && dirCurrentFiche) ? dirCurrentFiche.monthName : (btn.dataset.mois || (dirCurrentFiche && dirCurrentFiche.monthName));
+    const mois = btn.dataset.mois || (viewContainer.querySelector('#dirRegMonth')?.value && dirCurrentFiche ? dirCurrentFiche.monthName : (dirCurrentFiche && dirCurrentFiche.monthName));
     if (!classId || !mois) return;
     const stampDate = formatVisaStampDate();
     const directorName = state.profile ? state.profile.full_name : '';
@@ -1583,7 +1583,8 @@ export function setupDirecteur(container, state, render, supabase) {
         visaEncadreurByMonth: dirVisaEncadreurByMonth,
         visaDirectorStamps: dirVisaDirectorStamps,
         visaEncadreurStamps: dirVisaEncadreurStamps,
-        visaAction: 'visa-directeur',
+        visaActionDirecteur: 'visa-directeur',
+        visaActionEncadreur: '',
         visaDirecteurProfile: actualProfile.role === 'directeur' ? actualProfile : null
       })}</div>`;
     wirePDFExportButton(
@@ -1596,9 +1597,13 @@ export function setupDirecteur(container, state, render, supabase) {
 
   function exportDirMonthlyCSV() {
     if (!dirMonthlyRows.length) { alert('Aucun mois clôturé à exporter.'); return; }
+    const dirVisaDates = Object.fromEntries(Object.entries(dirVisaDirectorStamps).map(([k,v]) => [k, v?.date || '']));
+    const encVisaDates = Object.fromEntries(Object.entries(dirVisaEncadreurStamps).map(([k,v]) => [k, v?.date || '']));
     downloadCSV('synthese_mois_arretes.csv', monthlyRegisterCSVRows(dirMonthlyRows, {
       visaDirecteurByMonth: dirVisaDirecteurByMonth,
-      visaEncadreurByMonth: dirVisaEncadreurByMonth
+      visaEncadreurByMonth: dirVisaEncadreurByMonth,
+      visaDirectorDates: dirVisaDates,
+      visaEncadreurDates: encVisaDates
     }));
   }
 

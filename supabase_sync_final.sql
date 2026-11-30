@@ -209,6 +209,7 @@ alter table public.registre_configs
   add column if not exists visa_encadreur_date text,
   add column if not exists visa_encadreur_nom text,
   add column if not exists visa_encadreur_signature text,
+  add column if not exists visas_journaliers jsonb default '{}'::jsonb,
   add column if not exists jours_valides jsonb,
   add column if not exists jours_pointes jsonb,
   add column if not exists nb_demi_journees integer,

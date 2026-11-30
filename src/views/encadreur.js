@@ -137,7 +137,7 @@ export function setupEncadreur(container, state, render, supabase) {
     const btn = e.target.closest('[data-action="visa-encadreur"]');
     if (!btn) return;
     const classId = viewContainer.querySelector('#encRegClass')?.value;
-    const mois = btn.dataset.mois || encSelectedMonth;
+    const mois = btn.dataset.mois || (viewContainer.querySelector('#encRegMonth')?.value) || encSelectedMonth;
     if (!classId || !mois) return;
     const dateStr = new Date().toLocaleDateString('fr-FR');
     const stampDate = formatVisaStampDate();
@@ -615,7 +615,8 @@ export function setupEncadreur(container, state, render, supabase) {
           visaEncadreurByMonth: encVisaEncadreurByMonth,
           visaDirectorStamps: encVisaDirectorStamps,
           visaEncadreurStamps: encVisaEncadreurStamps,
-          visaAction: 'visa-encadreur',
+          visaActionDirecteur: '',
+          visaActionEncadreur: 'visa-encadreur',
           visaDirecteurProfile: actualProfile.role === 'directeur' ? actualProfile : null,
           visaEncadreurProfile: actualProfile.role === 'encadreur' ? actualProfile : null
         });
@@ -625,9 +626,13 @@ export function setupEncadreur(container, state, render, supabase) {
 
   function exportEncMonthlyCSV() {
     if (!encMonthlyRows.length) { alert('Aucun mois clôturé à exporter.'); return; }
+    const dirVisaDates = Object.fromEntries(Object.entries(encVisaDirectorStamps).map(([k,v]) => [k, v?.date || '']));
+    const encVisaDates = Object.fromEntries(Object.entries(encVisaEncadreurStamps).map(([k,v]) => [k, v?.date || '']));
     downloadCSV('synthese_mois_arretes.csv', monthlyRegisterCSVRows(encMonthlyRows, {
       visaDirecteurByMonth: encVisaDirecteurByMonth,
-      visaEncadreurByMonth: encVisaEncadreurByMonth
+      visaEncadreurByMonth: encVisaEncadreurByMonth,
+      visaDirectorDates: dirVisaDates,
+      visaEncadreurDates: encVisaDates
     }));
   }
 
