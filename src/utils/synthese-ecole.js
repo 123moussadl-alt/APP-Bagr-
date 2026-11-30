@@ -202,11 +202,11 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
   const perClassTables = (summary.rows || []).map(row => {
     const subjects = row.subjects || [];
     const headCols = subjects.map(s => `<th style="${border};text-align:center;vertical-align:middle">${esc(s.name || '?')}</th>`).join('');
-    const countPctCell = (n, pct, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${n} <span style="font-weight:400">(${Number(pct||0).toFixed(1)}%)</span></td>`;
-    const rowCells = (kind, gKey, gPct, fKey, fPct, tKey, tPct) => subjects.map(s => `${countPctCell(s[gKey], s[gPct], '#111827')}${countPctCell(s[fKey], s[fPct], '#dc2626')}${countPctCell(s[tKey], s[tPct], '#16a34a', true)}`).join('');
-    // But we want one cell per discipline with count+%? "Row Gar?ons: count + percentage (%)" across disciplines as columns.
-    const simpleCell = (n, pct, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${n} (${Number(pct||0).toFixed(1)}%)</td>`;
-    const passRow = (label, color, bold, nK, pK) => `<tr><th style="${border};text-align:left;color:${color};${bold?'font-weight:700':''}">${label}</th>${subjects.map(s => simpleCell(s[nK], s[pK], color, bold)).join('') || '<td style="'+border+';text-align:center">?</td>'}</tr>`;
+    const simpleCell = (n, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${n}</td>`;
+    const pctCell = (pct, color, bold=false) => `<td style="${border};text-align:center;${color ? 'color:'+color+';' : ''}${bold?'font-weight:700;':''}">${Number(pct||0).toFixed(1)}%</td>`;
+    const countRow = (label, color, bold, key) => `<tr><th style="${border};text-align:left;color:${color};${bold?'font-weight:700':''}">${label}</th>${subjects.map(s => simpleCell(s[key], color, bold)).join('') || `<td style="${border};text-align:center">?</td>`}</tr>`;
+    const rateRow = (label, color, bold, key) => `<tr><th style="${border};text-align:left;color:${color};${bold?'font-weight:700':''}">${label}</th>${subjects.map(s => pctCell(s[key], color, bold)).join('') || `<td style="${border};text-align:center">?</td>`}</tr>`;
+    const sectionHead = (title) => `<tr><th colspan="${1 + Math.max(subjects.length,1)}" style="${border};text-align:left;background:#f8fafc;font-weight:800">${title}</th></tr>`;
     return `
       <div style="break-inside:avoid;margin-bottom:18px">
         <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin:0 0 6px;font-weight:700">
@@ -217,19 +217,23 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
           <table style="width:100%;border-collapse:collapse;font-size:11px">
             <thead>
               <tr>
-                <th style="${border};text-align:left;min-width:140px">Indicateur</th>
+                <th style="${border};text-align:left;min-width:170px">Indicateur</th>
                 ${headCols || `<th style="${border}">?</th>`}
               </tr>
             </thead>
             <tbody>
-              <tr><th colspan="${1 + Math.max(subjects.length,1)}" style="${border};text-align:left;background:#f8fafc;font-weight:800">Ayant eu la moyenne (? 5)</th></tr>
-              ${passRow('Gar?ons', '#111827', false, 'bPass', 'bPassPct')}
-              ${passRow('Filles', '#dc2626', false, 'gPass', 'gPassPct')}
-              ${passRow('Total', '#16a34a', true, 'tPass', 'tPassPct')}
-              <tr><th colspan="${1 + Math.max(subjects.length,1)}" style="${border};text-align:left;background:#f8fafc;font-weight:800">N'ayant pas eu la moyenne (&lt; 5)</th></tr>
-              ${passRow('Gar?ons', '#111827', false, 'bFail', 'bFailPct')}
-              ${passRow('Filles', '#dc2626', false, 'gFail', 'gFailPct')}
-              ${passRow('Total', '#16a34a', true, 'tFail', 'tFailPct')}
+              ${sectionHead('Ont eu la moyenne (? 5)')}
+              ${countRow('Gar?ons', '#111827', false, 'bPass')}
+              ${countRow('Filles', '#dc2626', false, 'gPass')}
+              ${countRow('Total', '#16a34a', true, 'tPass')}
+              ${sectionHead("N'ont pas eu la moyenne (< 5)")}
+              ${countRow('Gar?ons', '#111827', false, 'bFail')}
+              ${countRow('Filles', '#dc2626', false, 'gFail')}
+              ${countRow('Total', '#16a34a', true, 'tFail')}
+              ${sectionHead('Taux de r?ussite (%)')}
+              ${rateRow('Taux Gar?ons (%)', '#111827', false, 'bPassPct')}
+              ${rateRow('Taux Filles (%)', '#dc2626', false, 'gPassPct')}
+              ${rateRow('Taux Total (%)', '#16a34a', true, 'tPassPct')}
             </tbody>
           </table>
         </div>
@@ -263,7 +267,7 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
           </tbody>
         </table>
       </div>
-      <h3 style="margin:18px 0 6px">R?ussite par discipline et par classe</h3>
+      <h3 style="margin:18px 0 6px">Taux de r?ussite par classe et par discipline</h3>
       ${perClassTables}
       <div class="school-synthesis-signatures" style="display:flex;justify-content:space-between;align-items:flex-start;gap:32px;margin-top:30px">
         <div style="width:45%;text-align:center">${directorBlock}</div>
@@ -301,7 +305,7 @@ export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
     rows.push([]);
     rows.push([`Classe : ${row.className || row.level} | Effectif G=${row.enrollment.boys} F=${row.enrollment.girls} T=${row.enrollment.total}`]);
     rows.push(['Section', 'Indicateur', ...(row.subjects || []).map(s => s.name || '?')]);
-    ['Ayant eu la moyenne (>= 5)', "N'ayant pas eu la moyenne (< 5)"].forEach(section => {
+    ['Ont eu la moyenne (? 5)', "N'ont pas eu la moyenne (< 5)"].forEach(section => {
       const pass = section.startsWith('Ayant');
       [['Gar?ons','b','G','#111827'],['Filles','g','F','#dc2626'],['Total','t','T','#16a34a']].forEach(([label,prefix]) => {
         rows.push([section, label, ...(row.subjects || []).map(s => {
