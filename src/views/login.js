@@ -59,11 +59,12 @@ export function renderAdminLogin() {
 
 export function renderLanding() {
   const features = [
-    ['📋', 'Registres d\'appel à jour', 'Appel journalier, demi-journées et mois clôturés, calculés automatiquement.'],
-    ['📊', 'Bulletins trimestriels & annuels', 'Bulletins 3 par page A4 paysage, prêts à imprimer ou exporter en PDF.'],
-    ['📈', 'Bilans trimestriels & Statistiques CEB', 'Synthèses par classe, par école et bilan global de la circonscription.'],
-    ['🎓', 'Examens Blancs & Candidats CEP', 'Examens blancs CM1/CM2 (École, CEB, Provincial) et liste officielle des candidats.'],
-    ['☁️', 'Sauvegarde sécurisée Google Drive', 'Export de vos données en classeur Excel, partage direct vers Google Drive.']
+    ['📋', 'Registre d\'appel journalier & Arrêts mensuels', 'Suivi des demi-journées, absences, clôture des mois et taux de fréquentation.'],
+    ['📝', 'Cahier des notes & Bulletins trimestriels / annuels', 'Moyennes, rangs, appréciations et décisions de passage.'],
+    ['📊', 'Fiches Synthèses (BILAN Trimestriel) & PAI', 'Analyse par discipline et Plan d\'Amélioration Individuelle.'],
+    ['🏃', 'Examens Blancs CM1/CM2 & Sport (EPS)', 'Vitesse & Saut calibrés automatiquement sur le barème officiel CEP.'],
+    ['🏛️', 'Pilotage CEB & Statistiques', 'Suivi des agents, directeurs, effectifs EDF et handicap, exports PDF & Excel.'],
+    ['✍️', 'Cachets numériques bleus & Signatures tactiles', 'Documents officiels prêts à imprimer en A4, signés et tamponnés.']
   ];
   return `
     <div class="landing-page">
@@ -82,13 +83,13 @@ export function renderLanding() {
         <h1>Educ'CEB Bagré</h1>
         <p class="landing-slogan">🎓 La rigueur pédagogique et l'innovation numérique au cœur de chaque classe de Bagré.</p>
         <p class="landing-sub">Plateforme officielle de gestion scolaire de la Circonscription d'Éducation de Base de Bagré (Burkina Faso).</p>
-        <button type="button" class="btn landing-cta" data-action="go-login">Commencer / Se connecter</button>
+        <button type="button" class="btn landing-cta btn-install" data-action="install-app">📲 Installer l'application</button>
       </section>
 
-      <section class="landing-features">
+      <section class="landing-features" aria-label="Fonctionnalités clés">
         ${features.map(([icon, title, text]) => `
           <article class="landing-card">
-            <div class="landing-card-icon">${icon}</div>
+            <div class="landing-card-icon" aria-hidden="true">${icon}</div>
             <h2>${esc(title)}</h2>
             <p>${esc(text)}</p>
           </article>`).join('')}
@@ -105,7 +106,7 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function setupLogin(container, { onRegister, onLogin, onInstall, onForgot, onGoLogin, onGoRegister }) {
+export function setupLogin(container, { onRegister, onLogin, onInstall, onForgot, onGoLogin, onGoRegister, isInstalled }) {
   const form = container.querySelector('#loginForm, #adminLoginForm');
   if (form) {
     form.addEventListener('submit', async (e) => {
@@ -131,10 +132,13 @@ export function setupLogin(container, { onRegister, onLogin, onInstall, onForgot
     registerBtn.addEventListener('click', () => onRegister());
   }
 
-  const installBtn = container.querySelector('[data-action="install-app"]');
-  if (installBtn && onInstall) {
-    installBtn.addEventListener('click', onInstall);
-  }
+  container.querySelectorAll('[data-action="install-app"]').forEach(installBtn => {
+    if (isInstalled) {
+      installBtn.style.display = 'none';
+      return;
+    }
+    if (onInstall) installBtn.addEventListener('click', onInstall);
+  });
 
   const forgotBtn = container.querySelector('.forgot-btn');
   if (forgotBtn && onForgot) {

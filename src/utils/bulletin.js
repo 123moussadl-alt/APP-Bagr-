@@ -63,7 +63,7 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
     rankMap[x.s.id] = { rank: lastRank, tie: (moyCount[k] || 0) > 1 };
   });
 
-  const termLabel = term === 1 ? 'Trimestre 1' : (term === 2 ? 'Trimestre 2' : 'Trimestre 3');
+  const termLabel = term === 1 ? '1er TRIMESTRE' : (term === 2 ? '2e TRIMESTRE' : '3e TRIMESTRE');
 
 return stats.map(x => {
     const r = rankMap[x.s.id];
@@ -97,10 +97,12 @@ return stats.map(x => {
       : (rowsHtml + totalRow + moyRow + rangRow);
     return `
       <div class="bulletin-sheet">
-        <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:12px">
-          <strong style="font-size:16px;letter-spacing:.5px">CEB DE BAGRÉ</strong><br>
-          <span>${esc(schoolName || '')}</span><br>
-          <strong>${esc(termLabel)}</strong>
+        <div class="bulletin-header" style="border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.2">
+            <strong style="font-size:15px;letter-spacing:.4px">CEB de Bagré</strong>
+            <span style="font-size:13px;text-align:right"><strong>École :</strong> ${esc(schoolName || '')}</span>
+          </div>
+          <div style="text-align:center;font-weight:800;font-size:14px;letter-spacing:.4px;margin-top:4px">BULLETIN DU ${esc(termLabel)}</div>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:10px;gap:12px">
           <div><strong>Élève :</strong> <span style="${nameStyle}">${esc(x.s.full_name)}</span>${abandon ? ' <strong style="color:#dc2626">[ABANDON (A)]</strong>' : ''}</div>
@@ -190,14 +192,18 @@ export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teache
     const passe = !exclu && !redouble;
     const directorSignature = signatureStackHTML({ label: 'Le Directeur', name: directorName, signatureUrl: directorSignatureUrl, alt: 'Signature du Directeur' });
     return `<div class="bulletin-sheet bulletin-annuel-sheet" style="font-family:Arial,sans-serif;width:100%;max-width:100%;margin:0 auto 18px;background:#fff;color:#111;padding:8px 10px;box-sizing:border-box;font-size:10pt;line-height:1.45;border:1.5px solid #000">
-      <div style="text-align:center;font-weight:800;font-size:10pt">CIRCONSCRIPTION D'EDUCATION DE BASE DE : BAGRE</div>
-      <div style="text-align:center;font-size:10pt;margin-top:2px">ECOLE PRIMAIRE PUBLIQUE DE : ${esc(schoolName || '—')}</div>
-      <div style="display:flex;justify-content:space-between;gap:8px;font-size:8.5pt;margin-top:4px">
+      <div class="bulletin-header" style="border-bottom:1px solid #111;padding-bottom:5px;margin-bottom:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.2;font-size:10pt">
+          <strong style="font-size:12px;letter-spacing:.3px">CEB de Bagré</strong>
+          <span style="text-align:right"><strong>École :</strong> ${esc(schoolName || '—')}</span>
+        </div>
+        <div style="text-align:center;font-weight:800;font-size:11pt;letter-spacing:.3px;margin-top:4px">BULLETIN DE FIN D'ANNÉE</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:8.5pt;margin-top:2px">
         <span>Année Scolaire : ${esc(schoolYear || '')}</span>
         <span>Classe : ${esc(className || '—')}</span>
       </div>
       <div style="font-size:8.5pt;font-weight:700;margin-top:2px">Effectif : ${totalStudents}</div>
-      <div style="border:1.5px solid #111;text-align:center;font-weight:800;font-size:10pt;margin:5px 0;padding:2px 0">BULLETIN DE FIN D'ANNÉE</div>
       <div style="margin:2px 0">NOM : <span style="${nameStyle}">${esc(nom)}</span></div>
       <div style="margin:2px 0">PRENOM : <span style="${nameStyle}">${esc(prenom)}</span></div>
       <table style="width:100%;border-collapse:collapse;margin-top:4px;font-size:9pt">

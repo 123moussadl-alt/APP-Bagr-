@@ -405,7 +405,8 @@ function render() {
           onInstall: installPWA,
           onForgot: () => { state.view = 'forgot'; render(); },
           onGoLogin: () => { state.view = 'login'; render(); },
-          onGoRegister: () => { state.view = 'register'; render(); }
+          onGoRegister: () => { state.view = 'register'; render(); },
+          isInstalled: isStandaloneApp()
         };
         appRoot.innerHTML = renderFn(handlers);
         if (setupFn) setupFn(appRoot, handlers);
@@ -1302,7 +1303,11 @@ async function openSettings() {
     overlay.remove();
     showToast('Paramètres enregistrés.');
   });
-  overlay.querySelector('#settingsInstallApp')?.addEventListener('click', () => installPWA());
+  const settingsInstall = overlay.querySelector('#settingsInstallApp');
+  if (settingsInstall) {
+    settingsInstall.addEventListener('click', () => installPWA());
+    if (isStandaloneApp()) settingsInstall.style.display = 'none';
+  }
   overlay.querySelector('#settingsBackupBtn')?.addEventListener('click', () => openBackupModal());
 }
 
@@ -1587,22 +1592,43 @@ function isAdminEntryRequested() {
 
 let deferredInstallPrompt = null;
 
+function isIosInstall() {
+  const ua = window.navigator.userAgent || '';
+  return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isStandaloneApp() {
+  return window.matchMedia('(display-mode: standalone)').matches
+    || window.matchMedia('(display-mode: fullscreen)').matches
+    || window.navigator.standalone === true;
+}
+
 async function installPWA() {
-  if (!deferredInstallPrompt) {
-    showToast('Pour installer l’application, utilisez le menu du navigateur puis « Ajouter à l’écran d’accueil ».');
+  if (isStandaloneApp()) {
+    showToast('L’application est déjà installée sur cet appareil.');
     return;
   }
 
-  const installPrompt = deferredInstallPrompt;
-  deferredInstallPrompt = null;
-  try {
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    showToast(choice.outcome === 'accepted' ? 'Installation lancée.' : 'Installation annulée.');
-  } catch (error) {
-    console.error('Impossible de lancer l’installation de l’application :', error);
-    showToast('Impossible de lancer l’installation. Réessayez depuis le menu du navigateur.');
+  if (deferredInstallPrompt) {
+    const installPrompt = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      showToast(choice.outcome === 'accepted' ? 'Installation lancée.' : 'Installation annulée.');
+    } catch (error) {
+      console.error('Impossible de lancer l’installation de l’application :', error);
+      showToast('Impossible de lancer l’installation. Réessayez depuis le menu du navigateur.');
+    }
+    return;
   }
+
+  if (isIosInstall()) {
+    showToast('Sur iPhone/iPad : touchez Partager, puis « Sur l’écran d’accueil ».', 6500);
+    return;
+  }
+
+  showToast('Pour installer : menu du navigateur (⋮) puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».', 6500);
 }
 
 async function handleLogin({ identifiant, password } = {}) {

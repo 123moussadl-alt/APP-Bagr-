@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Educ CEB Bagré — Gestion Scolaire",
-  "short_name": "Educ CEB Bagré",
+  "name": "Educ'CEB Bagré",
+  "short_name": "Educ'CEB Bagré",
   "description": "Plateforme officielle de gestion scolaire pour la Circonscription d'Éducation de Base de Bagré (Burkina Faso).",
   "lang": "fr",
   "dir": "ltr",
@@ -10,7 +10,7 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#0f3d23",
+  "background_color": "#ecfdf5",
   "theme_color": "#15803d",
   "categories": ["education", "productivity"],
   "prefer_related_applications": false,
