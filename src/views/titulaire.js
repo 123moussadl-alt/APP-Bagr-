@@ -12,7 +12,7 @@ import {
   loadFinAnneeState, renderFinAnneeStatsHTML, saveFinAnneeState, setStudentDecision, setStudentFlag
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
-import { exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import {
   renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
   computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs, applyPaiToSheet
@@ -668,6 +668,9 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <button class="btn secondary" data-action="go-matieres" style="margin-bottom:2px">📚 Gérer les matières</button>
           <button class="btn" data-action="save-all-notes" id="saveNotesBtn" style="margin-bottom:2px">💾 Enregistrer les notes</button>
+          <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">👁️ Aperçu Cahier des Notes</button>
+          <button class="btn secondary" data-action="print-notes" style="margin-bottom:2px">🖨️ Imprimer / PDF</button>
+          <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📊 Exporter Excel (.xlsx)</button>
         </div>
 
         <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — <span id="entrySubjectLabel">${esc(initialSubject ? initialSubject.name + ' (/ ' + initialSubject.max + ')' : '')}</span></h4>
@@ -876,6 +879,180 @@ export function setupTitulaire(container, state, render, supabase) {
       try { invalidateTable('notes'); } catch (e) { /* ignore */ }
     }
     gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
+  }
+
+  function termLabelFromSelect() {
+    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
+    return term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
+  }
+
+  async function buildCahierNotesDocument() {
+    const cls = currentClass || await getMyClass();
+    if (!cls) { alert('Aucune classe assignée.'); return null; }
+    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
+    const termLabel = term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
+    const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '2026-2027';
+    const subjects = (currentSubjects && currentSubjects.length)
+      ? currentSubjects
+      : await getSubjectsForClass(cls);
+    let students = (currentStudents && currentStudents.length)
+      ? currentStudents
+      : await cachedRows(cacheKeys.students(cls.id), () => supabase.from('students').select('*').eq('class_id', cls.id), refreshActiveView);
+    students = sortStudents([...(students || [])]);
+    const allNotes = await cachedRows(cacheKeys.notes(cls.id), () => supabase.from('notes').select('*').eq('classe_id', cls.id));
+    const termNotes = (allNotes || []).filter(n => parseInt(n.trimestre, 10) === term);
+    const sample = termNotes[0] || {};
+    const eleveKey = sample.eleve_id !== undefined ? 'eleve_id' : (sample.student_id !== undefined ? 'student_id' : 'eleve_id');
+    const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
+    const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
+    const notesMap = {};
+    termNotes.forEach(n => { notesMap[`${n[eleveKey]}:${n[matKey]}`] = n[noteKey]; });
+
+    const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }));
+    const coTeachers = (links || []).map(l => l.profiles?.full_name).filter(Boolean);
+    if (!coTeachers.length && state.profile?.full_name) coTeachers.push(state.profile.full_name);
+    const teacherLabel = coTeachers.length ? coTeachers.join(' / ') : '—';
+    const schoolName = cls.school_name || state.profile?.ecole_nom || state.profile?.schoolName || (state.schools || []).find(s => String(s.id) === String(cls.school_id))?.name || '—';
+
+    const rows = students.map((s, i) => {
+      let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
+      const values = subjects.map(sub => {
+        const raw = notesMap[`${s.id}:${sub.id}`];
+        const num = raw == null || raw === '' ? null : Number(raw);
+        if (Number.isFinite(num)) {
+          const max = Number(sub.max) || 10;
+          const coef = Number(sub.coef) || 1;
+          sumPoints += num;
+          sumPN += (num / max) * coef;
+          sumCoef += coef;
+          count++;
+          return { raw: num, max };
+        }
+        return { raw: null, max: Number(sub.max) || 10 };
+      });
+      const moyenne = (count > 0 && sumCoef > 0) ? (sumPN / sumCoef * 10) : null;
+      return { s, index: i + 1, values, sumPoints: count ? sumPoints : null, moyenne, isGirl: s.gender === 'F', abandon: s.status === 'A' };
+    });
+
+    const graded = rows.filter(r => r.moyenne != null && !r.abandon).sort((a, b) => b.moyenne - a.moyenne);
+    const moyCount = {};
+    graded.forEach(r => { const k = r.moyenne.toFixed(4); moyCount[k] = (moyCount[k] || 0) + 1; });
+    let lastMoy = null, lastRank = 0;
+    const rankMap = new Map();
+    graded.forEach((r, i) => {
+      const k = r.moyenne.toFixed(4);
+      if (lastMoy === null || k !== lastMoy) { lastRank = i + 1; lastMoy = k; }
+      const tie = (moyCount[k] || 0) > 1;
+      const suffix = lastRank === 1 ? (r.isGirl ? 'ère' : 'er') : 'e';
+      rankMap.set(String(r.s.id), `${lastRank}${suffix}${tie ? ' ex' : ''}`);
+    });
+
+    return { cls, term, termLabel, schoolYear, schoolName, subjects, rows, teacherLabel, coTeachers };
+  }
+
+  function renderCahierNotesHTML(doc) {
+    const headers = doc.subjects.map(sub => `<th style="border:1px solid #334155;padding:4px 3px;text-align:center;font-size:10px;background:#f8fafc">${esc(sub.name)}<br><span style="font-weight:400;color:#64748b">/${esc(sub.max)}</span></th>`).join('');
+    const body = doc.rows.map(r => {
+      const nameStyle = r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
+      const cells = r.values.map(v => {
+        const text = v.raw == null ? '' : formatNumber(v.raw);
+        return `<td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;${r.isGirl ? 'color:#dc2626' : ''}">${esc(text)}</td>`;
+      }).join('');
+      const total = r.abandon ? '0.00' : (r.sumPoints == null ? '' : formatNumber(r.sumPoints));
+      const moyenne = r.abandon ? '0.00' : (r.moyenne == null ? '' : r.moyenne.toFixed(2));
+      const rang = r.abandon ? 'A' : (rankMapGet(doc, r) || '');
+      return `<tr>
+        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px">${r.index}</td>
+        <td style="border:1px solid #cbd5e1;padding:3px 4px;font-size:11px;${nameStyle}">${esc(r.s.full_name || studentFullName(r.s))}${r.abandon ? ' <span style="color:#64748b">(A)</span>' : ''}</td>
+        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;${r.isGirl ? 'color:#dc2626;font-weight:700' : ''}">${r.isGirl ? 'F' : 'M'}</td>
+        ${cells}
+        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;font-weight:700;color:#16a34a;background:#f0fdf4">${esc(total)}</td>
+        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;font-weight:700;color:#16a34a;background:#f0fdf4">${esc(moyenne)}</td>
+        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;font-weight:700;color:#16a34a;background:#f0fdf4">${esc(rang)}</td>
+      </tr>`;
+    }).join('');
+
+    function rankMapGet(doc, r) {
+      // precomputed via closure below by recreating from doc rows
+      const graded = doc.rows.filter(x => x.moyenne != null && !x.abandon).sort((a,b) => b.moyenne - a.moyenne);
+      const moyCount = {}; graded.forEach(x => { const k = x.moyenne.toFixed(4); moyCount[k] = (moyCount[k]||0)+1; });
+      let lm=null, lr=0; const map = new Map();
+      graded.forEach((x,i)=>{ const k=x.moyenne.toFixed(4); if(lm===null||k!==lm){lr=i+1;lm=k;} const tie=(moyCount[k]||0)>1; const suf=lr===1?(x.isGirl?'ère':'er'):'e'; map.set(String(x.s.id), `${lr}${suf}${tie?' ex':''}`); });
+      return map.get(String(r.s.id));
+    }
+
+    return `<div class="preview-doc-sheet cahier-notes-sheet" style="font-family:Arial,sans-serif;color:#0f172a;background:#fff;padding:14px">
+      <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;font-size:12px;margin-bottom:8px">
+        <div style="line-height:1.6">
+          <div><strong>École :</strong> ${esc(doc.schoolName)}</div>
+          <div><strong>Classe :</strong> ${esc(formatClassName(doc.cls))}</div>
+          <div><strong>Trimestre :</strong> ${esc(doc.termLabel)}</div>
+          <div><strong>Année scolaire :</strong> ${esc(doc.schoolYear)}</div>
+        </div>
+        <div style="text-align:right;line-height:1.6">
+          <div style="font-weight:700;font-size:13px;color:#0f3d23">CEB de Bagré</div>
+          <div><strong>Titulaire(s) :</strong> ${esc(doc.teacherLabel)}</div>
+        </div>
+      </div>
+      <div style="text-align:center;margin:10px 0 12px">
+        <div style="font-size:20px;font-weight:800;letter-spacing:.5px;text-decoration:underline">CAHIER DES NOTES</div>
+      </div>
+      <div style="overflow:auto">
+        <table style="width:100%;border-collapse:collapse;min-width:720px">
+          <thead>
+            <tr>
+              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f8fafc;width:34px">N°</th>
+              <th style="border:1px solid #334155;padding:4px;text-align:left;font-size:10px;background:#f8fafc;min-width:170px">Nom et Prénom(s)</th>
+              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f8fafc;width:36px">Sexe</th>
+              ${headers}
+              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f0fdf4;color:#16a34a">Total</th>
+              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f0fdf4;color:#16a34a">Moyenne /10</th>
+              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f0fdf4;color:#16a34a">Rang</th>
+            </tr>
+          </thead>
+          <tbody>${body || `<tr><td colspan="${doc.subjects.length + 6}" style="border:1px solid #cbd5e1;padding:10px;text-align:center">Aucun élève</td></tr>`}</tbody>
+        </table>
+      </div>
+      <div style="display:flex;justify-content:space-between;gap:20px;margin-top:28px;font-size:12px">
+        <div style="text-align:center;min-width:180px">
+          <div style="font-weight:700;text-decoration:underline">Visa du Directeur</div>
+          <div style="height:54px"></div>
+        </div>
+        <div style="text-align:center;min-width:220px">
+          <div style="font-weight:700;text-decoration:underline">Titulaire(s) de la classe</div>
+          <div style="margin-top:6px">${esc(doc.teacherLabel)}</div>
+          <div style="height:42px"></div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  async function exportCahierNotesXLSX() {
+    const doc = await buildCahierNotesDocument();
+    if (!doc) return;
+    const rows = [];
+    rows.push(['CEB de Bagré']);
+    rows.push(['École', doc.schoolName, '', 'Titulaire(s)', doc.teacherLabel]);
+    rows.push(['Classe', formatClassName(doc.cls), '', 'Trimestre', doc.termLabel]);
+    rows.push(['Année scolaire', doc.schoolYear]);
+    rows.push([]);
+    rows.push(['N°', 'Nom et Prénom(s)', 'Sexe', ...doc.subjects.map(s => `${s.name} (/${s.max})`), 'Total', 'Moyenne /10', 'Rang']);
+    const graded = doc.rows.filter(x => x.moyenne != null && !x.abandon).sort((a,b)=>b.moyenne-a.moyenne);
+    const moyCount = {}; graded.forEach(x => { const k=x.moyenne.toFixed(4); moyCount[k]=(moyCount[k]||0)+1; });
+    let lm=null, lr=0; const rankMap = new Map();
+    graded.forEach((x,i)=>{ const k=x.moyenne.toFixed(4); if(lm===null||k!==lm){lr=i+1;lm=k;} const tie=(moyCount[k]||0)>1; const suf=lr===1?(x.isGirl?'ère':'er'):'e'; rankMap.set(String(x.s.id),`${lr}${suf}${tie?' ex':''}`); });
+    doc.rows.forEach(r => {
+      rows.push([
+        r.index,
+        r.s.full_name || studentFullName(r.s),
+        r.isGirl ? 'F' : 'M',
+        ...r.values.map(v => v.raw == null ? '' : Number(v.raw.toFixed(2))),
+        r.abandon ? 0 : (r.sumPoints == null ? '' : Number(r.sumPoints.toFixed(2))),
+        r.abandon ? 0 : (r.moyenne == null ? '' : Number(r.moyenne.toFixed(2))),
+        r.abandon ? 'A' : (rankMap.get(String(r.s.id)) || '')
+      ]);
+    });
+    downloadXLSX(`cahier_notes_${formatClassName(doc.cls)}_${doc.termLabel}.xlsx`.replace(/\s+/g, '_'), [{ name: 'Cahier des notes', rows }]);
   }
 
   function gradeErrorBanner(err) {
@@ -3668,6 +3845,15 @@ export function setupTitulaire(container, state, render, supabase) {
     else if (action === 'delete-matiere') deleteMatiere(btn.dataset.id);
     else if (action === 'go-matieres') renderSubView('matieres');
     else if (action === 'save-all-notes') saveAllNotes();
+    else if (action === 'preview-notes') {
+      const doc = await buildCahierNotesDocument();
+      if (doc) openPreview({ title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`, html: renderCahierNotesHTML(doc), onPrint: () => window.print() });
+    }
+    else if (action === 'print-notes') {
+      const doc = await buildCahierNotesDocument();
+      if (doc) openPreview({ title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`, html: renderCahierNotesHTML(doc), onPrint: () => window.print() });
+    }
+    else if (action === 'export-notes-xlsx') exportCahierNotesXLSX();
     else if (action === 'print-bulletins') window.print();
     else if (action === 'print-page') window.print();
     else if (action === 'fin-annee-tab') {

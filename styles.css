@@ -855,6 +855,29 @@ th {
 .empty { padding: 36px 16px; text-align: center; color: #64748b; font-size: 13px; }
 
 /* RESPONSIVE */
+@media (orientation: landscape) and (max-height: 550px) {
+  body { min-height: 100dvh; }
+  .role-layout { min-height: 100dvh; }
+  .role-sidebar {
+    position: static;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .role-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    padding: 8px 12px;
+  }
+  .slogan-banner { position: static; }
+  .role-main { padding: 10px 12px; overflow: visible; }
+  .role-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; }
+  .role-nav .nav-item { width: auto; flex: 1 1 140px; padding: 8px 10px; font-size: 12px; }
+  .table-wrap, .report-table-wrap { max-height: 58dvh; overflow: auto; -webkit-overflow-scrolling: touch; }
+  .modal, .preview-modal, .preview-sheet-wrap { max-height: 92dvh; overflow: auto; }
+}
 @media (max-width: 900px) {
   .sidebar { transform: translateX(-100%); }
   .sidebar.open { transform: translateX(0); }
