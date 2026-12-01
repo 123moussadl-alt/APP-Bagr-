@@ -1801,10 +1801,7 @@ export function setupTitulaire(container, state, render, supabase) {
             </select>
           </div>
           <button class="btn" data-action="preview-synth">👁 Aperçu</button>
-          <div style="display:flex;flex-direction:column;gap:2px">
-            <button class="btn" data-action="save-pai">💾 Enregistrer le PAI</button>
-            <span class="btn-caption">Enregistre le PAI et met à jour la fiche synthèse.</span>
-          </div>
+
           <button class="btn" data-action="csv-synth">📥 Excel/CSV</button>
           <button class="btn" data-action="synth-pdf">📄 Exporter en PDF</button>
           <button class="btn secondary" data-action="synth-word">📝 Exporter en Word (.doc)</button>

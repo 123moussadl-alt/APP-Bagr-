@@ -602,7 +602,7 @@ export function renderEffectifsToolbarHTML({ effectifs, term, pai, subjects }) {
               ${["Poursuivre","Fin"].map(o => "<option value=\"" + o + "\""+(o===paiDecision?" selected":"")+">"+o+"</option>").join("")}
             </select>
           </label>
-          <button type="button" class="btn" data-action="save-pai" style="padding:4px 10px">💾 Enregistrer PAI</button>
+          <button type="button" class="btn" data-action="save-pai" style="padding:4px 10px">💾 Enregistrer le PAI</button>
         </div>
       </div>
       <span data-eff-status style="font-size:9pt;color:#64748b;white-space:nowrap;padding-bottom:5px">✅ Enregistré</span>
