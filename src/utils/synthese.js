@@ -5,67 +5,123 @@
 
 import { esc, formatClassName, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
-import { computeEffectifDefaults, effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
+import { computeComposedDefaults, computeEffectifDefaults, effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
 import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
 import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
-function round1(v) { return Math.round(v * 10) / 10; }
+function round1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
+function clampPct(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(100, Math.max(0, round1(n)));
+}
+function pctOf(pass, examined) {
+  const p = Math.max(0, Number(pass) || 0);
+  const e = Math.max(0, Number(examined) || 0);
+  if (e <= 0) return 0;
+  return clampPct((Math.min(p, e) * 100) / e);
+}
+function uniqueStudentsById(students) {
+  const seen = new Set();
+  const out = [];
+  (Array.isArray(students) ? students : []).forEach(s => {
+    if (!s) return;
+    const id = s.id ?? s.eleve_id ?? s.student_id;
+    if (id == null || id === '') { out.push(s); return; }
+    const key = String(id);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(s);
+  });
+  return out;
+}
+function dedupeNotesByStudentSubjectTerm(notes, term) {
+  const map = new Map();
+  (normalizeNotes(notes) || []).forEach(n => {
+    const noteTerm = n.trimestre != null ? n.trimestre : n.term;
+    if (String(noteTerm) !== String(term)) return;
+    if (n.note == null || n.note === '') return;
+    const sid = n.eleve_id ?? n.student_id;
+    const mid = n.matiere_id ?? n.subject_id;
+    if (sid == null || mid == null || sid === '' || mid === '') return;
+    const key = `${String(sid)}_${String(mid)}_${String(term)}`;
+    const prev = map.get(key);
+    if (!prev) { map.set(key, n); return; }
+    const prevTs = Date.parse(prev.updated_at || prev.created_at || '') || 0;
+    const nextTs = Date.parse(n.updated_at || n.created_at || '') || 0;
+    const prevId = String(prev.id ?? '');
+    const nextId = String(n.id ?? '');
+    if (nextTs > prevTs || (nextTs === prevTs && nextId >= prevId)) map.set(key, n);
+  });
+  return Array.from(map.values());
+}
 
 export function computeSubjectRows(students, subjects, notes, term, effectifs) {
-  notes = normalizeNotes(notes);
-  const list = sortStudents(students || []);
+  const list = sortStudents(uniqueStudentsById(students || []));
+  const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const eff = effectifs ? normalizeEffectifs(effectifs) : null;
-  const totalCompose = eff ? eff.composeGarcons + eff.composeFilles : 0;
+
   return (subjects || []).map(sub => {
-    const subNotes = (notes || []).filter(n => n.trimestre === term && (n.matiere_id === sub.id || n.subject_id === sub.id));
-    const max = parseFloat(sub.max) || 10;
-    const seuil = max / 2;
-    let bComp = 0, bPass = 0, gComp = 0, gPass = 0;
+    const subId = sub.id ?? sub.subject_id;
+    const subNotes = dedupedNotes.filter(n => String(n.matiere_id ?? n.subject_id) === String(subId));
+    const noteByStudent = new Map();
     subNotes.forEach(n => {
-      if (n.note == null) return;
-      const eleve = list.find(s => s.id === (n.eleve_id || n.student_id));
-      if (!eleve || eleve.status === 'A') return;
-      const val = parseFloat(n.note);
-      if (eleve.gender === 'M') { bComp++; if (val >= seuil) bPass++; }
-      else if (eleve.gender === 'F') { gComp++; if (val >= seuil) gPass++; }
+      const sid = n.eleve_id ?? n.student_id;
+      if (sid == null || sid === '') return;
+      noteByStudent.set(String(sid), Number(n.note));
     });
+
+    const boys = list.filter(s => s.gender === 'M');
+    const girls = list.filter(s => s.gender === 'F');
+    const has = (s) => noteByStudent.has(String(s.id));
+    const isPass = (s) => {
+      const raw = noteByStudent.get(String(s.id));
+      const bareme = Number(sub.bareme ?? sub.max ?? 10) || 10;
+      return Number.isFinite(raw) && ((raw / bareme) * 10) >= 5;
+    };
+
+    const bComp = boys.filter(has).length;
+    const gComp = girls.filter(has).length;
+    const bPass = Math.min(boys.filter(s => has(s) && isPass(s)).length, bComp);
+    const gPass = Math.min(girls.filter(s => has(s) && isPass(s)).length, gComp);
     const tComp = bComp + gComp;
-    const tPass = bPass + gPass;
-    // Les pourcentages utilisent les effectifs « ayant composé » saisis dans
-    // la barre d'outils (repli sur les composants réels si aucun effectif).
-    const denomG = eff ? eff.composeGarcons : bComp;
-    const denomF = eff ? eff.composeFilles : gComp;
-    const denomT = eff ? totalCompose : tComp;
+    const tPass = Math.min(bPass + gPass, tComp);
+
+    // Percentages use configured "ayant composé" denominators when provided;
+    // fall back to actual composed counts. Clamp to 0-100.
+    const denomG = eff ? Math.max(0, Number(eff.composeGarcons) || 0) : bComp;
+    const denomF = eff ? Math.max(0, Number(eff.composeFilles) || 0) : gComp;
+    const denomT = eff ? Math.max(0, (Number(eff.composeGarcons) || 0) + (Number(eff.composeFilles) || 0)) : tComp;
+
     return {
-      name: sub.name, max,
+      name: sub.name, max: parseFloat(sub.max) || 10,
       bComp, bPass, gComp, gPass, tComp, tPass,
-      pctG: denomG ? round1(bPass / denomG * 100) : 0,
-      pctF: denomF ? round1(gPass / denomF * 100) : 0,
-      pctT: denomT ? round1(tPass / denomT * 100) : 0
+      pctG: pctOf(bPass, denomG),
+      pctF: pctOf(gPass, denomF),
+      pctT: pctOf(tPass, denomT)
     };
   });
 }
 
 /** Moyennes trimestrielles pondérées des élèves ayant au moins une note. */
 function computeStudentAverages(list, subjects, notes, term) {
-  const normalizedNotes = normalizeNotes(notes);
+  const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const averages = [];
-  (list || []).filter(student => student.status !== 'A').forEach(student => {
+  uniqueStudentsById(list || []).filter(student => student.status !== 'A').forEach(student => {
     let weighted = 0;
     let coefs = 0;
     let count = 0;
     (subjects || []).forEach(sub => {
-      const note = normalizedNotes.find(row =>
-        (row.eleve_id || row.student_id) === student.id &&
-        (row.matiere_id || row.subject_id) === sub.id &&
-        row.trimestre === term && row.note != null && row.note !== ''
+      const note = dedupedNotes.find(row =>
+        String(row.eleve_id ?? row.student_id) === String(student.id) &&
+        String(row.matiere_id ?? row.subject_id) === String(sub.id ?? sub.subject_id)
       );
       if (!note) return;
       const value = parseFloat(note.note);
       if (!Number.isFinite(value)) return;
-      const max = parseFloat(sub.max) || 10;
-      const coef = parseFloat(sub.coef) || 1;
+      const max = parseFloat(sub.max ?? sub.bareme) || 10;
+      const coef = parseFloat(sub.coef ?? sub.coefficient) || 1;
       weighted += (value / max) * coef;
       coefs += coef;
       count++;
@@ -83,17 +139,19 @@ function computeStudentAverages(list, subjects, notes, term) {
  * dénominateur des taux de réussite (matières et bilan du trimestre).
  */
 export function computeBilanNumbers({ students, subjects, notes, term, effectifs }) {
-  const list = sortStudents(students || []);
-  const defaults = computeEffectifDefaults(list, notes, term);
+  const list = sortStudents(uniqueStudentsById(students || []));
+  // Début d'année: NEVER auto-overwrite with roster count; default 0, persisted values win.
+  const defaults = { debutGarcons: 0, debutFilles: 0, ...computeComposedDefaults(list, notes, term) };
   const eff = normalizeEffectifs(effectifs, defaults);
   const totals = effectifTotals(eff);
   const subjectRows = computeSubjectRows(list, subjects, notes, term, eff);
   const studentAverages = computeStudentAverages(list, subjects, notes, term);
 
-  const ayantBoys = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'M').length;
-  const ayantGirls = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'F').length;
-  const ayantTotal = ayantBoys + ayantGirls;
-  const pct = (count, total) => total ? Math.round(count / total * 1000) / 10 : 0;
+  const ayantBoysRaw = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'M').length;
+  const ayantGirlsRaw = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'F').length;
+  const ayantBoys = Math.min(ayantBoysRaw, eff.composeGarcons);
+  const ayantGirls = Math.min(ayantGirlsRaw, eff.composeFilles);
+  const ayantTotal = Math.min(ayantBoys + ayantGirls, totals.composeTotal);
 
   return {
     list,
@@ -104,15 +162,15 @@ export function computeBilanNumbers({ students, subjects, notes, term, effectifs
     ayantBoys,
     ayantGirls,
     ayantTotal,
-    pctAyantGarcons: pct(ayantBoys, eff.composeGarcons),
-    pctAyantFilles: pct(ayantGirls, eff.composeFilles),
-    pctAyantTotal: pct(ayantTotal, totals.composeTotal)
+    pctAyantGarcons: pctOf(ayantBoys, eff.composeGarcons),
+    pctAyantFilles: pctOf(ayantGirls, eff.composeFilles),
+    pctAyantTotal: pctOf(ayantTotal, totals.composeTotal)
   };
 }
 
 export function computeClassAverageSummary(students, subjects, notes, term) {
-  const activeStudents = sortStudents(students || []).filter(student => student.status !== 'A');
-  const normalizedNotes = normalizeNotes(notes);
+  const activeStudents = sortStudents(uniqueStudentsById(students || [])).filter(student => student.status !== 'A');
+  const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const averages = [];
 
   activeStudents.forEach(student => {
@@ -121,16 +179,15 @@ export function computeClassAverageSummary(students, subjects, notes, term) {
     let count = 0;
 
     (subjects || []).forEach(subject => {
-      const note = normalizedNotes.find(row =>
-        row.eleve_id === student.id &&
-        row.matiere_id === subject.id &&
-        row.trimestre === term
+      const note = dedupedNotes.find(row =>
+        String(row.eleve_id ?? row.student_id) === String(student.id) &&
+        String(row.matiere_id ?? row.subject_id) === String(subject.id ?? subject.subject_id)
       );
       if (!note || note.note == null || note.note === '') return;
       const value = parseFloat(note.note);
       if (!Number.isFinite(value)) return;
-      const max = parseFloat(subject.max) || 10;
-      const coefficient = parseFloat(subject.coef) || 1;
+      const max = parseFloat(subject.max ?? subject.bareme) || 10;
+      const coefficient = parseFloat(subject.coef ?? subject.coefficient) || 1;
       weightedTotal += (value / max) * coefficient;
       totalCoefficient += coefficient;
       count++;
@@ -504,6 +561,7 @@ export function renderEffectifsToolbarHTML({ effectifs, term, pai, subjects }) {
       <div style="font-weight:800;white-space:nowrap;padding-bottom:4px">📊 Effectifs — T${term}</div>
       <div style="display:flex;flex-direction:column;gap:5px">
         <strong style="font-size:10pt">Effectif en début d'année</strong>
+        <div style="font-size:8.5pt;color:#64748b;max-width:260px;line-height:1.25">Indépendant du roster actuel. Saisissez l'effectif de début d'année.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           ${field('effDebutM', 'debutGarcons', 'Garçons', eff.debutGarcons)}
           ${field('effDebutF', 'debutFilles', 'Filles', eff.debutFilles, 'color:#dc2626')}
@@ -512,6 +570,7 @@ export function renderEffectifsToolbarHTML({ effectifs, term, pai, subjects }) {
       </div>
       <div style="display:flex;flex-direction:column;gap:5px">
         <strong style="font-size:10pt">Nombre d'élèves ayant composé</strong>
+        <div style="font-size:8.5pt;color:#64748b;max-width:300px;line-height:1.25">Par défaut : élèves uniques avec note enregistrée au T${term}. Ajustable manuellement.</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           ${field('effCompM', 'composeGarcons', 'Garçons', eff.composeGarcons)}
           ${field('effCompF', 'composeFilles', 'Filles', eff.composeFilles, 'color:#dc2626')}

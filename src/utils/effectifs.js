@@ -48,21 +48,46 @@ export function effectifTotals(effectifs) {
  * Valeurs initiales : effectif de début issu de la liste des élèves et
  * effectif ayant composé déduit des notes du trimestre (modifiable ensuite).
  */
-export function computeEffectifDefaults(students, notes, term) {
-  const list = Array.isArray(students) ? students : [];
+function uniqueStudents(students) {
+  const seen = new Set();
+  return (Array.isArray(students) ? students : []).filter(s => {
+    const id = s?.id;
+    if (id == null || id === '') return true;
+    const key = String(id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function computeComposedDefaults(students, notes, term) {
+  const list = uniqueStudents(students).filter(s => s?.status !== 'A');
+  const byId = new Map(list.map(s => [String(s.id), s]));
   const composedIds = new Set();
   (notes || []).forEach(note => {
     const noteTerm = note.trimestre != null ? note.trimestre : note.term;
     if (String(noteTerm) !== String(term)) return;
     if (note.note == null || note.note === '') return;
-    composedIds.add(note.eleve_id || note.student_id);
+    const sid = note.eleve_id ?? note.student_id;
+    if (sid == null || sid === '') return;
+    const key = String(sid);
+    if (byId.has(key)) composedIds.add(key);
   });
-  const composed = list.filter(student => student.status !== 'A' && composedIds.has(student.id));
+  const composed = Array.from(composedIds).map(id => byId.get(id)).filter(Boolean);
   return {
-    debutGarcons: list.filter(student => student.gender === 'M').length,
-    debutFilles: list.filter(student => student.gender === 'F').length,
     composeGarcons: composed.filter(student => student.gender === 'M').length,
     composeFilles: composed.filter(student => student.gender === 'F').length
+  };
+}
+
+export function computeEffectifDefaults(students, notes, term) {
+  const list = uniqueStudents(students);
+  const composed = computeComposedDefaults(list, notes, term);
+  return {
+    // Début d'année: indépendant du roster courant; défaut 0 si aucune valeur sauvegardée.
+    debutGarcons: 0,
+    debutFilles: 0,
+    ...composed
   };
 }
 

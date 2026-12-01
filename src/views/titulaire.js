@@ -1868,11 +1868,13 @@ export function setupTitulaire(container, state, render, supabase) {
 
     const parseRate = (input, label) => {
       if (!input || input.value.trim() === '') return null;
-      const value = Number(input.value);
-      if (!Number.isFinite(value) || value < 0 || value > 100) {
-        throw new Error(`${label} doit être compris entre 0 et 100.`);
+      const raw = input.value.trim().replace(',', '.');
+      const value = Number(raw);
+      if (!Number.isFinite(value)) {
+        throw new Error(`${label} doit être un nombre valide.`);
       }
-      return Math.round(value * 10) / 10;
+      const clamped = Math.min(100, Math.max(0, value));
+      return Math.round(clamped * 10) / 10;
     };
 
     const updateEcart = () => {
