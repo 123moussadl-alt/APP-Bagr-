@@ -32,7 +32,7 @@ function rankSuffix(rank, isGirl, tie) {
 }
 
 export function renderBulletinsHTML({ students, subjects, notes, term, className, schoolName, teacherName, teacherSigners }) {
-  const stats = sortStudents(students).map(s => {
+  const stats = sortStudents(students).filter(s => s.status !== 'A').map(s => {
     let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
     const rows = subjects.map(sub => {
       const n = findNote(notes, s.id, sub.id, term);
