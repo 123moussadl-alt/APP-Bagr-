@@ -3601,9 +3601,20 @@ export function setupTitulaire(container, state, render, supabase) {
       setCached(key, next);
       currentStudents = next;
 
-      closeStudentForm();
       await renderEleves();
-      gradeToast(isEdit ? 'Élève modifié avec succès' : 'Élève ajouté avec succès');
+      if (isEdit) {
+        closeStudentForm(true);
+        gradeToast('Élève modifié avec succès');
+      } else {
+        const form = overlay.querySelector('#studentForm');
+        if (form) form.reset();
+        const handicapGroup = overlay.querySelector('#handicapTypeGroup');
+        if (handicapGroup) handicapGroup.style.display = 'none';
+        const approx = overlay.querySelector('#stuDobApprox');
+        if (approx) approx.style.display = 'none';
+        overlay.querySelector('#stuNom')?.focus();
+        gradeToast('Élève ajouté avec succès. Vous pouvez en ajouter un autre.');
+      }
     } catch (error) {
       alert('Erreur Supabase : ' + (error?.message || String(error)));
     } finally {

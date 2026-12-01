@@ -117,26 +117,53 @@ export function initAppNavigation() {
   popstateInstalled = true;
 
   window.__educPushPreviewState = () => { pushNavState('preview'); };
-  window.__educPopPreviewState = () => { removeFromStack('preview'); try { if (isOurState(history.state) && history.state.type === 'preview') history.back(); } catch (_) {} };
+  window.__educPopPreviewState = () => {
+    removeFromStack('preview');
+    try {
+      if (isOurState(history.state) && history.state.type === 'preview') {
+        window.__educSkipNextPopHome = true;
+        history.back();
+      }
+    } catch (_) {}
+  };
   window.__educPushModalState = () => { pushNavState('modal'); };
-  window.__educPopModalState = () => { removeFromStack('modal'); try { if (isOurState(history.state) && history.state.type === 'modal') history.back(); } catch (_) {} };
+  window.__educPopModalState = () => {
+    removeFromStack('modal');
+    try {
+      if (isOurState(history.state) && history.state.type === 'modal') {
+        window.__educSkipNextPopHome = true;
+        history.back();
+      }
+    } catch (_) {}
+  };
 
   // Trap hardware/phone back button inside the app.
   ensureTrapState();
 
   window.addEventListener('popstate', () => {
     const st = history.state;
-    if (isOurState(st)) {
-      // Landed on an overlay state; if overlay not present, clean up.
-      if (st.type === 'drawer' && !document.querySelector('.app-drawer-overlay.open')) removeFromStack('drawer');
-      if (st.type === 'preview' && !document.getElementById('previewOverlay')) removeFromStack('preview');
+    if (window.__educSkipNextPopHome) {
+      window.__educSkipNextPopHome = false;
+      // We intentionally moved back from a modal/drawer state to the trap/base state.
+      // Do NOT reset active section.
+      ensureTrapState();
       return;
     }
-    // Landed on base/non-nav state: close UI layers before exiting.
-    if (closeTopDrawer()) { ensureTrapState(); return; }
+
+    if (isOurState(st)) {
+      // Landed on an overlay state - if overlay is missing, clean stack.
+      if (st.type === 'drawer' && !document.querySelector('.app-drawer-overlay.open')) removeFromStack('drawer');
+      if (st.type === 'preview' && !document.getElementById('previewOverlay')) removeFromStack('preview');
+      if (st.type === 'modal' && !document.querySelector('.app-modal-overlay.open, .admin-modal-backdrop.show, #studentModalOverlay, #signatureModalOverlay, #settingsModalOverlay, #backupModalOverlay, #settingsOverlay, #backupOverlay')) removeFromStack('modal');
+      return;
+    }
+
+    // Back press on base state: close open UI first, then navigate to home section, then allow exit.
+    const drawer = document.querySelector('.app-drawer-overlay.open');
+    if (drawer) { closeDrawer(drawer, true); ensureTrapState(); return; }
     if (closeTopModal()) { ensureTrapState(); return; }
     if (goWorkspaceHome()) { ensureTrapState(); return; }
-    // At home with nothing open - re-trap once so accidental back doesn't exit immediately.
+
     if (!window.__educBackTrapArmed) {
       window.__educBackTrapArmed = true;
       ensureTrapState();
@@ -149,8 +176,10 @@ export function initAppNavigation() {
   // Close drawer on Escape
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (closeTopDrawer()) { try { if (isOurState(history.state) && history.state.type === 'drawer') history.back(); } catch(_){} return; }
-    if (document.getElementById('previewOverlay')) { window.closePreview?.(true); }
+    const drawer = document.querySelector('.app-drawer-overlay.open');
+    if (drawer) { closeDrawer(drawer, false); return; }
+    if (document.getElementById('previewOverlay')) { window.closePreview?.(true); return; }
+    if (closeTopModal()) return;
   });
 }
 
@@ -194,10 +223,10 @@ function openDrawer(overlay) {
   document.body.classList.add('app-drawer-open');
   const btn = document.querySelector('[data-action="toggle-drawer"]');
   if (btn) btn.setAttribute('aria-expanded', 'true');
-  pushNavState('drawer');
+  // Do NOT push history for drawer open/close: that caused popstate snap-back.
 }
 
-function closeDrawer(overlay) {
+function closeDrawer(overlay, fromPopstate = false) {
   if (!overlay.classList.contains('open')) return;
   overlay.classList.remove('open');
   overlay.setAttribute('aria-hidden', 'true');
@@ -205,7 +234,14 @@ function closeDrawer(overlay) {
   const btn = document.querySelector('[data-action="toggle-drawer"]');
   if (btn) btn.setAttribute('aria-expanded', 'false');
   removeFromStack('drawer');
-  try { if (isOurState(history.state) && history.state.type === 'drawer') history.back(); } catch (_) {}
+  if (!fromPopstate) {
+    try {
+      if (isOurState(history.state) && history.state.type === 'drawer') {
+        window.__educSkipNextPopHome = true;
+        history.back();
+      }
+    } catch (_) {}
+  }
 }
 
 function getRoleLabel(container) {
