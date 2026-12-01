@@ -323,24 +323,25 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     accountBody.innerHTML = list.map(profile => {
       const profileRole = profile.role === 'chef-personnel' ? 'chef_personnel' : profile.role;
       const readOnly = profile.role === 'super_admin' || (state.user && state.user.id ? profile.id === state.user.id : false);
-      const roleOptions = ADMIN_ROLES.map(([value, label]) =>
-        `<option value="${value}" ${profileRole === value ? 'selected' : ''}>${label}</option>`
-      ).join('');
       const accountName = profile.full_name || profile.identifiant || profile.id;
       const lastSeen = profile.derniere_activite ? new Date(profile.derniere_activite) : null;
       const hasValidLastSeen = lastSeen && !isNaN(lastSeen.getTime());
       const isOnline = hasValidLastSeen && (Date.now() - lastSeen.getTime()) < 3 * 60 * 1000;
       const presenceLabel = isOnline ? '🟢 En ligne' : (hasValidLastSeen ? `⚪ Hors ligne (vu le ${lastSeen.toLocaleDateString('fr-FR')})` : '⚪ Hors ligne');
+      const schoolLabel = (profile.school_id || profile.ecole_id)
+        ? (schools.find(s => String(s.id) === String(profile.school_id || profile.ecole_id))?.name || profile.ecole_nom || '—')
+        : 'CEB de Bagré';
+      const roleBadge = roleLabel(profileRole);
+      const emploiBadge = profile.emploi || '—';
       return `
         <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}">
           <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${profile.est_actif === false ? '#b45309' : '#15803d'}">${profile.est_actif === false ? '⏳ En attente' : '✅ Accès autorisé'}</span></td>
-          <td><select data-user-role aria-label="Rôle" ${readOnly ? 'disabled' : ''}>${roleOptions}</select></td>
-          <td><select data-user-employment aria-label="Emploi" ${readOnly ? 'disabled' : ''}>${employmentOptions(profileRole, profile.emploi)}</select></td>
-          <td data-user-school-cell>${renderSchoolAssignment(profileRole, profile)}</td>
+          <td><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#e0f2fe;color:#1e3a8a;font-weight:700;font-size:12px">${esc(roleBadge)}</span></td>
+          <td><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#334155;font-weight:600;font-size:12px">${esc(emploiBadge)}</span></td>
+          <td>${esc(schoolLabel)}</td>
           <td>${readOnly ? '<span>Protégé</span>' : `
-            <button type="button" class="btn btn-3d" data-action="save-user">💾 Enregistrer</button>
-            <button type="button" class="btn btn-3d" data-action="toggle-access">${profile.est_actif === false ? '✅ Donner accès' : '⛔ Suspendre'}</button>
-            <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser MDP</button>
+            <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser le mot de passe</button>
+            <button type="button" class="btn btn-3d" data-action="toggle-access">${profile.est_actif === false ? '⏸️ Activer' : '⏸️ Suspendre'}</button>
             <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c">🗑️ Supprimer</button>`}</td>
         </tr>`;
     }).join('') || '<tr><td colspan="5">Aucun compte correspondant.</td></tr>';
