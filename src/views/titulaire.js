@@ -3324,10 +3324,11 @@ export function setupTitulaire(container, state, render, supabase) {
     return cls || null;
   }
 
-  function closeStudentForm() {
+  function closeStudentForm(fromUser = false) {
     const overlay = document.getElementById('studentModalOverlay');
     if (overlay) overlay.remove();
     editingId = null;
+    if (fromUser) { try { window.__educPopModalState?.(); } catch(_){} }
   }
 
   function openStudentForm(student) {
@@ -3434,9 +3435,10 @@ export function setupTitulaire(container, state, render, supabase) {
     overlay.addEventListener('click', (event) => {
       if (event.target === overlay || event.target.closest('[data-student-modal-close]')) {
         event.preventDefault();
-        closeStudentForm();
+        closeStudentForm(true);
       }
     });
+    try { window.__educPushModalState?.(); } catch(_){}
 
     const form = overlay.querySelector('#studentForm');
     form.addEventListener('submit', saveStudentFromForm);

@@ -1123,6 +1123,170 @@ th {
   border-radius: 8px;
 }
 
+/* ============================================================
+   APP NAVIGATION — Hamburger Drawer, Retour/Fermer, Mobile Back Guard
+   ============================================================ */
+.app-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255,255,255,0.14);
+  color: #fff;
+  border: 1px solid rgba(255,255,255,0.28);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+  box-shadow: 0 2px 0 rgba(0,0,0,.18);
+  flex: 0 0 auto;
+}
+.app-menu-btn:hover { background: rgba(255,255,255,0.22); }
+.app-menu-btn:active { transform: translateY(1px); }
+.app-menu-label { font-size: 13px; }
+
+.app-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15,23,42,.45);
+  z-index: 12000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease;
+}
+.app-drawer-overlay.open { opacity: 1; pointer-events: auto; }
+.app-drawer {
+  position: absolute;
+  top: 0; left: 0; bottom: 0;
+  width: min(320px, 88vw);
+  background: linear-gradient(180deg, #0f3d23 0%, #14532d 100%);
+  color: #fff;
+  box-shadow: 8px 0 30px rgba(0,0,0,.28);
+  transform: translateX(-102%);
+  transition: transform .24s ease;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.app-drawer-overlay.open .app-drawer { transform: translateX(0); }
+.app-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid rgba(255,255,255,.14);
+}
+.app-drawer-brand strong { display: block; font-size: 18px; color: #fff; }
+.app-drawer-brand span { display: block; font-size: 12px; color: #c7f0d8; margin-top: 2px; line-height: 1.35; }
+.app-drawer-close {
+  background: rgba(255,255,255,.12);
+  color: #fff;
+  border: 1px solid rgba(255,255,255,.25);
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  font-size: 16px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.app-drawer-nav {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+.app-drawer-item.nav-item,
+.app-drawer-item.admin-tab-drawer {
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #e6f4ec;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-drawer-item.nav-item:hover,
+.app-drawer-item.admin-tab-drawer:hover { background: rgba(255,255,255,.12); color: #fff; }
+.app-drawer-item.nav-item.active,
+.app-drawer-item.admin-tab-drawer.active { background: var(--bf-green); color: #fff; font-weight: 800; }
+.app-drawer-footer { padding: 12px; border-top: 1px solid rgba(255,255,255,.14); }
+body.app-drawer-open { overflow: hidden; }
+
+.app-subview-bar {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 8px 0;
+}
+.app-retour-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #fff;
+  color: var(--bf-green-dark);
+  border: 1px solid #86efac;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 2px 0 #bbf7d0;
+}
+.app-retour-btn:hover { background: #f0fdf4; }
+.app-retour-btn:active { transform: translateY(1px); box-shadow: 0 1px 0 #bbf7d0; }
+.app-subview-title { font-size: 13px; color: #475569; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Hide old sidebar nav visually; drawer is the primary navigation. Sidebar kept for layout/brand/footer data source. */
+.role-sidebar .role-nav,
+.role-sidebar .role-footer { display: none !important; }
+.role-layout.has-app-drawer .role-sidebar {
+  width: auto;
+  min-width: 0;
+  background: transparent;
+  height: auto;
+  max-height: none;
+  position: static;
+  overflow: visible;
+  padding: 0;
+}
+.role-layout.has-app-drawer .role-sidebar .role-brand { display: none !important; }
+.role-layout.has-app-drawer { display: block; min-height: 100vh; }
+.role-layout.has-app-drawer .role-content { width: 100%; min-width: 0; }
+.role-topbar .app-menu-btn { margin-right: 4px; }
+
+/* Compact topbar actions - keep only essentials visible */
+.role-topbar .top-actions .btn,
+.role-topbar .top-actions .btn-secondary {
+  font-size: 12px;
+  padding: 7px 10px;
+}
+
+@media (max-width: 768px) {
+  .app-menu-btn { padding: 7px 10px; font-size: 13px; }
+  .app-menu-label { display: none; }
+  .role-topbar .top-actions { gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+  .role-topbar .top-actions .btn { padding: 6px 8px; font-size: 11.5px; }
+  .app-subview-bar { padding: 4px 0 8px; }
+  .app-retour-btn { padding: 8px 12px; font-size: 13px; }
+}
+
+/* Preview/Modal explicit close affordance */
+.preview-header .btn { min-height: 34px; }
+
+@media print {
+  .app-menu-btn, .app-drawer-overlay, .app-subview-bar { display: none !important; }
+}
+
 /* Statistiques */
 .stat-row {
   display: flex;
@@ -1422,7 +1586,7 @@ body.comfortable .role-main .card { padding: 22px; }
 .day-pill > div:first-child { font-size: 12px; }
 
 /* Modale ParamÃ¨tres */
-#settingsOverlay {
+#settingsModalOverlay, #settingsOverlay, #backupModalOverlay, #backupOverlay {
   position: fixed; inset: 0; z-index: 11500;
   background: rgba(15,23,42,.5);
   display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -1701,75 +1865,23 @@ body.comfortable .role-main .card { padding: 22px; }
     padding: 8px 10px !important;
   }
 
-  /* 3. Full-Width Unobstructed Horizontal Scrollable Tab Bar Below */
-  .role-nav {
-    order: 3 !important;
-    position: relative !important;
-    top: auto !important;
-    left: auto !important;
-    right: auto !important;
-    z-index: 10 !important;
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    -webkit-overflow-scrolling: touch !important;
-    white-space: nowrap !important;
-    width: 100% !important;
-    max-width: 100vw !important;
-    box-sizing: border-box !important;
-    padding: 10px 8px !important;
-    margin-top: 4px !important;
-    margin-bottom: 0 !important;
-    gap: 6px !important;
-    background: #0B1E3D !important;
-    scrollbar-width: none !important;
-    border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
-    border-bottom: 2px solid rgba(255, 255, 255, 0.15) !important;
-    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.22) !important;
-  }
-
-  .role-nav::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-  }
-
-  .role-nav .nav-item {
-    flex: 0 0 auto !important;
+  /* 3. Navigation: replaced by ☰ hamburger drawer */
+  .role-nav { display: none !important; }
+  .app-menu-btn {
     display: inline-flex !important;
     align-items: center !important;
-    justify-content: center !important;
-    padding: 8px 12px !important;
-    min-height: 38px !important;
+    gap: 6px !important;
+    padding: 6px 10px !important;
+    min-height: 32px !important;
     font-size: 13px !important;
-    font-weight: 700 !important;
-    white-space: nowrap !important;
-    border-radius: 8px !important;
-    color: #e6f4ec !important;
-    background: rgba(255, 255, 255, 0.12) !important;
-    border: 1px solid rgba(255, 255, 255, 0.25) !important;
-    text-align: center !important;
-    cursor: pointer !important;
-    user-select: none !important;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2) !important;
-    text-decoration: none !important;
-  }
-
-  .role-nav .nav-item:hover,
-  .role-nav .nav-item:active {
-    background: rgba(255, 255, 255, 0.24) !important;
-    color: #ffffff !important;
-  }
-
-  .role-nav .nav-item.active {
-    background: #15803d !important;
-    color: #ffffff !important;
     font-weight: 800 !important;
-    border-color: #4ade80 !important;
-    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35) !important;
+    color: #fff !important;
+    background: rgba(255,255,255,.14) !important;
+    border: 1px solid rgba(255,255,255,.28) !important;
+    border-radius: 8px !important;
+    flex: 0 0 auto !important;
   }
+  .app-menu-label { display: none !important; }
 
   .role-main,
   .dashboard-content {
@@ -2337,75 +2449,23 @@ body.bg-mint {
     padding: 8px 10px !important;
   }
 
-  /* 3. Full-Width Unobstructed Horizontal Scrollable Tab Bar Below */
-  .role-nav {
-    order: 3 !important;
-    position: relative !important;
-    top: auto !important;
-    left: auto !important;
-    right: auto !important;
-    z-index: 10 !important;
-    display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    -webkit-overflow-scrolling: touch !important;
-    white-space: nowrap !important;
-    width: 100% !important;
-    max-width: 100vw !important;
-    box-sizing: border-box !important;
-    padding: 10px 8px !important;
-    margin-top: 4px !important;
-    margin-bottom: 0 !important;
-    gap: 6px !important;
-    background: #0B1E3D !important;
-    scrollbar-width: none !important;
-    border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
-    border-bottom: 2px solid rgba(255, 255, 255, 0.15) !important;
-    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.22) !important;
-  }
-
-  .role-nav::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-  }
-
-  .role-nav .nav-item {
-    flex: 0 0 auto !important;
+  /* 3. Navigation: replaced by ☰ hamburger drawer */
+  .role-nav { display: none !important; }
+  .app-menu-btn {
     display: inline-flex !important;
     align-items: center !important;
-    justify-content: center !important;
-    padding: 8px 12px !important;
-    min-height: 38px !important;
+    gap: 6px !important;
+    padding: 6px 10px !important;
+    min-height: 32px !important;
     font-size: 13px !important;
-    font-weight: 700 !important;
-    white-space: nowrap !important;
-    border-radius: 8px !important;
-    color: #e6f4ec !important;
-    background: rgba(255, 255, 255, 0.12) !important;
-    border: 1px solid rgba(255, 255, 255, 0.25) !important;
-    text-align: center !important;
-    cursor: pointer !important;
-    user-select: none !important;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2) !important;
-    text-decoration: none !important;
-  }
-
-  .role-nav .nav-item:hover,
-  .role-nav .nav-item:active {
-    background: rgba(255, 255, 255, 0.24) !important;
-    color: #ffffff !important;
-  }
-
-  .role-nav .nav-item.active {
-    background: #15803d !important;
-    color: #ffffff !important;
     font-weight: 800 !important;
-    border-color: #4ade80 !important;
-    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35) !important;
+    color: #fff !important;
+    background: rgba(255,255,255,.14) !important;
+    border: 1px solid rgba(255,255,255,.28) !important;
+    border-radius: 8px !important;
+    flex: 0 0 auto !important;
   }
+  .app-menu-label { display: none !important; }
 
   .role-main,
   .dashboard-content {

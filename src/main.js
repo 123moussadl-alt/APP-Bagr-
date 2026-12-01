@@ -20,6 +20,7 @@ import {
 } from './utils/backup.js';
 import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
+import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
 
 const viewModules = {
   login: () => import('./views/login.js'),
@@ -131,6 +132,7 @@ function applyDemoUser(account) {
 
 async function init() {
   try {
+    initAppNavigation();
     // Toute mutation Supabase invalide immédiatement le cache des vues.
     if (!isDemoMode) instrumentSupabaseCache(supabase);
 
@@ -469,6 +471,7 @@ function render() {
         showToast('La vue s’est chargée partiellement : ' + (setupError && setupError.message ? setupError.message : setupError));
       }
     }
+    try { enhanceRoleShell(appRoot, { view }); } catch (navError) { console.warn('Navigation shell non montée :', navError); }
     } catch (error) {
       console.error('Erreur de rendu de la vue « ' + view + ' » :', error);
       renderViewFallback(view, error);
@@ -521,10 +524,14 @@ async function openBackupModal() {
   const existing = document.getElementById('backupOverlay');
   if (existing) { existing.remove(); return; }
   const overlay = document.createElement('div');
-  overlay.id = 'backupOverlay';
+  overlay.id = 'backupModalOverlay';
+  overlay.className = 'app-modal-overlay open';
   overlay.innerHTML = `
-    <div id="backupModal">
-      <h3>☁️ Sauvegarder mes données</h3>
+    <div id="backupModal" role="dialog" aria-modal="true" aria-label="Sauvegarder mes données">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <h3 style="margin:0">☁️ Sauvegarder mes données</h3>
+        <button type="button" class="btn secondary" id="backupModalCloseX" aria-label="Fermer">✕ Fermer</button>
+      </div>
       <p style="color:#475569">Générez un classeur Excel (.xlsx) de vos données, puis enregistrez-le dans Google Drive.</p>
       <p id="backupModalStatus" role="status" aria-live="polite"></p>
       <div class="settings-actions">
@@ -540,8 +547,11 @@ async function openBackupModal() {
   status.textContent = last
     ? `Dernière sauvegarde : ${new Date(last).toLocaleString('fr-FR')}`
     : 'Aucune sauvegarde enregistrée.';
-  overlay.querySelector('#backupModalClose')?.addEventListener('click', () => overlay.remove());
-  overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
+  const closeBackup = () => { overlay.remove(); try { window.__educPopModalState?.(); } catch(_){} };
+  overlay.querySelector('#backupModalClose')?.addEventListener('click', closeBackup);
+  overlay.querySelector('#backupModalCloseX')?.addEventListener('click', closeBackup);
+  overlay.addEventListener('click', event => { if (event.target === overlay) closeBackup(); });
+  try { window.__educPushModalState?.(); } catch(_){}
   overlay.querySelector('#backupModalBtn')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -628,9 +638,10 @@ async function openSettings() {
     ? 'CEB'
     : ((String(profile.lieu_travail || '').trim().toLowerCase() === 'ecole') ? 'Ecole' : (isSchoolRole ? 'Ecole' : 'CEB'));
   const overlay = document.createElement('div');
-  overlay.id = 'settingsOverlay';
+  overlay.id = 'settingsModalOverlay';
+  overlay.className = 'app-modal-overlay open';
   overlay.innerHTML = `
-    <div id="settingsModal">
+    <div id="settingsModal" role="dialog" aria-modal="true" aria-label="Paramètres">
       <h3>⚙️ Paramètres</h3>
       ${isSuperAdminSettings ? `
       <section class="settings-section">
@@ -742,7 +753,7 @@ async function openSettings() {
         <p id="settingsBackupStatus" role="status" aria-live="polite"></p>
       </section>
       <div class="settings-actions">
-        <button class="btn secondary" id="setClose">Fermer</button>
+        <button class="btn secondary" id="setClose">✕ Fermer</button>
       </div>
     </div>
   `;
@@ -766,8 +777,10 @@ async function openSettings() {
     status.textContent = 'Impossible de charger la liste des écoles : ' + schoolsError.message;
     status.style.color = '#dc2626';
   }
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
-  overlay.querySelector('#setClose')?.addEventListener('click', () => overlay.remove());
+  const closeSettings = () => { overlay.remove(); try { window.__educPopModalState?.(); } catch(_){} };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSettings(); });
+  overlay.querySelector('#setClose')?.addEventListener('click', closeSettings);
+  try { window.__educPushModalState?.(); } catch(_){}
   const openAccountsPanel = () => {
     overlay.remove();
     if (!isPrincipalAdmin()) { showToast('Accès réservé à l’Administrateur Principal.'); return; }
@@ -847,6 +860,8 @@ async function openSettings() {
   overlay.querySelector('#settingsSignatureOpen')?.addEventListener('click', () => {
     const signatureOverlay = document.createElement('div');
     signatureOverlay.id = 'signatureModalOverlay';
+    signatureOverlay.className = 'app-modal-overlay open';
+    signatureOverlay.style.cssText = 'position:fixed;inset:0;z-index:12050;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
     signatureOverlay.innerHTML = `
       <section id="signatureModal" role="dialog" aria-modal="true" aria-labelledby="signatureModalTitle">
         <div class="signature-modal-heading">
@@ -854,7 +869,7 @@ async function openSettings() {
             <h4 id="signatureModalTitle">Ma signature</h4>
             <p>Signez dans la zone blanche avec votre doigt ou votre souris — encre bleue officielle.</p>
           </div>
-          <button type="button" class="signature-close" aria-label="Fermer">×</button>
+          <button type="button" class="signature-close btn secondary" aria-label="Fermer" style="min-width:auto;padding:6px 10px">✕ Fermer</button>
         </div>
         <div class="signature-pad-shell">
           <canvas id="signatureCanvas" class="signature-canvas" aria-label="Zone de signature tactile"></canvas>
@@ -866,6 +881,9 @@ async function openSettings() {
         </div>
       </section>`;
     overlay.appendChild(signatureOverlay);
+    try { window.__educPushModalState?.(); } catch(_){} 
+    const closeSig = () => { signatureOverlay.remove(); try { window.__educPopModalState?.(); } catch(_){} };
+    signatureOverlay.addEventListener('click', (e) => { if (e.target === signatureOverlay) closeSig(); });
     const canvas = signatureOverlay.querySelector('#signatureCanvas');
     const context = canvas.getContext('2d');
     const canvasRatio = window.devicePixelRatio || 1;
@@ -915,9 +933,9 @@ async function openSettings() {
     }, { passive: false });
     canvas.addEventListener('touchcancel', endDrawing);
 
-    signatureOverlay.querySelector('.signature-close').addEventListener('click', () => signatureOverlay.remove());
+    signatureOverlay.querySelector('.signature-close').addEventListener('click', closeSig);
     signatureOverlay.addEventListener('click', event => {
-      if (event.target === signatureOverlay) signatureOverlay.remove();
+      if (event.target === signatureOverlay) closeSig();
     });
     signatureOverlay.querySelector('#signatureClear').addEventListener('click', () => {
       context.clearRect(0, 0, rect.width, rect.height);

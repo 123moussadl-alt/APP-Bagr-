@@ -36,7 +36,9 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   const closeBtn = document.createElement('button');
   closeBtn.className = 'btn';
   closeBtn.textContent = '✕ Fermer';
-  closeBtn.onclick = closePreview;
+  closeBtn.setAttribute('aria-label', 'Fermer l\'aperçu');
+  closeBtn.style.fontWeight = '700';
+  closeBtn.onclick = () => closePreview(true);
 
   actions.appendChild(printBtn);
   actions.appendChild(csvBtn);
@@ -69,11 +71,16 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   document.body.appendChild(overlay);
   document.body.classList.add('preview-open');
 
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) closePreview(); });
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closePreview(true); });
+  if (window.__educPushPreviewState) window.__educPushPreviewState();
 }
 
-export function closePreview() {
+export function closePreview(fromUser = false) {
   const el = document.getElementById('previewOverlay');
-  if (el) el.remove();
+  if (!el) { document.body.classList.remove('preview-open'); return; }
+  el.remove();
   document.body.classList.remove('preview-open');
+  if (fromUser && window.__educPopPreviewState) {
+    window.__educPopPreviewState();
+  }
 }

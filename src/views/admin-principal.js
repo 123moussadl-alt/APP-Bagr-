@@ -200,7 +200,10 @@ export function renderAdminPrincipal(state) {
 
       <div class="admin-modal-backdrop" id="closureModal" aria-hidden="true">
         <div class="admin-modal" role="dialog" aria-modal="true" aria-labelledby="closureModalTitle">
-          <h3 id="closureModalTitle" style="margin-top:0;color:#991b1b">Confirmer la clôture de l’année scolaire</h3>
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+            <h3 id="closureModalTitle" style="margin:0;color:#991b1b">Confirmer la clôture de l’année scolaire</h3>
+            <button type="button" class="btn secondary btn-3d" id="closureModalX" aria-label="Fermer" style="padding:4px 10px">✕ Fermer</button>
+          </div>
           <p style="color:#475569">Cette action est irréversible. Toutes les données académiques/opérationnelles de l’année seront supprimées. <strong>Tous les comptes utilisateurs, identifiants/mots de passe, rôles, signatures bleues, cachets numériques, écoles et paramètres plateforme seront strictement conservés.</strong></p>
           <p style="color:#475569">Tapez <strong>CLOTURER</strong> pour confirmer.</p>
           <input id="closureConfirmInput" type="text" placeholder="CLOTURER" autocomplete="off" style="width:100%;margin-bottom:12px">
@@ -507,8 +510,11 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   const closureModalStatus = container.querySelector('#closureModalStatus');
   const closureStatus = container.querySelector('#closureStatus');
   const closureSummary = container.querySelector('#closureSummary');
-  container.querySelector('#closureOpenBtn')?.addEventListener('click', () => { closureConfirmInput.value = ''; closureModalStatus.textContent = ''; closureModal.classList.add('show'); closureModal.setAttribute('aria-hidden','false'); closureConfirmInput.focus(); });
-  container.querySelector('#closureCancelBtn')?.addEventListener('click', () => { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); });
+  container.querySelector('#closureOpenBtn')?.addEventListener('click', () => { closureConfirmInput.value = ''; closureModalStatus.textContent = ''; closureModal.classList.add('show'); closureModal.setAttribute('aria-hidden','false'); closureConfirmInput.focus(); try { window.__educPushModalState?.(); } catch(_){} });
+  const closeClosure = () => { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); try { window.__educPopModalState?.(); } catch(_){} };
+  container.querySelector('#closureCancelBtn')?.addEventListener('click', closeClosure);
+  container.querySelector('#closureModalX')?.addEventListener('click', closeClosure);
+  closureModal?.addEventListener('click', (e) => { if (e.target === closureModal) closeClosure(); });
   closureModal?.addEventListener('click', (e) => { if (e.target === closureModal) { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); } });
 
   container.querySelector('#closureConfirmBtn')?.addEventListener('click', async (event) => {
