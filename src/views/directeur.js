@@ -239,6 +239,14 @@ export function setupDirecteur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('click', async (e) => {
+    const addStudentBtn = e.target.closest('[data-action="add-student"]');
+    if (addStudentBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof window.educcebOpenStudentForm === 'function') window.educcebOpenStudentForm(null);
+      else alert("Veuillez ouvrir l'espace Titulaire pour ajouter un élève.");
+      return;
+    }
     if (e.target.closest('[data-action="school-term-preview"]') || e.target.closest('[data-action="school-term-print"]')) {
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       if (sheet) openPreview({

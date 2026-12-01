@@ -52,7 +52,7 @@ import {
 } from '../utils/examens-blancs-sport.js';
 import { normalizeStudentAge } from '../utils/baremeSportCEP.js';
 import {
-  cacheKey, cacheKeys, getCached, refreshCached, setCached, swrQuery
+  cacheKey, cacheKeys, getCached, invalidateTable, refreshCached, setCached, swrQuery
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 
@@ -245,7 +245,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
   function refreshActiveView() {
     // Ne pas écraser un formulaire ou une saisie de notes en cours.
-    if (viewContainer.querySelector('#studentForm, #matiereForm, input:focus')) return;
+    if (document.getElementById('studentModalOverlay') || viewContainer.querySelector('#studentForm, #matiereForm, input:focus')) return;
     const view = container.querySelector('.nav-item.active')?.dataset.view || 'maclasse';
     renderSubView(view);
   }
@@ -292,7 +292,7 @@ export function setupTitulaire(container, state, render, supabase) {
   async function resolveMyClass(userId, previewId, pcid) {
     // Auto-resolve from Paramètres (École + Classe tenue) when class_id is missing
     const schoolId = state.profile && state.profile.school_id;
-    const classTenue = state.profile && (state.profile.classe_tenue || state.profile.classe_niveau);
+    const classTenue = state.profile && (state.profile.classe_nom || state.profile.classe_tenue || state.profile.classe_niveau || state.profile.nom_classe);
     if (!pcid && schoolId && classTenue) {
       const resolved = await resolveClassFromProfile(userId, schoolId, classTenue);
       if (resolved) return resolved;
@@ -571,7 +571,7 @@ export function setupTitulaire(container, state, render, supabase) {
       return renderClassSetup();
     }
     const students = await cachedRows(cacheKeys.students(cls.id), () => supabase
-      .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView);
+      .from('students').select('*').eq('class_id', cls.id), refreshActiveView);
 
     const list = sortStudents(students || []);
     currentStudents = list;
@@ -3036,113 +3036,250 @@ export function setupTitulaire(container, state, render, supabase) {
     });
   }
 
-  async function openStudentForm(student) {
+  let studentsColumns = null;
+
+  async function detectStudentsColumns() {
+    if (studentsColumns) return studentsColumns;
+    try {
+      const { data, error } = await supabase.from('students').select('*').limit(1);
+      if (!error && Array.isArray(data) && data.length) studentsColumns = Object.keys(data[0]);
+    } catch (e) {
+      studentsColumns = null;
+    }
+    return studentsColumns;
+  }
+
+  function normalizeStudentRow(row) {
+    const s = { ...(row || {}) };
+    const parts = studentNameParts(s);
+    s.nom = parts.nom;
+    s.prenom = parts.prenom;
+    s.full_name = studentFullName(s);
+    if (!s.gender && s.sexe) s.gender = s.sexe;
+    if (!s.sexe && s.gender) s.sexe = s.gender;
+    if (!s.status && s.statut) s.status = s.statut;
+    if (!s.statut && s.status) s.statut = s.status;
+    if (s.edi === undefined && s.is_edf !== undefined) s.edi = !!s.is_edf;
+    if (s.is_edf === undefined && s.edi !== undefined) s.is_edf = !!s.edi;
+    if (s.handicap === undefined && s.is_handicap !== undefined) s.handicap = s.is_handicap ? 'Oui' : '';
+    return s;
+  }
+
+  function buildStudentPayload(values, cls) {
+    const schoolId = cls.school_id
+      || (state.profile && (state.profile.school_id || state.profile.ecole_id))
+      || null;
+    const payload = {
+      nom: values.nom,
+      prenom: values.prenom,
+      full_name: values.full_name,
+      sexe: values.sexe,
+      gender: values.gender,
+      statut: values.statut,
+      status: values.status,
+      age: values.age,
+      date_naissance: values.date_naissance,
+      lieu_naissance: values.lieu_naissance,
+      option_cep: values.option_cep,
+      class_id: cls.id,
+      school_id: schoolId,
+      is_edf: values.is_edf,
+      edi: values.edi,
+      is_handicap: values.is_handicap,
+      handicap: values.handicap
+    };
+    Object.keys(payload).forEach(key => {
+      if (payload[key] === undefined) delete payload[key];
+    });
+    return payload;
+  }
+
+  async function writeStudent(payload, studentId) {
+    const cols = await detectStudentsColumns();
+    let finalPayload = payload;
+    if (Array.isArray(cols) && cols.length) {
+      finalPayload = {};
+      Object.keys(payload).forEach(key => {
+        if (cols.includes(key)) finalPayload[key] = payload[key];
+      });
+    } else {
+      const canonical = [
+        'nom', 'prenom', 'sexe', 'statut', 'age', 'date_naissance',
+        'lieu_naissance', 'option_cep', 'class_id', 'school_id',
+        'is_edf', 'is_handicap'
+      ];
+      finalPayload = {};
+      canonical.forEach(key => {
+        if (payload[key] !== undefined) finalPayload[key] = payload[key];
+      });
+    }
+    if (studentId) {
+      const { error } = await supabase.from('students').update(finalPayload).eq('id', studentId);
+      if (error) throw error;
+      return null;
+    }
+    const { data, error } = await supabase.from('students').insert(finalPayload).select().single();
+    if (error) throw error;
+    return data;
+  }
+
+  async function ensureClassForCurrentUser() {
+    let cls = await getMyClass();
+    if (cls) return cls;
+    const userId = state.user && state.user.id;
+    const profile = state.profile || {};
+    const schoolId = profile.school_id || profile.ecole_id;
+    if (!schoolId) return null;
+    const className = profile.classe_nom
+      || profile.classe_tenue
+      || profile.classe_niveau
+      || profile.nom_classe
+      || 'CP1';
+    cls = await resolveClassFromProfile(userId, schoolId, className);
+    if (cls) {
+      invalidateTable('classes');
+      currentClass = cls;
+      localClass = cls;
+    }
+    return cls || null;
+  }
+
+  function closeStudentForm() {
+    const overlay = document.getElementById('studentModalOverlay');
+    if (overlay) overlay.remove();
+    editingId = null;
+  }
+
+  function openStudentForm(student) {
     const isEdit = !!student;
     editingId = isEdit ? student.id : null;
-    const clsLevel = String(currentClass?.level || localClass?.level || myClassLevel || '').toUpperCase();
-    const clsName = String(currentClass?.name || localClass?.name || '').toUpperCase();
-    const isCM2 = clsLevel === 'CM2' || clsName.includes('CM2');
-    const isCm12 = isExamClass({ level: clsLevel, name: clsName });
+
+    const existing = document.getElementById('studentModalOverlay');
+    if (existing) existing.remove();
+
+    const clsLevel = String(
+      currentClass?.level || currentClass?.niveau || currentClass?.name
+      || localClass?.level || localClass?.name || myClassLevel
+      || state.profile?.classe_nom || state.profile?.classe_tenue || ''
+    ).toUpperCase();
+    const clsName = String(currentClass?.name || localClass?.name || state.profile?.classe_nom || '').toUpperCase();
+    const isCM2Level = clsLevel.includes('CM2') || clsName.includes('CM2');
+    const isExamLevel = isExamClass({ level: clsLevel, name: clsName });
+    const nameParts = isEdit ? studentNameParts(student) : { nom: '', prenom: '' };
+    const studentStatus = String((student && (student.statut || student.status)) || 'Nouveau');
+    const currentStatus = studentStatus === 'A' ? 'Nouveau' : studentStatus;
+    const studentGender = String((student && (student.sexe || student.gender)) || 'M');
+    const handicapValue = student && student.handicap !== undefined
+      ? student.handicap
+      : (student && student.is_handicap ? 'Oui' : '');
+    const handicapChecked = !!(isEdit && String(handicapValue || '').trim());
+    const isEdf = !!(isEdit && (student.edi || student.is_edf));
     const ageValue = isEdit
       ? (student.age != null ? student.age : (studentAgeValue(student) ?? ''))
       : '';
-    const handicapChecked = isEdit && student.handicap && String(student.handicap).trim() !== '';
-    const nameParts = isEdit ? studentNameParts(student) : { nom: '', prenom: '' };
-    const currentStatus = isEdit && student.status === 'Redoublant' ? 'Redoublant' : 'Nouveau';
+    const dobValue = isEdit && student && student.date_naissance ? String(student.date_naissance) : '';
+    const lieuValue = isEdit && student && student.lieu_naissance ? String(student.lieu_naissance) : '';
+    const optionValue = isEdit && student && student.option_cep ? String(student.option_cep) : '';
 
-    viewContainer.innerHTML = `
-      <div class="card">
-        <h3>${isEdit ? "Modifier l'élève" : 'Ajouter un élève'}</h3>
-        <form id="studentForm">
-          <div class="form-group">
-            <label>Nom</label>
-            <input type="text" id="stuNom" value="${esc(nameParts.nom)}" required placeholder="Ex: KOUAME">
-          </div>
-          <div class="form-group">
-            <label>Prénom(s)</label>
-            <input type="text" id="stuPrenom" value="${esc(nameParts.prenom)}" required placeholder="Ex: Jean">
-          </div>
-          <div class="form-group">
-            <label>Sexe</label>
-            <select id="stuGender">
-              <option value="M" ${isEdit && student.gender === 'M' ? 'selected' : ''}>Garçon (M)</option>
-              <option value="F" ${isEdit && student.gender === 'F' ? 'selected' : ''}>Fille (F)</option>
+    const overlay = document.createElement('div');
+    overlay.id = 'studentModalOverlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:20000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.62);box-sizing:border-box';
+    overlay.innerHTML = `
+      <div style="width:min(580px,100%);max-height:92vh;overflow:auto;background:#fff;border-radius:14px;padding:20px;box-shadow:0 24px 70px rgba(0,0,0,.4);box-sizing:border-box;font-family:inherit">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
+          <h2 style="margin:0;font-size:18px;color:#0f3d23">${isEdit ? "Modifier l'élève" : 'Nouvel Élève'}</h2>
+          <button type="button" class="btn secondary" data-student-modal-close aria-label="Fermer" style="min-width:34px;padding:4px 10px">✕</button>
+        </div>
+        <form id="studentForm" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Nom
+            <input type="text" id="stuNom" value="${esc(nameParts.nom)}" required placeholder="Ex: KOUAME" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Prénom(s)
+            <input type="text" id="stuPrenom" value="${esc(nameParts.prenom)}" required placeholder="Ex: Jean" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Sexe
+            <select id="stuGender" style="width:100%;box-sizing:border-box">
+              <option value="M" ${studentGender === 'M' ? 'selected' : ''}>Garçon (M)</option>
+              <option value="F" ${studentGender === 'F' ? 'selected' : ''}>Fille (F)</option>
             </select>
-          </div>
-          <div class="form-group">
-            <label>Statut</label>
-            <select id="stuStatus">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Statut
+            <select id="stuStatus" style="width:100%;box-sizing:border-box">
               <option value="Nouveau" ${currentStatus === 'Nouveau' ? 'selected' : ''}>Nouveau</option>
               <option value="Redoublant" ${currentStatus === 'Redoublant' ? 'selected' : ''}>Redoublant</option>
             </select>
-          </div>
-          ${isCm12 ? `
-          <div class="form-group">
-            <label>Âge de l'élève (années)</label>
-            <input type="number" id="stuAge" min="6" max="25" step="1" value="${esc(ageValue)}" placeholder="Ex: 11">
-          </div>
-          ` : ''}
-          ${isExamCls ? `
-          <div class="form-group">
-            <label>Date de naissance${isCM2 ? ' (obligatoire en CM2)' : ''}</label>
-            <input type="date" id="stuDob" value="${isEdit && student.date_naissance ? esc(student.date_naissance) : ''}" ${isCM2 ? 'required' : ''}>
-            <span id="stuDobApprox" style="font-size:11px;color:#475569;margin-top:2px;display:none">(approx.)</span>
-          </div>
-          <div class="form-group">
-            <label>Lieu de naissance (obligatoire en CM2)</label>
-            <input type="text" id="stuLieuNaissance" value="${isEdit && student.lieu_naissance ? esc(student.lieu_naissance) : ''}" required placeholder="Ex: Bagré, Tenkodogo...">
-          </div>
-          <div class="form-group">
-            <label>Option CEP (obligatoire en CM2)</label>
-            <select id="stuOptionCep" required>
-              <option value="CEP seul" ${(isEdit && (student.option_cep || '') === 'CEP seul') ? 'selected' : ''}>CEP seul</option>
-              <option value="CEP + EG" ${(isEdit && (student.option_cep || '') === 'CEP + EG') ? 'selected' : ''}>CEP + EG (Entrée en Sixième / Enseignement Général)</option>
-              <option value="CEP + BP" ${(isEdit && (student.option_cep || '') === 'CEP + BP') ? 'selected' : ''}>CEP + BP (Brevet / Bourse Professionnelle)</option>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Âge (années)
+            <input type="number" id="stuAge" min="3" max="30" step="1" value="${esc(ageValue)}" placeholder="Ex: 11" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Date de naissance${isCM2Level ? ' (obligatoire en CM2)' : ''}
+            <input type="date" id="stuDob" value="${esc(dobValue)}" ${isCM2Level ? 'required' : ''} style="width:100%;box-sizing:border-box">
+            <span id="stuDobApprox" style="font-size:11px;color:#475569;display:none">(date approximative)</span>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Lieu de naissance${isCM2Level ? ' (obligatoire en CM2)' : ''}
+            <input type="text" id="stuLieuNaissance" value="${esc(lieuValue)}" ${isCM2Level ? 'required' : ''} placeholder="Ex: Bagré" style="width:100%;box-sizing:border-box">
+          </label>
+          ${isCM2Level ? `
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Option CEP
+            <select id="stuOptionCep" required style="width:100%;box-sizing:border-box">
+              <option value="CEP seul" ${optionValue === 'CEP seul' ? 'selected' : ''}>CEP seul</option>
+              <option value="CEP + EG" ${optionValue === 'CEP + EG' ? 'selected' : ''}>CEP + EG</option>
+              <option value="CEP + BP" ${optionValue === 'CEP + BP' ? 'selected' : ''}>CEP + BP</option>
             </select>
-          </div>
-          ` : ''}
-          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
-            <input type="checkbox" id="stuEdi" ${isEdit && student.edi ? 'checked' : ''} style="width:auto">
-            <label for="stuEdi" style="margin:0">Élève Déplacé Forcé (EDF)</label>
-          </div>
-          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
-            <input type="checkbox" id="stuHandicap" ${handicapChecked ? 'checked' : ''} style="width:auto">
-            <label for="stuHandicap" style="margin:0">Élève en situation de handicap</label>
-          </div>
-          <div class="form-group" id="handicapTypeGroup" style="display:${handicapChecked ? 'flex' : 'none'}">
-            <label>Type de handicap (optionnel)</label>
-            <input type="text" id="stuHandicapType" value="${isEdit && handicapChecked ? esc(student.handicap) : ''}" placeholder="Ex: Moteur, Visuel, Auditif...">
-          </div>
-          <div class="form-group" style="flex-direction:row;align-items:center;gap:8px">
-            <input type="checkbox" id="stuAbandon" ${isEdit && student.status === 'A' ? 'checked' : ''} style="width:auto">
-            <label for="stuAbandon" style="margin:0">Abandon (A)</label>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:8px">
-            <button type="submit" class="btn">Enregistrer</button>
-            <button type="button" class="btn secondary" data-action="cancel-student">Annuler</button>
+          </label>` : ''}
+          <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
+            <input type="checkbox" id="stuEdi" ${isEdf ? 'checked' : ''} style="width:auto"> Élève Déplacé Forcé (EDF)
+          </label>
+          <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
+            <input type="checkbox" id="stuHandicap" ${handicapChecked ? 'checked' : ''} style="width:auto"> Élève en situation de handicap
+          </label>
+          <label id="handicapTypeGroup" style="grid-column:1/-1;display:${handicapChecked ? 'flex' : 'none'};flex-direction:column;gap:4px;font-size:12px;font-weight:700">Type de handicap (optionnel)
+            <input type="text" id="stuHandicapType" value="${esc(handicapChecked ? handicapValue : '')}" placeholder="Ex: Moteur, Visuel..." style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
+            <input type="checkbox" id="stuAbandon" ${currentStatus === 'A' ? 'checked' : ''} style="width:auto"> Abandon (A)
+          </label>
+          <div style="grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+            <button type="button" class="btn secondary" data-student-modal-close>Annuler</button>
+            <button type="submit" class="btn" id="studentSubmitBtn">Enregistrer</button>
           </div>
         </form>
-      </div>
-    `;
+      </div>`;
 
-    const form = viewContainer.querySelector('#studentForm');
-    if (form) form.addEventListener('submit', saveStudentFromForm);
+    document.body.appendChild(overlay);
 
-    // Two-way sync: Date de naissance <-> Âge
-    const ageInput = viewContainer.querySelector('#stuAge');
-    const dobInput = viewContainer.querySelector('#stuDob');
-    const approxEl = viewContainer.querySelector('#stuDobApprox');
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay || event.target.closest('[data-student-modal-close]')) {
+        event.preventDefault();
+        closeStudentForm();
+      }
+    });
+
+    const form = overlay.querySelector('#studentForm');
+    form.addEventListener('submit', saveStudentFromForm);
+
+    const ageInput = overlay.querySelector('#stuAge');
+    const dobInput = overlay.querySelector('#stuDob');
+    const approxEl = overlay.querySelector('#stuDobApprox');
+    const handicapToggle = overlay.querySelector('#stuHandicap');
+    const handicapGroup = overlay.querySelector('#handicapTypeGroup');
     const examYear = new Date().getFullYear();
+
     const computeAgeFromDob = (dob) => {
       if (!dob) return '';
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob);
-      if (!m) return '';
-      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob);
+      if (!match) return '';
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
       const now = new Date();
-      let age = now.getFullYear() - y;
-      if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) age -= 1;
+      let age = now.getFullYear() - year;
+      if (now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day)) age -= 1;
       return age >= 0 ? age : '';
     };
+
     if (dobInput) {
       dobInput.addEventListener('change', () => {
         const age = computeAgeFromDob(dobInput.value);
@@ -3152,101 +3289,143 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     if (ageInput) {
       ageInput.addEventListener('input', () => {
-        const v = parseInt(ageInput.value, 10);
-        if (!Number.isFinite(v) || v < 0) return;
+        const value = parseInt(ageInput.value, 10);
+        if (!Number.isFinite(value) || value < 0) return;
         if (dobInput) {
-          dobInput.value = `${examYear - v}-01-01`;
+          dobInput.value = `${examYear - value}-01-01`;
           if (approxEl) approxEl.style.display = 'inline';
         }
       });
     }
+    if (handicapToggle && handicapGroup) {
+      handicapToggle.addEventListener('change', () => {
+        handicapGroup.style.display = handicapToggle.checked ? 'flex' : 'none';
+      });
+    }
+
+    overlay.querySelector('#stuNom')?.focus();
   }
 
   async function saveStudentFromForm(e) {
     e.preventDefault();
-    let cls = await getMyClass();
-    if (!cls) {
-      const schoolId = state.profile && state.profile.school_id;
-      const classTenue = state.profile && (state.profile.classe_tenue || state.profile.classe_niveau);
-      if (schoolId && classTenue) {
-        cls = await resolveClassFromProfile(state.user.id, schoolId, classTenue);
-      }
-    }
-    if (!cls) { alert("Veuillez d'abord sélectionner votre école et créer/choisir votre classe avant d'ajouter vos élèves."); return; }
+    const overlay = document.getElementById('studentModalOverlay');
+    if (!overlay) return;
+    const query = (selector) => overlay.querySelector(selector);
+    const submit = query('#studentSubmitBtn');
 
-    const nom = (viewContainer.querySelector('#stuNom').value || '').trim();
-    const prenom = (viewContainer.querySelector('#stuPrenom').value || '').trim();
-    if (!nom || !prenom) { alert('Le nom et le prénom sont requis.'); return; }
-    const full_name = `${nom} ${prenom}`;
-    const gender = viewContainer.querySelector('#stuGender').value;
-    const abandon = viewContainer.querySelector('#stuAbandon') ? viewContainer.querySelector('#stuAbandon').checked : false;
-    const status = abandon ? 'A' : (viewContainer.querySelector('#stuStatus').value === 'Redoublant' ? 'Redoublant' : 'Nouveau');
-    const edi = viewContainer.querySelector('#stuEdi').checked;
-    const handicapChecked = viewContainer.querySelector('#stuHandicap').checked;
+    const nom = (query('#stuNom')?.value || '').trim();
+    const prenom = (query('#stuPrenom')?.value || '').trim();
+    if (!nom || !prenom) {
+      alert('Le nom et le prénom sont requis.');
+      return;
+    }
+
+    const gender = query('#stuGender')?.value || 'M';
+    const abandon = !!query('#stuAbandon')?.checked;
+    const status = abandon
+      ? 'A'
+      : (query('#stuStatus')?.value === 'Redoublant' ? 'Redoublant' : 'Nouveau');
+    const isEdf = !!query('#stuEdi')?.checked;
+    const handicapChecked = !!query('#stuHandicap')?.checked;
     const handicap = handicapChecked
-      ? ((viewContainer.querySelector('#stuHandicapType').value || '').trim() || 'Oui')
+      ? ((query('#stuHandicapType')?.value || '').trim() || 'Oui')
       : '';
-    const isCM2Class = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
-    const isExamCls = isExamClass(cls);
-    const ageInput = viewContainer.querySelector('#stuAge');
-    const ageFromInput = isExamCls ? normalizeStudentAge(ageInput && ageInput.value) : null;
-    const dobInput = viewContainer.querySelector('#stuDob');
-    const lieuInput = viewContainer.querySelector('#stuLieuNaissance');
-    const optionCepInput = viewContainer.querySelector('#stuOptionCep');
-    let dateNaissance = (dobInput && dobInput.value || '').trim();
-    // Two-way sync: if age given but no DOB, compute approximate DOB
-    if (isExamCls && !dateNaissance && ageFromInput != null) {
-      const examYear = new Date().getFullYear();
-      dateNaissance = `${examYear - ageFromInput}-01-01`;
-    }
-    // If DOB given but no age, compute age
-    let age = ageFromInput;
-    if (isExamCls && age == null && dateNaissance) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateNaissance);
-      if (m) {
-        const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    const ageRaw = query('#stuAge')?.value;
+    let age = ageRaw === '' || ageRaw == null ? null : normalizeStudentAge(ageRaw);
+    let dateNaissance = (query('#stuDob')?.value || '').trim();
+    const lieuNaissance = (query('#stuLieuNaissance')?.value || '').trim();
+    const optionCep = (query('#stuOptionCep')?.value || '').trim();
+
+    if (age == null && dateNaissance) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateNaissance);
+      if (match) {
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
         const now = new Date();
-        let a = now.getFullYear() - y;
-        if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) a -= 1;
-        age = a >= 0 ? a : null;
+        let computed = now.getFullYear() - year;
+        if (now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day)) computed -= 1;
+        if (computed >= 0) age = computed;
       }
     }
-    const lieuNaissance = (lieuInput && lieuInput.value || '').trim();
-    const optionCep = (optionCepInput && optionCepInput.value || '').trim();
-    if (isCM2Class && !dateNaissance) { alert('La date de naissance est obligatoire pour la classe CM2.'); return; }
-    if (isCM2Class && !lieuNaissance) { alert('Le lieu de naissance est obligatoire pour la classe CM2.'); return; }
-    if (isCM2Class && !optionCep) { alert("L'option CEP est obligatoire pour la classe CM2."); return; }
+    if (age != null && !dateNaissance) {
+      dateNaissance = `${new Date().getFullYear() - age}-01-01`;
+    }
 
-    const studentId = editingId;
-    const payload = {
-      full_name, gender, status, edi, handicap,
-      ...(isExamCls ? { age, date_naissance: dateNaissance || null } : {}),
-      ...(isCM2Class ? { lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
+    const values = {
+      nom,
+      prenom,
+      full_name: `${nom} ${prenom}`,
+      sexe: gender,
+      gender,
+      statut: status,
+      status,
+      age,
+      date_naissance: dateNaissance || null,
+      lieu_naissance: lieuNaissance || null,
+      option_cep: optionCep || null,
+      is_edf: isEdf,
+      edi: isEdf,
+      is_handicap: handicapChecked,
+      handicap
     };
-    const key = cacheKeys.students(cls.id);
-    const submit = viewContainer.querySelector('#studentForm button[type="submit"]');
-    let snapshot;
-    const pending = withFeedback(submit, 'Enregistrement…', async () => {
-      const request = studentId
-        ? supabase.from('students').update(payload).eq('id', studentId)
-        : supabase.from('students').insert({ class_id: cls.id, school_id: cls.school_id, ...payload });
-      setCached(key, snapshot.next);
-      const { error } = await request;
-      if (error) {
-        restoreCache(key, snapshot, 'eleves');
-        alert(error.message);
-      }
-    });
-    snapshot = optimisticCache(key, list => studentId
-      ? list.map(item => String(item.id) === String(studentId) ? { ...item, ...payload } : item)
-      : [...list, { id: `temp-${Date.now()}`, class_id: cls.id, school_id: cls.school_id, ...payload }], 'eleves');
-    editingId = null;
 
-    // Le formulaire / la liste est déjà à jour : l'écriture Supabase se fait en fond.
-    await pending;
-    try { invalidateTable('students'); } catch (e) { /* ignore */ }
-    await renderEleves();
+    if (submit) {
+      submit.disabled = true;
+      submit.textContent = 'Enregistrement…';
+    }
+
+    const isEdit = !!editingId;
+    try {
+      const cls = await ensureClassForCurrentUser();
+      if (!cls) {
+        alert("Veuillez d'abord sélectionner votre école et créer/choisir votre classe avant d'ajouter vos élèves.");
+        return;
+      }
+      const clsLevel = String(cls.level || cls.niveau || cls.name || '').toUpperCase();
+      if (clsLevel.includes('CM2')) {
+        if (!values.date_naissance) {
+          alert('La date de naissance est obligatoire pour la classe CM2.');
+          return;
+        }
+        if (!values.lieu_naissance) {
+          alert('Le lieu de naissance est obligatoire pour la classe CM2.');
+          return;
+        }
+        if (!values.option_cep) {
+          alert("L'option CEP est obligatoire pour la classe CM2.");
+          return;
+        }
+      }
+
+      const saved = await writeStudent(buildStudentPayload(values, cls), editingId);
+      invalidateTable('students');
+      invalidateTable('classes');
+
+      const key = cacheKeys.students(cls.id);
+      const current = (getCached(key) || currentStudents || []).map(normalizeStudentRow);
+      const row = normalizeStudentRow(saved || { id: editingId || `temp-${Date.now()}`, ...buildStudentPayload(values, cls) });
+      const next = sortStudents([
+        ...current.filter(item => String(item.id) !== String(row.id)),
+        row
+      ]);
+      setCached(key, next);
+      currentStudents = next;
+
+      closeStudentForm();
+      await renderEleves();
+      gradeToast(isEdit ? 'Élève modifié avec succès' : 'Élève ajouté avec succès');
+    } catch (error) {
+      alert('Erreur Supabase : ' + (error?.message || String(error)));
+    } finally {
+      if (submit && submit.isConnected) {
+        submit.disabled = false;
+        submit.textContent = 'Enregistrer';
+      }
+    }
   }
+
+  window.educcebOpenStudentForm = (student) => openStudentForm(student || null);
 
   async function detectNotesCols() {
     if (notesCols) return notesCols;
