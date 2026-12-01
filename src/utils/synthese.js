@@ -387,11 +387,11 @@ export function renderBilanTrimestrielHTML({
               </thead>
               <tbody>
                 <tr>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:left">${esc(discipline || "—")}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center">${tauxDepart != null ? tauxDepart + "%" : "—"}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center">${tauxTrimFinal != null ? tauxTrimFinal + "%" : "—"}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" id="paiEcart">${esc(ecartText)}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center">${esc(currentDecision)}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:left" data-pai-cell="discipline">${esc(discipline || "—")}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxDepart">${tauxDepart != null ? tauxDepart + "%" : "—"}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxTrim">${tauxTrimFinal != null ? tauxTrimFinal + "%" : "—"}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" id="paiEcart" data-pai-cell="ecart">${esc(ecartText)}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="decision">${esc(currentDecision)}</td>
                 </tr>
               </tbody>
             </table>
@@ -448,6 +448,32 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
     </div>`;
+}
+
+
+/** Met à jour à chaud les cellules PAI de la feuille (Discipline, taux, écart, décision). */
+export function applyPaiToSheet(sheetEl, pai) {
+  if (!sheetEl) return;
+  const discipline = (pai && pai.discipline) ? pai.discipline : '—';
+  const tauxDepart = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? (pai.taux_depart + '%') : '—';
+  const tauxTrim = (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '') ? (pai.taux_trimestre + '%') : '—';
+  const start = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? parseFloat(pai.taux_depart) : NaN;
+  const trim = (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '') ? parseFloat(pai.taux_trimestre) : NaN;
+  let ecart = '—';
+  if (Number.isFinite(start) && Number.isFinite(trim)) {
+    const v = trim - start;
+    ecart = (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+  }
+  const decision = (pai && pai.decision) ? pai.decision : 'Poursuivre';
+  const set = (key, value) => {
+    sheetEl.querySelectorAll('[data-pai-cell="' + key + '"]').forEach(node => { node.textContent = String(value); });
+  };
+  set('discipline', discipline);
+  set('tauxDepart', tauxDepart);
+  set('tauxTrim', tauxTrim);
+  const ecartEl = sheetEl.querySelector('#paiEcart');
+  if (ecartEl) { ecartEl.textContent = ecart; ecartEl.style.color = (Number.isFinite(start) && Number.isFinite(trim) && (trim - start) >= 0) ? '#16a34a' : '#dc2626'; }
+  set('decision', decision);
 }
 
 export function renderSyntheseHTML(props) {

@@ -15,7 +15,7 @@ import { openPreview } from '../utils/preview.js';
 import { exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import {
   renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
-  computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs
+  computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs, applyPaiToSheet
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock } from '../utils/registre.js';
@@ -1733,8 +1733,9 @@ export function setupTitulaire(container, state, render, supabase) {
 
         record.savedAt = new Date().toISOString();
         currentSynthese.pai = record;
+        applyPaiToSheet(viewContainer.querySelector('#syntheseSheet'), record);
         if (localSaved) {
-          showStatus('✅ PAI enregistré', 'success');
+          showStatus('PAI enregistré et mis à jour sur la fiche synthèse', 'success');
         } else {
           showStatus('PAI enregistré dans Supabase, mais la sauvegarde locale a échoué : ' + (localError && localError.message ? localError.message : String(localError)), 'error');
         }
@@ -1747,12 +1748,29 @@ export function setupTitulaire(container, state, render, supabase) {
     };
 
     updateRateMode();
+    const applyLiveToSheet = () => {
+      try {
+        const match = matchingSubject();
+        const disciplineVal = disc ? disc.value.trim().replace(/\\s+/g, ' ') : '';
+        const tauxDepartVal = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(tauxDepartInput.value) : null;
+        const tauxTrimVal = match ? match.pctT : (tauxTrimInput && tauxTrimInput.value !== '' ? parseFloat(tauxTrimInput.value) : null);
+        const ecartVal = tauxDepartVal != null && tauxTrimVal != null ? Math.round((tauxTrimVal - tauxDepartVal) * 100) / 100 : null;
+        applyPaiToSheet(viewContainer.querySelector('#syntheseSheet'), {
+          discipline: disciplineVal,
+          taux_depart: tauxDepartVal,
+          taux_trimestre: tauxTrimVal,
+          ecart: ecartVal,
+          decision: viewContainer.querySelector('#paiDecision')?.value || 'Poursuivre'
+        });
+      } catch (e) { /* ignore */ }
+    };
     [disc, tauxDepartInput, tauxTrimInput].forEach(input => {
       if (!input) return;
       input.addEventListener('input', () => {
         if (input === disc) updateRateMode();
         else updateEcart();
         saveDraftLocally();
+        applyLiveToSheet();
       });
     });
     const decisionSelect = viewContainer.querySelector('#paiDecision');
@@ -1760,6 +1778,7 @@ export function setupTitulaire(container, state, render, supabase) {
       const decisionText = viewContainer.querySelector('#paiDecisionText');
       if (decisionText) decisionText.textContent = decisionSelect.value;
       saveDraftLocally();
+      applyLiveToSheet();
     });
     ['#syntheseDifficultes', '#syntheseSuggestions'].forEach(selector => {
       viewContainer.querySelector(selector)?.addEventListener('input', saveDraftLocally);
