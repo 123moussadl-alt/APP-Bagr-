@@ -31,6 +31,7 @@ import {
 import {
   computeSportRows,
   isExamClass,
+  isMockExamEligibleClass,
   loadSportRecords,
   normalizeExamSubjects,
   renderSportSheetHTML,
@@ -75,7 +76,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="bilans">📈 Bilans & Synthèses</button>
           <button class="nav-item" data-view="school-synthese">📋 Synthèse trimestrielle de l'école</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
-          <button class="nav-item" data-view="examens-blancs">🎓 Examens Blancs</button>
+          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
         </nav>
@@ -130,6 +131,7 @@ export function setupDirecteur(container, state, render, supabase) {
   const stampProfile = { ...actualProfile, role: stampRole };
   const directorStampSVG = stampHTMLForProfile(stampProfile, stampSchoolName);
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
+  updateDirectorExamBlancNav();
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
     () => {
@@ -179,6 +181,7 @@ export function setupDirecteur(container, state, render, supabase) {
   let agentMonthlyRecords = [];
   let agentMonthlyRows = [];
   let agentMonthlySubmission = null;
+  let directorOwnClass = null;
 
   function visaMonthPhrase(mois) {
     const m = String(mois || '').trim();
@@ -225,6 +228,7 @@ export function setupDirecteur(container, state, render, supabase) {
         bilans: 'Bilans & Synthèses',
         'school-synthese': "Synthèse trimestrielle de l'école",
         registre: "Registre d'appel",
+        'examens-blancs': 'Examens Blancs',
         agents: 'Présence des agents',
         bulletins: 'Bulletins'
       };
@@ -1226,7 +1230,7 @@ export function setupDirecteur(container, state, render, supabase) {
     const sid = schoolId();
     const classes = await swrQuery(cacheKey('classes', { sheet: 'dir_examens_shell', school_id: sid }), () => getClasses(), (data, meta) => {
       if (activeView !== 'examens-blancs') return;
-      const cmClasses = (data || []).filter(isExamClass);
+      const cmClasses = (data || []).filter(c => isMockExamEligibleClass(c.name || c.level || c.niveau));
       viewContainer.innerHTML = `
         <div class="card">
           <h3 style="margin-top:0">🎓 Examens Blancs — CM1 / CM2</h3>
@@ -1249,11 +1253,15 @@ export function setupDirecteur(container, state, render, supabase) {
       const select = viewContainer.querySelector('#dirExamClass');
       if (select) select.addEventListener('change', () => renderDirExamSheet(select.value));
     });
-    const cmClasses = (classes || []).filter(isExamClass);
+    const cmClasses = (classes || []).filter(c => isMockExamEligibleClass(c.name || c.level || c.niveau));
+    directorOwnClass = (classes || []).find(c => String(c.id) === String(actualProfile.class_id || actualProfile.classe_id)) || directorOwnClass;
+    updateDirectorExamBlancNav(directorOwnClass);
     if (cmClasses.length) {
       const select = viewContainer.querySelector('#dirExamClass');
-      if (select) select.value = cmClasses[0].id;
-      await renderDirExamSheet(cmClasses[0].id);
+      const ownEligible = directorOwnClass && isMockExamEligibleClass(directorOwnClass.name || directorOwnClass.level || directorOwnClass.niveau);
+      const defaultClass = ownEligible ? directorOwnClass : cmClasses[0];
+      if (select) select.value = defaultClass.id;
+      await renderDirExamSheet(defaultClass.id);
     } else {
       const area = viewContainer.querySelector('#dirExamArea');
       if (area) area.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans cette école.</p></div>';
@@ -2348,6 +2356,8 @@ export function setupDirecteur(container, state, render, supabase) {
       }
     }, (data, meta) => {
       if (activeView !== 'ecole') return;
+      directorOwnClass = (data.classes || []).find(c => String(c.id) === String(actualProfile.class_id || actualProfile.classe_id)) || directorOwnClass;
+      updateDirectorExamBlancNav(directorOwnClass);
       const school = data.school;
       const classes = data.classes || [];
       const titulaires = data.titulaires || [];

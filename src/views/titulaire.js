@@ -39,6 +39,7 @@ import {
   applySportResultToDOM,
   computeSportRows,
   isExamClass,
+  isMockExamEligibleClass,
   loadSportRecords,
   normalizeExamSubjects,
   renderSportSheetHTML,
@@ -79,7 +80,7 @@ export function renderTitulaire(state, render, supabase) {
           <button class="nav-item" data-view="annuel">📊 Moyenne annuelle</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition fin d'année</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
-          <button class="nav-item" data-view="examblanc" id="navExamBlanc">📊 Examen Blanc CM1/CM2</button>
+          <button class="nav-item" data-view="examblanc" id="navExamBlanc" style="display:none">📊 Examen Blanc CM1/CM2</button>
           <button class="nav-item" data-view="export">📊 Exports</button>
         </nav>
         <div class="role-footer">
@@ -353,11 +354,18 @@ export function setupTitulaire(container, state, render, supabase) {
     return ['CP1', 'CP2', 'CE1', 'CE2'].includes(level);
   }
 
-  function updateExamBlancNav() {
+  function updateExamBlancNav(classRef = null) {
     const navExam = container.querySelector('#navExamBlanc');
     if (!navExam) return;
-    // N'afficher que pour CM1 / CM2
-    navExam.style.display = (myClassLevel === 'CM1' || myClassLevel === 'CM2') ? '' : 'none';
+    const className = classRef?.name || classRef?.level || classRef?.niveau || myClassLevel || state.profile?.classe_nom || state.profile?.classe_tenue || '';
+    const eligible = isMockExamEligibleClass(className);
+    navExam.style.display = eligible ? '' : 'none';
+    navExam.disabled = !eligible;
+    if (!eligible && activeView === 'examblanc') {
+      activeView = 'maclasse';
+      navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'maclasse'));
+      renderSubView('maclasse');
+    }
   }
 
   async function renderMaClasse() {
@@ -365,8 +373,8 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) {
       return renderClassSetup();
     }
-    myClassLevel = cls.level || null;
-    updateExamBlancNav();
+    myClassLevel = cls.level || cls.niveau || cls.name || null;
+    updateExamBlancNav(cls);
     // Élèves et co-titulaires sont indépendants : une seule attente réseau,
     // avec rendu immédiat depuis le cache lors des clics suivants.
     const [students, teacherResult] = await Promise.all([
@@ -2835,10 +2843,12 @@ export function setupTitulaire(container, state, render, supabase) {
   async function renderExamBlanc() {
     const cls = await getMyClass();
     if (!cls) return renderClassSetup();
-    myClassLevel = cls.level || null;
-    updateExamBlancNav();
-    if (!['CM1', 'CM2'].includes(cls.level)) {
-      viewContainer.innerHTML = '<div class="empty">Les examens blancs sont réservés aux classes CM1 et CM2.</div>';
+    myClassLevel = cls.level || cls.niveau || cls.name || null;
+    updateExamBlancNav(cls);
+    if (!isMockExamEligibleClass(cls.name || cls.level || cls.niveau)) {
+      activeView = 'maclasse';
+      navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'maclasse'));
+      await renderSubView('maclasse');
       return;
     }
     currentClass = cls;
@@ -3730,8 +3740,12 @@ export function setupTitulaire(container, state, render, supabase) {
     const sessionLabel = (viewContainer.querySelector('#examSessionLabel')?.value || '').trim();
     const cls = await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return; }
-    if (!['CM1', 'CM2'].includes(cls.level)) {
+    if (!isMockExamEligibleClass(cls.name || cls.level || cls.niveau)) {
       alert('Les examens blancs sont réservés aux classes CM1 et CM2.');
+      activeView = 'maclasse';
+      updateExamBlancNav(cls);
+      navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'maclasse'));
+      await renderSubView('maclasse');
       return;
     }
 

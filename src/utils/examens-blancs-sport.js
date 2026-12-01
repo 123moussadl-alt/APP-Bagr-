@@ -28,11 +28,19 @@ export function isExamLevel(level) {
   return value === 'CM1' || value === 'CM2';
 }
 
+export function isMockExamEligibleClass(className) {
+  const normalized = String(className == null ? '' : className)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!normalized) return false;
+  // Strictly CM1/CM2 only (any division like CM1 A, CM2 B, CM1/CM2)
+  return /\bCM\s*[12]\b/.test(normalized);
+}
+
 export function isExamClass(cls) {
   if (!cls) return false;
-  if (isExamLevel(cls.level)) return true;
-  if (isExamLevel(cls.niveau)) return true;
-  return /\bCM[12]\b/.test(String(cls.name || '').toUpperCase());
+  const candidates = [cls.level, cls.niveau, cls.name, cls.classe_nom, cls.classe_tenue];
+  return candidates.some(v => isMockExamEligibleClass(v));
 }
 
 /** Âge entier : champ `age` d'abord, sinon estimation depuis la date de naissance. */
