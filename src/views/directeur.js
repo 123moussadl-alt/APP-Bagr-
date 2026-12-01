@@ -76,7 +76,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="bilans">📈 Bilans & Synthèses</button>
           <button class="nav-item" data-view="school-synthese">📋 Synthèse trimestrielle de l'école</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
-          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs">🎓 Examens Blancs</button>
+          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
         </nav>
@@ -218,9 +218,11 @@ export function setupDirecteur(container, state, render, supabase) {
 
   navItems.forEach(item => {
     item.addEventListener('click', () => {
+      const view = item.dataset.view;
+      if (!view || item.disabled || item.style.display === 'none') return;
       navItems.forEach(n => n.classList.remove('active'));
       item.classList.add('active');
-      activeView = item.dataset.view;
+      activeView = view;
       const titles = {
         ecole: 'Mon école',
         classes: 'Toutes les classes',

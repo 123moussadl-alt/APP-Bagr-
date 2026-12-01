@@ -139,6 +139,7 @@ export function setupTitulaire(container, state, render, supabase) {
   let editingId = null;
   let localClass = null;
   let myClassLevel = null;
+  let activeView = 'maclasse';
   let currentSubjects = [];
   let currentClass = null;
   let notesNoteCol = null;
@@ -217,9 +218,11 @@ export function setupTitulaire(container, state, render, supabase) {
 
   navItems.forEach(item => {
     item.addEventListener('click', () => {
+      const view = item.dataset.view;
+      if (!view) return;
       navItems.forEach(n => n.classList.remove('active'));
       item.classList.add('active');
-      const view = item.dataset.view;
+      activeView = view;
       const t = titles[view] || ['', ''];
       if (pageTitle) pageTitle.textContent = t[0];
       if (pageSubtitle) pageSubtitle.textContent = t[1];

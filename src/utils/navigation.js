@@ -95,11 +95,17 @@ function closeTopModal() {
   return false;
 }
 
+function isVisibleNavItem(item) {
+  if (!item) return false;
+  const style = window.getComputedStyle(item);
+  return style.display !== 'none' && style.visibility !== 'hidden' && !item.disabled;
+}
+
 function goWorkspaceHome() {
-  // Click active role nav's first item or a designated home; fallback to no-op.
+  // Click active role nav's first visible item; fallback to no-op.
   const nav = document.querySelector('.role-nav, .app-drawer-nav');
   if (!nav) return false;
-  const items = Array.from(nav.querySelectorAll('.nav-item[data-view], .app-drawer-item[data-view]'));
+  const items = Array.from(nav.querySelectorAll('.nav-item[data-view], .app-drawer-item[data-view]')).filter(isVisibleNavItem);
   if (!items.length) return false;
   const active = items.find(i => i.classList.contains('active'));
   const home = items[0];
@@ -226,22 +232,15 @@ function openDrawer(overlay) {
   // Do NOT push history for drawer open/close: that caused popstate snap-back.
 }
 
-function closeDrawer(overlay, fromPopstate = false) {
-  if (!overlay.classList.contains('open')) return;
+function closeDrawer(overlay, _fromPopstate = false) {
+  if (!overlay?.classList.contains('open')) return;
   overlay.classList.remove('open');
   overlay.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('app-drawer-open');
   const btn = document.querySelector('[data-action="toggle-drawer"]');
   if (btn) btn.setAttribute('aria-expanded', 'false');
   removeFromStack('drawer');
-  if (!fromPopstate) {
-    try {
-      if (isOurState(history.state) && history.state.type === 'drawer') {
-        window.__educSkipNextPopHome = true;
-        history.back();
-      }
-    } catch (_) {}
-  }
+  // Drawer open/close must never manipulate browser history (prevents menu snap-back).
 }
 
 function getRoleLabel(container) {
@@ -298,7 +297,10 @@ export function enhanceRoleShell(container, options = {}) {
       });
       clone.innerHTML = item.innerHTML;
       clone.classList.toggle('active', item.classList.contains('active'));
+      clone.disabled = !!item.disabled || item.style.display === 'none';
+      clone.style.display = item.style.display || '';
       clone.addEventListener('click', () => {
+        if (clone.disabled || clone.style.display === 'none') return;
         item.click();
         drawerNav.querySelectorAll('.app-drawer-item').forEach(n => n.classList.remove('active'));
         clone.classList.add('active');
@@ -362,7 +364,17 @@ function syncDrawerActive(container) {
   const nav = container.querySelector('.role-nav');
   if (!overlay || !nav) return;
   const activeView = nav.querySelector('.nav-item.active')?.dataset.view;
-  overlay.querySelectorAll('.app-drawer-item[data-view]').forEach(n => n.classList.toggle('active', n.dataset.view === activeView));
+  const sourceByView = new Map();
+  nav.querySelectorAll('.nav-item[data-view]').forEach(n => sourceByView.set(n.dataset.view, n));
+  overlay.querySelectorAll('.app-drawer-item[data-view]').forEach(n => {
+    const src = sourceByView.get(n.dataset.view);
+    n.classList.toggle('active', n.dataset.view === activeView);
+    if (src) {
+      n.style.display = src.style.display || '';
+      n.disabled = !!src.disabled;
+      n.setAttribute('aria-hidden', src.style.display === 'none' ? 'true' : 'false');
+    }
+  });
 }
 
 function getActiveNavItems(container) {
@@ -379,14 +391,14 @@ export function ensureRetourButton(container) {
     bar.innerHTML = `<button type="button" class="app-retour-btn" data-action="app-retour">← Retour</button><span class="app-subview-title"></span>`;
     roleMain.insertBefore(bar, roleMain.firstChild);
     bar.querySelector('[data-action="app-retour"]').addEventListener('click', () => {
-      const items = getActiveNavItems(container);
+      const items = getActiveNavItems(container).filter(isVisibleNavItem);
       const active = items.find(i => i.classList.contains('active'));
       const home = items[0];
       if (active && home && active !== home) { home.click(); return; }
       try { if (window.history.length > 1) window.history.back(); } catch (_) {}
     });
   }
-  const items = getActiveNavItems(container);
+  const items = getActiveNavItems(container).filter(isVisibleNavItem);
   const active = items.find(i => i.classList.contains('active'));
   const home = items[0];
   const isHome = !active || !home || active === home;
