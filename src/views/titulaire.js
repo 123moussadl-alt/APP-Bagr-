@@ -869,6 +869,8 @@ export function setupTitulaire(container, state, render, supabase) {
     if (fail > 0 && firstErr) {
       gradeErrorBanner(firstErr);
       alert(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s).\nErreur Supabase : ' + (firstErr.message || '') + (firstErr.details ? ('\n' + firstErr.details) : ''));
+    } else {
+      try { invalidateTable('notes'); } catch (e) { /* ignore */ }
     }
     gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
   }
@@ -1037,6 +1039,8 @@ export function setupTitulaire(container, state, render, supabase) {
       if (error) {
         restoreCache(key, snapshot);
         alert(error.message);
+      } else {
+        try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
       }
     });
   }
