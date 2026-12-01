@@ -12,17 +12,22 @@ import { downloadXLSX } from './export.js';
 import { signaturePeopleHTML } from './signature.js';
 import { cacheKey, cacheKeys, getCached, setCached, swrQuery } from './fastCache.js';
 
-export const FIN_ANNEE_DECISIONS = ['Promu / Passe', 'Redoublant', 'Abandon', 'Transféré', 'Décédé'];
+export const FIN_ANNEE_DECISIONS = [
+  'Passe au CP2', 'Passe au CE1', 'Passe au CE2', 'Passe au CM1', 'Passe au CM2',
+  'Admis en 6e', 'Redouble', 'Abandon'
+];
 
-function normDecision(value) {
+function normDecision(value, nextClass = '') {
   const raw = String(value || '').trim().toLowerCase();
-  if (!raw) return 'Promu / Passe';
-  if (raw.includes('redoubl')) return 'Redoublant';
+  if (!raw) return nextClass ? `Passe au ${nextClass}` : 'Passe';
+  if (raw.includes('redoubl')) return 'Redouble';
   if (raw.includes('abandon') || raw === 'a') return 'Abandon';
   if (raw.includes('transf')) return 'Transféré';
-  if (raw.includes('déc') || raw.includes('dece')) return 'Décédé';
-  if (raw.includes('passe') || raw.includes('promu') || raw.includes('admis')) return 'Promu / Passe';
-  return 'Promu / Passe';
+  if (raw.includes('déc') || raw.includes('dece') || raw.includes('decede')) return 'Décédé';
+  if (raw.includes('admis') && raw.includes('6')) return 'Admis en 6e';
+  if (raw.includes('passe au')) return String(value).trim();
+  if (raw.includes('passe') || raw.includes('promu') || raw.includes('admis')) return nextClass ? `Passe au ${nextClass}` : 'Passe';
+  return String(value).trim() || (nextClass ? `Passe au ${nextClass}` : 'Passe');
 }
 
 export function isEDF(student) {
@@ -42,10 +47,11 @@ export function loadFinAnneeState(classId) {
     const raw = localStorage.getItem(storageKey(classId));
     const parsed = raw ? JSON.parse(raw) : {};
     const decisions = parsed && typeof parsed.decisions === 'object' && parsed.decisions ? parsed.decisions : {};
+    const ccebDecisions = parsed && typeof parsed.ccebDecisions === 'object' && parsed.ccebDecisions ? parsed.ccebDecisions : {};
     const flags = parsed && typeof parsed.flags === 'object' && parsed.flags ? parsed.flags : {};
-    return { decisions, flags };
+    return { decisions, ccebDecisions, flags };
   } catch {
-    return { decisions: {}, flags: {} };
+    return { decisions: {}, ccebDecisions: {}, flags: {} };
   }
 }
 
@@ -53,10 +59,11 @@ export function saveFinAnneeState(classId, state) {
   try {
     localStorage.setItem(storageKey(classId), JSON.stringify({
       decisions: state.decisions || {},
+      ccebDecisions: state.ccebDecisions || {},
       flags: state.flags || {}
     }));
   } catch (error) {
-    console.warn('Sauvegarde fin d\'année impossible.', error);
+    console.warn("Sauvegarde fin d'année impossible.", error);
   }
 }
 
@@ -65,23 +72,32 @@ export function getStudentFlag(state, studentId, key) {
   return !!flags[key];
 }
 
-export function getStudentDecision(state, row) {
-  const id = String(row?.s?.id || row?.id || '');
-  const saved = normDecision((state.decisions || {})[id]);
-  if ((state.decisions || {})[id]) return saved;
-  // Default from existing status
+function defaultPassDecision(row, nextClass = '') {
   if (row?.abandon || row?.s?.status === 'A') return 'Abandon';
-  return 'Promu / Passe';
+  if (String(nextClass || '').toUpperCase() === '6E') return 'Admis en 6e';
+  return nextClass ? `Passe au ${nextClass}` : 'Passe';
 }
 
-export function setStudentDecision(state, studentId, decision) {
-  state.decisions[String(studentId)] = normDecision(decision);
+export function getStudentDecision(state, row, nextClass = '') {
+  const id = String(row?.s?.id || row?.id || '');
+  const savedRaw = (state.decisions || {})[id];
+  if (savedRaw) return normDecision(savedRaw, nextClass);
+  return defaultPassDecision(row, nextClass);
+}
+
+export function setStudentDecision(state, studentId, decision, nextClass = '') {
+  state.decisions[String(studentId)] = normDecision(decision, nextClass);
 }
 
 export function setStudentFlag(state, studentId, key, value) {
   const id = String(studentId);
   if (!state.flags[id]) state.flags[id] = {};
   state.flags[id][key] = !!value;
+}
+
+export function setStudentCCEBDecision(state, studentId, decision) {
+  if (!state.ccebDecisions) state.ccebDecisions = {};
+  state.ccebDecisions[String(studentId)] = String(decision || '').trim();
 }
 
 export async function loadAnnualRows(supabase, cls) {
@@ -106,15 +122,16 @@ export async function loadAnnualRows(supabase, cls) {
   return rows;
 }
 
-export function buildFinAnneeRows(annualRows, state) {
+export function buildFinAnneeRows(annualRows, state, options = {}) {
+  const nextClass = options.nextClass || '';
   return (annualRows || []).map(row => {
     const id = String(row.s.id);
-    const decision = getStudentDecision(state, row);
+    const decision = getStudentDecision(state, row, nextClass);
     const edf = getStudentFlag(state, id, 'edf') || isEDF(row.s);
     const handicap = getStudentFlag(state, id, 'handicap') || isHandicap(row.s);
-    return { ...row, decision, edf, handicap };
+    const ccebDecision = String((state.ccebDecisions || {})[id] || '');
+    return { ...row, decision, ccebDecision, edf, handicap };
   }).sort((a, b) => {
-    // keep abandons/deceased/transferred at bottom? No, keep rank order primarily; but abandoned already handled in rank
     if (a.abandon && !b.abandon) return 1;
     if (!a.abandon && b.abandon) return -1;
     if (a.annual == null && b.annual == null) return 0;

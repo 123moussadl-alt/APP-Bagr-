@@ -9,7 +9,7 @@ import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows 
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import {
   FIN_ANNEE_DECISIONS, buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
-  loadFinAnneeState, renderFinAnneeStatsHTML, saveFinAnneeState, setStudentDecision, setStudentFlag
+  loadFinAnneeState, renderFinAnneeStatsHTML, saveFinAnneeState, setStudentDecision, setStudentCCEBDecision, setStudentFlag
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
 import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
@@ -1499,98 +1499,138 @@ export function setupTitulaire(container, state, render, supabase) {
 
   function finAnneeDecisionStyle(decision) {
     const d = String(decision || '');
-    if (d === 'Redoublant') return 'color:#dc2626;font-weight:700;';
-    if (d === 'Abandon') return 'color:#64748b;font-weight:700;';
-    if (d === 'Transf?r?') return 'color:#d97706;font-weight:700;';
-    if (d === 'D?c?d?') return 'color:#475569;font-weight:700;';
+    if (/redoubl/i.test(d)) return 'color:#dc2626;font-weight:700;';
+    if (/abandon/i.test(d)) return 'color:#64748b;font-weight:700;';
+    if (/transf/i.test(d)) return 'color:#d97706;font-weight:700;';
+    if (/d[eé]c[eé]d/i.test(d)) return 'color:#475569;font-weight:700;';
     return 'color:#16a34a;font-weight:700;';
   }
 
+  function finAnneeNextClass(cls) {
+    const order = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
+    const level = String(cls?.level || cls?.niveau || cls?.name || '').toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/)?.[1] || '';
+    const idx = order.indexOf(level);
+    if (idx < 0) return '';
+    if (level === 'CM2') return '6e';
+    return order[idx + 1] || '';
+  }
+
   function syncFinAnneeRowsFromUI() {
+    const nextClass = finAnneeNextClass(currentClass);
     viewContainer.querySelectorAll('.fin-annee-decision').forEach(sel => {
-      setStudentDecision(finAnneeState, sel.dataset.id, sel.value);
+      setStudentDecision(finAnneeState, sel.dataset.id, sel.value, nextClass);
+    });
+    viewContainer.querySelectorAll('.fin-annee-cceb').forEach(input => {
+      setStudentCCEBDecision(finAnneeState, input.dataset.id, input.value);
     });
     viewContainer.querySelectorAll('.fin-annee-flag').forEach(box => {
       setStudentFlag(finAnneeState, box.dataset.id, box.dataset.flag, box.checked);
     });
     if (currentClass) saveFinAnneeState(currentClass.id, finAnneeState);
-    currentPropRows = buildFinAnneeRows(currentAnnualRows || [], finAnneeState);
+    currentPropRows = buildFinAnneeRows(currentAnnualRows || [], finAnneeState, { nextClass });
   }
 
   function propSheetsHTML(rows, cls, editable = false) {
     const list = rows || [];
+    const clsName = String(cls?.level || cls?.niveau || cls?.name || '');
+    const showAge = isMockExamEligibleClass(clsName);
+    const nextClass = finAnneeNextClass(cls);
+    const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
+    const decisionOptions = Array.from(new Set([passLabel, ...FIN_ANNEE_DECISIONS.filter(d => !/^Passe au|^Admis en 6e/.test(d))]));
+    const colCount = showAge ? 11 : 10;
     return `
       <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet">
       <style>
+        @page { size: A4 landscape; margin: 8mm; }
         @page finAnneeListe { size: A4 landscape; margin: 8mm; }
-        .fin-annee-liste-sheet { page: finAnneeListe; }
+        .fin-annee-liste-sheet { page: finAnneeListe; width: 100%; }
         .fin-annee-liste-sheet table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:10px; }
-        .fin-annee-liste-sheet th,.fin-annee-liste-sheet td { border:1px solid #334155; padding:4px; overflow-wrap:anywhere; }
-        .fin-annee-liste-sheet th { background:#f1f5f9; }
-        @media print { .fin-annee-liste-sheet .no-print { display:none !important; } }
+        .fin-annee-liste-sheet th,.fin-annee-liste-sheet td { border:1px solid #000; padding:3px 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; }
+        .fin-annee-liste-sheet th { background:#f1f5f9; font-weight:700; }
+        .fin-annee-liste-sheet td.nom-cell { white-space:normal; overflow-wrap:anywhere; line-height:1.2; }
+        .fin-annee-liste-sheet .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:10px; padding:2px; border:1px solid #94a3b8; background:#fff; }
+        @media print {
+          .fin-annee-liste-sheet .no-print { display:none !important; }
+          .fin-annee-liste-sheet .no-print-input { border:none !important; background:transparent !important; padding:0 !important; appearance:none; -webkit-appearance:none; }
+          .fin-annee-liste-sheet select.no-print-input { color:#000 !important; }
+        }
       </style>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;border-bottom:2px solid #111827;padding-bottom:8px">
-        <div style="font-weight:700;line-height:1.55">
-          <strong>CEB de Bagr?</strong><br>
-          <strong>?cole : ${esc(currentPropSchoolName || '?')}</strong><br>
-          <strong>Classe : ${esc(classLabel(cls))}</strong>
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px">
+        <div style="font-size:11px;line-height:1.45;font-weight:700;text-align:left">
+          <div>CIRCONSCRIPTION D'ÉDUCATION DE BASE DE : BAGRÉ</div>
+          <div>ÉCOLE : ${esc(currentPropSchoolName || '—')}</div>
+          <div>CLASSE : ${esc(classLabel(cls))}</div>
         </div>
-        <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center;font-weight:700;line-height:1.55">
-          <strong>Burkina Faso</strong>
-          <em>La Patrie ou la Mort, nous vaincrons</em>
+        <div style="text-align:center;font-size:16px;font-weight:800;text-transform:uppercase;align-self:center;white-space:nowrap">PROPOSITIONS DE FIN D'ANNÉE</div>
+        <div style="text-align:right;font-size:11px;line-height:1.45;font-weight:700">
+          <div>ANNÉE SCOLAIRE : ${esc(cls?.year || state.activeSchoolYear || '—')}</div>
         </div>
-      </div>
-      <div style="width:100%;text-align:center;margin:10px 0 8px;font-size:19px;font-weight:800;text-transform:uppercase">
-        FEUILLE 1 ? PROPOSITIONS DE FIN D'ANN?E
       </div>
       <div class="table-wrap" style="overflow-x:auto">
       <table>
-        <thead><tr>
-          <th style="width:34px">N?</th>
-          <th style="width:52px">Rang</th>
-          <th>Nom et Pr?nom</th>
-          <th style="width:44px">Sexe</th>
-          <th style="width:46px">T1</th>
-          <th style="width:46px">T2</th>
-          <th style="width:46px">T3</th>
-          <th style="width:62px">Moy. ann.</th>
-          <th style="width:150px">D?cision du Conseil</th>
-          <th style="width:48px">EDF</th>
-          <th style="width:64px">Handicap</th>
-        </tr></thead>
+        <colgroup>
+          <col style="width:40px">
+          <col style="width:190px">
+          <col style="width:45px">
+          ${showAge ? '<col style="width:65px">' : ''}
+          <col style="width:60px">
+          <col style="width:55px">
+          <col style="width:55px">
+          <col style="width:55px">
+          <col style="width:72px">
+          <col style="width:52px">
+          <col style="width:125px">
+          <col style="width:95px">
+        </colgroup>
+        <thead>
+          <tr>
+            <th rowspan="2">N°</th>
+            <th rowspan="2">Nom et Prénom(s)</th>
+            <th rowspan="2">SEXE</th>
+            ${showAge ? '<th rowspan="2">Âge</th>' : ''}
+            <th rowspan="2">Scolarité</th>
+            <th colspan="3">Moyenne</th>
+            <th rowspan="2">Moyenne Générale</th>
+            <th rowspan="2">Rang</th>
+            <th rowspan="2">Propositions du Conseil</th>
+            <th rowspan="2">Décision du CCEB</th>
+          </tr>
+          <tr>
+            <th>1er Tr.</th>
+            <th>2e Tr.</th>
+            <th>3e Tr.</th>
+          </tr>
+        </thead>
         <tbody>
           ${list.map((r, i) => {
-            const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '?');
+            const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
             const nameStyle = r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
-            const annualTxt = r.abandon ? '0.00' : (r.annual != null ? r.annual : '?');
-            const decision = String(r.decision || 'Promu / Passe');
+            const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
+            const decision = String(r.decision || passLabel);
+            const age = r.s?.age ?? r.s?.age_ans ?? '—';
+            const scolariteRaw = r.s?.annees_scolarite ?? r.s?.scolarite ?? r.s?.annee_scolarite ?? '';
+            const scolarite = scolariteRaw !== '' && scolariteRaw != null ? String(scolariteRaw).padStart(2, '0') : '—';
             return `<tr>
               <td style="text-align:center">${i + 1}</td>
+              <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
+              <td style="text-align:center;${r.isGirl ? 'color:#dc2626;font-weight:700' : ''}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
+              ${showAge ? `<td style="text-align:center">${esc(age)}</td>` : ''}
+              <td style="text-align:center">${esc(scolarite)}</td>
+              <td style="text-align:center">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
+              <td style="text-align:center">${r.t2 != null ? Number(r.t2).toFixed(2) : '—'}</td>
+              <td style="text-align:center">${r.t3 != null ? Number(r.t3).toFixed(2) : '—'}</td>
+              <td style="text-align:center;font-weight:700">${annualTxt}</td>
               <td style="text-align:center">${esc(rg)}</td>
-              <td style="${nameStyle}">${esc(r.s.full_name)}</td>
-              <td style="text-align:center">${r.s.gender === 'M' ? 'M' : 'F'}</td>
-              <td style="text-align:center">${r.t1 != null ? r.t1 : '?'}</td>
-              <td style="text-align:center">${r.t2 != null ? r.t2 : '?'}</td>
-              <td style="text-align:center">${r.t3 != null ? r.t3 : '?'}</td>
-              <td style="text-align:center"><strong>${annualTxt}</strong></td>
               <td style="text-align:center">${editable
-                ? `<select class="fin-annee-decision" data-id="${esc(r.s.id)}" style="width:100%;min-width:0;${finAnneeDecisionStyle(decision)}">${FIN_ANNEE_DECISIONS.map(d => `<option value="${esc(d)}" ${d===decision?'selected':''}>${esc(d)}</option>`).join('')}</select>`
+                ? `<select class="fin-annee-decision no-print-input" data-id="${esc(r.s.id)}" style="${finAnneeDecisionStyle(decision)}">${decisionOptions.map(d => `<option value="${esc(d)}" ${d===decision?'selected':''}>${esc(d)}</option>`).join('')}</select>`
                 : `<span style="${finAnneeDecisionStyle(decision)}">${esc(decision)}</span>`}</td>
               <td style="text-align:center">${editable
-                ? `<input type="checkbox" class="fin-annee-flag" data-id="${esc(r.s.id)}" data-flag="edf" ${r.edf ? 'checked' : ''}>`
-                : (r.edf ? 'Oui' : '?')}</td>
-              <td style="text-align:center">${editable
-                ? `<input type="checkbox" class="fin-annee-flag" data-id="${esc(r.s.id)}" data-flag="handicap" ${r.handicap ? 'checked' : ''}>`
-                : (r.handicap ? 'Oui' : '?')}</td>
+                ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="">`
+                : esc(r.ccebDecision || '')}</td>
             </tr>`;
-          }).join('') || '<tr><td colspan="11" style="text-align:center">Aucun ?l?ve</td></tr>'}
+          }).join('') || `<tr><td colspan="${colCount}" style="text-align:center;padding:8px">Aucun élève</td></tr>`}
         </tbody>
       </table>
-      </div>
-      <div style="display:flex;justify-content:space-between;gap:18px;margin-top:22px;text-align:center">
-        <div style="flex:1">${signatureBlockHTML('Le(s) Titulaire(s)', actualProfile.role === 'titulaire' ? [actualProfile] : []) || '<strong>Le(s) Titulaire(s)</strong>'}</div>
-        <div style="flex:1">${signatureBlockHTML('Le Directeur / La Directrice', actualProfile.role === 'directeur' ? [actualProfile] : []) || '<strong>Le Directeur / La Directrice</strong>'}</div>
-        <div style="flex:1">${signatureBlockHTML('Le Chef de la CEB', actualProfile.role === 'chef_ceb' ? [actualProfile] : []) || '<strong>Le Chef de la CEB</strong>'}</div>
       </div>
       </div>`;
   }
@@ -1673,7 +1713,7 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     currentAnnualRows = await loadAnnualData(cls);
     finAnneeState = loadFinAnneeState(cls.id);
-    currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState);
+    currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState, { nextClass: finAnneeNextClass(cls) });
     const teacherSigners = [actualProfile].filter(Boolean);
     const statsHTML = renderFinAnneeStatsHTML({
       rows: currentPropRows,
@@ -1691,23 +1731,23 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       <div class="card">
         <div class="no-print" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
-          <h3 style="margin:0;flex:1">Propositions de fin d'ann?e ? ${esc(classLabel(cls))}</h3>
-          <button class="btn ${finAnneeTab==='liste'?'':'secondary'}" data-action="fin-annee-tab" data-tab="liste">?? Feuille 1 ? Liste nominative</button>
-          <button class="btn ${finAnneeTab==='stats'?'':'secondary'}" data-action="fin-annee-tab" data-tab="stats">?? Feuille 2 ? Tableau Statistique</button>
+          <h3 style="margin:0;flex:1">Propositions de fin d'année — ${esc(classLabel(cls))}</h3>
+          <button class="btn ${finAnneeTab==='liste'?'':'secondary'}" data-action="fin-annee-tab" data-tab="liste">📋 Feuille 1 — Liste nominative</button>
+          <button class="btn ${finAnneeTab==='stats'?'':'secondary'}" data-action="fin-annee-tab" data-tab="stats">📊 Feuille 2 — Tableau Statistique</button>
         </div>
         <div id="finAnneeListePanel" style="margin-top:12px;${finAnneeTab==='liste'?'':'display:none'}">
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <button class="btn" data-action="preview-prop">?? Aper?u</button>
-            <button class="btn" data-action="csv-prop">?? Excel/CSV</button>
-            <button class="btn secondary" data-action="print-page">??? Imprimer / PDF</button>
+            <button class="btn" data-action="preview-prop">👁 Aperçu</button>
+            <button class="btn" data-action="csv-prop">📥 Excel/CSV</button>
+            <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
           </div>
           <div id="propSheet" class="landscape-sheet">${propSheetsHTML(currentPropRows, cls, true)}</div>
         </div>
         <div id="finAnneeStatsPanel" style="margin-top:12px;${finAnneeTab==='stats'?'':'display:none'}">
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <button class="btn" data-action="fin-annee-stats-preview">?? Aper?u</button>
-            <button class="btn" data-action="fin-annee-stats-print">??? Imprimer / PDF</button>
-            <button class="btn" data-action="fin-annee-stats-excel">?? Exporter Excel</button>
+            <button class="btn" data-action="fin-annee-stats-preview">👁 Aperçu</button>
+            <button class="btn" data-action="fin-annee-stats-print">🖨️ Imprimer / PDF</button>
+            <button class="btn" data-action="fin-annee-stats-excel">📥 Exporter Excel</button>
           </div>
           <div id="finAnneeStatsSheetWrap">${statsHTML}</div>
         </div>
@@ -1716,12 +1756,16 @@ export function setupTitulaire(container, state, render, supabase) {
 
   function exportPropCSV() {
     syncFinAnneeRowsFromUI();
-    if (!currentPropRows.length || !currentClass) { alert('Ouvrez les Propositions de fin d\'ann?e d\'abord.'); return; }
-    const rows = [['N?', 'Rang', 'Nom et Pr?nom', 'Sexe', 'T1', 'T2', 'T3', 'Moyenne Annuelle', 'D?cision du Conseil', 'EDF', 'Handicap']];
+    if (!currentPropRows.length || !currentClass) { alert("Ouvrez les Propositions de fin d'année d'abord."); return; }
+    const showAge = isMockExamEligibleClass(currentClass?.name || currentClass?.level || currentClass?.niveau);
+    const rows = [['N°', 'Nom et Prénom(s)', 'SEXE', ...(showAge ? ['Âge'] : []), 'Scolarité', '1er Tr.', '2e Tr.', '3e Tr.', 'Moyenne Générale', 'Rang', 'Propositions du Conseil', 'Décision du CCEB']];
     currentPropRows.forEach((r, i) => {
       const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '');
-      const annualTxt = r.abandon ? '0.00' : (r.annual != null ? r.annual : '');
-      rows.push([i + 1, rg, r.s.full_name, r.s.gender === 'M' ? 'M' : 'F', r.t1, r.t2, r.t3, annualTxt, r.decision || '', r.edf ? 'Oui' : 'Non', r.handicap ? 'Oui' : 'Non']);
+      const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '');
+      const age = r.s?.age ?? r.s?.age_ans ?? '';
+      const scolariteRaw = r.s?.annees_scolarite ?? r.s?.scolarite ?? r.s?.annee_scolarite ?? '';
+      const scolarite = scolariteRaw !== '' && scolariteRaw != null ? String(scolariteRaw).padStart(2, '0') : '';
+      rows.push([i + 1, r.s.full_name, r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : ''), ...(showAge ? [age] : []), scolarite, r.t1, r.t2, r.t3, annualTxt, rg, r.decision || '', r.ccebDecision || '']);
     });
     downloadCSV('propositions_fin_annee.csv', rows);
   }
