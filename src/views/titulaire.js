@@ -4101,7 +4101,7 @@ export function setupTitulaire(container, state, render, supabase) {
   renderSubView('maclasse');
 }
 
-// Redoubler un élève — modal with checkboxes
+// Redoubler un élève — modal with 5-column list and Appliquer la décision du conseil button
 function openRedoublerModal() {
   const modal = document.getElementById('redoublerModal');
   if (!modal) return;
@@ -4119,14 +4119,17 @@ function closeRedoublerModal() {
 function renderRedoublerList() {
   const container = document.getElementById('redoublerBody');
   if (!container || !currentPropRows) return;
+  const nextClass = finAnneeNextClass(currentClass);
+  const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
   container.innerHTML = `
-    <table style="width:100%;border-collapse:collapse;font-size:10px;max-height:500px;overflow:auto">
+    <table style="width:100%;border-collapse:collapse;font-size:10px;max-height:550px;overflow:auto">
       <thead>
         <tr style="background:#f1f5f9;padding:4px">
-          <th style="width:30px;text-align:center;padding:4px">☐</th>
+          <th style="width:30px;text-align:center;padding:4px">N°</th>
           <th style="width:150px;padding:4px">Nom</th>
           <th style="width:150px;padding:4px">Prénom(s)</th>
           <th style="width:30px;text-align:center;padding:4px">Sexe</th>
+          <th style="width:30px;text-align:center;padding:4px">Cocher (Redouble)</th>
         </thead>
         <tbody>
           ${currentPropRows.map((r, i) => {
@@ -4134,21 +4137,39 @@ function renderRedoublerList() {
             const familyName = r.s?.full_name ? r.s.full_name.split(' ')[0] || '' : '';
             const isGirl = r.s?.isGirl === true || r.s?.gender === 'F';
             const sexLabel = isGirl ? 'F' : 'M';
+            const decision = r.decision || passLabel;
+            const isRedoublant = decision && (decision === 'Redoublant' || decision === 'Redouble');
             return `<tr style="border-bottom:1px solid #eee">
-              <td style="text-align:center;padding:4px">
-                <label style="display:flex;align-items:center;gap:4px">
-                  <input type="checkbox" class="redoubler-checkbox" data-student-id="${esc(r.s.id)}" style="margin:0">
-                  ☐
-                </label>
-              </td>
+              <td style="text-align:center;padding:4px">${i + 1}</td>
               <td style="padding:4px;${isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700'}">${esc(familyName)}</td>
               <td style="padding:4px;${isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700'}">${esc(givenName)}</td>
               <td style="text-align:center;padding:4px">${sexLabel}</td>
+              <td style="text-align:center;padding:4px">
+                <label style="display:flex;align-items:center;gap:4px">
+                  <input type="checkbox" class="redoubler-checkbox" data-student-id="${esc(r.s.id)}" ${isRedoublant ? 'checked' : ''} style="margin:0">
+                  ☐
+                </label>
+              </td>
             </tr>`;
           }).join('')}
-          ${!currentPropRows.length ? `<tr><td colspan="4" style="text-align:center;padding:8px">Aucun élève</td></tr>` : ''}
+          ${!currentPropRows.length ? `<tr><td colspan="5" style="text-align:center;padding:8px">Aucun élève</td></tr>` : ''}
         </tbody>
       </table>`;
+  // Add button row at the bottom
+  const buttonRow = document.createElement('div');
+  buttonRow.style.cssText = 'margin-top:12px;text-align:center;padding-top:8px;border-top:1px solid #e2e8f0';
+  buttonRow.innerHTML = `
+    <button class="btn btn-success" style="padding:8px 16px;font-size:14px;font-weight:700" data-action="save-redoubler">✅ Appliquer la décision du conseil</button>
+    <button class="btn secondary" style="padding:8px 16px;font-size:14px;margin-left:8px" data-action="close-redoubler-modal">← Retour / Fermer</button>
+  `;
+  // Remove any existing button row first
+  const existing = container.parentNode.querySelector('.redoubler-button-row');
+  if (existing) existing.remove();
+  // Insert button row after the table
+  const table = container.querySelector('table');
+  if (table && table.parentNode) {
+    table.parentNode.insertBefore(buttonRow, table.nextSibling);
+  }
 }
 function saveRedoublerElèves() {
   const checkboxes = document.querySelectorAll('.redoubler-checkbox:checked');
