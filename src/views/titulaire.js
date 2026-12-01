@@ -3038,11 +3038,6 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function openStudentForm(student) {
     const isEdit = !!student;
-    const cls = await getMyClass();
-    if (!cls && !isEdit) {
-      alert('Veuillez d\'abord sélectionner votre école et créer/choisir votre classe avant d\'ajouter vos élèves.');
-      return;
-    }
     editingId = isEdit ? student.id : null;
     const clsLevel = String(currentClass?.level || localClass?.level || myClassLevel || '').toUpperCase();
     const clsName = String(currentClass?.name || localClass?.name || '').toUpperCase();
