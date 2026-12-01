@@ -355,33 +355,33 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
 
-      <div class="synthese-average-layout" style="display:grid;grid-template-columns:minmax(0,72%) minmax(0,28%);gap:10px;align-items:start;width:100%;margin:0 0 10px">
-        <section class="synthese-average-panel synthese-average-distribution" style="border:1px solid #000;padding:6px;background:#fff">
+      <div class="synthese-average-layout" style="display:flex;justify-content:space-between;align-items:stretch;gap:14px;width:100%;margin:0 0 10px">
+        <section class="synthese-average-panel synthese-average-distribution" style="width:76%;flex:0 0 76%;border:1px solid #000;padding:6px;background:#fff;box-sizing:border-box">
           <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">Nombre d'élèves par moyenne</div>
           <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:9pt">
             <tbody>
               <tr>
-                <td style="width:78px;border:1px solid #000;padding:4px 5px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne</td>
-                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)}" style="border:1px solid #000;min-width:32px;padding:4px 5px;text-align:center;font-size:9.5pt">${b.label}</td>`).join('')}
+                <td style="width:175px;border:1px solid #000;padding:4px 6px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:9pt;text-align:left;white-space:normal">Moyenne</td>
+                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)}" style="width:calc((100% - 175px) / 11);border:1px solid #000;padding:5px 2px;text-align:center;font-size:10pt;font-weight:700;white-space:nowrap">${b.label}</td>`).join('')}
               </tr>
               <tr>
-                <td style="width:78px;border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9.5pt">Nombre</td>
-                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)} average-score-number" style="border:1px solid #000;min-width:28px;padding:4px 5px;text-align:center;font-size:9.5pt">${b.count}</td>`).join('')}
+                <td style="width:175px;border:1px solid #000;padding:4px 6px;font-weight:700;overflow-wrap:anywhere;font-size:9pt;text-align:left;white-space:normal">Nombre</td>
+                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)} average-score-number" style="width:calc((100% - 175px) / 11);border:1px solid #000;padding:5px 2px;text-align:center;font-size:10pt;font-weight:700;white-space:nowrap">${b.count}</td>`).join('')}
               </tr>
             </tbody>
           </table>
         </section>
 
-        <section class="synthese-average-panel synthese-mini-table" style="grid-row:1 / span 2;align-self:stretch;border:1px solid #000;padding:4px;background:#fff;display:flex;align-items:center;width:100%">
-          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.5pt">
+        <section class="synthese-average-panel synthese-mini-table" style="width:22%;flex:0 0 22%;border:1px solid #000;padding:4px;background:#fff;display:flex;align-items:center;box-sizing:border-box">
+          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.2pt">
             <tbody>
-              <tr><td style="width:58%;border:1px solid #000;padding:2px 5px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Forte moyenne</td><td class="synthese-strong-green" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(forte)}</td></tr>
-              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Faible moyenne</td><td class="synthese-strong-red" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(faible)}</td></tr>
-              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne de la classe</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${fmtAvg(moyenne)}</strong></td></tr>
-              <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Taux de fréquentation</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${esc(attendanceText)}</strong></td></tr>
+              <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Forte moyenne</td><td class="synthese-strong-green" style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap">${fmtAvg(forte)}</td></tr>
+              <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Faible moyenne</td><td class="synthese-strong-red" style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap">${fmtAvg(faible)}</td></tr>
+              <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Moyenne de la classe</td><td style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap"><strong>${fmtAvg(moyenne)}</strong></td></tr>
+              <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Taux de fréquentation</td><td style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap"><strong>${esc(attendanceText)}</strong></td></tr>
             </tbody>
           </table>
-        </section>
+        </section></section>
 
         <section class="synthese-average-panel synthese-pai-panel" style="grid-column:1;border:1px solid #000;padding:6px;background:#fff">
           <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">PAI</div>
