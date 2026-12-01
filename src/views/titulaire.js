@@ -1503,7 +1503,7 @@ export function setupTitulaire(container, state, render, supabase) {
   function finAnneeDecisionStyle(decision) {
     const d = String(decision || '');
     if (/redoubl/i.test(d)) return 'color:#dc2626;font-weight:700;';
-    if (/abandon/i.test(d)) return 'color:#64748b;font-weight:700;';
+    if (/abandon/i.test(d)) return 'color:#000000;font-weight:700;';
     if (/transf/i.test(d)) return 'color:#d97706;font-weight:700;';
     if (/d[eé]c[eé]d/i.test(d)) return 'color:#475569;font-weight:700;';
     return 'color:#16a34a;font-weight:700;';
@@ -1628,7 +1628,7 @@ export function setupTitulaire(container, state, render, supabase) {
               <td style="text-align:center;font-weight:700">${annualTxt}</td>
               <td style="text-align:center">${esc(rg)}</td>
               <td style="text-align:center">${editable
-                ? `<select class="fin-annee-decision no-print-input" data-id="${esc(r.s.id)}" style="${finAnneeDecisionStyle(decision)}">${decisionOptions.map(d => `<option value="${esc(d)}" ${d===decision?'selected':''}>${esc(d)}</option>`).join('')}</select>`
+                ? `<span style="${finAnneeDecisionStyle(decision)}">${esc(decision)}</span>`
                 : `<span style="${finAnneeDecisionStyle(decision)}">${esc(decision)}</span>`}</td>
               <td style="text-align:center">${editable
                 ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="">`
@@ -4119,32 +4119,31 @@ function closeRedoublerModal() {
 function renderRedoublerList() {
   const container = document.getElementById('redoublerBody');
   if (!container || !currentPropRows) return;
-  const nextClass = finAnneeNextClass(currentClass);
-  const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
   container.innerHTML = `
     <table style="width:100%;border-collapse:collapse;font-size:10px;max-height:500px;overflow:auto">
       <thead>
         <tr style="background:#f1f5f9;padding:4px">
-          <th style="width:40px;text-align:center;padding:4px">N°</th>
-          <th style="width:200px;padding:4px">Nom et Prénom(s)</th>
-          <th style="width:60px;text-align:center;padding:4px">Moyenne</th>
-          <th style="width:40px;text-align:center;padding:4px">Redoublant</th>
+          <th style="width:30px;text-align:center;padding:4px">☐</th>
+          <th style="width:150px;padding:4px">Nom</th>
+          <th style="width:150px;padding:4px">Prénom(s)</th>
+          <th style="width:30px;text-align:center;padding:4px">Sexe</th>
         </thead>
         <tbody>
           ${currentPropRows.map((r, i) => {
-            const decision = r.decision || passLabel;
-            const isRedoublant = decision && (decision === 'Redoublant' || decision === 'Redouble');
-            const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
+            const givenName = r.s?.full_name ? r.s.full_name.split(' ').slice(1).join(' ') || '' : '';
+            const familyName = r.s?.full_name ? r.s.full_name.split(' ')[0] || '' : '';
+            const isGirl = r.s?.isGirl === true || r.s?.gender === 'F';
+            const sexLabel = isGirl ? 'F' : 'M';
             return `<tr style="border-bottom:1px solid #eee">
-              <td style="text-align:center;padding:4px">${i + 1}</td>
-              <td style="padding:4px;${r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700'}">${esc(r.s.full_name || '')}</td>
-              <td style="text-align:center;padding:4px">${annualTxt}</td>
               <td style="text-align:center;padding:4px">
                 <label style="display:flex;align-items:center;gap:4px">
-                  <input type="checkbox" class="redoubler-checkbox" data-student-id="${esc(r.s.id)}" ${isRedoublant ? 'checked' : ''} style="margin:0">
-                  Oui
+                  <input type="checkbox" class="redoubler-checkbox" data-student-id="${esc(r.s.id)}" style="margin:0">
+                  ☐
                 </label>
               </td>
+              <td style="padding:4px;${isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700'}">${esc(familyName)}</td>
+              <td style="padding:4px;${isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700'}">${esc(givenName)}</td>
+              <td style="text-align:center;padding:4px">${sexLabel}</td>
             </tr>`;
           }).join('')}
           ${!currentPropRows.length ? `<tr><td colspan="4" style="text-align:center;padding:8px">Aucun élève</td></tr>` : ''}
