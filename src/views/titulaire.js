@@ -265,7 +265,38 @@ export function setupTitulaire(container, state, render, supabase) {
     return cls;
   }
 
+  async function resolveClassFromProfile(userId, schoolId, classTenue) {
+    if (!userId || !schoolId || !classTenue) return null;
+    const level = String(classTenue).trim().toUpperCase();
+    const { data: existingClasses } = await supabase
+      .from('classes').select('*').eq('school_id', schoolId).limit(200);
+    let cls = (existingClasses || []).find(c =>
+      String(c.name || '').trim().toLowerCase() === level.toLowerCase() ||
+      String(c.level || '').trim().toLowerCase() === level.toLowerCase()
+    );
+    if (!cls) {
+      const { data: created, error } = await supabase.from('classes').insert({
+        name: level, level: level, school_id: schoolId, titulaire_id: userId,
+        year: state.activeSchoolYear || '2026-2027', subjects: defaultSubjects(level)
+      }).select().single();
+      if (error || !created) return null;
+      cls = created;
+    }
+    // link
+    try { await supabase.from('class_teachers').upsert({ class_id: cls.id, teacher_id: userId }, { onConflict: 'class_id,teacher_id', ignoreDuplicates: true }); } catch (e) { /* ignore */ }
+    try { await supabase.from('profiles').update({ class_id: cls.id, classe_id: cls.id }).eq('id', userId); } catch (e) { /* ignore */ }
+    if (state.profile) { state.profile.class_id = cls.id; state.profile.classe_id = cls.id; }
+    return cls;
+  }
+
   async function resolveMyClass(userId, previewId, pcid) {
+    // Auto-resolve from Paramètres (École + Classe tenue) when class_id is missing
+    const schoolId = state.profile && state.profile.school_id;
+    const classTenue = state.profile && (state.profile.classe_tenue || state.profile.classe_niveau);
+    if (!pcid && schoolId && classTenue) {
+      const resolved = await resolveClassFromProfile(userId, schoolId, classTenue);
+      if (resolved) return resolved;
+    }
     // Mode aperçu concepteur : classe ciblée dans la barre d'aperçu
     if (previewId) {
       const { data: pcls } = await supabase.from('classes').select('*').eq('id', previewId).single();
@@ -3134,8 +3165,15 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function saveStudentFromForm(e) {
     e.preventDefault();
-    const cls = await getMyClass();
-    if (!cls) { alert('Aucune classe assignée.'); return; }
+    let cls = await getMyClass();
+    if (!cls) {
+      const schoolId = state.profile && state.profile.school_id;
+      const classTenue = state.profile && (state.profile.classe_tenue || state.profile.classe_niveau);
+      if (schoolId && classTenue) {
+        cls = await resolveClassFromProfile(state.user.id, schoolId, classTenue);
+      }
+    }
+    if (!cls) { alert("Veuillez d'abord sélectionner votre école et créer/choisir votre classe avant d'ajouter vos élèves."); return; }
 
     const nom = (viewContainer.querySelector('#stuNom').value || '').trim();
     const prenom = (viewContainer.querySelector('#stuPrenom').value || '').trim();

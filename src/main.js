@@ -231,6 +231,31 @@ async function loadProfile() {
   if (data) {
     state.profile = data;
     state.authenticatedRole = data.role;
+    // Auto-resolve class from Paramètres (École + Classe tenue) after end-of-year reset
+    const profile = data;
+    const schoolId = profile.school_id || profile.ecole_id;
+    const classTenue = profile.classe_tenue || profile.classe_niveau;
+    if ((profile.role === 'titulaire' || profile.role === 'directeur') && schoolId && classTenue && !(profile.class_id || profile.classe_id)) {
+      try {
+        const { data: existing } = await supabase.from('classes').select('*').eq('school_id', schoolId).limit(200);
+        let cls = (existing || []).find(c =>
+          String(c.name || '').trim().toLowerCase() === String(classTenue).trim().toLowerCase() ||
+          String(c.level || '').trim().toLowerCase() === String(classTenue).trim().toLowerCase()
+        );
+        if (!cls) {
+          const { data: created } = await supabase.from('classes').insert({
+            name: classTenue, level: classTenue, school_id: schoolId, titulaire_id: profile.id,
+            year: state.activeSchoolYear || '2026-2027', subjects: []
+          }).select().single();
+          cls = created || null;
+        }
+        if (cls && cls.id) {
+          await supabase.from('class_teachers').upsert({ class_id: cls.id, teacher_id: profile.id }, { onConflict: 'class_id,teacher_id', ignoreDuplicates: true });
+          await supabase.from('profiles').update({ class_id: cls.id, classe_id: cls.id }).eq('id', profile.id);
+          state.profile = { ...state.profile, class_id: cls.id, classe_id: cls.id };
+        }
+      } catch (e) { console.warn('Auto-resolve class failed:', e); }
+    }
   }
   state.activeSchoolYear = await fetchActiveSchoolYear(supabase);
   startPresenceTracking();
