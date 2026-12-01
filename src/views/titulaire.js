@@ -1558,7 +1558,7 @@ export function setupTitulaire(container, state, render, supabase) {
           .fin-annee-liste-sheet select.no-print-input { color:#000 !important; }
         }
       </style>
-      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px">
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:12px">
         <div style="font-size:11px;line-height:1.45;font-weight:700;text-align:left">
           <div>CIRCONSCRIPTION D'ÉDUCATION DE BASE DE : BAGRÉ</div>
           <div>ÉCOLE : ${esc(currentPropSchoolName || '—')}</div>
@@ -1568,6 +1568,9 @@ export function setupTitulaire(container, state, render, supabase) {
         <div style="text-align:right;font-size:11px;line-height:1.45;font-weight:700">
           <div>ANNÉE SCOLAIRE : ${esc(cls?.year || state.activeSchoolYear || '—')}</div>
         </div>
+      </div>
+      <div style="margin-top:12px; margin-bottom:12px; text-align:center; font-size:16px; font-weight:800; text-transform:uppercase; margin-bottom:8px">
+        PROPOSITIONS DE FIN D'ANNÉE
       </div>
       <div class="table-wrap" style="overflow-x:auto">
       <table>
@@ -1609,7 +1612,7 @@ export function setupTitulaire(container, state, render, supabase) {
             const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
             const nameStyle = r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
             const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
-            const decision = String(r.decision || passLabel);
+            const decision = String(r.decision || (editable ? passLabel : ''));
             const age = r.s?.age ?? r.s?.age_ans ?? '—';
             const scolariteRaw = r.s?.annees_scolarite ?? r.s?.scolarite ?? r.s?.annee_scolarite ?? '';
             const scolarite = scolariteRaw !== '' && scolariteRaw != null ? String(scolariteRaw).padStart(2, '0') : '—';
@@ -1737,6 +1740,7 @@ export function setupTitulaire(container, state, render, supabase) {
           <h3 style="margin:0;flex:1">Propositions de fin d'année — ${esc(classLabel(cls))}</h3>
           <button class="btn ${finAnneeTab==='liste'?'':'secondary'}" data-action="fin-annee-tab" data-tab="liste">📋 Feuille 1 — Liste nominative</button>
           <button class="btn ${finAnneeTab==='stats'?'':'secondary'}" data-action="fin-annee-tab" data-tab="stats">📊 Feuille 2 — Tableau Statistique</button>
+          <button class="btn secondary" data-action="open-redoubler-modal">🔄 Redoubler un élève</button>
         </div>
         <div id="finAnneeListePanel" style="margin-top:12px;${finAnneeTab==='liste'?'':'display:none'}">
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -4096,3 +4100,100 @@ export function setupTitulaire(container, state, render, supabase) {
 
   renderSubView('maclasse');
 }
+
+// Redoubler un élève — modal with checkboxes
+function openRedoublerModal() {
+  const modal = document.getElementById('redoublerModal');
+  if (!modal) return;
+  modal.style.display = 'block';
+  document.body.classList.add('app-modal-open');
+  renderRedoublerList();
+}
+function closeRedoublerModal() {
+  const modal = document.getElementById('redoublerModal');
+  if (modal) {
+    modal.style.display = 'none';
+    document.body.classList.remove('app-modal-open');
+  }
+}
+function renderRedoublerList() {
+  const container = document.getElementById('redoublerBody');
+  if (!container || !currentPropRows) return;
+  const nextClass = finAnneeNextClass(currentClass);
+  const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
+  container.innerHTML = `
+    <table style="width:100%;border-collapse:collapse;font-size:10px;max-height:500px;overflow:auto">
+      <thead>
+        <tr style="background:#f1f5f9;padding:4px">
+          <th style="width:40px;text-align:center;padding:4px">N°</th>
+          <th style="width:200px;padding:4px">Nom et Prénom(s)</th>
+          <th style="width:60px;text-align:center;padding:4px">Moyenne</th>
+          <th style="width:40px;text-align:center;padding:4px">Redoublant</th>
+        </thead>
+        <tbody>
+          ${currentPropRows.map((r, i) => {
+            const decision = r.decision || passLabel;
+            const isRedoublant = decision && (decision === 'Redoublant' || decision === 'Redouble');
+            const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
+            return `<tr style="border-bottom:1px solid #eee">
+              <td style="text-align:center;padding:4px">${i + 1}</td>
+              <td style="padding:4px;${r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700'}">${esc(r.s.full_name || '')}</td>
+              <td style="text-align:center;padding:4px">${annualTxt}</td>
+              <td style="text-align:center;padding:4px">
+                <label style="display:flex;align-items:center;gap:4px">
+                  <input type="checkbox" class="redoubler-checkbox" data-student-id="${esc(r.s.id)}" ${isRedoublant ? 'checked' : ''} style="margin:0">
+                  Oui
+                </label>
+              </td>
+            </tr>`;
+          }).join('')}
+          ${!currentPropRows.length ? `<tr><td colspan="4" style="text-align:center;padding:8px">Aucun élève</td></tr>` : ''}
+        </tbody>
+      </table>`;
+}
+function saveRedoublerElèves() {
+  const checkboxes = document.querySelectorAll('.redoubler-checkbox:checked');
+  const unchecked = document.querySelectorAll('.redoubler-checkbox:not(:checked)');
+  checkboxes.forEach(checkbox => {
+    const studentId = checkbox.dataset.studentId;
+    if (studentId) {
+      const row = currentPropRows.find(r => String(r.s.id) === String(studentId));
+      if (row) {
+        row.decision = 'Redoublant';
+        setStudentDecision(finAnneeState, row, finAnneeNextClass(currentClass));
+      }
+    }
+  });
+  unchecked.forEach(checkbox => {
+    const studentId = checkbox.dataset.studentId;
+    if (studentId) {
+      const row = currentPropRows.find(r => String(r.s.id) === String(studentId));
+      if (row) {
+        row.decision = passLabel || 'Passe';
+        setStudentDecision(finAnneeState, row, finAnneeNextClass(currentClass));
+      }
+    }
+  });
+  saveFinAnneeState(currentClass.id, finAnneeState);
+  currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState, { nextClass: finAnneeNextClass(currentClass) });
+  closeRedoublerModal();
+  renderProposition();
+  showStatus('Modifications enregistrées.', 'success');
+}
+document.addEventListener('click', (e) => {
+  const action = e.target.closest('[data-action]');
+  if (!action) return;
+  const act = action.dataset.action;
+  if (act === 'open-redoubler-modal') {
+    openRedoublerModal();
+    return;
+  }
+  if (act === 'close-redoubler-modal') {
+    closeRedoublerModal();
+    return;
+  }
+  if (act === 'save-redoubler') {
+    saveRedoublerElèves();
+    return;
+  }
+});
