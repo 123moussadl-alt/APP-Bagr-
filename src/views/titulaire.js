@@ -575,7 +575,9 @@ export function setupTitulaire(container, state, render, supabase) {
 
     const list = sortStudents(students || []);
     currentStudents = list;
+    const isExamClassLevel = isExamClass(cls);
     const isCM2Class = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
+    const extraColumnCount = (isExamClassLevel ? 2 : 0) + (isCM2Class ? 2 : 0);
 
     viewContainer.innerHTML = `
       <div class="card">
@@ -585,7 +587,7 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Sexe</th><th>Statut</th><th>EDF</th><th>Handicap</th>${isCM2Class ? '<th>Date de naissance</th><th>Lieu de naissance</th><th>Option CEP</th>' : ''}<th>Actions</th></tr></thead>
+            <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Sexe</th><th>Statut</th><th>EDF</th><th>Handicap</th>${isExamClassLevel ? '<th>Âge</th><th>Date de naissance</th>' : ''}${isCM2Class ? '<th>Lieu de naissance</th><th>Option CEP</th>' : ''}<th>Actions</th></tr></thead>
             <tbody>
               ${list.map((s, i) => `
                 <tr>
@@ -595,13 +597,14 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td>${esc(studentStatusLabel(s))}</td>
                   <td>${s.edi ? 'Oui' : '—'}</td>
                   <td>${s.handicap && String(s.handicap).trim() ? esc(s.handicap) : '—'}</td>
-                  ${isCM2Class ? `<td>${esc(s.date_naissance || '—')}</td><td>${esc(s.lieu_naissance || '—')}</td><td>${esc(s.option_cep || '—')}</td>` : ''}
+                  ${isExamClassLevel ? `<td>${esc(s.age ?? '—')}</td><td>${esc(s.date_naissance || '—')}</td>` : ''}
+                  ${isCM2Class ? `<td>${esc(s.lieu_naissance || '—')}</td><td>${esc(s.option_cep || '—')}</td>` : ''}
                   <td>
                     <button class="btn small" data-action="edit-student" data-id="${esc(s.id)}">✏️</button>
                     <button class="btn small danger" data-action="delete-student" data-id="${esc(s.id)}">🗑</button>
                   </td>
                 </tr>
-              `).join('') || `<tr><td colspan="${isCM2Class ? 10 : 7}">Aucun élève</td></tr>`}
+              `).join('') || `<tr><td colspan="${7 + extraColumnCount}">Aucun élève</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -3211,17 +3214,18 @@ export function setupTitulaire(container, state, render, supabase) {
               <option value="Redoublant" ${currentStatus === 'Redoublant' ? 'selected' : ''}>Redoublant</option>
             </select>
           </label>
+          ${isExamLevel ? `
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Âge (années)
             <input type="number" id="stuAge" min="3" max="30" step="1" value="${esc(ageValue)}" placeholder="Ex: 11" style="width:100%;box-sizing:border-box">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Date de naissance${isCM2Level ? ' (obligatoire en CM2)' : ''}
             <input type="date" id="stuDob" value="${esc(dobValue)}" ${isCM2Level ? 'required' : ''} style="width:100%;box-sizing:border-box">
             <span id="stuDobApprox" style="font-size:11px;color:#475569;display:none">(date approximative)</span>
-          </label>
-          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Lieu de naissance${isCM2Level ? ' (obligatoire en CM2)' : ''}
-            <input type="text" id="stuLieuNaissance" value="${esc(lieuValue)}" ${isCM2Level ? 'required' : ''} placeholder="Ex: Bagré" style="width:100%;box-sizing:border-box">
-          </label>
+          </label>` : ''}
           ${isCM2Level ? `
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Lieu de naissance (obligatoire en CM2)
+            <input type="text" id="stuLieuNaissance" value="${esc(lieuValue)}" required placeholder="Ex: Bagré" style="width:100%;box-sizing:border-box">
+          </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Option CEP
             <select id="stuOptionCep" required style="width:100%;box-sizing:border-box">
               <option value="CEP seul" ${optionValue === 'CEP seul' ? 'selected' : ''}>CEP seul</option>
@@ -3320,6 +3324,14 @@ export function setupTitulaire(container, state, render, supabase) {
       return;
     }
 
+    const cls = await ensureClassForCurrentUser();
+    if (!cls) {
+      alert("Veuillez d'abord sélectionner votre école et créer/choisir votre classe avant d'ajouter vos élèves.");
+      return;
+    }
+    const isExamLevel = isExamClass(cls);
+    const isCM2Level = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
+
     const gender = query('#stuGender')?.value || 'M';
     const abandon = !!query('#stuAbandon')?.checked;
     const status = abandon
@@ -3330,27 +3342,6 @@ export function setupTitulaire(container, state, render, supabase) {
     const handicap = handicapChecked
       ? ((query('#stuHandicapType')?.value || '').trim() || 'Oui')
       : '';
-    const ageRaw = query('#stuAge')?.value;
-    let age = ageRaw === '' || ageRaw == null ? null : normalizeStudentAge(ageRaw);
-    let dateNaissance = (query('#stuDob')?.value || '').trim();
-    const lieuNaissance = (query('#stuLieuNaissance')?.value || '').trim();
-    const optionCep = (query('#stuOptionCep')?.value || '').trim();
-
-    if (age == null && dateNaissance) {
-      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateNaissance);
-      if (match) {
-        const year = Number(match[1]);
-        const month = Number(match[2]);
-        const day = Number(match[3]);
-        const now = new Date();
-        let computed = now.getFullYear() - year;
-        if (now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day)) computed -= 1;
-        if (computed >= 0) age = computed;
-      }
-    }
-    if (age != null && !dateNaissance) {
-      dateNaissance = `${new Date().getFullYear() - age}-01-01`;
-    }
 
     const values = {
       nom,
@@ -3360,15 +3351,40 @@ export function setupTitulaire(container, state, render, supabase) {
       gender,
       statut: status,
       status,
-      age,
-      date_naissance: dateNaissance || null,
-      lieu_naissance: lieuNaissance || null,
-      option_cep: optionCep || null,
       is_edf: isEdf,
       edi: isEdf,
       is_handicap: handicapChecked,
       handicap
     };
+
+    if (isExamLevel) {
+      const ageRaw = query('#stuAge')?.value;
+      let age = ageRaw === '' || ageRaw == null ? null : normalizeStudentAge(ageRaw);
+      let dateNaissance = (query('#stuDob')?.value || '').trim();
+
+      if (age == null && dateNaissance) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateNaissance);
+        if (match) {
+          const year = Number(match[1]);
+          const month = Number(match[2]);
+          const day = Number(match[3]);
+          const now = new Date();
+          let computed = now.getFullYear() - year;
+          if (now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day)) computed -= 1;
+          if (computed >= 0) age = computed;
+        }
+      }
+      if (age != null && !dateNaissance) {
+        dateNaissance = `${new Date().getFullYear() - age}-01-01`;
+      }
+      if (age != null) values.age = age;
+      if (dateNaissance) values.date_naissance = dateNaissance;
+
+      if (isCM2Level) {
+        values.lieu_naissance = (query('#stuLieuNaissance')?.value || '').trim() || null;
+        values.option_cep = (query('#stuOptionCep')?.value || '').trim() || null;
+      }
+    }
 
     if (submit) {
       submit.disabled = true;
@@ -3377,13 +3393,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
     const isEdit = !!editingId;
     try {
-      const cls = await ensureClassForCurrentUser();
-      if (!cls) {
-        alert("Veuillez d'abord sélectionner votre école et créer/choisir votre classe avant d'ajouter vos élèves.");
-        return;
-      }
-      const clsLevel = String(cls.level || cls.niveau || cls.name || '').toUpperCase();
-      if (clsLevel.includes('CM2')) {
+      if (isCM2Level) {
         if (!values.date_naissance) {
           alert('La date de naissance est obligatoire pour la classe CM2.');
           return;
