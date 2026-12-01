@@ -35,7 +35,8 @@ const viewModules = {
   'chef-personnel': () => import('./views/chef-personnel.js'),
   statisticien: () => import('./views/statisticien.js'),
   'responsable-examens': () => import('./views/responsable-examens.js'),
-  'admin-principal': () => import('./views/admin-principal.js')
+  'admin-principal': () => import('./views/admin-principal.js'),
+  'agent-bureau-ceb': () => import('./views/agent-bureau-ceb.js')
 };
 
 const state = {
@@ -314,6 +315,7 @@ const viewExports = {
   statisticien: 'Statisticien',
   'responsable-examens': 'ResponsableExamens',
   'admin-principal': 'AdminPrincipal',
+  'agent-bureau-ceb': 'AgentBureauCEB',
   landing: 'Landing',
   forgot: 'ForgotPassword'
 };
@@ -1470,7 +1472,8 @@ function viewForRole(role) {
     chef_ceb: 'chef-ceb',
     chef_personnel: 'chef-personnel',
     statisticien: 'statisticien',
-    responsable_examens: 'responsable-examens'
+    responsable_examens: 'responsable-examens',
+    agent_bureau_ceb: 'agent-bureau-ceb'
   }[role] || 'dashboard';
 }
 

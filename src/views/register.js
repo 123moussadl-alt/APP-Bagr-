@@ -47,8 +47,14 @@ export function renderRegister({ onLogin, onRegister }) {
             <label>Fonction</label>
             <select name="role" id="roleSelect" required>
               <option value="">-- Choisir une fonction --</option>
-              <option value="titulaire">Agent</option>
-              <option value="responsable_examens">Responsable des Examens et Concours</option>
+              <option value="titulaire">Agent / Titulaire de classe</option>
+              <option value="directeur">Directeur / Directrice d'école</option>
+              <option value="chef_ceb">Chef de la CEB</option>
+              <option value="encadreur">Encadreur pédagogique</option>
+              <option value="chef_personnel">Chef du personnel</option>
+              <option value="statisticien">Statisticien</option>
+              <option value="responsable_examens">Responsable examens et concours</option>
+              <option value="agent_bureau_ceb">Agent de bureau CEB</option>
             </select>
             <small>Les autres fonctions sont attribuées par un administrateur après vérification.</small>
           </div>
@@ -197,7 +203,7 @@ export function setupRegister(container, { onLogin, onRegister }) {
     const role = roleSelect ? roleSelect.value : '';
     const needsSchool = role === 'titulaire' || role === 'directeur';
     const isEncadreur = role === 'encadreur';
-    const isDistrictRole = ['chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens'].includes(role);
+    const isDistrictRole = ['chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'agent_bureau_ceb'].includes(role);
     const canAssignClass = role === 'titulaire' || role === 'directeur';
     const hasClassLevel = classLevelSelect && classLevelSelect.value && classLevelSelect.value !== 'Aucune';
 
