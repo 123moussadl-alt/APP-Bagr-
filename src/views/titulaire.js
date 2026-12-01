@@ -2911,6 +2911,12 @@ export function setupTitulaire(container, state, render, supabase) {
     recomputeExamAverages();
     if (field === 'age' && row) {
       await saveSportAge(supabase, studentId, row.age);
+      // Two-way sync: approximate DOB from entered age
+      if (row.age != null && row.age !== '') {
+        const examYear = new Date().getFullYear();
+        const approxDob = `${examYear - row.age}-01-01`;
+        try { await supabase.from('students').update({ date_naissance: approxDob }).eq('id', studentId).is('date_naissance', null); } catch (e) { /* ignore */ }
+      }
       if (row.age == null || row.age === '') input.value = '';
     }
     await saveSportRecords(supabase, examSession.id, examSportRecords);
@@ -3018,10 +3024,11 @@ export function setupTitulaire(container, state, render, supabase) {
             <input type="number" id="stuAge" min="6" max="25" step="1" value="${esc(ageValue)}" placeholder="Ex: 11">
           </div>
           ` : ''}
-          ${isCM2 ? `
+          ${isExamCls ? `
           <div class="form-group">
-            <label>Date de naissance (obligatoire en CM2)</label>
-            <input type="date" id="stuDob" value="${isEdit && student.date_naissance ? esc(student.date_naissance) : ''}" required>
+            <label>Date de naissance${isCM2 ? ' (obligatoire en CM2)' : ''}</label>
+            <input type="date" id="stuDob" value="${isEdit && student.date_naissance ? esc(student.date_naissance) : ''}" ${isCM2 ? 'required' : ''}>
+            <span id="stuDobApprox" style="font-size:11px;color:#475569;margin-top:2px;display:none">(approx.)</span>
           </div>
           <div class="form-group">
             <label>Lieu de naissance (obligatoire en CM2)</label>
@@ -3062,6 +3069,39 @@ export function setupTitulaire(container, state, render, supabase) {
 
     const form = viewContainer.querySelector('#studentForm');
     if (form) form.addEventListener('submit', saveStudentFromForm);
+
+    // Two-way sync: Date de naissance <-> Âge
+    const ageInput = viewContainer.querySelector('#stuAge');
+    const dobInput = viewContainer.querySelector('#stuDob');
+    const approxEl = viewContainer.querySelector('#stuDobApprox');
+    const examYear = new Date().getFullYear();
+    const computeAgeFromDob = (dob) => {
+      if (!dob) return '';
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob);
+      if (!m) return '';
+      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+      const now = new Date();
+      let age = now.getFullYear() - y;
+      if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) age -= 1;
+      return age >= 0 ? age : '';
+    };
+    if (dobInput) {
+      dobInput.addEventListener('change', () => {
+        const age = computeAgeFromDob(dobInput.value);
+        if (ageInput && age !== '') ageInput.value = age;
+        if (approxEl) approxEl.style.display = 'none';
+      });
+    }
+    if (ageInput) {
+      ageInput.addEventListener('input', () => {
+        const v = parseInt(ageInput.value, 10);
+        if (!Number.isFinite(v) || v < 0) return;
+        if (dobInput) {
+          dobInput.value = `${examYear - v}-01-01`;
+          if (approxEl) approxEl.style.display = 'inline';
+        }
+      });
+    }
   }
 
   async function saveStudentFromForm(e) {
@@ -3084,11 +3124,28 @@ export function setupTitulaire(container, state, render, supabase) {
     const isCM2Class = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
     const isExamCls = isExamClass(cls);
     const ageInput = viewContainer.querySelector('#stuAge');
-    const age = isExamCls ? normalizeStudentAge(ageInput && ageInput.value) : null;
+    const ageFromInput = isExamCls ? normalizeStudentAge(ageInput && ageInput.value) : null;
     const dobInput = viewContainer.querySelector('#stuDob');
     const lieuInput = viewContainer.querySelector('#stuLieuNaissance');
     const optionCepInput = viewContainer.querySelector('#stuOptionCep');
-    const dateNaissance = (dobInput && dobInput.value || '').trim();
+    let dateNaissance = (dobInput && dobInput.value || '').trim();
+    // Two-way sync: if age given but no DOB, compute approximate DOB
+    if (isExamCls && !dateNaissance && ageFromInput != null) {
+      const examYear = new Date().getFullYear();
+      dateNaissance = `${examYear - ageFromInput}-01-01`;
+    }
+    // If DOB given but no age, compute age
+    let age = ageFromInput;
+    if (isExamCls && age == null && dateNaissance) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateNaissance);
+      if (m) {
+        const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+        const now = new Date();
+        let a = now.getFullYear() - y;
+        if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) a -= 1;
+        age = a >= 0 ? a : null;
+      }
+    }
     const lieuNaissance = (lieuInput && lieuInput.value || '').trim();
     const optionCep = (optionCepInput && optionCepInput.value || '').trim();
     if (isCM2Class && !dateNaissance) { alert('La date de naissance est obligatoire pour la classe CM2.'); return; }
@@ -3098,8 +3155,8 @@ export function setupTitulaire(container, state, render, supabase) {
     const studentId = editingId;
     const payload = {
       full_name, gender, status, edi, handicap,
-      ...(isExamCls ? { age } : {}),
-      ...(isCM2Class ? { date_naissance: dateNaissance || null, lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
+      ...(isExamCls ? { age, date_naissance: dateNaissance || null } : {}),
+      ...(isCM2Class ? { lieu_naissance: lieuNaissance || null, option_cep: optionCep } : {})
     };
     const key = cacheKeys.students(cls.id);
     const submit = viewContainer.querySelector('#studentForm button[type="submit"]');
