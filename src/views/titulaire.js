@@ -293,8 +293,9 @@ export function setupTitulaire(container, state, render, supabase) {
       .order('name');
     if (classes && classes.length > 0) return classes[0];
     if (state.classe && (!pcid || String(state.classe.id) === String(pcid))) return state.classe;
-    // Repli mode démo (classe créée localement dans la session)
-    return localClass;
+    // Repli mode démo (classe créée localement dans la session) — uniquement en mode démo
+    if (isDemoMode) return localClass;
+    return null;
   }
 
   async function renderSubView(view) {
@@ -389,15 +390,30 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function renderClassSetup() {
     const schoolId = state.profile && state.profile.school_id;
+    let schools = [];
+    if (!schoolId) {
+      const { data } = await supabase.from('schools').select('id,name').order('name');
+      schools = data || [];
+    }
     let available = [];
     if (schoolId) {
       const { data } = await supabase.from('classes').select('*').eq('school_id', schoolId);
       available = (data || []).filter(c => !c.titulaire_id);
     }
+    const schoolSelector = !schoolId ? `
+      <div class="form-group">
+        <label>École (à sélectionner)</label>
+        <select id="setupSchoolSelect">
+          <option value="">-- Choisir votre école --</option>
+          ${schools.map(s => `<option value="${esc(s.id)}" data-name="${esc(s.name)}">${esc(s.name)}</option>`).join('')}
+        </select>
+        <small>Sélectionnez votre école pour créer votre classe.</small>
+      </div>` : '';
     viewContainer.innerHTML = `
-      <div class="card">
-        <h3>Créer / Choisir ma classe</h3>
-        <p>Aucune classe ne vous est encore attribuée. Créez votre classe (rattachée à votre école) ou choisissez une classe existante non attribuée.</p>
+      <div class="card" style="border:2px solid #f59e0b;background:#fffbeb">
+        <h3 style="color:#92400e">⚠️ Nouvelle année scolaire</h3>
+        <p style="font-weight:700;color:#92400e">Veuillez sélectionner votre école et créer / choisir votre classe avant d'ajouter vos élèves.</p>
+        ${schoolSelector}
         <div class="form-group">
           <label>Niveau de la classe</label>
           <select id="newClassLevel">
@@ -440,7 +456,14 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   async function createClass() {
-    const schoolId = state.profile && state.profile.school_id;
+    let schoolId = state.profile && state.profile.school_id;
+    const setupSchoolSelect = viewContainer.querySelector('#setupSchoolSelect');
+    if (!schoolId && setupSchoolSelect && setupSchoolSelect.value) {
+      schoolId = setupSchoolSelect.value;
+      const schoolName = setupSchoolSelect.selectedOptions[0]?.dataset?.name || '';
+      if (state.profile) { state.profile.school_id = schoolId; state.profile.schoolName = schoolName; state.profile.ecole_nom = schoolName; }
+      try { await supabase.from('profiles').update({ school_id: schoolId, ecole_id: schoolId, ecole_nom: schoolName }).eq('id', state.user.id); } catch (e) { /* ignore */ }
+    }
     const level = (viewContainer.querySelector('#newClassLevel') && viewContainer.querySelector('#newClassLevel').value) || 'CP1';
     const division = ((viewContainer.querySelector('#newClassDivision') && viewContainer.querySelector('#newClassDivision').value) || '').trim().toUpperCase();
     const name = ((viewContainer.querySelector('#newClassName') && viewContainer.querySelector('#newClassName').value) || '').trim()
@@ -2980,6 +3003,11 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function openStudentForm(student) {
     const isEdit = !!student;
+    const cls = await getMyClass();
+    if (!cls && !isEdit) {
+      alert('Veuillez d\'abord sélectionner votre école et créer/choisir votre classe avant d\'ajouter vos élèves.');
+      return;
+    }
     editingId = isEdit ? student.id : null;
     const clsLevel = String(currentClass?.level || localClass?.level || myClassLevel || '').toUpperCase();
     const clsName = String(currentClass?.name || localClass?.name || '').toUpperCase();
@@ -3179,6 +3207,8 @@ export function setupTitulaire(container, state, render, supabase) {
 
     // Le formulaire / la liste est déjà à jour : l'écriture Supabase se fait en fond.
     await pending;
+    try { invalidateTable('students'); } catch (e) { /* ignore */ }
+    await renderEleves();
   }
 
   async function detectNotesCols() {
