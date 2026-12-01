@@ -17,7 +17,7 @@ import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { stampHTMLForProfile } from '../utils/stamp.js';
 import {
   computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, computeBilanNumbers,
-  renderEffectifsToolbarHTML, wireEffectifsInputs
+  renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
@@ -1896,6 +1896,13 @@ export function setupDirecteur(container, state, render, supabase) {
       } else {
         renderBilanCards();
         if (selectedBilanEntry) {
+          const getSubjectRows = () => {
+            const numbers = computeBilanNumbers({
+              students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
+              notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: {}
+            });
+            return numbers && numbers.subjectRows ? numbers.subjectRows : [];
+          };
           wireEffectifsInputs({
             container: viewContainer,
             classId: selectedBilanEntry.cls.id,
@@ -1906,7 +1913,8 @@ export function setupDirecteur(container, state, render, supabase) {
               students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
               notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
             }),
-            onSaved: () => renderBilanCards()
+            onSaved: () => renderBilanCards(),
+            getSubjectRows
           });
         }
       }
@@ -2288,6 +2296,13 @@ export function setupDirecteur(container, state, render, supabase) {
         { orientation }
       );
       if (mode === 'class' && classEffectifs && classData) {
+        const getSubjectRows = () => {
+          const numbers = computeBilanNumbers({
+            students: classData.students, subjects: classData.subjects,
+            notes: classData.notes, term, effectifs: {}
+          });
+          return numbers && numbers.subjectRows ? numbers.subjectRows : [];
+        };
         wireEffectifsInputs({
           container: viewContainer,
           classId: classData.cls.id,
@@ -2297,7 +2312,9 @@ export function setupDirecteur(container, state, render, supabase) {
           getNumbers: values => computeBilanNumbers({
             students: classData.students, subjects: classData.subjects,
             notes: classData.notes, term, effectifs: values
-          })
+          }),
+          onSaved: () => renderBilanCards(),
+          getSubjectRows
         });
       }
     });

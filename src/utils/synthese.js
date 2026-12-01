@@ -639,12 +639,66 @@ export function applyBilanEffectifs(sheetEl, numbers) {
 }
 
 /** Relie les champs de la barre d'outils à la feuille et à Supabase. */
+export function findPaiSubjectRow(subjectRows, discipline) {
+  const normalized = normalizePaiDiscipline(discipline);
+  if (!normalized) return null;
+  return (subjectRows || []).find(row => row && row.tComp > 0 && normalizePaiDiscipline(row.name) === normalized) || null;
+}
+
+export function syncPaiToolbarRate(container, subjectRows) {
+  const disc = container.querySelector('#paiDiscipline');
+  const tauxTrimInput = container.querySelector('#paiTauxTrim');
+  const tauxDepartInput = container.querySelector('#paiTaux, #paiTauxDepart');
+  const ecartEl = container.querySelector('#paiEcart');
+  if (!disc || !tauxTrimInput) return null;
+  const match = findPaiSubjectRow(subjectRows, disc.value);
+  if (match) {
+    tauxTrimInput.readOnly = true;
+    tauxTrimInput.value = String(match.pctT);
+  } else {
+    tauxTrimInput.readOnly = false;
+    if (tauxTrimInput.value === '') tauxTrimInput.value = '0';
+  }
+  if (ecartEl) {
+    const tauxTrim = tauxTrimInput.value !== '' ? parseFloat(String(tauxTrimInput.value).replace(',', '.')) : NaN;
+    const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(String(tauxDepartInput.value).replace(',', '.')) : NaN;
+    if (Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
+      const ec = Math.round((tauxTrim - tauxDepart) * 100) / 100;
+      ecartEl.textContent = (ec >= 0 ? '+' : '') + ec.toFixed(2) + '%';
+      ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
+    } else {
+      ecartEl.textContent = '—';
+      ecartEl.style.color = '';
+    }
+  }
+  return match;
+}
+
+export function wirePaiToolbarAutoFill({ container, getSubjectRows }) {
+  if (!container) return { recompute: () => null };
+  const disc = container.querySelector('#paiDiscipline');
+  const tauxTrimInput = container.querySelector('#paiTauxTrim');
+  const tauxDepartInput = container.querySelector('#paiTaux, #paiTauxDepart');
+  const getRows = () => (typeof getSubjectRows === 'function' ? (getSubjectRows() || []) : []);
+  const recompute = () => syncPaiToolbarRate(container, getRows());
+  if (disc) disc.addEventListener('input', recompute);
+  if (tauxTrimInput) tauxTrimInput.addEventListener('input', recompute);
+  if (tauxDepartInput) tauxDepartInput.addEventListener('input', recompute);
+  recompute();
+  return { recompute };
+}
+
 export function wireEffectifsInputs({ container, classId, term, effectifs, getNumbers, supabase, onChange, onSaved }) {
   const fields = Array.from(container.querySelectorAll('[data-eff-field]'));
-  if (!fields.length) return;
   const statusEl = container.querySelector('[data-eff-status]');
   const sheet = container.querySelector('.synthese-sheet');
   let timer = null;
+
+  const currentSubjectRows = () => {
+    if (typeof getNumbers !== 'function') return [];
+    const numbers = getNumbers(effectifs);
+    return (numbers && numbers.subjectRows) ? numbers.subjectRows : [];
+  };
 
   const updateTotals = () => {
     const totals = effectifTotals(effectifs);
@@ -655,9 +709,11 @@ export function wireEffectifsInputs({ container, classId, term, effectifs, getNu
   };
 
   const refresh = () => {
-    if (sheet && typeof getNumbers === 'function') {
-      applyBilanEffectifs(sheet, getNumbers(effectifs));
+    const numbers = (typeof getNumbers === 'function') ? getNumbers(effectifs) : null;
+    if (sheet && numbers) {
+      applyBilanEffectifs(sheet, numbers);
     }
+    syncPaiToolbarRate(container, numbers?.subjectRows || []);
     if (typeof onChange === 'function') onChange(effectifs);
   };
 
@@ -672,6 +728,8 @@ export function wireEffectifsInputs({ container, classId, term, effectifs, getNu
     }
     if (typeof onSaved === 'function') onSaved(effectifs);
   };
+
+  wirePaiToolbarAutoFill({ container, getSubjectRows: currentSubjectRows });
 
   fields.forEach(input => {
     input.addEventListener('input', () => {

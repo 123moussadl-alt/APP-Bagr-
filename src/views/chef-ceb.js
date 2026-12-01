@@ -12,7 +12,7 @@ import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import {
   computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
-  renderEffectifsToolbarHTML, wireEffectifsInputs
+  renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
 } from '../utils/synthese.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
@@ -162,7 +162,11 @@ export function setupChefCEB(container, state, render, supabase) {
         term,
         effectifs,
         supabase,
-        getNumbers: values => computeBilanNumbers({ students, subjects, notes, term, effectifs: values })
+        getNumbers: values => computeBilanNumbers({ students, subjects, notes, term, effectifs: values }),
+        getSubjectRows: () => {
+          const numbers = computeBilanNumbers({ students, subjects, notes, term, effectifs: {} });
+          return numbers && numbers.subjectRows ? numbers.subjectRows : [];
+        }
       });
     };
     try { await swrQuery(key, loader, applyBilan); }

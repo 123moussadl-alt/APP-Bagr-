@@ -1958,8 +1958,11 @@ export function setupTitulaire(container, state, render, supabase) {
         tauxTrimInput.readOnly = true;
         tauxTrimInput.value = String(matched.pctT);
       } else {
-        if (tauxTrimInput.readOnly) tauxTrimInput.value = manualTauxTrim;
+        const wasReadonly = tauxTrimInput.readOnly;
         tauxTrimInput.readOnly = false;
+        if (wasReadonly || tauxTrimInput.value === '') {
+          tauxTrimInput.value = '0';
+        }
       }
       updateEcart();
     };
