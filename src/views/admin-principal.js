@@ -129,7 +129,10 @@ export function renderAdminPrincipal(state) {
             <div class="admin-card admin-danger" style="margin-top:16px">
               <h2>🔒 Clôturer l’année scolaire</h2>
               <p class="admin-muted" style="color:#7f1d1d">Action sensible. Elle supprime les <strong>données académiques/opérationnelles</strong> de l’année terminée : notes, élèves, présences/registres d’appel, arrêts mensuels, bilans mensuels agents, présences agents, examens blancs et scores, matières, classes/liaisons enseignants, bilans/synthèses. <strong>TOUS les comptes utilisateurs (profiles/auth), identifiants/mots de passe, rôles, signatures bleues, cachets numériques, écoles et paramètres plateforme sont strictement conservés.</strong> Les liens de classe obsolètes des profils sont nettoyés pour que les enseignants puissent choisir/créer leur nouvelle classe.</p>
-              <button type="button" class="btn btn-3d" id="closureOpenBtn" style="background:#b91c1c;color:#fff">🔒 Clôturer l'année scolaire</button>
+              <div style="display:flex;flex-direction:column;gap:2px">
+                <button type="button" class="btn btn-3d" id="closureOpenBtn" style="background:#b91c1c;color:#fff">🔒 Clôturer l'année scolaire</button>
+                <span class="btn-caption">Efface les données académiques, conserve les comptes et écoles.</span>
+              </div>
               <p id="closureStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
               <div id="closureSummary" style="margin-top:10px"></div>
             </div>

@@ -442,7 +442,10 @@ export function setupEncadreur(container, state, render, supabase) {
               <select id="encRegMonth" style="width:100%"><option value="">-- Choisir --</option></select>
             </div>
             <button class="btn" onclick="window.print()">🖨️ Imprimer / PDF</button>
-            <button type="button" class="btn" data-action="visa-encadreur">✍️ Viser le mois</button>
+            <div style="display:flex;flex-direction:column;gap:2px">
+              <button type="button" class="btn" data-action="visa-encadreur">✍️ Viser (Vu ce jour)</button>
+              <span class="btn-caption">Appose votre signature bleue et la date du jour.</span>
+            </div>
           </div>
         </div>
         <div class="card" style="margin-top:16px">

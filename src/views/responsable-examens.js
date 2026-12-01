@@ -81,7 +81,10 @@ export function renderResponsableExamens(state, render, supabase) {
                   </select>
                 </div>
                 <div class="top-actions">
-                  <button type="button" class="btn secondary" data-action="re-sport-print">🖨️ Imprimer / PDF</button>
+                  <div style="display:flex;flex-direction:column;gap:2px">
+                    <button type="button" class="btn secondary" data-action="re-sport-print">🖨️ Imprimer / PDF</button>
+                    <span class="btn-caption">Imprime la fiche EPS au format A4.</span>
+                  </div>
                   <button type="button" class="btn" data-action="re-sport-csv">📊 Exporter Excel</button>
                 </div>
               </div>

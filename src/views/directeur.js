@@ -1398,7 +1398,10 @@ export function setupDirecteur(container, state, render, supabase) {
             <button class="btn" data-action="dir-reg-preview">👁 Aperçu</button>
             <button class="btn" data-action="dir-reg-csv">📥 Excel/CSV</button>
             <button class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
-            <button type="button" class="btn" data-action="visa-directeur">✍️ Viser</button>
+            <div style="display:flex;flex-direction:column;gap:2px">
+              <button type="button" class="btn" data-action="visa-directeur">✍️ Viser (Vu ce jour)</button>
+              <span class="btn-caption">Appose votre signature bleue et la date du jour.</span>
+            </div>
           </div>
           <p id="dirRegStatus" role="status" aria-live="polite" style="margin:10px 0 0"></p>
         </div>

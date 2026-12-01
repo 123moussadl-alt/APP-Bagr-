@@ -1555,7 +1555,10 @@ export function setupTitulaire(container, state, render, supabase) {
             </select>
           </div>
           <button class="btn" data-action="preview-synth">👁 Aperçu</button>
-          <button class="btn" data-action="save-pai">💾 Enregistrer les modifications de la fiche synthèse</button>
+          <div style="display:flex;flex-direction:column;gap:2px">
+            <button class="btn" data-action="save-pai">💾 Enregistrer le PAI</button>
+            <span class="btn-caption">Enregistre le PAI et met à jour la fiche synthèse.</span>
+          </div>
           <button class="btn" data-action="csv-synth">📥 Excel/CSV</button>
           <button class="btn" data-action="synth-pdf">📄 Exporter en PDF</button>
           <button class="btn secondary" data-action="synth-word">📝 Exporter en Word (.doc)</button>
@@ -1917,7 +1920,10 @@ export function setupTitulaire(container, state, render, supabase) {
           }).join('')}
         </div>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn danger" data-action="cloture-mois">🛑 Arrêter / Clôturer le mois</button>
+          <div style="display:flex;flex-direction:column;gap:2px">
+            <button class="btn danger" data-action="cloture-mois">🛑 Arrêter / Clôturer le mois</button>
+            <span class="btn-caption">Valide et clôt le mois sélectionné pour la classe.</span>
+          </div>
         </div>
       </div>
       ${dayPanel}
