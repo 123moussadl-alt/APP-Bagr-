@@ -56,7 +56,7 @@ export function renderRegister({ onLogin, onRegister }) {
               <option value="responsable_examens">Responsable examens et concours</option>
               <option value="agent_bureau_ceb">Agent de bureau CEB</option>
             </select>
-            <small>Les autres fonctions sont attribuées par un administrateur après vérification.</small>
+            <small>Sélectionnez votre fonction puis remplissez les champs correspondants.</small>
           </div>
           <div class="form-group">
             <label>Emploi</label>

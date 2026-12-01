@@ -1777,10 +1777,6 @@ async function ensureSharedClass({ schoolId, level, name, division, teacherId, t
 }
 
 async function handleRegister({ identifiant, password, matricule, nom, prenom, sexe, role, emploi, schoolName, schoolId: selectedSchoolId, classLevel, className, divisionClasse, whatsapp, classId, followedSchools, structure, lieuTravail }) {
-  if (role !== 'titulaire') {
-    showToast('Les autres fonctions sont attribuées par un administrateur après vérification.');
-    throw new Error('role_registration_requires_admin');
-  }
   const cleanId = (identifiant || '').trim();
   const email = toInternalEmail(cleanId);
   const isSchoolRole = role === 'titulaire' || role === 'directeur';
