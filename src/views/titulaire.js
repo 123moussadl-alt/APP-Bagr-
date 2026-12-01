@@ -1562,7 +1562,7 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
         </div>
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
-        ${renderEffectifsToolbarHTML({ effectifs, term })}
+        ${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}
       </div>
       <div class="card" style="margin-top:16px">
         <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}</div>

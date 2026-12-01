@@ -2246,7 +2246,7 @@ export function setupDirecteur(container, state, render, supabase) {
             <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
             <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
           </div>
-          ${mode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term }) : ''}
+          ${mode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term, pai: details && details.pai, subjects: classData && classData.subjects }) : ''}
         </div>
         <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
       `;

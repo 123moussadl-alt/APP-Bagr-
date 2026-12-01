@@ -355,14 +355,14 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
 
-      <div class="synthese-average-layout" style="display:grid;grid-template-columns:minmax(0,2fr) minmax(230px,1fr);gap:10px;align-items:start;width:100%;margin:0 0 10px">
+      <div class="synthese-average-layout" style="display:grid;grid-template-columns:minmax(0,72%) minmax(0,28%);gap:10px;align-items:start;width:100%;margin:0 0 10px">
         <section class="synthese-average-panel synthese-average-distribution" style="border:1px solid #000;padding:6px;background:#fff">
           <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">Nombre d'élèves par moyenne</div>
           <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:9pt">
             <tbody>
               <tr>
-                <td style="width:78px;border:1px solid #000;padding:4px 5px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:9.5pt">Moyenne</td>
-                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)}" style="border:1px solid #000;min-width:28px;padding:4px 5px;text-align:center;font-size:9.5pt">${b.label}</td>`).join('')}
+                <td style="width:78px;border:1px solid #000;padding:4px 5px;background:#ffffff;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne</td>
+                ${brackets.map(b => `<td class="average-score-cell ${averageBandClass(b.label)}" style="border:1px solid #000;min-width:32px;padding:4px 5px;text-align:center;font-size:9.5pt">${b.label}</td>`).join('')}
               </tr>
               <tr>
                 <td style="width:78px;border:1px solid #000;padding:4px 5px;font-weight:700;overflow-wrap:anywhere;font-size:9.5pt">Nombre</td>
@@ -372,10 +372,10 @@ export function renderBilanTrimestrielHTML({
           </table>
         </section>
 
-        <section class="synthese-average-panel synthese-mini-table" style="grid-row:1 / span 2;align-self:stretch;border:1px solid #000;padding:6px;background:#fff;display:flex;align-items:center">
-          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:10pt">
+        <section class="synthese-average-panel synthese-mini-table" style="grid-row:1 / span 2;align-self:stretch;border:1px solid #000;padding:4px;background:#fff;display:flex;align-items:center;width:100%">
+          <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.5pt">
             <tbody>
-              <tr><td style="width:58%;border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Forte moyenne</td><td class="synthese-strong-green" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(forte)}</td></tr>
+              <tr><td style="width:58%;border:1px solid #000;padding:2px 5px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Forte moyenne</td><td class="synthese-strong-green" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(forte)}</td></tr>
               <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Faible moyenne</td><td class="synthese-strong-red" style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt">${fmtAvg(faible)}</td></tr>
               <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Moyenne de la classe</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${fmtAvg(moyenne)}</strong></td></tr>
               <tr><td style="border:1px solid #000;padding:6px 4px;font-weight:700;overflow-wrap:anywhere;font-size:10pt">Taux de fréquentation</td><td style="border:1px solid #000;padding:6px 4px;text-align:center;font-size:10pt"><strong>${esc(attendanceText)}</strong></td></tr>
@@ -386,11 +386,11 @@ export function renderBilanTrimestrielHTML({
         <section class="synthese-average-panel synthese-pai-panel" style="grid-column:1;border:1px solid #000;padding:6px;background:#fff">
           <div style="font-weight:700;text-decoration:underline;margin-bottom:4px;font-size:10pt">PAI</div>
           <div class="synthese-pai-fields" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;align-items:end">
-            <div><strong>Discipline :</strong><br>${disciplineControl}</div>
-            <div><strong>% de début :</strong><br>${tauxControl}</div>
-            <div><strong>% du trimestre :</strong><br>${tauxTrimControl}</div>
-            <div><strong>Ecart :</strong><br><span id="paiEcart">${esc(ecartText)}</span></div>
-            <div><strong>Décision :</strong><br>${decisionControl}</div>
+             <div><strong>Discipline :</strong><br><strong>${esc(discipline || '—')}</strong></div>
+             <div><strong>% de début :</strong><br><strong>${tauxDepart != null ? tauxDepart + '%' : '—'}</strong></div>
+             <div><strong>% du trimestre :</strong><br><strong>${tauxTrimFinal != null ? tauxTrimFinal + '%' : '—'}</strong></div>
+             <div><strong>Ecart :</strong><br><span id="paiEcart">${esc(ecartText)}</span></div>
+             <div><strong>Décision :</strong><br><strong>${esc(currentDecision)}</strong></div>
           </div>
         </section>
       </div>
@@ -443,7 +443,11 @@ export function renderSyntheseHTML(props) {
 }
 
 /** Barre d'outils (non imprimable) de saisie des effectifs du trimestre actif. */
-export function renderEffectifsToolbarHTML({ effectifs, term }) {
+export function renderEffectifsToolbarHTML({ effectifs, term, pai, subjects }) {
+  const paiDiscipline = (pai && pai.discipline) ? pai.discipline : ((subjects && subjects[0]) ? subjects[0].name : '');
+  const paiTauxDepart = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? pai.taux_depart : '';
+  const paiTauxTrim = (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '') ? pai.taux_trimestre : '';
+  const paiDecision = ['Poursuivre','Fin'].includes((pai && pai.decision) || '') ? pai.decision : 'Poursuivre';
   const eff = normalizeEffectifs(effectifs);
   const totals = effectifTotals(eff);
   const field = (id, key, label, value, color = '') => `
@@ -474,6 +478,34 @@ export function renderEffectifsToolbarHTML({ effectifs, term }) {
           ${field('effCompM', 'composeGarcons', 'Garçons', eff.composeGarcons)}
           ${field('effCompF', 'composeFilles', 'Filles', eff.composeFilles, 'color:#dc2626')}
           ${totalField('effCompT', 'compose', 'Total', totals.composeTotal, 'color:#16a34a')}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <strong style="font-size:10pt">Configuration PAI</strong>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <label style="display:inline-flex;flex-direction:column;gap:2px;white-space:nowrap">
+            <span style="font-size:9pt">Discipline du PAI</span>
+            <input type="text" id="paiDiscipline" class="pai-disc" list="paiSubjectOptions" value="${esc(paiDiscipline)}" placeholder="Discipline" style="width:150px;padding:4px 6px;border:1px solid #94a3b8;border-radius:4px">
+            <datalist id="paiSubjectOptions">${(subjects || []).map(s => "<option value=\"" + esc(s.name) + "\"></option>").join("")}</datalist>
+          </label>
+          <label style="display:inline-flex;flex-direction:column;gap:2px;white-space:nowrap">
+            <span style="font-size:9pt">Taux de début (%)</span>
+            <input type="number" id="paiTaux" class="pai-taux" min="0" max="100" step="0.01" value="${paiTauxDepart}" placeholder="Ex: 45" style="width:90px;padding:4px 6px;border:1px solid #94a3b8;border-radius:4px">
+          </label>
+          <label style="display:inline-flex;flex-direction:column;gap:2px;white-space:nowrap">
+            <span style="font-size:9pt">Taux du trimestre (%)</span>
+            <span style="display:inline-flex;align-items:center;gap:2px">
+              <input type="number" id="paiTauxTrim" class="pai-taux" min="0" max="100" step="0.01" value="${paiTauxTrim}" placeholder="Ex: 50" style="width:90px;padding:4px 6px;border:1px solid #94a3b8;border-radius:4px">
+              <strong>%</strong>
+            </span>
+          </label>
+          <label style="display:inline-flex;flex-direction:column;gap:2px;white-space:nowrap">
+            <span style="font-size:9pt">Décision</span>
+            <select id="paiDecision" class="pai-decision" aria-label="Décision PAI" style="width:110px;padding:4px 6px;border:1px solid #94a3b8;border-radius:4px">
+              ${["Poursuivre","Fin"].map(o => "<option value=\"" + o + "\""+(o===paiDecision?" selected":"")+">"+o+"</option>").join("")}
+            </select>
+          </label>
+          <button type="button" class="btn" data-action="save-pai" style="padding:4px 10px">💾 Enregistrer PAI</button>
         </div>
       </div>
       <span data-eff-status style="font-size:9pt;color:#64748b;white-space:nowrap;padding-bottom:5px">✅ Enregistré</span>
