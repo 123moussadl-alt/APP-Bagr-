@@ -143,7 +143,7 @@ export function renderAdminPrincipal(state) {
               <h2>👥 Comptes Utilisateurs & Mots de passe</h2>
               <p class="admin-muted">Recherchez, filtrez par école/rôle, réinitialisez les mots de passe oubliés ou supprimez les comptes de test. Les privilèges Super Admin ne sont pas attribuables ici.</p>
               <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-                <input id="userSearch" type="search" placeholder="Rechercher nom, identifiant, matricule..." style="flex:1;min-width:220px">
+                <input id="userSearch" type="search" aria-label="Rechercher un utilisateur" placeholder="Rechercher nom, identifiant, matricule..." style="flex:1;min-width:220px">
                 <select id="userRoleFilter" style="min-width:180px"><option value="">Tous les rôles</option>${ADMIN_ROLES.map(([v,l]) => `<option value="${v}">${esc(l)}</option>`).join('')}<option value="super_admin">Super Admin</option></select>
                 <select id="userSchoolFilter" style="min-width:220px"><option value="">Toutes les écoles / structures</option></select>
               </div>

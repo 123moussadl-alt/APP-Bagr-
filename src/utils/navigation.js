@@ -388,7 +388,7 @@ export function ensureRetourButton(container) {
   if (!bar) {
     bar = document.createElement('div');
     bar.className = 'app-subview-bar';
-    bar.innerHTML = `<button type="button" class="app-retour-btn" data-action="app-retour">← Retour</button><span class="app-subview-title"></span>`;
+    bar.innerHTML = `<button type="button" class="app-retour-btn" data-action="app-retour" aria-label="Retour">← Retour</button><span class="app-subview-title"></span>`;
     roleMain.insertBefore(bar, roleMain.firstChild);
     bar.querySelector('[data-action="app-retour"]').addEventListener('click', () => {
       const items = getActiveNavItems(container).filter(isVisibleNavItem);
@@ -418,6 +418,7 @@ function ensureSimpleRetour(container) {
     btn.className = 'btn secondary app-simple-retour';
     btn.dataset.action = 'app-simple-retour';
     btn.textContent = '← Retour';
+    btn.setAttribute('aria-label', 'Retour');
     btn.style.display = 'none';
     btn.addEventListener('click', () => {
       if (window.__appSimpleRetour) { window.__appSimpleRetour(); return; }

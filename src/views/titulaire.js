@@ -597,8 +597,8 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn" data-action="add-student">+ Ajouter un élève</button>
         </div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;max-width:520px">
-          <input type="text" id="elevesSearchInput" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:220px">
-          <button type="button" class="btn secondary small" data-clear-search="elevesSearchInput" style="display:none">✕</button>
+          <input type="text" id="elevesSearchInput" aria-label="Rechercher un élève par nom ou prénom" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:220px">
+          <button type="button" class="btn secondary small" data-clear-search="elevesSearchInput" aria-label="Effacer la recherche" style="display:none">✕</button>
         </div>
         <div class="table-wrap">
           <table>
@@ -699,8 +699,8 @@ export function setupTitulaire(container, state, render, supabase) {
 
         <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — <span id="entrySubjectLabel">${esc(initialSubject ? initialSubject.name + ' (/ ' + initialSubject.max + ')' : '')}</span></h4>
         <div style="display:flex;gap:8px;align-items:center;margin:8px 0 10px;max-width:520px">
-          <input type="text" id="notesSearchInput" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:220px">
-          <button type="button" class="btn secondary small" data-clear-search="notesSearchInput" style="display:none">✕</button>
+          <input type="text" id="notesSearchInput" aria-label="Rechercher un élève par nom ou prénom" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:220px">
+          <button type="button" class="btn secondary small" data-clear-search="notesSearchInput" aria-label="Effacer la recherche" style="display:none">✕</button>
         </div>
         <div class="table-wrap">
           <table id="gradeEntryTable">
