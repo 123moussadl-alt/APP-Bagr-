@@ -2605,6 +2605,40 @@ body.bg-mint {
   .table-wrap thead th { position: static !important; box-shadow: none !important; }
   :where(a, button, input, select, textarea, [role="button"], [tabindex]):focus-visible { outline: none !important; box-shadow: none !important; }
   .notif-controls-wrap, .notif-dropdown { display: none !important; }
+  .synoptique-sheet { page: synoptiqueLandscape; width: 100% !important; max-width: 100% !important; padding: 0 !important; font-size: 8.5pt !important; }
+  .synoptique-comment-box { height: 34px !important; max-height: 38px !important; font-size: 8.5pt !important; overflow: hidden !important; }
+  .synoptique-disciplines-bar { display: none !important; }
+}
+
+@page synoptiqueLandscape { size: A4 landscape; margin: 6mm; }
+.synoptique-sheet { page: synoptiqueLandscape; width: 100%; box-sizing: border-box; }
+.synoptique-comment-box {
+  width: 100%;
+  box-sizing: border-box;
+  height: 38px;
+  max-height: 38px;
+  min-height: 34px;
+  line-height: 1.3;
+  font-size: 10px;
+  padding: 3px 6px;
+  border: 1px solid #000;
+  border-radius: 2px;
+  resize: none;
+  overflow: hidden;
+  font-family: inherit;
+  background: #fff;
+}
+.synoptique-comment-static {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 34px;
+  max-height: 38px;
+  line-height: 1.3;
+  font-size: 10px;
+  padding: 3px 6px;
+  border: 1px solid #000;
+  white-space: pre-wrap;
+  overflow: hidden;
 }
 
 /* ============================================================================

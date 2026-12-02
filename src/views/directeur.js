@@ -45,6 +45,11 @@ import {
   schoolTermSynthesisCSVRows, filterExistingClasses
 } from '../utils/synthese-ecole.js';
 import {
+  computeTableauSynoptique, loadSelectedDisciplines, loadSynoptiqueComments,
+  renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
+  exportTableauSynoptiqueXLSX
+} from '../utils/tableau-synoptique.js';
+import {
   buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
   loadFinAnneeState, renderFinAnneeStatsHTML, readStatsOverridesFromDOM, applyStatsOverrides
 } from '../utils/fin-annee.js';
@@ -74,7 +79,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="classes">📚 Toutes les classes</button>
           <button class="nav-item" data-view="effectifs">👥 Effectifs centralisés</button>
           <button class="nav-item" data-view="bilans">📈 Bilans & Synthèses</button>
-          <button class="nav-item" data-view="school-synthese">📋 Synthèse trimestrielle de l'école</button>
+          <button class="nav-item" data-view="school-synthese">📋 Tableau Synoptique</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
@@ -228,7 +233,7 @@ export function setupDirecteur(container, state, render, supabase) {
         classes: 'Toutes les classes',
         effectifs: 'Effectifs centralisés',
         bilans: 'Bilans & Synthèses',
-        'school-synthese': "Synthèse trimestrielle de l'école",
+        'school-synthese': 'Tableau Synoptique — Évaluations Harmonisées',
         registre: "Registre d'appel",
         'examens-blancs': 'Examens Blancs',
         agents: 'Présence des agents',
@@ -2218,16 +2223,25 @@ export function setupDirecteur(container, state, render, supabase) {
         : null;
       const cebSigners = data.ceb ? [data.ceb] : [];
       let summary = null;
+      let synComputed = null;
       let classEffectifs = null;
+      const synScopeKey = 'dir';
+      const synCommentKey = `dir_${sid}_T${term}_${state.activeSchoolYear || ''}`;
       let reportHTML = '<div class="empty">Aucune classe existante/ouverte pour cette école.</div>';
       if (mode === 'school') {
-        summary = computeSchoolTermSynthesis(existingClassesData, term);
-        reportHTML = renderSchoolTermSynthesisHTML({
+        synComputed = computeTableauSynoptique({ schools: [school], classesData: existingClassesData, term });
+        reportHTML = renderTableauSynoptiqueHTML({
+          computed: synComputed,
+          selectedDisciplines: loadSelectedDisciplines(synScopeKey),
+          comments: loadSynoptiqueComments(synCommentKey),
+          activeSchoolYear: state.activeSchoolYear || '',
+          isSingleSchool: true,
           schoolName: school.name,
-          term,
-          summary,
-          directorSigners,
-          cebSigners
+          signerTitle: "Le Directeur de l'École",
+          signerName: directorSigners.length ? (actualProfile.full_name || '') : '',
+          signerProfile: directorSigners.length ? actualProfile : null,
+          stampHTML: directorStampSVG,
+          editable: true
         });
       } else if (classData && details && !details.error) {
         const teacherSigners = details.teacherSigners || [];
@@ -2259,7 +2273,7 @@ export function setupDirecteur(container, state, render, supabase) {
         return;
       }
       schoolTermExport = {
-        mode, school, summary, classData,
+        mode, school, summary, synComputed, synScopeKey, synCommentKey, classData,
         effectifs: classEffectifs,
         directorName: directorSigners.length ? (actualProfile.full_name || '') : ''
       };
@@ -2270,7 +2284,7 @@ export function setupDirecteur(container, state, render, supabase) {
               <label>École</label>
               <input type="text" value="${esc(school.name)}" readonly>
             </div>
-            <div class="form-group" style="margin:0;min-width:190px">
+            <div class="form-group" style="margin:0;min-width:170px">
               <label for="schoolTerm">Trimestre</label>
               <select id="schoolTerm">
                 <option value="1" ${term === 1 ? 'selected' : ''}>1er Trimestre</option>
@@ -2281,8 +2295,8 @@ export function setupDirecteur(container, state, render, supabase) {
             <div class="form-group" style="margin:0;min-width:220px">
               <label for="schoolTermMode">Document</label>
               <select id="schoolTermMode">
-                <option value="school" ${mode === 'school' ? 'selected' : ''}>Synthèse de toute l'école</option>
-                <option value="class" ${mode === 'class' ? 'selected' : ''}>Fiche d'une classe</option>
+                <option value="school" ${mode === 'school' ? 'selected' : ''}>Tableau Synoptique (Toute l'école)</option>
+                <option value="class" ${mode === 'class' ? 'selected' : ''}>Fiche Bilan d'une classe</option>
               </select>
             </div>
             ${mode === 'class' ? `<div class="form-group" style="margin:0;min-width:190px">
@@ -2291,12 +2305,20 @@ export function setupDirecteur(container, state, render, supabase) {
                 ${existingClassesData.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('') || '<option value="">Aucune classe ouverte</option>'}
               </select>
             </div>` : ''}
-            <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
-            <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
-            <button type="button" class="btn secondary" id="schoolTermWord">📝 Exporter en Word (.doc)</button>
-            <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
-            <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
+            ${mode === 'school' ? `
+              <button type="button" class="btn" id="dirSynPreviewBtn">👁 Aperçu</button>
+              <button type="button" class="btn" id="schoolTermPdf">📄 Exporter PDF A4</button>
+              <button type="button" class="btn secondary" id="dirSynPrintBtn">🖨️ Imprimer / PDF A4</button>
+              <button type="button" class="btn secondary" id="dirSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+            ` : `
+              <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
+              <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
+              <button type="button" class="btn secondary" id="schoolTermWord">📝 Exporter en Word (.doc)</button>
+              <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
+              <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
+            `}
           </div>
+          ${mode === 'school' ? renderDisciplinesFilterBar(loadSelectedDisciplines(synScopeKey)) : ''}
           ${mode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term, pai: details && details.pai, subjects: classData && classData.subjects }) : ''}
         </div>
         <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
@@ -2304,19 +2326,43 @@ export function setupDirecteur(container, state, render, supabase) {
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       const orientation = 'landscape';
       const margin = 7;
-      wirePDFExportButton(
-        viewContainer.querySelector('#schoolTermPdf'),
-        sheet,
-        `synthese_ecole_${term}_directeur.pdf`,
-        { orientation, format: 'a4', margin }
-      );
-      wireWordExportButton(
-        viewContainer.querySelector('#schoolTermWord'),
-        sheet,
-        `synthese_ecole_${term}_directeur.doc`,
-        'Synthèse Trimestrielle de l’École',
-        { orientation }
-      );
+      if (mode === 'school' && synComputed) {
+        wireSynoptiqueInteractiveControls({
+          container: viewContainer,
+          sheetSelector: '#schoolTermSheet',
+          scopeKey: synScopeKey,
+          commentScopeKey: synCommentKey,
+          getRenderArgs: () => ({
+            computed: synComputed,
+            activeSchoolYear: state.activeSchoolYear || '',
+            isSingleSchool: true,
+            schoolName: school.name,
+            signerTitle: "Le Directeur de l'École",
+            signerName: directorSigners.length ? (actualProfile.full_name || '') : '',
+            signerProfile: directorSigners.length ? actualProfile : null,
+            stampHTML: directorStampSVG
+          }),
+          pdfBtn: viewContainer.querySelector('#schoolTermPdf'),
+          printBtn: viewContainer.querySelector('#dirSynPrintBtn'),
+          excelBtn: viewContainer.querySelector('#dirSynExcelBtn'),
+          previewBtn: viewContainer.querySelector('#dirSynPreviewBtn'),
+          filenameBase: `tableau_synoptique_${String(school.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
+        });
+      } else {
+        wirePDFExportButton(
+          viewContainer.querySelector('#schoolTermPdf'),
+          sheet,
+          `synthese_ecole_${term}_directeur.pdf`,
+          { orientation, format: 'a4', margin }
+        );
+        wireWordExportButton(
+          viewContainer.querySelector('#schoolTermWord'),
+          sheet,
+          `synthese_ecole_${term}_directeur.doc`,
+          'Synthèse Trimestrielle de l’École',
+          { orientation }
+        );
+      }
       if (mode === 'class' && classEffectifs && classData) {
         const getSubjectRows = () => {
           const numbers = computeBilanNumbers({
@@ -2344,11 +2390,17 @@ export function setupDirecteur(container, state, render, supabase) {
 
   function exportSchoolTermCSV() {
     if (!schoolTermExport) return;
-    if (schoolTermExport.mode === 'school' && schoolTermExport.summary) {
-      downloadCSV(
-        `synthese_ecole_${schoolTerm}_directeur.csv`,
-        schoolTermSynthesisCSVRows(schoolTermExport.school.name, schoolTerm, schoolTermExport.summary)
-      );
+    if (schoolTermExport.mode === 'school' && schoolTermExport.synComputed) {
+      exportTableauSynoptiqueXLSX({
+        computed: schoolTermExport.synComputed,
+        selectedDisciplines: loadSelectedDisciplines(schoolTermExport.synScopeKey || 'dir'),
+        comments: loadSynoptiqueComments(schoolTermExport.synCommentKey || 'default'),
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolTermExport.school.name,
+        signerTitle: "Le Directeur de l'École",
+        filename: `tableau_synoptique_${String(schoolTermExport.school.name || 'ecole').replace(/\s+/g, '_')}_T${schoolTerm}.xlsx`
+      });
       return;
     }
     const classData = schoolTermExport.classData;
