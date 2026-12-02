@@ -35,7 +35,35 @@ export function isEDF(student) {
 }
 
 export function isHandicap(student) {
-  return !!(student?.handicap && String(student.handicap).trim());
+  return !!(student?.is_handicap || String(student?.handicap || '').trim() || ['DV', 'M', 'L', 'E'].includes(String(student?.type_handicap || '').trim().toUpperCase()));
+}
+
+export function getHandicapCode(student) {
+  const raw = String(student?.type_handicap ?? student?.handicap_type ?? '').trim().toUpperCase();
+  if (['DV', 'M', 'L', 'E'].includes(raw)) return raw;
+  const legacy = String(student?.handicap || '').trim().toUpperCase();
+  if (['DV', 'M', 'L', 'E'].includes(legacy)) return legacy;
+  return '';
+}
+
+export function baseScolariteYearsForLevel(levelOrName = '') {
+  const upper = String(levelOrName || '').toUpperCase();
+  const match = upper.match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/);
+  const level = match ? match[1] : '';
+  return ({ CP1: 1, CP2: 2, CE1: 3, CE2: 4, CM1: 5, CM2: 6 })[level] || 0;
+}
+
+export function computeStudentScolarite(student, classLevelOrName = '') {
+  const base = baseScolariteYearsForLevel(classLevelOrName || student?.class_level || student?.level || student?.classe || '');
+  if (!base) {
+    const existing = Number(student?.annees_scolarite ?? student?.scolarite ?? student?.annee_scolarite ?? 0) || 0;
+    return existing > 0 ? existing : 0;
+  }
+  const status = String(student?.statut ?? student?.status ?? '').trim().toLowerCase();
+  const isRepeater = status === 'redoublant' || status === 'r' || status === 'redoublante';
+  const computed = base + (isRepeater ? 1 : 0);
+  const existing = Number(student?.annees_scolarite ?? student?.scolarite ?? student?.annee_scolarite ?? 0) || 0;
+  return Math.max(computed, existing);
 }
 
 function storageKey(classId) {
@@ -83,6 +111,28 @@ export function getStudentDecision(state, row, nextClass = '') {
   const savedRaw = (state.decisions || {})[id];
   if (savedRaw) return normDecision(savedRaw, nextClass);
   return defaultPassDecision(row, nextClass);
+}
+
+export function nextClassLevel(levelOrName = '') {
+  const upper = String(levelOrName || '').toUpperCase();
+  const match = upper.match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/);
+  const level = match ? match[1] : '';
+  const map = { CP1: 'CP2', CP2: 'CE1', CE1: 'CE2', CE2: 'CM1', CM1: 'CM2', CM2: '6e' };
+  return map[level] || '';
+}
+
+export function classDivisionSuffix(name = '') {
+  const raw = String(name || '').trim().toUpperCase();
+  const m = raw.match(/\b(?:CP1|CP2|CE1|CE2|CM1|CM2)\s*([A-Z0-9]+)\b/);
+  if (!m) return '';
+  const suffix = m[1];
+  return suffix === 'UNIQUE' ? '' : suffix;
+}
+
+export function buildNextClassName(currentName = '', nextLevel = '') {
+  if (!nextLevel || nextLevel === '6e') return '';
+  const suffix = classDivisionSuffix(currentName);
+  return suffix ? `${nextLevel} ${suffix}` : nextLevel;
 }
 
 export function setStudentDecision(state, studentId, decision, nextClass = '') {
