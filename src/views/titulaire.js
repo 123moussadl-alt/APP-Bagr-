@@ -57,6 +57,7 @@ import {
   cacheKey, cacheKeys, getCached, invalidateTable, refreshCached, setCached, swrQuery
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
+import { notifyDirectorMonthClosed } from '../utils/push-notifications.js';
 
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
@@ -2478,6 +2479,20 @@ export function setupTitulaire(container, state, render, supabase) {
         const { error } = await supabase.from('registre_configs').insert({ classe_id: cls.id, mois: month.name, mois_cloture: true, jours_valides: jours, nb_demi_journees: demi });
         if (error) throw error;
       }
+      try {
+        const teacherName = actualProfile.full_name
+          || [actualProfile.nom, actualProfile.prenom].filter(Boolean).join(' ')
+          || (state.profile && state.profile.full_name)
+          || 'Titulaire';
+        await notifyDirectorMonthClosed({
+          schoolId: cls.school_id || actualProfile.school_id || actualProfile.ecole_id || null,
+          classId: cls.id,
+          className: formatClassName(cls) || cls.name || cls.level || '',
+          monthName: month.name,
+          titulaireId: actualProfile.id || (state.profile && state.profile.id) || null,
+          titulaireName: teacherName
+        });
+      } catch (_) {}
     } catch (error) {
       alert('Erreur lors de la clôture : ' + (error && error.message ? error.message : String(error)));
       return;

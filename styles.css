@@ -2604,4 +2604,207 @@ body.bg-mint {
   .table-wrap { max-height: none !important; overflow: visible !important; border: 1px solid #000 !important; box-shadow: none !important; border-radius: 0 !important; backdrop-filter: none !important; }
   .table-wrap thead th { position: static !important; box-shadow: none !important; }
   :where(a, button, input, select, textarea, [role="button"], [tabindex]):focus-visible { outline: none !important; box-shadow: none !important; }
+  .notif-controls-wrap, .notif-dropdown { display: none !important; }
+}
+
+/* ============================================================================
+   NOTIFICATIONS SYSTÈME WEB PUSH & CLOCHE IN-APP (Admin & Directeur)
+   ============================================================================ */
+.notif-controls-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.btn-notif-enable {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 3px 0 #0369a1;
+}
+.btn-notif-enable:hover { filter: brightness(1.06); }
+.btn-notif-enable.is-active {
+  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
+  box-shadow: 0 3px 0 #14532d;
+}
+.btn-notif-enable.is-denied {
+  background: linear-gradient(180deg, #64748b 0%, #475569 100%);
+  box-shadow: 0 3px 0 #334155;
+}
+.notif-bell-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.btn-notif-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(15, 61, 35, 0.9);
+  color: #ffffff;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
+}
+.btn-notif-bell.has-unread {
+  background: #14532d;
+  border-color: #fde047;
+}
+.notif-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 2px #ffffff;
+}
+.notif-dropdown {
+  position: fixed;
+  z-index: 10080;
+  width: min(370px, calc(100vw - 16px));
+  max-height: min(460px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.24);
+  overflow: hidden;
+}
+.notif-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #0f3d23;
+  color: #ffffff;
+}
+.notif-panel-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.notif-mark-all,
+.notif-close-btn {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.notif-panel-banner {
+  padding: 10px 14px;
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: #1e3a8a;
+}
+.notif-panel-enable-btn {
+  background: #0284c7;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+}
+.notif-panel-list {
+  overflow-y: auto;
+  flex: 1;
+}
+.notif-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+  border: none;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+.notif-item.is-unread { background: #f0fdf4; }
+.notif-item:hover { background: #e0f2fe; }
+.notif-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.notif-item-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: #cbd5e1;
+}
+.notif-item.is-unread .notif-item-dot { background: #16a34a; }
+.notif-item-title { font-size: 12.5px; color: #0f172a; flex: 1; }
+.notif-item-time { font-size: 11px; color: #64748b; white-space: nowrap; }
+.notif-item-body { font-size: 12.5px; color: #334155; padding-left: 14px; line-height: 1.35; }
+.notif-empty {
+  padding: 22px 14px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+}
+@media (max-width: 768px) {
+  .role-topbar,
+  .dashboard .topbar,
+  .topbar {
+    flex-wrap: wrap !important;
+    overflow: visible !important;
+  }
+  .account-header-actions,
+  .topbar-right {
+    flex-wrap: wrap !important;
+    max-width: 100%;
+  }
+  .btn-notif-enable,
+  .btn-notif-bell {
+    padding: 5px 8px !important;
+    font-size: 11.5px !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25) !important;
+  }
+  .btn-notif-enable {
+    max-width: 100%;
+    white-space: normal !important;
+    height: auto !important;
+    line-height: 1.2 !important;
+  }
 }

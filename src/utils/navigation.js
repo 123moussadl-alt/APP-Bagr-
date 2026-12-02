@@ -3,6 +3,8 @@
  * Non-invasive: enhances existing role layouts without changing business logic.
  */
 
+import { ensureNotificationBell } from './notification-ui.js';
+
 const NAV_STACK_KEY = '__educNavStack';
 const BASE_STATE_KEY = '__educNavBase';
 

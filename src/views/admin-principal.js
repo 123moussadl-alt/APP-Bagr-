@@ -712,4 +712,9 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   });
 
   loadAdminData();
+  if (state.pendingNotificationTarget?.tab) {
+    const targetTab = state.pendingNotificationTarget.tab;
+    state.pendingNotificationTarget = null;
+    container.querySelector(`[data-admin-tab="${targetTab}"]`)?.click();
+  }
 }

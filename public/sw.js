@@ -1,4 +1,4 @@
-const CACHE_NAME = "educ-ceb-bagre-v4";
+const CACHE_NAME = "educ-ceb-bagre-v5";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -43,7 +43,7 @@ self.addEventListener("push", event => {
   }
   const title = payload.title || "Educ'CEB Bagré";
   const body = payload.body || "";
-  const targetUrl = payload.url || payload.data?.url || "/";
+  const targetUrl = payload.url || (payload.data && payload.data.url) || "/";
   const tag = payload.tag || `educ-ceb-${Date.now()}`;
   const options = {
     body,
@@ -51,7 +51,12 @@ self.addEventListener("push", event => {
     badge: payload.badge || "/icon-192.png",
     tag,
     renotify: true,
-    data: { url: targetUrl, notificationId: payload.notificationId || payload.id || null },
+    requireInteraction: true,
+    data: {
+      ...(payload.data && typeof payload.data === "object" ? payload.data : {}),
+      url: targetUrl,
+      notificationId: payload.notificationId || payload.id || (payload.data && payload.data.notificationId) || null
+    },
     vibrate: [120, 60, 120]
   };
   event.waitUntil(self.registration.showNotification(title, options));
@@ -59,7 +64,8 @@ self.addEventListener("push", event => {
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const targetUrl = event.notification?.data?.url || "/";
+  const notifData = event.notification && event.notification.data ? event.notification.data : {};
+  const targetUrl = notifData.url || "/";
   const absoluteUrl = new URL(targetUrl, self.location.origin).href;
   event.waitUntil((async () => {
     const allClients = await clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -67,8 +73,14 @@ self.addEventListener("notificationclick", event => {
       const clientUrl = client.url || "";
       if (clientUrl.startsWith(self.location.origin)) {
         try { await client.focus(); } catch (_) {}
-        try { client.postMessage({ type: "NOTIFICATION_CLICK", url: absoluteUrl, notificationId: event.notification?.data?.notificationId || null }); } catch (_) {}
-        try { if ('navigate' in client) await client.navigate(absoluteUrl); } catch (_) {}
+        try {
+          client.postMessage({
+            type: "NOTIFICATION_CLICK",
+            url: absoluteUrl,
+            notificationId: notifData.notificationId || null,
+            payload: notifData
+          });
+        } catch (_) {}
         return;
       }
     }
