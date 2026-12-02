@@ -126,7 +126,11 @@ export function setupStatisticien(container, state, render, supabase) {
 
   function isSelectedCategory(student) {
     if (activeCategory === 'edf') return student.edi === true || student.edi === 1 || student.edi === 'true';
-    return !!(student.handicap && String(student.handicap).trim());
+    const type = String(student.type_handicap || student.handicap_type || '').trim().toUpperCase();
+    if (['DV', 'M', 'L', 'E'].includes(type)) return true;
+    const legacy = String(student.handicap || '').trim().toUpperCase();
+    if (['DV', 'M', 'L', 'E'].includes(legacy)) return true;
+    return !!String(student.handicap || '').trim() || student.is_handicap === true;
   }
 
   function categoryCounts(rows) {
@@ -313,7 +317,7 @@ export function setupStatisticien(container, state, render, supabase) {
     try {
       await swrQuery(key, async () => {
         const [studentsResult, schoolsResult, classesResult] = await Promise.all([
-          supabase.from('students').select('id,full_name,nom,prenom,gender,status,handicap,edi,class_id,school_id'),
+          supabase.from('students').select('id,full_name,nom,prenom,gender,status,handicap,type_handicap,handicap_type,is_handicap,edi,class_id,school_id'),
           supabase.from('schools').select('id,name,ceb').order('name'),
           supabase.from('classes').select('id,name,level,school_id').order('level').order('name')
         ]);

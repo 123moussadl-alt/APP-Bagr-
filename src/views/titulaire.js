@@ -592,35 +592,43 @@ export function setupTitulaire(container, state, render, supabase) {
 
     viewContainer.innerHTML = `
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <h3>Gestion des élèves — ${esc(formatClassName(cls))}</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
+          <h3 style="margin:0">Gestion des élèves — ${esc(formatClassName(cls))}</h3>
           <button class="btn" data-action="add-student">+ Ajouter un élève</button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;max-width:520px">
+          <input type="text" id="elevesSearchInput" placeholder="🔍 Rechercher un élève (nom ou prénom)..." style="flex:1;min-width:220px">
+          <button type="button" class="btn secondary small" data-clear-search="elevesSearchInput" style="display:none">✕</button>
         </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Sexe</th><th>Statut</th><th>EDF</th><th>Handicap</th>${isExamClassLevel ? '<th>Âge</th><th>Date de naissance</th>' : ''}${isCM2Class ? '<th>Lieu de naissance</th><th>Option CEP</th>' : ''}<th>Actions</th></tr></thead>
-            <tbody>
-              ${list.map((s, i) => `
-                <tr>
+            <tbody id="elevesTableBody">
+              ${list.map((s, i) => {
+                const search = esc(`${s.full_name || ''} ${s.nom || ''} ${s.prenom || ''}`);
+                return `
+                <tr data-student-search-row data-search="${search}">
                   <td>${i + 1}</td>
                   <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
                   <td>${esc(studentStatusLabel(s))}</td>
                   <td>${s.edi ? 'Oui' : '—'}</td>
-                  <td>${s.handicap && String(s.handicap).trim() ? esc(s.handicap) : '—'}</td>
+                  <td>${(() => { const t = String(s.type_handicap || '').trim().toUpperCase(); return ['DV','M','L','E'].includes(t) ? `<span style="display:inline-block;padding:1px 6px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-weight:700;font-size:11px">[${esc(t)}]</span>` : (s.is_handicap || String(s.handicap||'').trim() ? '<span style="color:#64748b">Oui</span>' : '—'); })()}</td>
                   ${isExamClassLevel ? `<td>${esc(s.age ?? '—')}</td><td>${esc(s.date_naissance || '—')}</td>` : ''}
                   ${isCM2Class ? `<td>${esc(s.lieu_naissance || '—')}</td><td>${esc(s.option_cep || '—')}</td>` : ''}
                   <td>
                     <button class="btn small" data-action="edit-student" data-id="${esc(s.id)}">✏️</button>
                     <button class="btn small danger" data-action="delete-student" data-id="${esc(s.id)}">🗑</button>
                   </td>
-                </tr>
-              `).join('') || `<tr><td colspan="${7 + extraColumnCount}">Aucun élève</td></tr>`}
+                </tr>`;
+              }).join('') || `<tr id="elevesEmptyRow" data-default-text="Aucun élève"><td colspan="${7 + extraColumnCount}">Aucun élève</td></tr>`}
+              ${list.length ? `<tr id="elevesEmptyRowSearch" data-default-text="Aucun élève" style="display:none"><td colspan="${7 + extraColumnCount}">Aucun élève ne correspond à la recherche.</td></tr>` : ''}
             </tbody>
           </table>
         </div>
       </div>
     `;
+    wireStudentSearch(viewContainer, '#elevesSearchInput', '[data-student-search-row]', '#elevesEmptyRow, #elevesEmptyRowSearch', 7 + extraColumnCount, 'Aucun élève ne correspond à la recherche.');
   }
 
   async function renderNotes() {
@@ -645,18 +653,23 @@ export function setupTitulaire(container, state, render, supabase) {
       const parts = String(fullName || '').trim().split(/\s+/);
       return { nom: parts[0] || '', prenom: parts.slice(1).join(' ') };
     };
-    const entryRows = (subject) => list.map((s, i) => {
-      const st = s.gender === 'F' ? girlRowStyle : '';
-      const { nom, prenom } = splitName(s.full_name);
-      return `
-        <tr data-entry-row="${esc(s.id)}" data-gender="${esc(s.gender)}">
-          <td style="${st}">${i + 1}</td>
-          <td style="${st}">${esc(nom)}</td>
-          <td style="${st}">${esc(prenom)}</td>
-          <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-          <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"></td>
-        </tr>`;
-    }).join('') || '<tr><td colspan="5">Aucun élève</td></tr>';
+    const entryRows = (subject) => {
+      const rows = list.map((s, i) => {
+        const st = s.gender === 'F' ? girlRowStyle : '';
+        const { nom, prenom } = splitName(s.full_name);
+        const search = esc(`${s.full_name || ''} ${nom} ${prenom}`);
+        return `
+          <tr data-entry-row="${esc(s.id)}" data-student-search-row data-search="${search}" data-gender="${esc(s.gender)}">
+            <td style="${st}">${i + 1}</td>
+            <td style="${st}">${esc(nom)}</td>
+            <td style="${st}">${esc(prenom)}</td>
+            <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
+            <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"></td>
+          </tr>`;
+      }).join('');
+      if (!rows) return '<tr id="notesEmptyRow" data-default-text="Aucun élève"><td colspan="5">Aucun élève</td></tr>';
+      return rows + '<tr id="notesEmptyRow" data-default-text="Aucun élève" style="display:none"><td colspan="5">Aucun élève ne correspond à la recherche.</td></tr>';
+    };
 
     const initialSubject = subjects[0] || null;
     viewContainer.innerHTML = `
@@ -685,6 +698,10 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
 
         <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — <span id="entrySubjectLabel">${esc(initialSubject ? initialSubject.name + ' (/ ' + initialSubject.max + ')' : '')}</span></h4>
+        <div style="display:flex;gap:8px;align-items:center;margin:8px 0 10px;max-width:520px">
+          <input type="text" id="notesSearchInput" placeholder="🔍 Rechercher un élève (nom ou prénom)..." style="flex:1;min-width:220px">
+          <button type="button" class="btn secondary small" data-clear-search="notesSearchInput" style="display:none">✕</button>
+        </div>
         <div class="table-wrap">
           <table id="gradeEntryTable">
             <thead>
@@ -718,8 +735,9 @@ export function setupTitulaire(container, state, render, supabase) {
               ${list.map((s, i) => {
                 const st = s.gender === 'F' ? girlRowStyle : '';
                 const nameCell = `<strong>${esc(s.full_name)}</strong>${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}`;
+                const search = esc(`${s.full_name || ''} ${s.nom || ''} ${s.prenom || ''}`);
                 return `
-                <tr data-student-row="${esc(s.id)}" data-gender="${esc(s.gender)}">
+                <tr data-student-row="${esc(s.id)}" data-student-search-row data-search="${search}" data-gender="${esc(s.gender)}">
                   <td style="${st}">${i + 1}</td>
                   <td style="${st}">${nameCell}</td>
                   <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
@@ -728,7 +746,8 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td class="moyenne-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;${st}">—</td>
                   <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;${st}">—</td>
                 </tr>`;
-              }).join('') || `<tr><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`}
+              }).join('') || `<tr id="notesSummaryEmptyRow" data-default-text="Aucun élève"><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`}
+              ${list.length ? `<tr id="notesSummaryEmptyRow" data-default-text="Aucun élève" style="display:none"><td colspan="${subjects.length + 6}">Aucun élève ne correspond à la recherche.</td></tr>` : ''}
             </tbody>
           </table>
         </div>
@@ -750,25 +769,14 @@ export function setupTitulaire(container, state, render, supabase) {
         if (header) header.textContent = sub ? `Note — ${sub.name} (/ ${sub.max})` : 'Note';
         const body = viewContainer.querySelector('#gradeEntryBody');
         if (body) {
-          body.innerHTML = list.map((s, i) => {
-            const st = s.gender === 'F' ? girlRowStyle : '';
-            const parts = String(s.full_name || '').trim().split(/\s+/);
-            const nom = parts[0] || '';
-            const prenom = parts.slice(1).join(' ');
-            return `
-              <tr data-entry-row="${esc(s.id)}" data-gender="${esc(s.gender)}">
-                <td style="${st}">${i + 1}</td>
-                <td style="${st}">${esc(nom)}</td>
-                <td style="${st}">${esc(prenom)}</td>
-                <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-                <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(sub ? sub.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub ? sub.id : '')}"></td>
-              </tr>`;
-          }).join('') || '<tr><td colspan="5">Aucun élève</td></tr>';
+          body.innerHTML = entryRows(sub);
         }
+        wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
         loadGradesIntoInputs(list, subjects, termSelect ? termSelect.value : '1');
         recomputeAverages();
       });
     }
+    wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
     recomputeAverages();
   }
 
@@ -793,6 +801,44 @@ export function setupTitulaire(container, state, render, supabase) {
       input.value = (v !== undefined && v !== null) ? v : '';
     });
     recomputeAverages();
+  }
+
+  function normalizeSearchText(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  function wireStudentSearch(root, inputSelector, rowSelector, emptySelector, emptyColspan, emptyText) {
+    const input = root?.querySelector(inputSelector);
+    if (!input) return;
+    const clearBtn = root?.querySelector(`[data-clear-search="${input.id}"]`);
+    const apply = () => {
+      const q = normalizeSearchText(input.value);
+      const rows = Array.from(root.querySelectorAll(rowSelector));
+      let visible = 0;
+      rows.forEach(row => {
+        const hay = normalizeSearchText(row.dataset.search || row.textContent);
+        const show = !q || hay.includes(q);
+        row.style.display = show ? '' : 'none';
+        if (show) visible += 1;
+      });
+      if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
+      const emptyRows = emptySelector ? Array.from(root.querySelectorAll(emptySelector)) : [];
+      emptyRows.forEach(emptyRow => {
+        emptyRow.style.display = visible === 0 ? '' : 'none';
+        if (visible === 0) {
+          const cell = emptyRow.querySelector('td');
+          if (cell && emptyText) cell.textContent = q ? emptyText : (emptyRow.dataset.defaultText || cell.textContent);
+          if (cell && emptyColspan) cell.colSpan = emptyColspan;
+        }
+      });
+    };
+    input.addEventListener('input', apply);
+    if (clearBtn) clearBtn.addEventListener('click', () => { input.value = ''; apply(); input.focus(); });
+    apply();
   }
 
   function recomputeAverages() {
@@ -3304,7 +3350,24 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!s.statut && s.status) s.statut = s.status;
     if (s.edi === undefined && s.is_edf !== undefined) s.edi = !!s.is_edf;
     if (s.is_edf === undefined && s.edi !== undefined) s.is_edf = !!s.edi;
-    if (s.handicap === undefined && s.is_handicap !== undefined) s.handicap = s.is_handicap ? 'Oui' : '';
+    const rawType = String(s.type_handicap ?? s.handicap_type ?? '').trim().toUpperCase();
+    const normType = ['DV', 'M', 'L', 'E'].includes(rawType) ? rawType : '';
+    if (normType) {
+      s.type_handicap = normType;
+      s.is_handicap = true;
+      s.handicap = normType;
+    } else {
+      const legacy = String(s.handicap ?? '').trim().toUpperCase();
+      if (['DV', 'M', 'L', 'E'].includes(legacy)) {
+        s.type_handicap = legacy;
+        s.is_handicap = true;
+        s.handicap = legacy;
+      } else {
+        s.type_handicap = '';
+        if (s.handicap === undefined && s.is_handicap !== undefined) s.handicap = s.is_handicap ? 'Oui' : '';
+        if (s.is_handicap === undefined) s.is_handicap = !!String(s.handicap || '').trim();
+      }
+    }
     return s;
   }
 
@@ -3329,7 +3392,8 @@ export function setupTitulaire(container, state, render, supabase) {
       is_edf: values.is_edf,
       edi: values.edi,
       is_handicap: values.is_handicap,
-      handicap: values.handicap
+      handicap: values.handicap,
+      type_handicap: values.type_handicap
     };
     Object.keys(payload).forEach(key => {
       if (payload[key] === undefined) delete payload[key];
@@ -3349,7 +3413,7 @@ export function setupTitulaire(container, state, render, supabase) {
       const canonical = [
         'nom', 'prenom', 'sexe', 'statut', 'age', 'date_naissance',
         'lieu_naissance', 'option_cep', 'class_id', 'school_id',
-        'is_edf', 'is_handicap'
+        'is_edf', 'is_handicap', 'handicap', 'type_handicap'
       ];
       finalPayload = {};
       canonical.forEach(key => {
@@ -3413,10 +3477,16 @@ export function setupTitulaire(container, state, render, supabase) {
     const studentStatus = String((student && (student.statut || student.status)) || 'Nouveau');
     const currentStatus = studentStatus === 'A' ? 'Nouveau' : studentStatus;
     const studentGender = String((student && (student.sexe || student.gender)) || 'M');
-    const handicapValue = student && student.handicap !== undefined
-      ? student.handicap
-      : (student && student.is_handicap ? 'Oui' : '');
-    const handicapChecked = !!(isEdit && String(handicapValue || '').trim());
+    const rawHandicapType = String(
+      (student && (student.type_handicap ?? student.handicap_type ?? student.handicap ?? '')) || ''
+    ).trim().toUpperCase();
+    const handicapTypeValue = ['DV', 'M', 'L', 'E'].includes(rawHandicapType) ? rawHandicapType : '';
+    const handicapChecked = !!(isEdit && (
+      handicapTypeValue
+      || student?.is_handicap === true
+      || String(student?.handicap || '').trim().toLowerCase() === 'oui'
+      || String(student?.handicap || '').trim() !== ''
+    ));
     const isEdf = !!(isEdit && (student.edi || student.is_edf));
     const ageValue = isEdit
       ? (student.age != null ? student.age : (studentAgeValue(student) ?? ''))
@@ -3480,8 +3550,14 @@ export function setupTitulaire(container, state, render, supabase) {
           <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
             <input type="checkbox" id="stuHandicap" ${handicapChecked ? 'checked' : ''} style="width:auto"> Élève en situation de handicap
           </label>
-          <label id="handicapTypeGroup" style="grid-column:1/-1;display:${handicapChecked ? 'flex' : 'none'};flex-direction:column;gap:4px;font-size:12px;font-weight:700">Type de handicap (optionnel)
-            <input type="text" id="stuHandicapType" value="${esc(handicapChecked ? handicapValue : '')}" placeholder="Ex: Moteur, Visuel..." style="width:100%;box-sizing:border-box">
+          <label id="handicapTypeGroup" style="grid-column:1/-1;display:${handicapChecked ? 'flex' : 'none'};flex-direction:column;gap:4px;font-size:12px;font-weight:700">Type de handicap
+            <select id="stuHandicapType" ${handicapChecked ? 'required' : ''} style="width:100%;box-sizing:border-box">
+              <option value="">— Sélectionner —</option>
+              <option value="DV" ${handicapTypeValue === 'DV' ? 'selected' : ''}>DV — Déficience visuelle</option>
+              <option value="M" ${handicapTypeValue === 'M' ? 'selected' : ''}>M — Handicap moteur</option>
+              <option value="L" ${handicapTypeValue === 'L' ? 'selected' : ''}>L — Déficience de langage</option>
+              <option value="E" ${handicapTypeValue === 'E' ? 'selected' : ''}>E — Épilepsie</option>
+            </select>
           </label>
           <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
             <input type="checkbox" id="stuAbandon" ${currentStatus === 'A' ? 'checked' : ''} style="width:auto"> Abandon (A)
@@ -3543,10 +3619,18 @@ export function setupTitulaire(container, state, render, supabase) {
         }
       });
     }
+    const handicapTypeSelect = overlay.querySelector('#stuHandicapType');
     if (handicapToggle && handicapGroup) {
-      handicapToggle.addEventListener('change', () => {
-        handicapGroup.style.display = handicapToggle.checked ? 'flex' : 'none';
-      });
+      const syncHandicapUI = () => {
+        const on = handicapToggle.checked;
+        handicapGroup.style.display = on ? 'flex' : 'none';
+        if (handicapTypeSelect) {
+          handicapTypeSelect.required = on;
+          if (!on) handicapTypeSelect.value = '';
+        }
+      };
+      handicapToggle.addEventListener('change', syncHandicapUI);
+      syncHandicapUI();
     }
 
     overlay.querySelector('#stuNom')?.focus();
@@ -3581,9 +3665,12 @@ export function setupTitulaire(container, state, render, supabase) {
       : (query('#stuStatus')?.value === 'Redoublant' ? 'Redoublant' : 'Nouveau');
     const isEdf = !!query('#stuEdi')?.checked;
     const handicapChecked = !!query('#stuHandicap')?.checked;
-    const handicap = handicapChecked
-      ? ((query('#stuHandicapType')?.value || '').trim() || 'Oui')
-      : '';
+    const handicapType = handicapChecked ? (query('#stuHandicapType')?.value || '').trim().toUpperCase() : '';
+    if (handicapChecked && !['DV', 'M', 'L', 'E'].includes(handicapType)) {
+      alert('Veuillez sélectionner le type de handicap (DV, M, L ou E).');
+      return;
+    }
+    const handicap = handicapType;
 
     const values = {
       nom,
