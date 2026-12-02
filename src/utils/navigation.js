@@ -251,7 +251,7 @@ function getRoleLabel(container) {
 export function enhanceRoleShell(container, options = {}) {
   if (!container) return;
   const layout = container.querySelector('.role-layout') || container;
-  if (layout.dataset.shellEnhanced === 'true') { syncDrawerActive(container); ensureRetourButton(container); return; }
+  if (layout.dataset.shellEnhanced === 'true') { syncDrawerActive(container); ensureRetourButton(container); ensureNotificationBell(container, options); return; }
   layout.dataset.shellEnhanced = 'true';
   layout.classList.add('has-app-drawer');
 
@@ -272,6 +272,8 @@ export function enhanceRoleShell(container, options = {}) {
     // Insert as first child of topbar
     topbar.insertBefore(menuBtn, topbar.firstChild);
   }
+
+  ensureNotificationBell(container, options);
 
   const sourceItems = nav ? Array.from(nav.querySelectorAll('.nav-item[data-view]')) : Array.from(container.querySelectorAll('[data-admin-tab]'));
   const hasNav = sourceItems.length > 0;

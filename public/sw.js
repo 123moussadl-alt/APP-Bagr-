@@ -1,4 +1,4 @@
-const CACHE_NAME = "educ-ceb-bagre-v3";
+const CACHE_NAME = "educ-ceb-bagre-v4";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -32,6 +32,48 @@ self.addEventListener("message", event => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
   }
+});
+
+self.addEventListener("push", event => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (_) {
+    payload = { title: "Educ'CEB Bagré", body: event.data ? event.data.text() : "" };
+  }
+  const title = payload.title || "Educ'CEB Bagré";
+  const body = payload.body || "";
+  const targetUrl = payload.url || payload.data?.url || "/";
+  const tag = payload.tag || `educ-ceb-${Date.now()}`;
+  const options = {
+    body,
+    icon: payload.icon || "/icon-192.png",
+    badge: payload.badge || "/icon-192.png",
+    tag,
+    renotify: true,
+    data: { url: targetUrl, notificationId: payload.notificationId || payload.id || null },
+    vibrate: [120, 60, 120]
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const targetUrl = event.notification?.data?.url || "/";
+  const absoluteUrl = new URL(targetUrl, self.location.origin).href;
+  event.waitUntil((async () => {
+    const allClients = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of allClients) {
+      const clientUrl = client.url || "";
+      if (clientUrl.startsWith(self.location.origin)) {
+        try { await client.focus(); } catch (_) {}
+        try { client.postMessage({ type: "NOTIFICATION_CLICK", url: absoluteUrl, notificationId: event.notification?.data?.notificationId || null }); } catch (_) {}
+        try { if ('navigate' in client) await client.navigate(absoluteUrl); } catch (_) {}
+        return;
+      }
+    }
+    await clients.openWindow(absoluteUrl);
+  })());
 });
 
 self.addEventListener("fetch", event => {
