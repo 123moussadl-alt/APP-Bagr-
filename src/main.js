@@ -21,6 +21,7 @@ import {
 import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
+import { mountWelcomeHero } from './utils/welcome.js';
 
 const viewModules = {
   login: () => import('./views/login.js'),
@@ -472,6 +473,7 @@ function render() {
       }
     }
     try { enhanceRoleShell(appRoot, { view }); } catch (navError) { console.warn('Navigation shell non montée :', navError); }
+    try { mountWelcomeHero(appRoot, state, view); } catch (heroError) { console.warn('Bandeau d’accueil non monté :', heroError); }
     } catch (error) {
       console.error('Erreur de rendu de la vue « ' + view + ' » :', error);
       renderViewFallback(view, error);
@@ -1400,7 +1402,7 @@ function mountSettingsButton() {
         const brandTitle = document.createElement('strong');
         const identity = document.createElement('span');
         brandTitle.textContent = "Educ'CEB Bagré";
-        identity.textContent = `${profile.full_name || 'Utilisateur'} — ${profile.fonction || profile.emploi || roleLabels[profile.role] || 'Utilisateur'}`;
+        identity.textContent = `${profile.full_name || 'Utilisateur'}`;
         brand.append(brandTitle, identity);
         insertBeforeSafe(roleHeader, brand, headingContainer);
       }

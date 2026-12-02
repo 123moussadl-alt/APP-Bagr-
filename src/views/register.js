@@ -13,13 +13,15 @@ export function renderRegister({ onLogin, onRegister }) {
     <div class="auth-container">
       <div class="auth-card">
         <div class="auth-header">
+          <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de Bagré</div>
           <div class="auth-flag">
             <div class="flag-stripe red"></div>
             <div class="flag-stripe green"></div>
             <div class="flag-star">★</div>
           </div>
-          <h1>Créer un compte</h1>
-          <p>Inscription — Educ CEB Bagré</p>
+          <h1>Créer votre compte</h1>
+          <p class="auth-welcome-sub">Inscription simple et sécurisée pour les éducateurs de la Circonscription d'Éducation de Base de Bagré.</p>
+          <p class="auth-welcome-quote">« Ensemble, faisons grandir chaque élève avec rigueur et bienveillance. »</p>
         </div>
 
         <form id="registerForm" class="auth-form">

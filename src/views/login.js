@@ -5,17 +5,21 @@ import { ADMIN_MASTER_EMAIL } from '../supabaseClient.js';
  */
 
 export function renderLogin({ adminAccess = false } = {}) {
+  const hour = new Date().getHours();
+  const greeting = hour >= 18 ? 'Bonsoir' : 'Bienvenue';
   return `
-    <div class="auth-container">
-      <div class="auth-card">
+    <div class="auth-container auth-container--warm">
+      <div class="auth-card auth-card--welcome">
         <div class="auth-header">
+          <div class="auth-welcome-badge">🌿 Plateforme éducative de la CEB de Bagré</div>
           <div class="auth-flag">
             <div class="flag-stripe red"></div>
             <div class="flag-stripe green"></div>
             <div class="flag-star">★</div>
           </div>
-          <h1>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : 'Educ CEB Bagré'}</h1>
-          <p>${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : "Connexion — Circonscription d'Éducation de Base"}</p>
+          <h1>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : `${greeting} sur Educ'CEB Bagré`}</h1>
+          <p class="auth-welcome-sub">${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : "Un espace chaleureux, simple et sécurisé pour accompagner les éducateurs de la Circonscription d'Éducation de Base de Bagré."}</p>
+          <p class="auth-welcome-quote">« La rigueur pédagogique et l’innovation numérique au cœur de chaque classe. »</p>
         </div>
 
         <form id="${adminAccess ? 'adminLoginForm' : 'loginForm'}" class="auth-form">
