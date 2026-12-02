@@ -140,7 +140,7 @@ export function buildWelcomeHeroHTML(state, view) {
       <div class="welcome-hero__main">
         <p class="welcome-hero__date">${esc(dateLabel)}</p>
         <h2 class="welcome-hero__greeting">👋 ${esc(greeting)}, <span class="welcome-hero__name">${esc(name)}</span></h2>
-        <p class="welcome-hero__subtitle">« Ravi de vous retrouver — La rigueur pédagogique et l'innovation numérique au cœur de chaque classe de Bagré »</p>
+        <p class="welcome-hero__subtitle">« Ravi de vous retrouver »</p>
         <div class="welcome-hero__pills" aria-label="Résumé rapide">
           ${pills.map(p => `<span class="welcome-pill welcome-pill--${p.tone}"><span class="welcome-pill__icon">${p.icon}</span><span>${p.label}</span></span>`).join('')}
         </div>
