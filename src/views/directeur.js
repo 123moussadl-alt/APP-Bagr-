@@ -254,8 +254,16 @@ export function setupDirecteur(container, state, render, supabase) {
     if (addStudentBtn) {
       e.preventDefault();
       e.stopPropagation();
-      if (typeof window.educcebOpenStudentForm === 'function') window.educcebOpenStudentForm(null);
-      else alert("Veuillez ouvrir l'espace Titulaire pour ajouter un élève.");
+      if (typeof window.educcebOpenStudentForm === 'function') {
+        window.educcebOpenStudentForm(null);
+      } else if (typeof window.navigateTo === 'function') {
+        // Inscription d'un nouvel élève / d'un élève transféré à tout moment :
+        // ouvre l'espace Titulaire et son formulaire d'ajout.
+        try { sessionStorage.setItem('educceb_open_student_form', '1'); } catch (_) {}
+        window.navigateTo('titulaire');
+      } else {
+        alert("Veuillez ouvrir l'espace Titulaire pour ajouter un élève.");
+      }
       return;
     }
     if (e.target.closest('[data-action="school-term-preview"]') || e.target.closest('[data-action="school-term-print"]')) {

@@ -39,7 +39,7 @@ const viewModules = {
   'chef-personnel': () => import('./views/chef-personnel.js'),
   statisticien: () => import('./views/statisticien.js'),
   'responsable-examens': () => import('./views/responsable-examens.js'),
-  'admin-principal': () => import('./views/admin-principal.js'),
+  'admin-principal': () => import('./admin.js'),
   'agent-bureau-ceb': () => import('./views/agent-bureau-ceb.js')
 };
 
@@ -1195,9 +1195,10 @@ async function openSettings() {
           linkedClass = previousClass && previousClass.school_id === schoolId && previousClass.level === classLevel
             ? previousClass
             : {
-              id: `demo-class-${schoolId}-${classLevel}`,
-              name: classLevel,
+              id: `demo-class-${schoolId}-${canonicalClassName}`,
+              name: canonicalClassName,
               level: classLevel,
+              division: settingsDivision && settingsDivision !== 'UNIQUE' ? settingsDivision : 'Unique',
               school_id: schoolId,
               titulaire_id: userId,
               titulaire_nom: `${nomValue} ${prenomValue}`.trim(),
@@ -1213,14 +1214,29 @@ async function openSettings() {
             .limit(200);
           if (classLookupError) throw classLookupError;
           const normalizedSettingsDivision = (settingsDivision && settingsDivision !== 'UNIQUE') ? settingsDivision : 'Unique';
-          const existingClass = (existingClasses || []).find(cls =>
-            String(cls.name || '').trim().toLowerCase() === String(classLevel || '').trim().toLowerCase() &&
-            String(cls.division || 'Unique').trim().toLowerCase() === normalizedSettingsDivision.toLowerCase()
-          ) || null;
+          const existingClass = (existingClasses || []).find(cls => {
+            const sameCanonicalName = String(cls.name || '').trim().toLowerCase() === String(canonicalClassName || '').trim().toLowerCase();
+            const sameLevel = String(cls.level || cls.niveau || '').trim().toLowerCase() === String(classLevel || '').trim().toLowerCase();
+            const sameDivision = String(cls.division || 'Unique').trim().toLowerCase() === normalizedSettingsDivision.toLowerCase();
+            return sameCanonicalName || (sameLevel && sameDivision);
+          }) || null;
 
           if (existingClass) {
-            const coTeachers = Array.isArray(existingClass.co_titulaires) ? existingClass.co_titulaires : [];
-            const updatedCoTeachers = coTeachers.includes(userId) ? coTeachers : [...coTeachers, userId];
+            const coTeachers = Array.isArray(existingClass.co_titulaires) ? existingClass.co_titulaires.map(String) : [];
+            const { data: linkedTeachers, error: linkedTeachersError } = await supabase
+              .from('class_teachers')
+              .select('teacher_id')
+              .eq('class_id', existingClass.id);
+            if (linkedTeachersError) throw linkedTeachersError;
+            const assigned = new Set([
+              ...coTeachers,
+              ...(linkedTeachers || []).map(row => String(row.teacher_id || ''))
+            ].filter(Boolean));
+            if (!assigned.has(String(userId)) && assigned.size >= 2) {
+              throw new Error('Cette classe compte déjà 2 titulaires. Choisissez une autre classe ou retirez un co-titulaire.');
+            }
+            assigned.add(String(userId));
+            const updatedCoTeachers = Array.from(assigned).slice(0, 2);
             const { error: classUpdateError } = await supabase
               .from('classes')
               .update({ co_titulaires: updatedCoTeachers })
@@ -1231,7 +1247,7 @@ async function openSettings() {
             const { data: createdClass, error: classInsertError } = await supabase
               .from('classes')
               .insert({
-                name: classLevel,
+                name: canonicalClassName,
                 level: classLevel,
                 division: normalizedSettingsDivision,
                 school_id: schoolId,
@@ -1253,7 +1269,7 @@ async function openSettings() {
 
       const fullName = `${prenomValue} ${nomValue}`.trim();
       const nomComplet = `${nomValue} ${prenomValue}`.trim();
-      const classTenue = canAssignClass ? classLevel : null;
+      const classTenue = canAssignClass ? canonicalClassName : null;
       const classNiveau = canAssignClass && classLevel ? classLevel : null;
       const legacyPhone = whatsappValue || profile.whatsapp_phone || '';
       const stampConfig = isStampRole ? {
@@ -1281,6 +1297,7 @@ async function openSettings() {
         ecole_id: schoolId,
         ecole_nom: school ? school.name : (schoolId ? profile.ecole_nom || null : null),
         classe_id: classId,
+        classe_nom: canAssignClass ? canonicalClassName : null,
         classe_niveau: classNiveau,
         classe_tenue: classTenue,
         division_classe: canAssignClass ? (settingsDivision && settingsDivision !== 'UNIQUE' ? settingsDivision : null) : null,
@@ -1362,6 +1379,14 @@ async function openSettings() {
       }
 
       if (linkedClass && !isDemoMode) {
+        // Changement de classe : retirer d'abord l'ancien lien du titulaire,
+        // puis rattacher uniquement la classe active (maximum 2 co-titulaires).
+        const { error: unlinkError } = await supabase
+          .from('class_teachers')
+          .delete()
+          .eq('teacher_id', userId)
+          .neq('class_id', linkedClass.id);
+        if (unlinkError) throw unlinkError;
         const { error: teacherLinkError } = await supabase
           .from('class_teachers')
           .upsert(

@@ -2,7 +2,7 @@ import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
-import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
+import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
 
 const ADMIN_ROLES = [
   ['titulaire', 'Agent / Titulaire'],
@@ -14,28 +14,15 @@ const ADMIN_ROLES = [
   ['responsable_examens', 'Responsable des Examens et Concours']
 ];
 
+// Nettoyage strictement opérationnel : seules les données de l'année écoulée
+// sont supprimées. schools / classes / students / profiles / class_teachers
+// ne sont jamais effacés en bloc.
 const CLOSURE_TABLES = [
   'notes',
-  'notes_examens_blancs',
-  'examens_blancs',
-  'examen_blanc',
-  'examens_blancs_sport',
-  'exam_blancs',
   'presences',
-  'registres_appel',
-  'registre_configs',
-  'registres_mensuels',
-  'arrets_mensuels',
   'arrets',
   'pai',
-  'pais',
-  'plans_accompagnement',
-  'bilans_agents_mensuels',
-  'presence_agents',
-  'presences_agents',
-  'matieres',
-  'bilans',
-  'syntheses'
+  'exam_blancs'
 ];
 
 function roleLabel(role) {
@@ -527,12 +514,63 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     errors.push(label + ': ' + msg);
   }
 
-  async function deleteByIds(table, ids, errors, deleted) {
-    const list = [...new Set((ids || []).filter(Boolean).map(String))];
-    if (!list.length) return;
-    const { error } = await supabase.from(table).delete().in('id', list);
-    invalidateTable(table);
-    if (error) closureErr(errors, table, error); else deleted.add(table);
+  function classLevelOf(cls) {
+    return String(cls && (cls.level || cls.niveau || cls.name) || '').toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/)?.[1] || '';
+  }
+
+  function classDivisionOf(cls) {
+    const fromName = classDivisionSuffix(cls && (cls.name || cls.level || '') || '');
+    if (fromName) return fromName;
+    const division = String(cls && cls.division || '').trim().toUpperCase();
+    return division && division !== 'UNIQUE' ? division : '';
+  }
+
+  async function ensureNextYearClass(sourceClass, nextLevel, classMap, errors, summary) {
+    if (!sourceClass || !nextLevel || nextLevel === '6e') return null;
+    const schoolId = String(sourceClass.school_id ?? sourceClass.ecole_id ?? '');
+    if (!schoolId) return null;
+    const suffix = classDivisionOf(sourceClass);
+    const key = schoolId + '::' + nextLevel + '::' + suffix;
+    if (classMap.has(key)) return classMap.get(key);
+    const name = buildNextClassName(sourceClass.name || sourceClass.level || '', nextLevel) || (suffix ? nextLevel + ' ' + suffix : nextLevel);
+    const basePayload = {
+      name,
+      level: nextLevel,
+      school_id: schoolId,
+      year: sourceClass.year || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR
+    };
+    const attempts = [
+      { ...basePayload, division: suffix || 'Unique', titulaire_id: sourceClass.titulaire_id || null },
+      { ...basePayload, division: suffix || 'Unique' },
+      basePayload
+    ];
+    for (const payload of attempts) {
+      const { data, error } = await supabase.from('classes').insert(payload).select('*').single();
+      if (!error && data) {
+        classMap.set(key, data);
+        summary.createdClasses = (summary.createdClasses || 0) + 1;
+        invalidateTable('classes');
+        return data;
+      }
+      if (error && !/column|schema cache|does not exist|Could not find/i.test(String(error.message || ''))) {
+        closureErr(errors, 'classes(insert ' + name + ')', error);
+        break;
+      }
+    }
+    return null;
+  }
+
+  function teacherProfilePayload(target, nextLevel) {
+    return {
+      class_id: target.id,
+      classe_id: target.id,
+      classe_nom: String(target.name || ''),
+      classe_niveau: nextLevel,
+      classe_tenue: String(target.name || ''),
+      division_classe: classDivisionOf(target) || null,
+      school_id: target.school_id || null,
+      ecole_id: target.school_id || null
+    };
   }
 
   async function applyEndOfYearPromotion({ errors, deleted, summary }) {
@@ -544,51 +582,86 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     if (studErr) { closureErr(errors, 'students(select)', studErr); return; }
 
     const classById = new Map((classes || []).map(c => [String(c.id), c]));
-    const bySchoolLevel = new Map();
+    const classMap = new Map();
     (classes || []).forEach(c => {
       const schoolId = String(c.school_id ?? c.ecole_id ?? '');
-      const level = String(c.level || c.niveau || c.name || '').toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/)?.[1] || '';
-      const suffix = (String(c.name || '').toUpperCase().match(/\b(?:CP1|CP2|CE1|CE2|CM1|CM2)\s*([A-Z0-9]+)\b/)?.[1] || '');
-      if (schoolId && level) bySchoolLevel.set(schoolId + '::' + level + '::' + (suffix === 'UNIQUE' ? '' : suffix), c);
+      const level = classLevelOf(c);
+      if (schoolId && level) classMap.set(schoolId + '::' + level + '::' + classDivisionOf(c), c);
     });
 
     const promoted = [];
     const repeaters = [];
     const inactive = [];
     const graduated = [];
+    const promotedSourceClassIds = new Set();
 
     for (const st of (students || [])) {
       const cls = classById.get(String(st.class_id ?? st.classe_id ?? ''));
-      const classLevel = String(cls?.level || cls?.niveau || cls?.name || '');
+      if (!cls) continue;
+      const classLevel = classLevelOf(cls);
       const base = baseScolariteYearsForLevel(classLevel);
       const currentScolarite = Math.max(Number(st.annees_scolarite ?? st.scolarite ?? st.annee_scolarite ?? 0) || 0, base);
       const nextScolarite = (currentScolarite || base) + 1;
       const nextLevel = nextClassLevel(classLevel);
       const decision = getStudentDecision(loadFinAnneeState(cls?.id), { s: st }, nextLevel === '6e' ? '6e' : nextLevel);
       const norm = String(decision || '').toLowerCase();
+      const rawStatus = String(st.statut ?? st.status ?? '').trim().toLowerCase();
+      const isInactive = norm.includes('abandon') || norm.includes('transf') || norm.includes('déc') || norm.includes('dece')
+        || rawStatus === 'a' || rawStatus.includes('abandon') || rawStatus.includes('transf') || rawStatus.includes('déc') || rawStatus.includes('dece');
 
-      if (norm.includes('abandon') || norm.includes('transf') || norm.includes('d?c') || norm.includes('dece')) {
-        inactive.push(st.id);
+      if (isInactive) {
+        const label = norm.includes('transf') || rawStatus.includes('transf')
+          ? 'Transféré'
+          : (norm.includes('déc') || norm.includes('dece') || rawStatus.includes('déc') || rawStatus.includes('dece') ? 'Décédé' : 'Abandon');
+        inactive.push({ id: st.id, label });
         continue;
       }
-      if (norm.includes('redoubl')) {
+      if (norm.includes('redoubl') || rawStatus.includes('redoubl')) {
         repeaters.push({ id: st.id, payload: { statut: 'Redoublant', status: 'Redoublant', scolarite: nextScolarite, annees_scolarite: nextScolarite } });
         continue;
       }
 
       if (!nextLevel || nextLevel === '6e') { graduated.push(st.id); continue; }
-      const schoolId = String(cls?.school_id ?? cls?.ecole_id ?? '');
-      const suffix = (String(cls?.name || '').toUpperCase().match(/\b(?:CP1|CP2|CE1|CE2|CM1|CM2)\s*([A-Z0-9]+)\b/)?.[1] || '');
-      const target = bySchoolLevel.get(schoolId + '::' + nextLevel + '::' + (suffix === 'UNIQUE' ? '' : suffix)) || bySchoolLevel.get(schoolId + '::' + nextLevel + '::');
+      const target = await ensureNextYearClass(cls, nextLevel, classMap, errors, summary);
       if (target) {
-        promoted.push({ id: st.id, payload: { class_id: target.id, classe_id: target.id, statut: 'Nouveau', status: 'Nouveau', scolarite: nextScolarite, annees_scolarite: nextScolarite } });
+        promoted.push({
+          id: st.id,
+          sourceClassId: String(cls.id),
+          payload: {
+            class_id: target.id,
+            classe_id: target.id,
+            statut: 'Nouveau',
+            status: 'Nouveau',
+            scolarite: nextScolarite,
+            annees_scolarite: nextScolarite
+          }
+        });
+        promotedSourceClassIds.add(String(cls.id));
       } else {
-        errors.push('Promotion impossible (classe cible introuvable) pour l\'?l?ve ' + st.id + ' (' + nextLevel + ').');
+        errors.push('Promotion impossible : aucune classe ' + nextLevel + ' disponible ou créable pour l\'élève ' + st.id + '.');
       }
     }
 
-    const removeIds = [...inactive, ...graduated];
-    await deleteByIds('students', removeIds, errors, deleted);
+    // Les élèves inactifs sont archivés (retirés de l'effectif actif) sans être supprimés.
+    for (const item of inactive) {
+      const { error } = await supabase.from('students').update({
+        class_id: null,
+        classe_id: null,
+        statut: item.label,
+        status: item.label
+      }).eq('id', item.id);
+      if (error) closureErr(errors, 'students(archive inactif)', error);
+    }
+    // Les CM2 promus sont archivés (conservés pour l'historique, hors effectif actif).
+    for (const id of graduated) {
+      const { error } = await supabase.from('students').update({
+        class_id: null,
+        classe_id: null,
+        statut: 'Archivé',
+        status: 'Archivé'
+      }).eq('id', id);
+      if (error) closureErr(errors, 'students(archive CM2)', error);
+    }
 
     for (const r of repeaters) {
       const { error } = await supabase.from('students').update(r.payload).eq('id', r.id);
@@ -598,22 +671,88 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const { error } = await supabase.from('students').update(p.payload).eq('id', p.id);
       if (error) closureErr(errors, 'students(update promu)', error);
     }
+
+    // Les enseignants suivent leurs élèves promus dans la chaîne de niveaux.
+    const { data: linkRows, error: linkErr } = await supabase.from('class_teachers').select('*');
+    if (linkErr) closureErr(errors, 'class_teachers(select)', linkErr);
+    const teachersByClass = new Map();
+    const addTeacher = (classId, teacherId) => {
+      const cid = String(classId || '');
+      const tid = String(teacherId || '');
+      if (!cid || !tid) return;
+      if (!teachersByClass.has(cid)) teachersByClass.set(cid, new Set());
+      teachersByClass.get(cid).add(tid);
+    };
+    (linkRows || []).forEach(link => addTeacher(link.class_id, link.teacher_id || link.profile_id || link.user_id));
+    (classes || []).forEach(cls => { if (cls.titulaire_id) addTeacher(cls.id, cls.titulaire_id); });
+
+    for (const sourceClass of (classes || [])) {
+      const sourceId = String(sourceClass.id);
+      if (!promotedSourceClassIds.has(sourceId)) continue;
+      const teacherIds = Array.from(teachersByClass.get(sourceId) || []);
+      if (!teacherIds.length) continue;
+      const nextLevel = nextClassLevel(classLevelOf(sourceClass));
+
+      if (!nextLevel || nextLevel === '6e') {
+        // Enseignants de CM2 : l'école est conservée, la classe sera choisie dans Paramètres.
+        for (const tid of teacherIds) {
+          const { error: profileError } = await supabase.from('profiles').update({
+            class_id: null,
+            classe_id: null,
+            classe_nom: null
+          }).eq('id', tid);
+          if (profileError) closureErr(errors, 'profiles(CM2 ' + tid + ')', profileError);
+          const { error: unlinkError } = await supabase.from('class_teachers').delete().eq('class_id', sourceId).eq('teacher_id', tid);
+          if (unlinkError) closureErr(errors, 'class_teachers(CM2)', unlinkError);
+        }
+        summary.teachersUnassigned += teacherIds.length;
+        continue;
+      }
+
+      const target = await ensureNextYearClass(sourceClass, nextLevel, classMap, errors, summary);
+      if (!target) continue;
+      for (const tid of teacherIds) {
+        const { error: unlinkError } = await supabase.from('class_teachers').delete().eq('teacher_id', tid).neq('class_id', target.id);
+        if (unlinkError) closureErr(errors, 'class_teachers(unlink)', unlinkError);
+        const { error: linkTargetError } = await supabase.from('class_teachers').upsert(
+          { class_id: target.id, teacher_id: tid },
+          { onConflict: 'class_id,teacher_id', ignoreDuplicates: true }
+        );
+        if (linkTargetError) closureErr(errors, 'class_teachers(link)', linkTargetError);
+
+        let { error: profileError } = await supabase.from('profiles').update(teacherProfilePayload(target, nextLevel)).eq('id', tid);
+        if (profileError) {
+          const retry = await supabase.from('profiles').update({
+            class_id: target.id,
+            classe_id: target.id,
+            classe_nom: String(target.name || ''),
+            school_id: target.school_id || null
+          }).eq('id', tid);
+          profileError = retry.error;
+        }
+        if (profileError) closureErr(errors, 'profiles(teacher ' + tid + ')', profileError);
+        else summary.teachersAdvanced += 1;
+      }
+    }
+
     invalidateTable('students');
+    invalidateTable('profiles');
+    invalidateTable('class_teachers');
     summary.promoted = promoted.length;
     summary.repeaters = repeaters.length;
-    summary.inactiveRemoved = inactive.length;
+    summary.inactiveArchived = inactive.length;
     summary.graduated = graduated.length;
   }
 
   container.querySelector('#closureConfirmBtn')?.addEventListener('click', async (event) => {
     const confirmation = (closureConfirmInput.value || '').trim();
     if (confirmation !== 'CLOTURER') { closureModalStatus.textContent = 'Tapez CLOTURER pour confirmer.'; return; }
-    if (!window.confirm('Derni?re confirmation : cl?turer l?ann?e scolaire ? Les ?l?ves promus/redoublants seront trait?s automatiquement. Les comptes, ?coles et signatures seront conserv?s.')) return;
+    if (!window.confirm('Dernière confirmation : clôturer l’année scolaire ? Les élèves promus/redoublants seront traités automatiquement. Les comptes, écoles et signatures seront conservés.')) return;
     const btn = event.currentTarget;
-    btn.disabled = true; closureModalStatus.textContent = 'Cl?ture en cours?'; closureModalStatus.style.color = '#475569';
+    btn.disabled = true; closureModalStatus.textContent = 'Clôture en cours…'; closureModalStatus.style.color = '#475569';
     const errors = [];
     const deleted = new Set();
-    const summary = { promoted: 0, repeaters: 0, inactiveRemoved: 0, graduated: 0 };
+    const summary = { promoted: 0, repeaters: 0, inactiveArchived: 0, graduated: 0, teachersAdvanced: 0, teachersUnassigned: 0, createdClasses: 0 };
 
     await applyEndOfYearPromotion({ errors, deleted, summary });
 
@@ -624,27 +763,34 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       if (error) closureErr(errors, table, error); else deleted.add(table);
     }
 
-    const profileCleanup = await supabase.from('profiles').update({ class_id: null, classe_id: null }).not('id', 'is', null);
-    invalidateTable('profiles'); invalidateTable('classes');
-    if (profileCleanup.error) closureErr(errors, 'profiles(class links)', profileCleanup.error);
+    invalidateTable('profiles');
+    invalidateTable('classes');
+    invalidateTable('students');
+    invalidateTable('class_teachers');
     clearCacheByPrefix('');
     btn.disabled = false;
     closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true');
+
+    const countsHTML = '<ul style="margin:8px 0 0 18px">' +
+      '<li>Élèves promus au niveau supérieur : <strong>' + summary.promoted + '</strong>.</li>' +
+      '<li>Redoublants conservés dans leur classe : <strong>' + summary.repeaters + '</strong> (statut Redoublant, scolarité +1).</li>' +
+      '<li>Inactifs (Abandon/Transféré/Décédé) archivés hors effectif actif : <strong>' + summary.inactiveArchived + '</strong>.</li>' +
+      '<li>CM2 promus archivés hors effectif actif : <strong>' + summary.graduated + '</strong>.</li>' +
+      '<li>Enseignants avancés avec leurs élèves : <strong>' + summary.teachersAdvanced + '</strong>.</li>' +
+      '<li>Enseignants de CM2 à réaffecter dans Paramètres : <strong>' + summary.teachersUnassigned + '</strong>.</li>' +
+      '<li>Nouvelles classes créées : <strong>' + summary.createdClasses + '</strong>.</li>' +
+      '<li>Données opérationnelles nettoyées : ' + deleted.size + ' table(s) traitée(s).</li>' +
+      '<li>Écoles, classes, élèves, comptes, rôles, signatures/cachets et paramètres : <strong>conservés</strong>.</li>' +
+      '</ul>';
+
     if (errors.length) {
-      closureStatus.textContent = 'Cl?ture partielle ? voir d?tails.'; closureStatus.style.color = '#b91c1c';
-      closureSummary.innerHTML = '<div style="background:#fff1f2;border:1px solid #fecaca;padding:10px;border-radius:10px;color:#991b1b"><strong>R?sum? :</strong><ul style="margin:8px 0 0 18px"><li>Promus: ' + summary.promoted + '</li><li>Redoublants conserv?s: ' + summary.repeaters + '</li><li>Inactifs retir?s: ' + summary.inactiveRemoved + '</li><li>CM2 promus/gradu?s: ' + summary.graduated + '</li></ul><strong>Erreurs :</strong><br>' + errors.map(e=>esc(e)).join('<br>') + '</div>';
+      closureStatus.textContent = 'Clôture partielle — voir détails.'; closureStatus.style.color = '#b91c1c';
+      closureSummary.innerHTML = '<div style="background:#fff1f2;border:1px solid #fecaca;padding:10px;border-radius:10px;color:#991b1b"><strong>Résumé :</strong>' + countsHTML + '<strong>Erreurs :</strong><br>' + errors.map(e=>esc(e)).join('<br>') + '</div>';
     } else {
-      closureStatus.textContent = '? Ann?e scolaire cl?tur?e. Promotion/redoublement appliqu?s automatiquement.'; closureStatus.style.color = '#15803d';
+      closureStatus.textContent = '✅ Année scolaire clôturée. Promotion/redoublement appliqués automatiquement.'; closureStatus.style.color = '#15803d';
       closureSummary.innerHTML = '<div style="background:#ecfdf5;border:1px solid #bbf7d0;padding:12px;border-radius:10px;color:#166534">' +
-        '<strong>R?sum? de cl?ture</strong><ul style="margin:8px 0 0 18px">' +
-          '<li>?l?ves promus au niveau sup?rieur : <strong>' + summary.promoted + '</strong>.</li>' +
-          '<li>Redoublants conserv?s dans leur classe : <strong>' + summary.repeaters + '</strong> (statut Redoublant, scolarit? +1).</li>' +
-          '<li>Inactifs (Abandon/Transf?r?/D?c?d?) retir?s des effectifs actifs : <strong>' + summary.inactiveRemoved + '</strong>.</li>' +
-          '<li>CM2 promus/gradu?s archiv?s hors effectifs actifs : <strong>' + summary.graduated + '</strong>.</li>' +
-          '<li>Donn?es op?rationnelles nettoy?es : ' + deleted.size + ' table(s) trait?e(s).</li>' +
-          '<li>Comptes, r?les, signatures/cachets, ?coles et param?tres : <strong>conserv?s</strong>.</li>' +
-        '</ul>' +
-        '<div style="margin-top:8px;font-weight:700">Vous pouvez maintenant activer la nouvelle ann?e scolaire ci-dessus.</div>' +
+        '<strong>Résumé de clôture</strong>' + countsHTML +
+        '<div style="margin-top:8px;font-weight:700">Vous pouvez maintenant activer la nouvelle année scolaire ci-dessus.</div>' +
       '</div>';
     }
     await loadAdminData();

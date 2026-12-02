@@ -400,7 +400,10 @@ export function setupTitulaire(container, state, render, supabase) {
 
     viewContainer.innerHTML = `
       <div class="card">
-        <h3>${esc(formatClassName(cls))}</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 style="margin:0">${esc(formatClassName(cls))}</h3>
+          <button class="btn" data-action="add-student">+ Ajouter un élève</button>
+        </div>
         <p>Année : ${esc(cls.year || '')}</p>
         ${coTeachers.length > 0 ? `<p style="color:#0f3d23"><strong>👥 Titulaires :</strong> ${coTeachers.map(n => esc(n)).join(' / ')}</p>` : ''}
         <div class="stat-row">
@@ -4205,7 +4208,16 @@ export function setupTitulaire(container, state, render, supabase) {
     }
   });
 
-  renderSubView('maclasse');
+  renderSubView('maclasse').then(() => {
+    // Depuis le bouton « Ajouter un élève » du Directeur : ouvrir directement
+    // le formulaire d'inscription d'un nouvel élève / élève transféré.
+    try {
+      if (sessionStorage.getItem('educceb_open_student_form') === '1') {
+        sessionStorage.removeItem('educceb_open_student_form');
+        openStudentForm(null);
+      }
+    } catch (_) { /* stockage indisponible */ }
+  });
 }
 
 // Redoubler un élève — modal with 5-column list and Appliquer la décision du conseil button
