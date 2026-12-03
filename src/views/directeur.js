@@ -79,7 +79,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="classes">📚 Toutes les classes</button>
           <button class="nav-item" data-view="effectifs">👥 Effectifs centralisés</button>
           <button class="nav-item" data-view="bilans">📈 Bilans & Synthèses</button>
-          <button class="nav-item" data-view="school-synthese">📋 Tableau Synoptique</button>
+          <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
@@ -233,7 +233,7 @@ export function setupDirecteur(container, state, render, supabase) {
         classes: 'Toutes les classes',
         effectifs: 'Effectifs centralisés',
         bilans: 'Bilans & Synthèses',
-        'school-synthese': 'Tableau Synoptique — Évaluations Harmonisées',
+        'school-synthese': "Tableau Synoptique de l'École",
         registre: "Registre d'appel",
         'examens-blancs': 'Examens Blancs',
         agents: 'Présence des agents',
@@ -1443,16 +1443,6 @@ export function setupDirecteur(container, state, render, supabase) {
       if (sel) sel.addEventListener('change', renderDirRegSheet);
       const ms = viewContainer.querySelector('#dirRegMonth');
       if (ms) ms.addEventListener('change', () => { dirFicheMonthIdx = parseInt(ms.value, 10) || 0; renderDirRegSheet(); });
-      if (state.pendingNotificationTarget?.view === 'registre' && state.pendingNotificationTarget.classId && sel) {
-        const targetClassId = String(state.pendingNotificationTarget.classId);
-        if (Array.from(sel.options).some(o => String(o.value) === targetClassId)) {
-          sel.value = targetClassId;
-          dirFicheMonthIdx = 0;
-          renderDirRegSheet();
-        } else {
-          state.pendingNotificationTarget = null;
-        }
-      }
     });
   }
 
@@ -1531,18 +1521,6 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       const cls = data.cls;
       const closedMonths = data.closedMonths || [];
-      if (state.pendingNotificationTarget?.view === 'registre') {
-        const targetMonth = state.pendingNotificationTarget.month;
-        state.pendingNotificationTarget = null;
-        if (targetMonth && closedMonths.length) {
-          const targetIdx = closedMonths.findIndex(m => String(m.name).toLowerCase() === String(targetMonth).toLowerCase());
-          if (targetIdx >= 0 && targetIdx !== monthIdx) {
-            dirFicheMonthIdx = targetIdx;
-            renderDirRegSheet();
-            return;
-          }
-        }
-      }
       if (monthSel) {
         monthSel.innerHTML = closedMonths.length
           ? closedMonths.map((m, i) => `<option value="${i}" ${i === monthIdx ? 'selected' : ''}>${esc(m.name)}</option>`).join('')
@@ -2661,12 +2639,5 @@ export function setupDirecteur(container, state, render, supabase) {
     });
   }
 
-  if (state.pendingNotificationTarget?.view === 'registre') {
-    const regNav = navItems.find(n => n.dataset.view === 'registre');
-    if (regNav) {
-      regNav.click();
-      return;
-    }
-  }
   renderSubView('ecole');
 }

@@ -21,8 +21,6 @@ import {
 import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
-import { ensureNotificationBell, refreshNotificationsForActor, stopNotificationListeners } from './utils/notification-ui.js';
-import { bindServiceWorkerNotificationClicks, notifyAdminPendingAccount } from './utils/push-notifications.js';
 import { mountWelcomeHero } from './utils/welcome.js';
 
 const viewModules = {
@@ -133,73 +131,9 @@ function applyDemoUser(account) {
   routeToDashboard();
 }
 
-function applyNotificationTargetFromUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl || window.location.href, window.location.origin);
-    const notifTab = parsed.searchParams.get('notifTab');
-    if (!notifTab) return null;
-    if (notifTab === 'users') {
-      return {
-        type: 'pending_account',
-        tab: 'users',
-        classId: '',
-        month: ''
-      };
-    }
-    if (notifTab === 'registre') {
-      return {
-        type: 'month_closed',
-        view: 'registre',
-        classId: parsed.searchParams.get('classId') || '',
-        month: parsed.searchParams.get('month') || ''
-      };
-    }
-  } catch (_) {}
-  return null;
-}
-
-function handleNotificationNavigation(notif) {
-  if (!notif) return;
-  const payload = notif.payload || {};
-  const fromUrl = applyNotificationTargetFromUrl(notif.url);
-  const type = notif.type || payload.type || fromUrl?.type || '';
-  if (type === 'pending_account' || fromUrl?.tab === 'users') {
-    if (isPrincipalAdmin()) {
-      state.pendingNotificationTarget = { tab: 'users' };
-      openAdminPrincipal();
-      return;
-    }
-  }
-  if (type === 'month_closed' || fromUrl?.view === 'registre') {
-    const actorRole = (state.realProfile && state.realProfile.role) || (state.profile && state.profile.role);
-    if (actorRole === 'directeur') {
-      state.pendingNotificationTarget = {
-        view: 'registre',
-        classId: payload.class_id || fromUrl?.classId || '',
-        month: payload.mois || fromUrl?.month || ''
-      };
-      if (state.realProfile && state.profile?.role !== 'directeur') {
-        state.profile = { ...state.profile, role: 'directeur' };
-      }
-      state.view = 'directeur';
-      render();
-    }
-  }
-}
-
 async function init() {
   try {
     initAppNavigation();
-    bindServiceWorkerNotificationClicks(data => {
-      handleNotificationNavigation({ url: data?.url, payload: data?.payload, type: data?.payload?.type });
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && state.profile) {
-        refreshNotificationsForActor({ state, showToast, onNavigate: handleNotificationNavigation });
-      }
-    });
-    const urlTarget = applyNotificationTargetFromUrl(window.location.href);
-    if (urlTarget) state.pendingNotificationTarget = urlTarget;
     // Toute mutation Supabase invalide immédiatement le cache des vues.
     if (!isDemoMode) instrumentSupabaseCache(supabase);
 
@@ -520,7 +454,6 @@ function render() {
     if (view === 'dashboard') {
       appRoot.innerHTML = module.renderDashboard(state, render);
       mountSettingsButton();
-      try { ensureNotificationBell(appRoot, { view, state, showToast, onNavigate: handleNotificationNavigation }); } catch (_) {}
       return;
     }
 
@@ -543,8 +476,7 @@ function render() {
       enhanceRoleShell(appRoot, {
         view,
         state,
-        showToast,
-        onNavigate: handleNotificationNavigation
+        showToast
       });
     } catch (navError) {
       console.warn('Navigation shell non montée :', navError);
@@ -2086,16 +2018,6 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     throw profileError;
   }
 
-  try {
-    await notifyAdminPendingAccount({
-      profileId: data.user.id,
-      nomComplet: `${cleanNom} ${cleanPrenom}`.trim() || fullName,
-      role,
-      schoolId,
-      schoolName: cleanSchoolName || ''
-    });
-  } catch (_) {}
-
   if (isSchoolRole && classLevel && !createdClassId && !isDemoMode) {
     createdClassId = await ensureSharedClass({
       schoolId,
@@ -2178,7 +2100,6 @@ window.navigateTo = (view) => {
 };
 
 window.logout = async () => {
-  stopNotificationListeners();
   if (isDemoMode) {
     demoClearSession();
   } else {

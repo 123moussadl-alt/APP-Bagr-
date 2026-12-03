@@ -118,10 +118,10 @@ export function renderAdminPrincipal(state) {
 
             <div class="admin-card admin-danger" style="margin-top:16px">
               <h2>🔒 Clôturer l’année scolaire</h2>
-              <p class="admin-muted" style="color:#7f1d1d">Action sensible. Elle supprime les <strong>données académiques/opérationnelles</strong> de l’année terminée : notes, élèves, présences/registres d’appel, arrêts mensuels, bilans mensuels agents, présences agents, examens blancs et scores, matières, classes/liaisons enseignants, bilans/synthèses. <strong>TOUS les comptes utilisateurs (profiles/auth), identifiants/mots de passe, rôles, signatures bleues, cachets numériques, écoles et paramètres plateforme sont strictement conservés.</strong> Les liens de classe obsolètes des profils sont nettoyés pour que les enseignants puissent choisir/créer leur nouvelle classe.</p>
+              <p class="admin-muted" style="color:#7f1d1d">Action sensible et non destructive. Elle nettoie uniquement les <strong>données opérationnelles de l’année terminée</strong> : notes, présences/registres d’appel, arrêts mensuels, PAI et examens blancs. Les élèves sont ensuite promus automatiquement (CP1 → CP2 → CE1 → CE2 → CM1 → CM2, même école, statut « Nouveau », scolarité +1) ; les redoublants restent dans leur classe exacte (statut « Redoublant », scolarité +1) ; les CM2 promus et les élèves Abandon/Transféré/Décédé sont archivés sans suppression. <strong>Les classes, écoles, élèves, comptes utilisateurs (profiles/auth), identifiants/mots de passe, rôles, signatures bleues, cachets numériques et paramètres plateforme sont strictement conservés.</strong></p>
               <div style="display:flex;flex-direction:column;gap:2px">
                 <button type="button" class="btn btn-3d" id="closureOpenBtn" style="background:#b91c1c;color:#fff">🔒 Clôturer l'année scolaire</button>
-                <span class="btn-caption">Efface les données académiques, conserve les comptes et écoles.</span>
+                <span class="btn-caption">Nettoie les données opérationnelles, puis applique promotion/redoublement sans supprimer élèves, classes ni comptes.</span>
               </div>
               <p id="closureStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
               <div id="closureSummary" style="margin-top:10px"></div>
@@ -143,6 +143,9 @@ export function renderAdminPrincipal(state) {
                   <thead><tr><th>Compte</th><th>Rôle</th><th>Emploi</th><th>École / Structure</th><th>Actions</th></tr></thead>
                   <tbody id="adminAccounts"></tbody>
                 </table>
+              </div>
+              <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px">
+                <button type="button" class="btn secondary btn-3d" id="accountsRefreshBtn">🔄 Actualiser la liste</button>
               </div>
             </div>
           </section>
@@ -194,7 +197,7 @@ export function renderAdminPrincipal(state) {
             <h3 id="closureModalTitle" style="margin:0;color:#991b1b">Confirmer la clôture de l’année scolaire</h3>
             <button type="button" class="btn secondary btn-3d" id="closureModalX" aria-label="Fermer" style="padding:4px 10px">✕ Fermer</button>
           </div>
-          <p style="color:#475569">Cette action est irréversible. Toutes les données académiques/opérationnelles de l’année seront supprimées. <strong>Tous les comptes utilisateurs, identifiants/mots de passe, rôles, signatures bleues, cachets numériques, écoles et paramètres plateforme seront strictement conservés.</strong></p>
+          <p style="color:#475569">Cette action applique la transition de fin d’année : nettoyage des données opérationnelles (notes, présences, arrêts, PAI, examens blancs) puis promotion/redoublement automatique des élèves. <strong>Les élèves, classes, écoles, comptes utilisateurs, identifiants/mots de passe, rôles, signatures bleues, cachets numériques et paramètres plateforme seront strictement conservés.</strong></p>
           <p style="color:#475569">Tapez <strong>CLOTURER</strong> pour confirmer.</p>
           <input id="closureConfirmInput" type="text" placeholder="CLOTURER" autocomplete="off" style="width:100%;margin-bottom:12px">
           <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
@@ -316,6 +319,12 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     accountBody.innerHTML = list.map(profile => {
       const profileRole = profile.role === 'chef-personnel' ? 'chef_personnel' : profile.role;
       const readOnly = profile.role === 'super_admin' || (state.user && state.user.id ? profile.id === state.user.id : false);
+      const knownRoles = new Set(ADMIN_ROLES.map(([value]) => value));
+      const roleOptions = ADMIN_ROLES.map(([value, label]) =>
+        `<option value="${value}" ${profileRole === value ? 'selected' : ''}>${esc(label)}</option>`
+      ).join('') + (profileRole && !knownRoles.has(profileRole)
+        ? `<option value="${esc(profileRole)}" selected>${esc(roleLabel(profileRole))}</option>`
+        : '');
       const accountName = profile.full_name || profile.identifiant || profile.id;
       const lastSeen = profile.derniere_activite ? new Date(profile.derniere_activite) : null;
       const hasValidLastSeen = lastSeen && !isNaN(lastSeen.getTime());
@@ -329,13 +338,14 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       return `
         <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}">
           <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${profile.est_actif === false ? '#b45309' : '#15803d'}">${profile.est_actif === false ? '⏳ En attente' : '✅ Accès autorisé'}</span></td>
-          <td><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#e0f2fe;color:#1e3a8a;font-weight:700;font-size:12px">${esc(roleBadge)}</span></td>
-          <td><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#f1f5f9;color:#334155;font-weight:600;font-size:12px">${esc(emploiBadge)}</span></td>
-          <td>${esc(schoolLabel)}</td>
-          <td>${readOnly ? '<span>Protégé</span>' : `
+          <td><select data-user-role aria-label="Fonction de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${roleOptions}</select><br><small class="admin-muted">${esc(roleBadge)}</small></td>
+          <td><select data-user-employment aria-label="Emploi de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${employmentOptions(profileRole, profile.emploi || '')}</select><br><small class="admin-muted">${esc(emploiBadge)}</small></td>
+          <td data-user-school-cell><span>${esc(schoolLabel)}</span>${readOnly ? '' : renderSchoolAssignment(profileRole, profile)}</td>
+          <td><div style="display:flex;flex-direction:column;gap:6px">${readOnly ? '<span>Protégé</span>' : `
+            <button type="button" class="btn btn-3d" data-action="save-user">💾 Enregistrer</button>
+            <button type="button" class="btn btn-3d" data-action="toggle-access">${profile.est_actif === false ? '✅ Donner accès' : '⛔ Suspendre'}</button>
             <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser le mot de passe</button>
-            <button type="button" class="btn btn-3d" data-action="toggle-access">${profile.est_actif === false ? '⏸️ Activer' : '⏸️ Suspendre'}</button>
-            <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c">🗑️ Supprimer</button>`}</td>
+            <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c">🗑️ Supprimer</button>`}</div></td>
         </tr>`;
     }).join('') || '<tr><td colspan="5">Aucun compte correspondant.</td></tr>';
     accountStatus.textContent = `${list.length} compte(s) affiché(s) sur ${profiles.length}.`;
@@ -399,6 +409,15 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   userSearch?.addEventListener('input', renderAccounts);
   userRoleFilter?.addEventListener('change', renderAccounts);
   userSchoolFilter?.addEventListener('change', renderAccounts);
+
+  container.querySelector('#accountsRefreshBtn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.textContent = '⏳ Chargement…';
+    await loadAdminData();
+    button.disabled = false;
+    button.textContent = '🔄 Actualiser la liste';
+  });
 
   accountBody.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
@@ -858,9 +877,4 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   });
 
   loadAdminData();
-  if (state.pendingNotificationTarget?.tab) {
-    const targetTab = state.pendingNotificationTarget.tab;
-    state.pendingNotificationTarget = null;
-    container.querySelector(`[data-admin-tab="${targetTab}"]`)?.click();
-  }
 }

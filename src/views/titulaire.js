@@ -19,6 +19,10 @@ import {
   computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs, applyPaiToSheet
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
+import {
+  computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
+  renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls
+} from '../utils/tableau-synoptique.js';
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
@@ -57,7 +61,6 @@ import {
   cacheKey, cacheKeys, getCached, invalidateTable, refreshCached, setCached, swrQuery
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
-import { notifyDirectorMonthClosed } from '../utils/push-notifications.js';
 
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
@@ -79,6 +82,7 @@ export function renderTitulaire(state, render, supabase) {
           <button class="nav-item" data-view="bulletins">📄 Bulletins trimestriels</button>
           <button class="nav-item" data-view="bulletins-annuels">📘 Bulletins annuels</button>
           <button class="nav-item" data-view="synthese">📋 Fiche Synthèse</button>
+          <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="annuel">📊 Moyenne annuelle</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition fin d'année</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
@@ -158,6 +162,7 @@ export function setupTitulaire(container, state, render, supabase) {
   let finAnneeTab = 'liste';
   let finAnneeState = { decisions: {}, flags: {} };
   let currentSynthese = null;
+  let schoolSynTerm = 1;
   let registreMode = 'appel';
   let currentMonthRows = [];
   let currentClosedMonthRows = [];
@@ -211,6 +216,7 @@ export function setupTitulaire(container, state, render, supabase) {
     bulletins: ['Bulletins trimestriels', 'Bulletins trimestriels imprimables'],
     'bulletins-annuels': ['Bulletins Annuels', 'Bulletins annuels imprimables par élève'],
     synthese: ['Fiche Synthèse Trimestrielle', 'Synthèse officielle + PAI'],
+    'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées par sous-cycle'],
     annuel: ['Moyenne annuelle', 'Récapitulatif annuel (T1 · T2 · T3)'],
     proposition: ["Propositions de fin d'année", 'Feuille 1 : Liste nominative · Feuille 2 : Tableau statistique'],
     evaluer: ['Évaluer une classe', 'Saisie de notes pour une autre classe'],
@@ -346,6 +352,7 @@ export function setupTitulaire(container, state, render, supabase) {
       case 'bulletins': return renderBulletins();
       case 'bulletins-annuels': return renderBulletinsAnnuels();
       case 'synthese': return renderSynthese();
+      case 'school-synthese': return renderSchoolSynoptique();
       case 'annuel': return renderAnnuel();
       case 'proposition': return renderProposition();
       case 'evaluer': return renderEvaluer();
@@ -1835,6 +1842,74 @@ export function setupTitulaire(container, state, render, supabase) {
     return await loadPaiRecord(supabase, classId, term);
   }
 
+  async function renderSchoolSynoptique() {
+    const cls = await getMyClass();
+    if (!cls) return renderClassSetup();
+    currentClass = cls;
+    if (!cls.school_id) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école associée à votre classe.</div>';
+      return;
+    }
+    const term = schoolSynTerm;
+    try {
+      const { schools: loadedSchools, classesData } = await loadSynoptiqueSchoolsData(supabase, [cls.school_id]);
+      const schoolData = (loadedSchools || [])[0] || { id: cls.school_id, name: state.profile?.ecole_nom || 'École' };
+      const computed = computeTableauSynoptique({ schools: [schoolData], classesData, term });
+      const scopeKey = 'titulaire';
+      const commentScopeKey = `titulaire_${schoolData.id}_T${term}_${state.activeSchoolYear || ''}`;
+      const selected = loadSelectedDisciplines(scopeKey);
+      const renderArgs = {
+        computed,
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolData.name,
+        signerTitle: 'Le Titulaire',
+        signerName: actualProfile.full_name || '',
+        signerProfile: titularSigners[0] || actualProfile
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label>École</label>
+              <input type="text" value="${esc(schoolData.name || '')}" readonly>
+            </div>
+            <div class="form-group" style="margin:0;min-width:170px">
+              <label for="titSynTerm">Trimestre</label>
+              <select id="titSynTerm">
+                <option value="1"${term === 1 ? ' selected' : ''}>1er Trimestre</option>
+                <option value="2"${term === 2 ? ' selected' : ''}>2e Trimestre</option>
+                <option value="3"${term === 3 ? ' selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <button type="button" class="btn" id="titSynPreviewBtn">👁 Aperçu</button>
+            <button type="button" class="btn secondary" id="titSynPrintBtn">🖨️ Imprimer / PDF A4</button>
+            <button type="button" class="btn secondary" id="titSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+          </div>
+          ${renderDisciplinesFilterBar(selected)}
+        </div>
+        <div id="titSynSheet" style="margin-top:16px">${renderTableauSynoptiqueHTML({ ...renderArgs, selectedDisciplines: selected, comments: loadSynoptiqueComments(commentScopeKey), editable: true })}</div>
+      `;
+      wireSynoptiqueInteractiveControls({
+        container: viewContainer,
+        sheetSelector: '#titSynSheet',
+        scopeKey,
+        commentScopeKey,
+        getRenderArgs: () => renderArgs,
+        printBtn: viewContainer.querySelector('#titSynPrintBtn'),
+        excelBtn: viewContainer.querySelector('#titSynExcelBtn'),
+        previewBtn: viewContainer.querySelector('#titSynPreviewBtn'),
+        filenameBase: `tableau_synoptique_${String(schoolData.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
+      });
+      viewContainer.querySelector('#titSynTerm')?.addEventListener('change', event => {
+        schoolSynTerm = Number(event.target.value) || 1;
+        renderSchoolSynoptique();
+      });
+    } catch (error) {
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le tableau synoptique : ${esc(error.message || error)}</div>`;
+    }
+  }
+
   async function renderSynthese() {
     const cls = await getMyClass();
     if (!cls) return renderClassSetup();
@@ -2482,20 +2557,6 @@ export function setupTitulaire(container, state, render, supabase) {
         const { error } = await supabase.from('registre_configs').insert({ classe_id: cls.id, mois: month.name, mois_cloture: true, jours_valides: jours, nb_demi_journees: demi });
         if (error) throw error;
       }
-      try {
-        const teacherName = actualProfile.full_name
-          || [actualProfile.nom, actualProfile.prenom].filter(Boolean).join(' ')
-          || (state.profile && state.profile.full_name)
-          || 'Titulaire';
-        await notifyDirectorMonthClosed({
-          schoolId: cls.school_id || actualProfile.school_id || actualProfile.ecole_id || null,
-          classId: cls.id,
-          className: formatClassName(cls) || cls.name || cls.level || '',
-          monthName: month.name,
-          titulaireId: actualProfile.id || (state.profile && state.profile.id) || null,
-          titulaireName: teacherName
-        });
-      } catch (_) {}
     } catch (error) {
       alert('Erreur lors de la clôture : ' + (error && error.message ? error.message : String(error)));
       return;

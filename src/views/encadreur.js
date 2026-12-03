@@ -27,6 +27,10 @@ import {
   renderExamEntryTable,
   renderExamSyntheseHTML
 } from '../utils/examens-blancs.js';
+import {
+  computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
+  renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls
+} from '../utils/tableau-synoptique.js';
 
 export function renderEncadreur(state, render, supabase) {
   const profile = state.profile;
@@ -44,6 +48,7 @@ export function renderEncadreur(state, render, supabase) {
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
+          <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="synthese">📊 Synthèse Examens Blancs</button>
         </nav>
         <div class="role-footer">
@@ -88,6 +93,8 @@ export function setupEncadreur(container, state, render, supabase) {
   let currentEncQuarterly = null;
   let currentEncQuarterlySheetId = null;
   let activeEncView = 'ecoles';
+  let encSynTerm = 1;
+  let encSynSchoolId = '';
 
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
@@ -184,6 +191,19 @@ export function setupEncadreur(container, state, render, supabase) {
     item.addEventListener('click', () => {
       navItems.forEach(n => n.classList.remove('active'));
       item.classList.add('active');
+      const titles = {
+        ecoles: ['Mes écoles suivies', 'Consultation lecture seule'],
+        registre: ["Registre d'appel", 'Appel journalier et arrêt mensuel'],
+        'examens-blancs': ['Examens Blancs', 'Saisie et résultats'],
+        'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Bilan pédagogique par classe'],
+        'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées'],
+        synthese: ['Synthèse Examens Blancs', 'Résultats consolidés']
+      };
+      const [title, subtitle] = titles[item.dataset.view] || titles.ecoles;
+      const titleEl = container.querySelector('#pageTitle');
+      const subtitleEl = container.querySelector('#pageSubtitle');
+      if (titleEl) titleEl.textContent = title;
+      if (subtitleEl) subtitleEl.textContent = subtitle;
       renderSubView(item.dataset.view);
     });
   });
@@ -256,6 +276,7 @@ export function setupEncadreur(container, state, render, supabase) {
         case 'registre': return await renderEncRegistre();
         case 'examens-blancs': return await renderEncExamensBlancs();
         case 'fiche-synthese': return await renderEncFicheSynthese();
+        case 'school-synthese': return await renderEncSynoptique();
         case 'synthese': return await renderSynthese();
         default: return await renderEcoles();
       }
@@ -1054,6 +1075,92 @@ export function setupEncadreur(container, state, render, supabase) {
         'Fiche Synthèse Trimestrielle',
         { orientation: 'landscape' }
       );
+    });
+  }
+
+  async function renderEncSynoptique() {
+    const followedSchools = await getFollowedSchools();
+    if (!followedSchools.length) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école attribuée à votre compte.</div>';
+      return;
+    }
+    if (!followedSchools.some(school => String(school.id) === String(encSynSchoolId))) {
+      encSynSchoolId = followedSchools[0].id;
+    }
+    const selectedSchool = followedSchools.find(school => String(school.id) === String(encSynSchoolId)) || followedSchools[0];
+    const term = encSynTerm;
+    const key = cacheKey('synthese', { sheet: 'enc_synoptique', school_id: selectedSchool.id, term });
+    await swrQuery(key, async () => {
+      try {
+        const data = await loadSynoptiqueSchoolsData(supabase, [selectedSchool.id]);
+        return { ...data, school: (data.schools || []).find(row => String(row.id) === String(selectedSchool.id)) || selectedSchool, term };
+      } catch (error) {
+        return { error: `Impossible de charger le tableau synoptique : ${error.message || error}` };
+      }
+    }, data => {
+      if (activeEncView !== 'school-synthese') return;
+      if (data.error) {
+        viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">${esc(data.error)}</div>`;
+        return;
+      }
+      const schoolData = data.school || selectedSchool;
+      const computed = computeTableauSynoptique({ schools: [schoolData], classesData: data.classesData || [], term });
+      const scopeKey = 'enc';
+      const commentScopeKey = `enc_${schoolData.id}_T${term}_${state.activeSchoolYear || ''}`;
+      const selected = loadSelectedDisciplines(scopeKey);
+      const renderArgs = {
+        computed,
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolData.name,
+        signerTitle: "L'Encadreur Pédagogique",
+        signerName: encadreurSigners.length ? (actualProfile.full_name || '') : '',
+        signerProfile: encadreurSigners.length ? actualProfile : null
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:220px">
+              <label for="encSynSchool">École</label>
+              <select id="encSynSchool">
+                ${followedSchools.map(school => `<option value="${esc(school.id)}" ${String(school.id) === String(schoolData.id) ? 'selected' : ''}>${esc(school.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:170px">
+              <label for="encSynTerm">Trimestre</label>
+              <select id="encSynTerm">
+                <option value="1" ${term === 1 ? 'selected' : ''}>1er Trimestre</option>
+                <option value="2" ${term === 2 ? 'selected' : ''}>2e Trimestre</option>
+                <option value="3" ${term === 3 ? 'selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <button type="button" class="btn" id="encSynPreviewBtn">👁 Aperçu</button>
+            <button type="button" class="btn secondary" id="encSynPrintBtn">🖨️ Imprimer / PDF A4</button>
+            <button type="button" class="btn secondary" id="encSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+          </div>
+          ${renderDisciplinesFilterBar(selected)}
+        </div>
+        <div id="encSynSheet" style="margin-top:16px">${renderTableauSynoptiqueHTML({ ...renderArgs, selectedDisciplines: selected, comments: loadSynoptiqueComments(commentScopeKey), editable: true })}</div>
+      `;
+      wireSynoptiqueInteractiveControls({
+        container: viewContainer,
+        sheetSelector: '#encSynSheet',
+        scopeKey,
+        commentScopeKey,
+        getRenderArgs: () => renderArgs,
+        printBtn: viewContainer.querySelector('#encSynPrintBtn'),
+        excelBtn: viewContainer.querySelector('#encSynExcelBtn'),
+        previewBtn: viewContainer.querySelector('#encSynPreviewBtn'),
+        filenameBase: `tableau_synoptique_${String(schoolData.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
+      });
+      viewContainer.querySelector('#encSynSchool')?.addEventListener('change', event => {
+        encSynSchoolId = event.target.value;
+        renderEncSynoptique();
+      });
+      viewContainer.querySelector('#encSynTerm')?.addEventListener('change', event => {
+        encSynTerm = Number(event.target.value) || 1;
+        renderEncSynoptique();
+      });
     });
   }
 

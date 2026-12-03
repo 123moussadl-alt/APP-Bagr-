@@ -22,6 +22,10 @@ import { getStudentAnnual } from '../utils/stats.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { computeFicheArretMensuel, computeMonthlyRegister, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, schoolMonths } from '../utils/registre.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
+import {
+  computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
+  renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls
+} from '../utils/tableau-synoptique.js';
 import { swrQuery, cacheKey, cacheKeys, getCached } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
 
@@ -31,7 +35,7 @@ const OFFICE_ROLES = ['encadreur', 'chef_personnel', 'chef-personnel', 'statisti
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Tableau Stat. Fin d'Année</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses</h1><p id="pageSubtitle">Filtrées par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses</button><button class="nav-item" data-view="synoptique">📊 Tableau Synoptique de l'École</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Tableau Stat. Fin d'Année</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses</h1><p id="pageSubtitle">Filtrées par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
@@ -48,6 +52,7 @@ export function setupChefCEB(container, state, render, supabase) {
   let finAnneeStats = null; let finAnneeOverrides = {};
   const headings = {
     fiches: ['Fiches Synthèses', 'Filtrées par École, Classe et Trimestre — lecture seule'],
+    synoptique: ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées par sous-cycle — lecture seule'],
     registres: ["Registre d'appel journalier & Fiche d'arrêt mensuel", 'Filtrés par École, Classe et Mois'],
     agents: ['Liste de tous les agents de la CEB', 'Répertoire complet des agents et enseignants enregistrés'],
     directeurs: ['Liste des Directeurs et Contacts', 'Chargement automatique — aucun enregistrement requis'],
@@ -96,6 +101,76 @@ export function setupChefCEB(container, state, render, supabase) {
     return `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="form-group" style="margin:0;min-width:250px"><label for="chefSchool">École</label><select id="chefSchool">${schools.map(s => `<option value="${esc(s.id)}"${String(s.id) === String(selectedSchoolId) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="margin:0;min-width:220px"><label for="chefClass">Classe <small>(Unique, A, B, C)</small></label><select id="chefClass"><option value="">—</option></select></div>${term ? `<div class="form-group" style="margin:0;min-width:175px"><label for="chefTerm">Trimestre</label><select id="chefTerm"><option value="1"${selectedTerm === 1 ? ' selected' : ''}>Trimestre 1</option><option value="2"${selectedTerm === 2 ? ' selected' : ''}>Trimestre 2</option><option value="3"${selectedTerm === 3 ? ' selected' : ''}>Trimestre 3</option></select></div>` : ''}${month ? `<div class="form-group" style="margin:0;min-width:175px"><label for="chefMonth">Mois</label><select id="chefMonth">${REGISTER_MONTHS.map(m => `<option value="${esc(m)}"${m === selectedMonth ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>` : ''}</div></div>`;
   }
   function fillClasses(rows) { const select = viewContainer.querySelector('#chefClass'); if (select) select.innerHTML = rows.length ? rows.map(cls => `<option value="${esc(cls.id)}"${String(cls.id) === String(selectedClassId) ? ' selected' : ''}>${esc(formatClassName(cls))}</option>`).join('') : '<option value="">Aucune classe enregistrée</option>'; }
+
+  async function renderChefSynoptique() {
+    try {
+      await loadSchools();
+      const usableSchools = schools.filter(school => !school.isFallback);
+      if (!usableSchools.length) { viewContainer.innerHTML = '<div class="empty">Aucune école disponible.</div>'; return; }
+      if (!usableSchools.some(school => String(school.id) === String(selectedSchoolId))) selectedSchoolId = usableSchools[0].id;
+      const school = usableSchools.find(row => String(row.id) === String(selectedSchoolId)) || usableSchools[0];
+      const term = selectedTerm;
+      const { schools: loadedSchools, classesData } = await loadSynoptiqueSchoolsData(supabase, [school.id]);
+      const schoolData = (loadedSchools || []).find(row => String(row.id) === String(school.id)) || school;
+      const computed = computeTableauSynoptique({ schools: [schoolData], classesData, term });
+      const scopeKey = 'chef_ceb';
+      const commentScopeKey = `chef_ceb_${schoolData.id}_T${term}_${state.activeSchoolYear || ''}`;
+      const selected = loadSelectedDisciplines(scopeKey);
+      const renderArgs = {
+        computed,
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolData.name,
+        signerTitle: 'Le Chef de la CEB',
+        signerName: actualProfile.full_name || '',
+        signerProfile: actualProfile,
+        stampHTML: chefStamp
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:250px">
+              <label for="chefSynSchool">École</label>
+              <select id="chefSynSchool">${usableSchools.map(row => `<option value="${esc(row.id)}"${String(row.id) === String(schoolData.id) ? ' selected' : ''}>${esc(row.name)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:175px">
+              <label for="chefSynTerm">Trimestre</label>
+              <select id="chefSynTerm">
+                <option value="1"${term === 1 ? ' selected' : ''}>Trimestre 1</option>
+                <option value="2"${term === 2 ? ' selected' : ''}>Trimestre 2</option>
+                <option value="3"${term === 3 ? ' selected' : ''}>Trimestre 3</option>
+              </select>
+            </div>
+            <button type="button" class="btn" id="chefSynPreviewBtn">👁 Aperçu</button>
+            <button type="button" class="btn secondary" id="chefSynPrintBtn">🖨️ Imprimer / PDF A4</button>
+            <button type="button" class="btn secondary" id="chefSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+          </div>
+          ${renderDisciplinesFilterBar(selected)}
+        </div>
+        <div id="chefSynSheet" class="card" style="margin-top:16px">${renderTableauSynoptiqueHTML({ ...renderArgs, selectedDisciplines: selected, comments: loadSynoptiqueComments(commentScopeKey), editable: true })}</div>
+      `;
+      wireSynoptiqueInteractiveControls({
+        container: viewContainer,
+        sheetSelector: '#chefSynSheet',
+        scopeKey,
+        commentScopeKey,
+        getRenderArgs: () => renderArgs,
+        printBtn: viewContainer.querySelector('#chefSynPrintBtn'),
+        excelBtn: viewContainer.querySelector('#chefSynExcelBtn'),
+        previewBtn: viewContainer.querySelector('#chefSynPreviewBtn'),
+        filenameBase: `tableau_synoptique_${String(schoolData.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
+      });
+      viewContainer.querySelector('#chefSynSchool')?.addEventListener('change', event => {
+        selectedSchoolId = event.target.value;
+        selectedClassId = '';
+        renderChefSynoptique();
+      });
+      viewContainer.querySelector('#chefSynTerm')?.addEventListener('change', event => {
+        selectedTerm = Number(event.target.value) || 1;
+        renderChefSynoptique();
+      });
+    } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger le tableau synoptique'); }
+  }
 
   async function renderFiches() {
     try { await loadSchools(); const classes = await loadClasses(); viewContainer.innerHTML = `${selectionControls({ term: true })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`; fillClasses(classes); await renderBilan(); } catch (error) { viewContainer.innerHTML = errorCard(error); }
@@ -562,7 +637,7 @@ export function setupChefCEB(container, state, render, supabase) {
     });
   }
 
-  async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'fiches') return renderFiches(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); if (view === 'fin-annee') return renderFinAnnee(); return renderPresence(); }
+  async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'fiches') return renderFiches(); if (view === 'synoptique') return renderChefSynoptique(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); if (view === 'fin-annee') return renderFinAnnee(); return renderPresence(); }
   navItems.forEach(item => item.addEventListener('click', () => { navItems.forEach(node => node.classList.remove('active')); item.classList.add('active'); renderSubView(item.dataset.view); }));
   viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; fillClasses(await loadClasses()); if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderBilan(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'presenceDate') { presenceDate = event.target.value || presenceDate; await loadPresence(); } else if (event.target.id === 'presenceMonth') { presenceMonth = event.target.value; await loadPresence(); } else if (event.target.id === 'finSchool') { selectedSchoolId = event.target.value; finAnneeOverrides = {}; await renderFinAnneeSheet(); } else if (event.target.closest && event.target.closest('#chefFinAnneeStatsSheet')) { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
   viewContainer.addEventListener('input', event => { if (event.target.id === 'staffSearch') { staffSearch = event.target.value; renderAgentTable(); } });
