@@ -391,7 +391,8 @@ export function renderTableauSynoptiqueHTML({
   signerName = '',
   signerProfile = null,
   stampHTML = '',
-  editable = true
+  editable = true,
+  evaluatedSubjectNormIds
 }) {
   const termOrdinal = computed.term === 1 ? '1er' : computed.term === 2 ? '2e' : '3e';
   const yearLabel = activeSchoolYear || '';
@@ -525,13 +526,36 @@ export function renderTableauSynoptiqueHTML({
   `;
 }
 
-export function renderDisciplinesFilterBar(selectedDisciplines) {
+export function renderDisciplinesFilterBar(selectedDisciplines, evaluatedSubjectNormIds) {
+  // Build a Set of evaluated discipline IDs (normalized), merged with standard list
+  const evaluatedIds = new Set();
+  if (evaluatedSubjectNormIds) {
+    evaluatedSubjectNormIds.forEach(norm => {
+      SYNOPTIC_SUBCYCLES.forEach(sc => {
+        sc.disciplines.forEach(d => {
+          if (normText(d.label) === norm || normText(d.id) === norm) evaluatedIds.add(d.id);
+        });
+      });
+    });
+  }
+  // Merge: start from whatever is already selected, then ensure evaluated subjects are included
+  const mergedDisciplines = {};
+  SYNOPTIC_SUBCYCLES.forEach(sc => {
+    const discIds = sc.disciplines.map(d => d.id);
+    const checkedSet = new Set((selectedDisciplines && selectedDisciplines[sc.key]) || discIds);
+    // Force-check any evaluated discipline even if not yet in storage
+    (evaluatedIds[sc.key] || []).forEach(evId => {
+      checkedSet.add(evId);
+    });
+    mergedDisciplines[sc.key] = checkedSet;
+  });
+
   return `
     <div class="no-print synoptique-disciplines-bar" style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px">
       <div style="font-weight:700;font-size:12px;color:#0f3d23;margin-bottom:6px">Disciplines autorisées par sous-cycle :</div>
       <div style="display:flex;flex-direction:column;gap:6px">
         ${SYNOPTIC_SUBCYCLES.map(sc => {
-          const checkedSet = new Set((selectedDisciplines && selectedDisciplines[sc.key]) || sc.disciplines.map(d => d.id));
+          const checkedSet = mergedDisciplines[sc.key] || new Set((selectedDisciplines && selectedDisciplines[sc.key]) || sc.disciplines.map(d => d.id));
           return `
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px">
               <strong style="min-width:48px;color:#1e3a8a">${esc(sc.key)} :</strong>
