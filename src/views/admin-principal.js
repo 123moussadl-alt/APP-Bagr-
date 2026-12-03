@@ -4,6 +4,16 @@ import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from '../utils/scho
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
 
+// Un Super Admin peut être identifié par app_metadata, par son profil ou par
+// son rôle authentifié. Cette vérification unique évite les écrans vides quand
+// app_metadata.role n'est pas renseigné (cas du compte maître).
+function isAdminPrincipal(state = {}) {
+  return state.authenticatedAppRole === 'super_admin'
+    || state.authenticatedRole === 'super_admin'
+    || state.profile?.role === 'super_admin'
+    || state.realProfile?.role === 'super_admin';
+}
+
 const ADMIN_ROLES = [
   ['titulaire', 'Agent / Titulaire'],
   ['directeur', 'Directeur'],
@@ -31,7 +41,7 @@ function roleLabel(role) {
 }
 
 export function renderAdminPrincipal(state) {
-  if (state.authenticatedAppRole !== 'super_admin') {
+  if (!isAdminPrincipal(state)) {
     return '<div class="card" role="alert">Accès réservé à l’Administrateur Principal.</div>';
   }
 
@@ -78,17 +88,18 @@ export function renderAdminPrincipal(state) {
         <main class="role-main">
           <section class="admin-kpis" id="adminKpis">
             <div class="admin-kpi"><div class="kpi-label">Année scolaire active</div><div class="kpi-value" id="kpiYear" style="font-size:22px">—</div></div>
-            <div class="admin-kpi blue"><div class="kpi-label">Écoles</div><div class="kpi-value" id="kpiSchools">—</div></div>
-            <div class="admin-kpi"><div class="kpi-label">Agents / Comptes</div><div class="kpi-value" id="kpiUsers">—</div><div class="kpi-sub" id="kpiUsersDetail">—</div></div>
-            <div class="admin-kpi blue"><div class="kpi-label">Classes actives</div><div class="kpi-value" id="kpiClasses">—</div></div>
-            <div class="admin-kpi"><div class="kpi-label">Élèves</div><div class="kpi-value" id="kpiStudents">—</div></div>
+            <div class="admin-kpi blue"><div class="kpi-label">Nombre d’écoles</div><div class="kpi-value" id="kpiSchools">—</div></div>
+            <div class="admin-kpi"><div class="kpi-label">Comptes utilisateurs</div><div class="kpi-value" id="kpiUsers">—</div><div class="kpi-sub" id="kpiUsersDetail">—</div></div>
+            <div class="admin-kpi blue"><div class="kpi-label">Classes</div><div class="kpi-value" id="kpiClasses">—</div></div>
+            <div class="admin-kpi"><div class="kpi-label">Total élèves</div><div class="kpi-value" id="kpiStudents">—</div></div>
           </section>
 
           <div class="admin-tabs" role="tablist" aria-label="Sections administrateur">
             <button type="button" class="admin-tab active btn-3d" data-admin-tab="year">📅 Année Scolaire & Clôture</button>
-            <button type="button" class="admin-tab btn-3d" data-admin-tab="users">👥 Comptes Utilisateurs & Mots de passe</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="users">👥 Comptes & Utilisateurs</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="schools">🏫 Écoles de la CEB</button>
-            <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres Plateforme</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="code">🔐 Code de la CEB</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres de la plateforme</button>
           </div>
 
           <section class="admin-panel active" id="panel-year">
@@ -130,7 +141,7 @@ export function renderAdminPrincipal(state) {
 
           <section class="admin-panel" id="panel-users">
             <div class="admin-card">
-              <h2>👥 Comptes Utilisateurs & Mots de passe</h2>
+              <h2>👥 Comptes & Utilisateurs</h2>
               <p class="admin-muted">Recherchez, filtrez par école/rôle, réinitialisez les mots de passe oubliés ou supprimez les comptes de test. Les privilèges Super Admin ne sont pas attribuables ici.</p>
               <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
                 <input id="userSearch" type="search" aria-label="Rechercher un utilisateur" placeholder="Rechercher nom, identifiant, matricule..." style="flex:1;min-width:220px">
@@ -166,16 +177,26 @@ export function renderAdminPrincipal(state) {
             </div>
           </section>
 
-          <section class="admin-panel" id="panel-settings">
+          <section class="admin-panel" id="panel-code">
             <div class="admin-card">
-              <h2>⚙️ Paramètres Plateforme</h2>
-              <p class="admin-muted">Paramètres globaux. Le code d’accès inscription et les réglages d’arrière-plan/thème sont stockés localement sur cet appareil administrateur.</p>
+              <h2>🔐 Code de la CEB</h2>
+              <p class="admin-muted">Code d’accès utilisé lors des inscriptions. Il est stocké localement sur cet appareil administrateur.</p>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
                 <div class="admin-card" style="background:#f8fafc">
                   <h3 style="margin-top:0">Code d’accès inscription</h3>
                   <div class="form-group"><label for="settingRegCode">Code</label><input id="settingRegCode" placeholder="Code d'accès"></div>
                   <button type="button" class="btn btn-3d" id="saveRegCodeBtn">💾 Enregistrer le code</button>
+                  <p id="codeStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="admin-panel" id="panel-settings">
+            <div class="admin-card">
+              <h2>⚙️ Paramètres de la plateforme</h2>
+              <p class="admin-muted">Réglages d’arrière-plan et de thème stockés localement sur cet appareil administrateur.</p>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
                 <div class="admin-card" style="background:#f8fafc">
                   <h3 style="margin-top:0">Arrière-plan / Thème</h3>
                   <div class="form-group"><label for="settingBg">Image de fond (URL ou vide)</label><input id="settingBg" placeholder="https://... ou vide"></div>
@@ -183,9 +204,9 @@ export function renderAdminPrincipal(state) {
                     <select id="settingTheme"><option value="light">Clair (vert/bleu)</option><option value="soft">Doux</option></select>
                   </div>
                   <button type="button" class="btn btn-3d" id="saveThemeBtn">💾 Appliquer</button>
+                  <p id="settingsStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
                 </div>
               </div>
-              <p id="settingsStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
             </div>
           </section>
         </main>
@@ -211,7 +232,7 @@ export function renderAdminPrincipal(state) {
 }
 
 export function setupAdminPrincipal(container, state, render, supabase) {
-  if (state.authenticatedAppRole !== 'super_admin') return;
+  if (!isAdminPrincipal(state)) return;
 
   const accountBody = container.querySelector('#adminAccounts');
   const accountStatus = container.querySelector('#accountsStatus');
@@ -279,17 +300,22 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     return '<span>CEB de Bagré</span>';
   }
 
+  function setText(selector, value) {
+    const el = container.querySelector(selector);
+    if (el) el.textContent = value;
+  }
+
   function updateKpis() {
-    container.querySelector('#kpiYear').textContent = state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
-    container.querySelector('#kpiSchools').textContent = String(schools.length);
+    setText('#kpiYear', state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+    setText('#kpiSchools', String(schools.length));
     const byRole = {};
     profiles.forEach(p => { const r = p.role === 'chef-personnel' ? 'chef_personnel' : (p.role || 'autre'); byRole[r] = (byRole[r] || 0) + 1; });
-    container.querySelector('#kpiUsers').textContent = String(profiles.length);
+    setText('#kpiUsers', String(profiles.length));
     const detail = ['directeur', 'titulaire', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin']
       .filter(r => byRole[r]).map(r => `${roleLabel(r)}: ${byRole[r]}`).join(' · ');
-    container.querySelector('#kpiUsersDetail').textContent = detail || '—';
-    container.querySelector('#kpiClasses').textContent = String(classesCount);
-    container.querySelector('#kpiStudents').textContent = String(studentsCount);
+    setText('#kpiUsersDetail', detail || '—');
+    setText('#kpiClasses', String(classesCount));
+    setText('#kpiStudents', String(studentsCount));
   }
 
   function fillSchoolFilters() {
@@ -315,6 +341,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   }
 
   function renderAccounts() {
+    if (!accountBody) return;
     const list = filteredProfiles();
     accountBody.innerHTML = list.map(profile => {
       const profileRole = profile.role === 'chef-personnel' ? 'chef_personnel' : profile.role;
@@ -363,6 +390,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   }
 
   function renderSchools() {
+    if (!schoolsBody) return;
     schoolsBody.innerHTML = schools.map(s => `
       <tr data-school-id="${esc(s.id)}">
         <td><strong>${esc(s.name || '')}</strong></td>
@@ -372,7 +400,18 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       </tr>`).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
   }
 
+  function countOf(result) {
+    if (!result) return 0;
+    if (typeof result.count === 'number') return result.count;
+    return Array.isArray(result.data) ? result.data.length : 0;
+  }
+
   async function loadAdminData() {
+    if (accountStatus) {
+      accountStatus.textContent = 'Chargement des comptes…';
+      accountStatus.style.color = '';
+    }
+
     const [profilesResult, schoolsResult, classesResult, studentsResult, activeSchoolYear] = await Promise.all([
       supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name'),
       supabase.from('schools').select('*').order('name'),
@@ -380,16 +419,21 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       supabase.from('students').select('id', { count: 'exact', head: true }),
       fetchActiveSchoolYear(supabase)
     ]);
-    const error = profilesResult.error || schoolsResult.error;
-    if (error) {
-      accountStatus.textContent = `Impossible de charger le panneau : ${error.message}`;
-      accountStatus.style.color = '#b91c1c';
-      return;
+
+    // Si une colonne optionnelle manque, on retente avec toutes les colonnes
+    // disponibles au lieu de laisser tout le panneau vide.
+    let profilesData = profilesResult.data || [];
+    let profilesError = profilesResult.error || null;
+    if (profilesError) {
+      const retry = await supabase.from('profiles').select('*').order('full_name');
+      if (!retry.error) { profilesData = retry.data || []; profilesError = null; }
     }
-    profiles = profilesResult.data || [];
+
+    profiles = profilesData;
     schools = schoolsResult.data || [];
-    classesCount = classesResult.count || 0;
-    studentsCount = studentsResult.count || 0;
+    classesCount = countOf(classesResult);
+    studentsCount = countOf(studentsResult);
+
     if (schoolYearSelect) {
       const activeYear = activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
       const exists = Array.from(schoolYearSelect.options).some(option => option.value === activeYear);
@@ -399,11 +443,20 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       }
       schoolYearSelect.value = activeYear;
     }
-    state.activeSchoolYear = schoolYearSelect?.value !== '__custom__' ? schoolYearSelect.value : state.activeSchoolYear;
+    state.activeSchoolYear = schoolYearSelect?.value !== '__custom__'
+      ? schoolYearSelect.value
+      : (activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+
     fillSchoolFilters();
     updateKpis();
     renderAccounts();
     renderSchools();
+
+    const errors = [profilesError, schoolsResult.error, classesResult.error, studentsResult.error].filter(Boolean);
+    if (errors.length && accountStatus) {
+      accountStatus.textContent = `Chargement partiel : ${errors.map(e => e.message || String(e)).join(' · ')}`;
+      accountStatus.style.color = '#b91c1c';
+    }
   }
 
   userSearch?.addEventListener('input', renderAccounts);
@@ -524,7 +577,6 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   container.querySelector('#closureCancelBtn')?.addEventListener('click', closeClosure);
   container.querySelector('#closureModalX')?.addEventListener('click', closeClosure);
   closureModal?.addEventListener('click', (e) => { if (e.target === closureModal) closeClosure(); });
-  closureModal?.addEventListener('click', (e) => { if (e.target === closureModal) { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); } });
 
   function closureErr(errors, label, error) {
     const msg = String(error?.message || error || '');
@@ -861,12 +913,13 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   const bgInput = container.querySelector('#settingBg');
   const themeInput = container.querySelector('#settingTheme');
   const settingsStatus = container.querySelector('#settingsStatus');
+  const codeStatus = container.querySelector('#codeStatus');
   try { regCodeInput.value = localStorage.getItem('educ_ceb_registration_code') || localStorage.getItem('educ_ceb_access_code') || ''; } catch {}
   try { bgInput.value = localStorage.getItem('educ_ceb_bg_image') || ''; } catch {}
   try { themeInput.value = localStorage.getItem('educ_ceb_theme') || 'light'; } catch {}
   container.querySelector('#saveRegCodeBtn')?.addEventListener('click', () => {
     try { localStorage.setItem('educ_ceb_registration_code', regCodeInput.value.trim()); localStorage.setItem('educ_ceb_access_code', regCodeInput.value.trim()); } catch {}
-    settingsStatus.textContent = 'Code d’accès inscription enregistré localement.'; settingsStatus.style.color = '#15803d';
+    if (codeStatus) { codeStatus.textContent = 'Code d’accès inscription enregistré localement.'; codeStatus.style.color = '#15803d'; }
   });
   container.querySelector('#saveThemeBtn')?.addEventListener('click', () => {
     try { localStorage.setItem('educ_ceb_bg_image', bgInput.value.trim()); localStorage.setItem('educ_ceb_theme', themeInput.value); } catch {}

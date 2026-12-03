@@ -234,6 +234,13 @@ async function loadProfile() {
   if (data) {
     state.profile = data;
     state.authenticatedRole = data.role;
+    // Le rôle Super Admin peut être porté par le profil (et pas seulement par
+    // app_metadata). Sans cela, un rechargement de page perdait l'accès admin.
+    const masterEmail = String(state.user.email || '').trim().toLowerCase() === ADMIN_MASTER_EMAIL;
+    if (data.role === 'super_admin' || masterEmail) {
+      state.authenticatedAppRole = 'super_admin';
+      state.authenticatedRole = 'super_admin';
+    }
     // Auto-resolve class from Paramètres (École + Classe tenue) after end-of-year reset
     const profile = data;
     const schoolId = profile.school_id || profile.ecole_id;
@@ -296,6 +303,7 @@ function routeToDashboard() {
     case 'chef_personnel': state.view = 'chef-personnel'; break;
     case 'statisticien': state.view = 'statisticien'; break;
     case 'responsable_examens': state.view = 'responsable-examens'; break;
+    case 'super_admin': state.view = 'admin-principal'; break;
     default: state.view = 'dashboard';
   }
   warmCoreWorkspace();
@@ -1505,7 +1513,11 @@ function mountSettingsButton() {
 }
 
 function isPrincipalAdmin() {
-  return !isDemoMode && state.authenticatedAppRole === 'super_admin';
+  return !isDemoMode && (
+    state.authenticatedAppRole === 'super_admin' ||
+    state.authenticatedRole === 'super_admin' ||
+    state.profile?.role === 'super_admin'
+  );
 }
 
 function openAdminPrincipal() {
@@ -1760,7 +1772,7 @@ async function verifyPrincipalAdminAccess() {
   let profile = null;
   const { data: profileData } = await supabase
     .from('profiles')
-    .select('role')
+    .select('*')
     .eq('id', user.id)
     .maybeSingle();
   profile = profileData;
@@ -1769,7 +1781,7 @@ async function verifyPrincipalAdminAccess() {
     state.user = user;
     state.authenticatedAppRole = 'super_admin';
     state.authenticatedRole = 'super_admin';
-    state.profile = { ...(profile || {}), id: user.id, role: 'super_admin', email: user.email };
+    state.profile = { ...(state.profile || {}), ...(profile || {}), id: user.id, role: 'super_admin', email: user.email };
   }
   return isSuperAdmin;
 }
