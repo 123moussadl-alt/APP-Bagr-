@@ -1361,6 +1361,12 @@ body.app-drawer-open { overflow: hidden; }
 }
 .stat-box strong { font-size: 22px; color: var(--bf-green-dark); }
 .stat-box span { font-size: 12px; color: var(--ink-muted); }
+.stat-box.stat-neutral strong,
+.stat-box.stat-neutral span { color: inherit; }
+.stat-box.stat-girls strong,
+.stat-box.stat-girls span { color: #dc2626; font-weight: 800; }
+.stat-box.stat-total strong,
+.stat-box.stat-total span { color: #16a34a; font-weight: 800; }
 
 /* Boutons WhatsApp / copie */
 .whatsapp-btn {

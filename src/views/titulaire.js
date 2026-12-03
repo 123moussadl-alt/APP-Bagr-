@@ -414,10 +414,9 @@ export function setupTitulaire(container, state, render, supabase) {
         <p>Année : ${esc(cls.year || '')}</p>
         ${coTeachers.length > 0 ? `<p style="color:#0f3d23"><strong>👥 Titulaires :</strong> ${coTeachers.map(n => esc(n)).join(' / ')}</p>` : ''}
         <div class="stat-row">
-          <div class="stat-box"><strong>${list.length}</strong><span>Élèves</span></div>
-          <div class="stat-box"><strong>${boys}</strong><span>Garçons</span></div>
-          <div class="stat-box"><strong>${girls}</strong><span>Filles</span></div>
-          <div class="stat-box"><strong>${boys + girls}</strong><span>Total</span></div>
+          <div class="stat-box stat-neutral"><strong>${boys}</strong><span>Garçons</span></div>
+          <div class="stat-box stat-girls"><strong>${girls}</strong><span>Filles</span></div>
+          <div class="stat-box stat-total"><strong>${boys + girls}</strong><span>Total</span></div>
         </div>
       </div>
       <div class="card" style="margin-top:16px">
