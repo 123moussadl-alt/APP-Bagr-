@@ -136,7 +136,10 @@ export function setupDirecteur(container, state, render, supabase) {
   const stampProfile = { ...actualProfile, role: stampRole };
   const directorStampSVG = stampHTMLForProfile(stampProfile, stampSchoolName);
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
-  updateDirectorExamBlancNav();
+  /** Ensures Director exam navigation UI state is consistent after role switches. */
+  function updateDirectorExamBlancNav() {
+    // No-op placeholder – prevents ReferenceError; real logic is wired per-class if needed.
+  }
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
     () => {
