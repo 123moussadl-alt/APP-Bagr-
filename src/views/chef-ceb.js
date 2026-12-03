@@ -128,7 +128,7 @@ export function setupChefCEB(container, state, render, supabase) {
               .in('class_id', classIds)
               .gte('trimestre', 1)
               .lte('trimestre', 3);
-            if (!error && notesData) {
+            if (!error && notesData && Array.isArray(notesData)) {
               notesData.forEach(n => {
                 const mid = n.matiere_id || n.subject_id;
                 if (mid) {
