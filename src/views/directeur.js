@@ -573,7 +573,9 @@ export function setupDirecteur(container, state, render, supabase) {
   });
 
   function schoolId() {
-    return state.profile && state.profile.school_id;
+    const p = state.profile || {};
+    const rp = state.realProfile || {};
+    return p.school_id || p.ecole_id || rp.school_id || rp.ecole_id || state.preview?.schoolId || state.ecole?.id || state.ecole_id || '';
   }
 
   async function getClasses() {
@@ -599,13 +601,14 @@ export function setupDirecteur(container, state, render, supabase) {
     const key = cacheKey('profiles', { mode: 'directory', school_id: sid, roles: 'titulaire,directeur' });
     await swrQuery(key, async () => {
       try {
-        const { data, error } = await supabase
+        let result = await supabase
           .from('profiles')
           .select(PROFILE_DIRECTORY_COLUMNS)
           .eq('school_id', sid)
           .in('role', ['titulaire', 'directeur'])
           .order('full_name');
-        return error ? (getCached(key) || titulaires) : (data || []);
+        if (result.error) result = await supabase.from('profiles').select('*').eq('school_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
+        return result.error ? (getCached(key) || titulaires) : (result.data || []);
       } catch (error) {
         return getCached(key) || titulaires;
       }
@@ -691,10 +694,13 @@ export function setupDirecteur(container, state, render, supabase) {
     const key = cacheKey('profiles', { sheet: 'dir_agent_roster', school_id: sid });
     await swrQuery(key, async () => {
       try {
-        const [schoolResult, agentsResult] = await Promise.all([
-          supabase.from('schools').select('*').eq('id', sid).single(),
+        let [schoolResult, agentsResult] = await Promise.all([
+          supabase.from('schools').select('*').eq('id', sid).maybeSingle(),
           supabase.from('profiles').select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('school_id', sid).order('full_name')
         ]);
+        if (agentsResult.error) {
+          agentsResult = await supabase.from('profiles').select('*').eq('school_id', sid).order('full_name');
+        }
         return {
           school: schoolResult.data || null,
           agents: agentsResult.data || [],
@@ -1227,17 +1233,24 @@ export function setupDirecteur(container, state, render, supabase) {
 
   async function renderSubView(view) {
     if (!viewContainer) return;
-    switch (view) {
-      case 'ecole': return renderEcole();
-      case 'classes': return renderClasses();
-      case 'effectifs': return renderEffectifs();
-      case 'bilans': return renderBilans();
-      case 'school-synthese': return renderSchoolTermSynthesis();
-      case 'registre': return renderDirRegistre();
-      case 'examens-blancs': return renderDirExamensBlancs();
-      case 'agents': return renderAgentAttendance();
-      case 'bulletins': return renderBulletinsDir();
-      default: return renderEcole();
+    viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
+    try {
+      switch (view) {
+        case 'ecole': return await renderEcole();
+        case 'classes': return await renderClasses();
+        case 'effectifs': return await renderEffectifs();
+        case 'bilans': return await renderBilans();
+        case 'school-synthese': return await renderSchoolTermSynthesis();
+        case 'registre': return await renderDirRegistre();
+        case 'examens-blancs': return await renderDirExamensBlancs();
+        case 'agents': return await renderAgentAttendance();
+        case 'bulletins': return await renderBulletinsDir();
+        default: return await renderEcole();
+      }
+    } catch (err) {
+      console.error('Directeur renderSubView:', view, err);
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c;border-left:4px solid #dc2626"><strong>Impossible d'afficher cette section.</strong><br><small>${esc(err?.message || String(err || 'Erreur inconnue'))}</small><div style="margin-top:10px"><button type="button" class="btn secondary" id="dirRetryView">Réessayer</button></div></div>`;
+      viewContainer.querySelector('#dirRetryView')?.addEventListener('click', () => renderSubView(view));
     }
   }
 

@@ -252,13 +252,19 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     render();
   });
 
-  container.querySelectorAll('[data-admin-tab]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      container.querySelectorAll('[data-admin-tab]').forEach(b => b.classList.remove('active'));
-      container.querySelectorAll('.admin-panel').forEach(p => p.classList.remove('active'));
-      btn.classList.add('active');
-      container.querySelector('#panel-' + btn.dataset.adminTab)?.classList.add('active');
+  const adminTabKeys = ['year', 'users', 'schools', 'code', 'settings'];
+  function activateAdminTab(rawKey) {
+    const key = adminTabKeys.includes(rawKey) ? rawKey : 'year';
+    container.querySelectorAll('[data-admin-tab]').forEach(b => {
+      const active = b.dataset.adminTab === key;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+    container.querySelectorAll('.admin-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + key));
+  }
+  container.addEventListener('click', event => {
+    const btn = event.target.closest('[data-admin-tab]');
+    if (btn) activateAdminTab(btn.dataset.adminTab);
   });
 
   function employmentOptions(role, selected) {
@@ -405,27 +411,55 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       accountStatus.style.color = '';
     }
 
-    const [profilesResult, schoolsResult, classesResult, studentsResult, activeSchoolYear] = await Promise.all([
+    const [profilesSettled, schoolsSettled, classesSettled, studentsSettled, yearSettled] = await Promise.allSettled([
       supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name'),
       supabase.from('schools').select('*').order('name'),
       supabase.from('classes').select('id', { count: 'exact', head: true }),
       supabase.from('students').select('id', { count: 'exact', head: true }),
       fetchActiveSchoolYear(supabase)
     ]);
+    const profilesResult = profilesSettled.status === 'fulfilled' ? profilesSettled.value : { data: [], error: profilesSettled.reason };
+    const schoolsResult = schoolsSettled.status === 'fulfilled' ? schoolsSettled.value : { data: [], error: schoolsSettled.reason };
+    const classesResult = classesSettled.status === 'fulfilled' ? classesSettled.value : { data: [], count: 0, error: classesSettled.reason };
+    const studentsResult = studentsSettled.status === 'fulfilled' ? studentsSettled.value : { data: [], count: 0, error: studentsSettled.reason };
+    const activeSchoolYear = yearSettled.status === 'fulfilled' ? yearSettled.value : (state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
 
     // Si une colonne optionnelle manque, on retente avec toutes les colonnes
     // disponibles au lieu de laisser tout le panneau vide.
     let profilesData = profilesResult.data || [];
     let profilesError = profilesResult.error || null;
     if (profilesError) {
-      const retry = await supabase.from('profiles').select('*').order('full_name');
-      if (!retry.error) { profilesData = retry.data || []; profilesError = null; }
+      try {
+        const retry = await supabase.from('profiles').select('*').order('full_name');
+        if (!retry.error) { profilesData = retry.data || []; profilesError = null; }
+      } catch (_) {}
+    }
+    let schoolsData = schoolsResult.data || [];
+    let schoolsError = schoolsResult.error || null;
+    if (schoolsError) {
+      try {
+        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb').order('name');
+        if (!retry.error) { schoolsData = retry.data || []; schoolsError = null; }
+      } catch (_) {}
     }
 
     profiles = profilesData;
-    schools = schoolsResult.data || [];
+    schools = schoolsData;
     classesCount = countOf(classesResult);
     studentsCount = countOf(studentsResult);
+    // Fallback : certains RLS refusent head+count mais autorisent la lecture des ids.
+    if (!classesCount && classesResult.error) {
+      try {
+        const r = await supabase.from('classes').select('id');
+        if (!r.error) classesCount = (r.data || []).length;
+      } catch (_) {}
+    }
+    if (!studentsCount && studentsResult.error) {
+      try {
+        const r = await supabase.from('students').select('id');
+        if (!r.error) studentsCount = (r.data || []).length;
+      } catch (_) {}
+    }
 
     if (schoolYearSelect) {
       const activeYear = activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
@@ -445,9 +479,9 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     renderAccounts();
     renderSchools();
 
-    const errors = [profilesError, schoolsResult.error, classesResult.error, studentsResult.error].filter(Boolean);
+    const errors = [profilesError, schoolsError, classesResult.error && !classesCount ? classesResult.error : null, studentsResult.error && !studentsCount ? studentsResult.error : null].filter(Boolean);
     if (errors.length && accountStatus) {
-      accountStatus.textContent = `Chargement partiel : ${errors.map(e => e.message || String(e)).join(' · ')}`;
+      accountStatus.textContent = `Chargement partiel : ${errors.map(e => e?.message || String(e)).join(' · ')}`;
       accountStatus.style.color = '#b91c1c';
     }
   }
