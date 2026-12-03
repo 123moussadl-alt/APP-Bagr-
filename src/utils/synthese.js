@@ -569,15 +569,6 @@ export function renderEffectifsToolbarHTML({ effectifs, term, pai, subjects }) {
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:5px">
-        <strong style="font-size:10pt">Nombre d'élèves ayant composé</strong>
-        <div style="font-size:8.5pt;color:#64748b;max-width:300px;line-height:1.25">Par défaut : élèves uniques avec note enregistrée au T${term}. Ajustable manuellement.</div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          ${field('effCompM', 'composeGarcons', 'Garçons', eff.composeGarcons)}
-          ${field('effCompF', 'composeFilles', 'Filles', eff.composeFilles, 'color:#dc2626')}
-          ${totalField('effCompT', 'compose', 'Total', totals.composeTotal, 'color:#16a34a')}
-        </div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:5px">
         <strong style="font-size:10pt">Configuration PAI</strong>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
           <label style="display:inline-flex;flex-direction:column;gap:2px;white-space:nowrap">
