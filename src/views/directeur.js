@@ -1431,7 +1431,6 @@ export function setupDirecteur(container, state, render, supabase) {
             <button class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
             <div style="display:flex;flex-direction:column;gap:2px">
               <button type="button" class="btn" data-action="visa-directeur">✍️ Viser (Vu ce jour)</button>
-              <span class="btn-caption">Appose votre signature bleue et la date du jour.</span>
             </div>
           </div>
           <p id="dirRegStatus" role="status" aria-live="polite" style="margin:10px 0 0"></p>
@@ -2606,7 +2605,6 @@ export function setupDirecteur(container, state, render, supabase) {
       viewContainer.innerHTML = `
       <div class="card">
         <h3>Effectifs centralisés</h3>
-        <p>Données automatiquement agrégées depuis les classes des titulaires.</p>
         <div class="stat-row">
           <div class="stat-box"><strong>${totalStudents}</strong><span>Total élèves</span></div>
           <div class="stat-box"><strong>${totalBoys}</strong><span>Garçons</span></div>

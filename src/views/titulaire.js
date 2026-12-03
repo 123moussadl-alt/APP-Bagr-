@@ -1188,7 +1188,6 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       <div class="card">
         <h3>Matières — ${esc(formatClassName(cls))}</h3>
-        <p>Ajoutez vos matières, leur barème (note sur combien) et leur coefficient. Elles sont utilisées dans le cahier de notes et le calcul des moyennes.</p>
         <form id="matiereForm">
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
             <div class="form-group" style="flex:2;min-width:200px;margin:0">
@@ -2829,7 +2828,6 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       <div class="card">
         <h3>Évaluer une classe</h3>
-        <p>Évaluation inter-classes — l'école est <strong>verrouillée</strong> sur votre école : ${esc(evalSchoolLabel)}. Vous ne pouvez choisir qu'une classe de votre propre école.</p>
         <div class="form-group">
           <label>École (verrouillée)</label>
           <input type="text" value="${esc(evalSchoolLabel === '—' ? '' : evalSchoolLabel)}" disabled>
@@ -3382,7 +3380,6 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       <div class="card">
         <h3>Exports</h3>
-        <p>Téléchargez les données de votre classe au format CSV (compatible Excel).</p>
         <button class="btn" data-action="export-students" style="margin-right:8px">📥 Élèves (CSV)</button>
         <button class="btn" data-action="export-grades" style="margin-right:8px">📥 Notes (CSV)</button>
       </div>

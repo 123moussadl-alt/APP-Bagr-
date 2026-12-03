@@ -31,48 +31,41 @@ export function renderDashboard(state, render) {
 
       <div class="dashboard-content">
         <h1>Tableau de bord — ${label}</h1>
-        <p>Bienvenue dans votre espace.</p>
 
         <div class="role-cards">
           ${role === 'titulaire' ? `
             \<div class="role-card">
               \<h3>📚 Ma classe\</h3>
-              \<p>Gérez les élèves et les notes de votre classe.\</p>
               \<button class="btn" onclick="window.navigateTo('titulaire')">Accéder à ma classe\</button>
             \</div>
           ` : ''}
           ${role === 'directeur' ? `
             \<div class="role-card">
               \<h3>���� Mon école\</h3>
-              \<p>Consultez les effectifs et résultats de votre école.\</p>
               \<button class="btn" onclick="window.navigateTo('directeur')">Voir mon école\</button>
             \</div>
           ` : ''}
           ${role === 'encadreur' ? `
             \<div class="role-card">
               \<h3>🏫 Mes écoles suivies\</h3>
-              \<p>Consultez les écoles que vous encadrez.\</p>
               \<button class="btn" onclick="window.navigateTo('encadreur')">Voir mes écoles\</button>
             \</div>
           ` : ''}
           ${role === 'chef_ceb' ? `
             \<div class="role-card">
               \<h3>🏛️ Circonscription CEB\</h3>
-              \<p>Vue d'ensemble de toute la circonscription.\</p>
               \<button class="btn" onclick="window.navigateTo('chef-ceb')">Accéder au CEB\</button>
             \</div>
           ` : ''}
           ${role === 'chef_personnel' ? `
             \<div class="role-card">
               \<h3>👥 Personnel de la CEB\</h3>
-              \<p>Statistiques et liste nominative du personnel.\</p>
               \<button class="btn" onclick="window.navigateTo('chef-personnel')">Voir le personnel\</button>
             \</div>
           ` : ''}
           ${role === 'statisticien' ? `
             \<div class="role-card">
               \<h3>📊 Statistiques de la CEB\</h3>
-              \<p>Effectifs, EDF et élèves en situation de handicap.\</p>
               \<button class="btn" onclick="window.navigateTo('statisticien')">Voir les statistiques\</button>
             \</div>
           ` : ''}

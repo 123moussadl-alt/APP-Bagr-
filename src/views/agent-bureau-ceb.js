@@ -19,7 +19,6 @@ export function renderAgentBureauCEB(state) {
             <p><strong>Identifiant :</strong> ${escape(profile.identifiant || '')}</p>
             <p><strong>Fonction :</strong> Agent de bureau CEB</p>
             <p><strong>Structure :</strong> CEB de Bagré</p>
-            <p style="color:#475569;font-size:13px;margin-top:12px">Votre compte est enregistré dans la liste du personnel de bureau de la CEB (Fiches A/B de présence).</p>
           </div>
         </main>
       </div>

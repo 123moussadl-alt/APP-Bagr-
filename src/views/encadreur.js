@@ -465,7 +465,6 @@ export function setupEncadreur(container, state, render, supabase) {
             <button class="btn" onclick="window.print()">🖨️ Imprimer / PDF</button>
             <div style="display:flex;flex-direction:column;gap:2px">
               <button type="button" class="btn" data-action="visa-encadreur">✍️ Viser (Vu ce jour)</button>
-              <span class="btn-caption">Appose votre signature bleue et la date du jour.</span>
             </div>
           </div>
         </div>
@@ -766,7 +765,6 @@ export function setupEncadreur(container, state, render, supabase) {
       viewContainer.innerHTML = `
         <div class="card">
           <h3>Fiche Synthèse Trimestrielle</h3>
-          <p>Sélectionnez une école, une classe et un trimestre pour afficher la fiche officielle.</p>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">
               <label>École</label>
@@ -1322,7 +1320,6 @@ export function setupEncadreur(container, state, render, supabase) {
       viewContainer.innerHTML = `
         <div class="card">
           <h3>Examens Blancs (CM1/CM2) & Synthèse</h3>
-          <p>Récapitulatif automatique pour vos écoles suivies.</p>
           <div class="stat-row">
             <div class="stat-box"><strong>${totalComposed}</strong><span>Ont composé</span></div>
             <div class="stat-box"><strong>${totalStudents}</strong><span>Élèves évalués</span></div>

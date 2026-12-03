@@ -105,7 +105,6 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel active" id="panel-year">
             <div class="admin-card">
               <h2>📅 Gestion de l’année scolaire</h2>
-              <p class="admin-muted">Activez la nouvelle année scolaire pour la CEB. L’activation n’efface pas les comptes ni les écoles.</p>
               <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
                 <div class="form-group" style="margin:0;min-width:240px">
                   <label for="schoolYearSelect">Année scolaire</label>
@@ -129,10 +128,8 @@ export function renderAdminPrincipal(state) {
 
             <div class="admin-card admin-danger" style="margin-top:16px">
               <h2>🔒 Clôturer l’année scolaire</h2>
-              <p class="admin-muted" style="color:#7f1d1d">Action sensible et non destructive. Elle nettoie uniquement les <strong>données opérationnelles de l’année terminée</strong> : notes, présences/registres d’appel, arrêts mensuels, PAI et examens blancs. Les élèves sont ensuite promus automatiquement (CP1 → CP2 → CE1 → CE2 → CM1 → CM2, même école, statut « Nouveau », scolarité +1) ; les redoublants restent dans leur classe exacte (statut « Redoublant », scolarité +1) ; les CM2 promus et les élèves Abandon/Transféré/Décédé sont archivés sans suppression. <strong>Les classes, écoles, élèves, comptes utilisateurs (profiles/auth), identifiants/mots de passe, rôles, signatures bleues, cachets numériques et paramètres plateforme sont strictement conservés.</strong></p>
               <div style="display:flex;flex-direction:column;gap:2px">
                 <button type="button" class="btn btn-3d" id="closureOpenBtn" style="background:#b91c1c;color:#fff">🔒 Clôturer l'année scolaire</button>
-                <span class="btn-caption">Nettoie les données opérationnelles, puis applique promotion/redoublement sans supprimer élèves, classes ni comptes.</span>
               </div>
               <p id="closureStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
               <div id="closureSummary" style="margin-top:10px"></div>
@@ -142,7 +139,6 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel" id="panel-users">
             <div class="admin-card">
               <h2>👥 Comptes & Utilisateurs</h2>
-              <p class="admin-muted">Recherchez, filtrez par école/rôle, réinitialisez les mots de passe oubliés ou supprimez les comptes de test. Les privilèges Super Admin ne sont pas attribuables ici.</p>
               <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
                 <input id="userSearch" type="search" aria-label="Rechercher un utilisateur" placeholder="Rechercher nom, identifiant, matricule..." style="flex:1;min-width:220px">
                 <select id="userRoleFilter" style="min-width:180px"><option value="">Tous les rôles</option>${ADMIN_ROLES.map(([v,l]) => `<option value="${v}">${esc(l)}</option>`).join('')}<option value="super_admin">Super Admin</option></select>
@@ -164,7 +160,6 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel" id="panel-schools">
             <div class="admin-card">
               <h2>🏫 Écoles de la CEB</h2>
-              <p class="admin-muted">Ajoutez ou modifiez les écoles de la CEB de Bagré avec les informations de contact du directeur.</p>
               <form id="schoolForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin-bottom:14px">
                 <input type="hidden" id="schoolId">
                 <div class="form-group" style="margin:0"><label for="schoolName">Nom de l’école</label><input id="schoolName" required placeholder="Ex: École A de Bagré"></div>
@@ -180,7 +175,6 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel" id="panel-code">
             <div class="admin-card">
               <h2>🔐 Code de la CEB</h2>
-              <p class="admin-muted">Code d’accès utilisé lors des inscriptions. Il est stocké localement sur cet appareil administrateur.</p>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
                 <div class="admin-card" style="background:#f8fafc">
                   <h3 style="margin-top:0">Code d’accès inscription</h3>
@@ -195,7 +189,6 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel" id="panel-settings">
             <div class="admin-card">
               <h2>⚙️ Paramètres de la plateforme</h2>
-              <p class="admin-muted">Réglages d’arrière-plan et de thème stockés localement sur cet appareil administrateur.</p>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
                 <div class="admin-card" style="background:#f8fafc">
                   <h3 style="margin-top:0">Arrière-plan / Thème</h3>
@@ -861,7 +854,6 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       closureStatus.textContent = '✅ Année scolaire clôturée. Promotion/redoublement appliqués automatiquement.'; closureStatus.style.color = '#15803d';
       closureSummary.innerHTML = '<div style="background:#ecfdf5;border:1px solid #bbf7d0;padding:12px;border-radius:10px;color:#166534">' +
         '<strong>Résumé de clôture</strong>' + countsHTML +
-        '<div style="margin-top:8px;font-weight:700">Vous pouvez maintenant activer la nouvelle année scolaire ci-dessus.</div>' +
       '</div>';
     }
     await loadAdminData();

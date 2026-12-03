@@ -284,7 +284,6 @@ export function setupStatisticien(container, state, render, supabase) {
       <div class="form-group" style="margin:0;min-width:260px"><label for="finSchoolStat">École</label>
         <select id="finSchoolStat"><option value="${ALL_SCHOOLS_VALUE}" ${selectedSchoolId===ALL_SCHOOLS_VALUE?'selected':''}>Toute la CEB de Bagré</option>${schools.map(s=>`<option value="${esc(s.id)}" ${String(s.id)===String(selectedSchoolId)?'selected':''}>${esc(s.name)}</option>`).join('')}</select>
       </div>
-      <p style="margin:0;color:#64748b;font-size:13px">Ajustez les valeurs si besoin, puis utilisez les boutons du haut pour Imprimer / PDF ou Exporter Excel.</p>
     </div></div><div id="statFinAnneeWrap" style="margin-top:16px"><div class="card"><p style="color:#64748b">Chargement…</p></div></div>`;
     try {
       const targetSchools = !selectedSchoolId ? schools : schools.filter(s => String(s.id) === String(selectedSchoolId));
