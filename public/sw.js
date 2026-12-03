@@ -24,6 +24,10 @@ self.addEventListener("activate", event => {
           .filter(key => key.startsWith("educ-ceb-bagre-") && key !== CACHE_NAME)
           .map(key => caches.delete(key))
       ))
+      // Purge toute ancienne cache immédiatement
+      .then(() => caches.keys().then(allKeys => Promise.all(
+        allKeys.map(key => caches.delete(key))
+      )))
       .then(() => self.clients.claim())
   );
 });
