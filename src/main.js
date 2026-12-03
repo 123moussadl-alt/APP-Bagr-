@@ -320,7 +320,16 @@ window.switchToClasseMode = () => {
 };
 
 window.switchToDirectionMode = () => {
-  if (!state.profile || (state.authenticatedRole !== 'directeur' && !state.preview)) return;
+  if (!state.profile) return;
+  // If already Directeur role, just ensure view is correct
+  if (state.authenticatedRole === 'directeur' || state.profile.role === 'directeur') {
+    state.isDualDirector = true;
+    state.view = 'directeur';
+    render();
+    return;
+  }
+  // Transition from Titulaire / other role to Directeur
+  state.realProfile = state.realProfile || { ...state.profile };
   state.profile = { ...state.profile, role: 'directeur' };
   state.isDualDirector = true;
   state.view = 'directeur';
