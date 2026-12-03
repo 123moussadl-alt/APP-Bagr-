@@ -572,10 +572,50 @@ export function setupDirecteur(container, state, render, supabase) {
     }
   });
 
+  let _resolvedSchoolId = '';
   function schoolId() {
     const p = state.profile || {};
     const rp = state.realProfile || {};
-    return p.school_id || p.ecole_id || rp.school_id || rp.ecole_id || state.preview?.schoolId || state.ecole?.id || state.ecole_id || '';
+    return p.school_id || p.ecole_id || rp.school_id || rp.ecole_id
+      || state.schoolId || state.school_id
+      || state.preview?.schoolId || state.preview?.school_id
+      || state.userProfile?.school_id || state.userProfile?.ecole_id
+      || state.sessionProfile?.school_id || state.sessionProfile?.ecole_id
+      || state.ecole?.id || state.ecole_id
+      || _resolvedSchoolId || '';
+  }
+  async function ensureSchoolId() {
+    if (schoolId()) return schoolId();
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const uid = authData?.user?.id || state.user?.id;
+      if (!uid) return '';
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('school_id,ecole_id,class_id,classe_id')
+        .eq('id', uid)
+        .maybeSingle();
+      if (error || !data) return '';
+      let resolved = data.school_id || data.ecole_id || '';
+      if (!resolved) {
+        const classId = data.class_id || data.classe_id;
+        if (classId) {
+          try {
+            const { data: cls } = await supabase.from('classes').select('school_id').eq('id', classId).maybeSingle();
+            resolved = cls?.school_id || '';
+          } catch (_) { /* identifiant d'école introuvable */ }
+        }
+      }
+      _resolvedSchoolId = resolved;
+      // Keep in-memory profile aligned (no DB write) so all tabs can read it.
+      if (_resolvedSchoolId) {
+        state.profile = { ...(state.profile || {}), school_id: state.profile?.school_id || resolved, ecole_id: state.profile?.ecole_id || resolved };
+        if (state.realProfile) state.realProfile = { ...state.realProfile, school_id: state.realProfile.school_id || resolved, ecole_id: state.realProfile.ecole_id || resolved };
+      }
+      return _resolvedSchoolId;
+    } catch (_) {
+      return '';
+    }
   }
 
   async function getClasses() {
@@ -585,8 +625,9 @@ export function setupDirecteur(container, state, render, supabase) {
     const key = cacheKeys.classes(sid);
     await swrQuery(key, async () => {
       try {
-        const { data, error } = await supabase.from('classes').select('*').eq('school_id', sid).order('name');
-        return error ? (getCached(key) || classes) : (data || []);
+        let result = await supabase.from('classes').select('*').eq('school_id', sid).order('name');
+        if (result.error) result = await supabase.from('classes').select('*').eq('ecole_id', sid).order('name');
+        return result.error ? (getCached(key) || classes) : (result.data || []);
       } catch (error) {
         return getCached(key) || classes;
       }
@@ -607,7 +648,9 @@ export function setupDirecteur(container, state, render, supabase) {
           .eq('school_id', sid)
           .in('role', ['titulaire', 'directeur'])
           .order('full_name');
+        if (result.error) result = await supabase.from('profiles').select(PROFILE_DIRECTORY_COLUMNS).eq('ecole_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
         if (result.error) result = await supabase.from('profiles').select('*').eq('school_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
+        if (result.error) result = await supabase.from('profiles').select('*').eq('ecole_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
         return result.error ? (getCached(key) || titulaires) : (result.data || []);
       } catch (error) {
         return getCached(key) || titulaires;
@@ -1235,6 +1278,9 @@ export function setupDirecteur(container, state, render, supabase) {
     if (!viewContainer) return;
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'bilans', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'bulletins'].includes(view)) {
+        await ensureSchoolId();
+      }
       switch (view) {
         case 'ecole': return await renderEcole();
         case 'classes': return await renderClasses();
@@ -2422,29 +2468,56 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function renderEcole() {
-    const sid = schoolId();
+    let sid = schoolId();
+    if (!sid) sid = await ensureSchoolId();
     if (!sid) {
-      viewContainer.innerHTML = '<div class="empty">Aucune école assignée.</div>';
+      viewContainer.innerHTML = '<div class="card" role="alert">Aucune école assignée. Reconnectez-vous avec le compte Directeur.</div>';
       return;
     }
-    const key = cacheKey('profiles', { sheet: 'dir_ecole', school_id: sid });
+    const key = cacheKey('profiles', { sheet: 'dir_ecole', school_id: sid, v: 2 });
     await swrQuery(key, async () => {
-      try {
-        const [schoolRes, classes, titulaires, studentsRes] = await Promise.all([
-          supabase.from('schools').select('*').eq('id', sid).single(),
-          getClasses(),
-          getTitulaires(),
-          supabase.from('students').select('*').eq('school_id', sid).order('full_name')
-        ]);
-        return {
-          school: schoolRes.data,
-          classes: classes || [],
-          titulaires: titulaires || [],
-          students: studentsRes.data || []
-        };
-      } catch (error) {
-        return getCached(key) || { school: null, classes: [], titulaires: [], students: [] };
+      const [schoolSettled, classesSettled, titulairesSettled, studentsSettled] = await Promise.allSettled([
+        supabase.from('schools').select('*').eq('id', sid).maybeSingle(),
+        getClasses(),
+        getTitulaires(),
+        supabase.from('students').select('*').eq('school_id', sid).order('full_name')
+      ]);
+      const schoolResult = schoolSettled.status === 'fulfilled' ? schoolSettled.value : { data: null, error: schoolSettled.reason };
+      const studentsResult = studentsSettled.status === 'fulfilled' ? studentsSettled.value : { data: [], error: studentsSettled.reason };
+      const classes = classesSettled.status === 'fulfilled' ? (classesSettled.value || []) : [];
+      let titulaires = titulairesSettled.status === 'fulfilled' ? (titulairesSettled.value || []) : [];
+      let students = studentsResult.error ? [] : (studentsResult.data || []);
+
+      // Repli lecture seule : les titulaires peuvent aussi être rattachés via class_teachers.
+      if (!titulaires.length) {
+        try {
+          const conseil = await fetchSchoolConseilByClass(supabase, sid);
+          const unique = new Map();
+          Object.values(conseil || {}).forEach(people => {
+            (people || []).forEach(person => {
+              if (person?.id) unique.set(String(person.id), person);
+            });
+          });
+          titulaires = Array.from(unique.values());
+        } catch (_) { /* garde la liste vide sans bloquer l'écran */ }
       }
+      // Repli lecture seule si la colonne school_id n'est pas exposée sur students.
+      if (!students.length && classes.length) {
+        try {
+          const classIds = classes.map(c => c.id).filter(Boolean);
+          const fallback = await supabase.from('students').select('*').in('class_id', classIds);
+          if (!fallback.error) students = fallback.data || [];
+        } catch (_) { /* garde les effectifs à zéro sans bloquer l'écran */ }
+      }
+      const errors = [schoolResult.error, studentsResult.error]
+        .filter(Boolean).map(error => error?.message || String(error));
+      return {
+        school: schoolResult.data || null,
+        classes,
+        titulaires,
+        students,
+        error: errors.join(' · ')
+      };
     }, (data, meta) => {
       if (activeView !== 'ecole') return;
       directorOwnClass = (data.classes || []).find(c => String(c.id) === String(actualProfile.class_id || actualProfile.classe_id)) || directorOwnClass;
@@ -2468,12 +2541,13 @@ export function setupDirecteur(container, state, render, supabase) {
         <h3>${esc((school && school.name) || 'École')}</h3>
         <p>CEB : ${esc((school && school.ceb) || 'BAGRÉ')}</p>
         <div class="stat-row">
-          <div class="stat-box"><strong>${studentList.length}</strong><span>Élèves total</span></div>
-          <div class="stat-box"><strong>${boys}</strong><span>Garçons</span></div>
-          <div class="stat-box"><strong>${girls}</strong><span>Filles</span></div>
+          <div class="stat-box stat-neutral"><strong>${boys}</strong><span>Garçons</span></div>
+          <div class="stat-box stat-girls"><strong>${girls}</strong><span>Filles</span></div>
+          <div class="stat-box stat-total"><strong>${studentList.length}</strong><span>Total</span></div>
           <div class="stat-box"><strong>${classes.length}</strong><span>Classes</span></div>
           <div class="stat-box"><strong>${(titulaires || []).length}</strong><span>Titulaires</span></div>
         </div>
+        ${data.error ? `<p style="color:#b91c1c;margin:8px 0 0">${esc(data.error)}</p>` : ''}
       </div>
 
       <div class="card" style="margin-top:16px">
@@ -2542,7 +2616,7 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
       </div>
     `;
-    });
+    }, { force: true });
   }
 
   async function renderClasses() {
@@ -2619,9 +2693,9 @@ export function setupDirecteur(container, state, render, supabase) {
       <div class="card">
         <h3>Effectifs centralisés</h3>
         <div class="stat-row">
-          <div class="stat-box"><strong>${totalStudents}</strong><span>Total élèves</span></div>
-          <div class="stat-box"><strong>${totalBoys}</strong><span>Garçons</span></div>
-          <div class="stat-box"><strong>${totalGirls}</strong><span>Filles</span></div>
+          <div class="stat-box stat-neutral"><strong>${totalBoys}</strong><span>Garçons</span></div>
+          <div class="stat-box stat-girls"><strong>${totalGirls}</strong><span>Filles</span></div>
+          <div class="stat-box stat-total"><strong>${totalStudents}</strong><span>Total</span></div>
         </div>
         <div class="table-wrap">
           <table>
