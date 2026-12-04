@@ -178,6 +178,35 @@ export function setupDirecteur(container, state, render, supabase) {
   let dirVisaDirecteurByMonth = {};
   let dirVisaEncadreurByMonth = {};
   let dirVisaDirectorStamps = {};
+
+  function wireDirectorExamGradeValidation(target, subjects) {
+    const inputs = target.querySelectorAll('.exam-grade-input');
+    inputs.forEach(input => {
+      const subject = subjects.find(item => String(item.id) === String(input.dataset.subject));
+      const maxScale = subject && Number(subject.max) === 20 ? 20 : 10;
+      input.min = '0';
+      input.max = String(maxScale);
+      input.dataset.maxScale = String(maxScale);
+      input.dataset.subjectName = subject ? subject.name : 'Matière';
+    });
+    const validate = event => {
+      const input = event.target;
+      if (!input.matches('.exam-grade-input') || input.readOnly || input.value === '') return;
+      const maxScale = Number(input.dataset.maxScale) === 20 ? 20 : 10;
+      const value = Number(input.value);
+      if (Number.isFinite(value) && value >= 0 && value <= maxScale) {
+        input.style.border = '';
+        delete input.dataset.gradeRejected;
+        return;
+      }
+      input.value = '';
+      input.style.border = '2px solid #dc2626';
+      input.dataset.gradeRejected = '1';
+      alert(`⛔ Saisie refusée : la note de ${input.dataset.subjectName || 'Matière'} doit être comprise entre 0 et ${maxScale} !`);
+    };
+    target.oninput = validate;
+    target.onchange = validate;
+  }
   let dirVisaEncadreurStamps = {};
   let agentAttendanceTab = 'daily';
   let agentProfiles = [];
@@ -1464,6 +1493,7 @@ export function setupDirecteur(container, state, render, supabase) {
           </div>
         </div>
       `;
+      wireDirectorExamGradeValidation(target, subjects);
       const previewBtn = target.querySelector('[data-action="dir-exam-preview"]');
       if (previewBtn) {
         previewBtn.addEventListener('click', () => {

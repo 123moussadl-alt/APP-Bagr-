@@ -685,6 +685,7 @@ export function setupTitulaire(container, state, render, supabase) {
         const isGirl = isFemaleStudent(s);
         const st = isGirl ? girlRowStyle : '';
         const inputStyle = isGirl ? ` style="${girlInputStyle}"` : '';
+        const maxScale = gradeMaxScale(subject && subject.max);
         const { nom, prenom } = splitName(s.full_name);
         const search = esc(`${s.full_name || ''} ${nom} ${prenom}`);
         return `
@@ -693,7 +694,7 @@ export function setupTitulaire(container, state, render, supabase) {
             <td style="${st}">${esc(nom)}</td>
             <td style="${st}">${esc(prenom)}</td>
             <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-            <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"${inputStyle}></td>
+            <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"${inputStyle}></td>
           </tr>`;
       }).join('');
       if (!rows) return '<tr id="notesEmptyRow" data-default-text="Aucun élève"><td colspan="5">Aucun élève</td></tr>';
@@ -772,7 +773,10 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td style="${st}">${i + 1}</td>
                   <td style="${st}">${nameCell}</td>
                   <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-                  ${subjects.map(sub => `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`).join('')}
+                  ${subjects.map(sub => {
+                    const maxScale = gradeMaxScale(sub.max);
+                    return `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`;
+                  }).join('')}
                   <td class="total-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;${st}">—</td>
                   <td class="moyenne-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;${st}">—</td>
                   <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;${st}">—</td>
@@ -813,7 +817,11 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function loadGradesIntoInputs(students, subjects, term) {
     const inputs = viewContainer.querySelectorAll('.grade-input');
-    inputs.forEach(i => { i.value = ''; });
+    inputs.forEach(i => {
+      i.value = '';
+      i.style.border = '';
+      delete i.dataset.gradeRejected;
+    });
     if (!currentClass || !students.length || !subjects.length) { recomputeAverages(); return; }
     // Toutes les notes de la classe sont en cache : changer de trimestre ou
     // de matière ne déclenche aucune requête réseau.
@@ -844,7 +852,7 @@ export function setupTitulaire(container, state, render, supabase) {
       if (locked) {
         input.readOnly = true;
         input.disabled = false;
-        input.title = 'Saisi par un autre enseignant — lecture seule';
+        input.title = 'Saisi par un autre agent — modification interdite';
         input.style.backgroundColor = '#f1f5f9';
         input.style.cursor = 'not-allowed';
         input.dataset.lockedByOther = '1';
@@ -852,7 +860,7 @@ export function setupTitulaire(container, state, render, supabase) {
           const indicator = document.createElement('span');
           indicator.className = 'grade-lock-indicator';
           indicator.textContent = '🔒';
-          indicator.title = 'Saisi par un autre enseignant — lecture seule';
+          indicator.title = input.title;
           indicator.setAttribute('aria-label', indicator.title);
           indicator.style.cssText = 'margin-left:4px;font-size:12px;opacity:.7;vertical-align:middle';
           input.insertAdjacentElement('afterend', indicator);
@@ -976,6 +984,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function saveAllNotes() {
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
+    if (!validateGradeInputs(viewContainer.querySelectorAll('.grade-input'))) return;
     const seen = new Set();
     const entries = [];
     for (const inp of viewContainer.querySelectorAll('.grade-input')) {
@@ -990,7 +999,8 @@ export function setupTitulaire(container, state, render, supabase) {
         eleveId: inp.dataset.student,
         matiereId: inp.dataset.subject,
         note: parseFloat(raw),
-        bareme: sub ? sub.max : null
+        bareme: sub ? sub.max : null,
+        subjectName: sub ? sub.name : (inp.dataset.subjectName || 'Matière')
       });
     }
     const saveBtn = viewContainer.querySelector('#saveNotesBtn');
@@ -1211,7 +1221,7 @@ export function setupTitulaire(container, state, render, supabase) {
     el._timer = setTimeout(() => { el.style.display = 'none'; }, 15000);
   }
 
-  function gradeToast(msg) {
+  function gradeToast(msg, isError = false) {
     let t = document.getElementById('gradeToast');
     if (!t) {
       t = document.createElement('div');
@@ -1220,9 +1230,56 @@ export function setupTitulaire(container, state, render, supabase) {
       document.body.appendChild(t);
     }
     t.textContent = msg;
+    t.style.background = isError ? '#dc2626' : '#16a34a';
     t.style.opacity = '1';
     clearTimeout(t._timer);
     t._timer = setTimeout(() => { t.style.opacity = '0'; }, 2500);
+  }
+
+  function gradeMaxScale(max) {
+    return Number(max) === 20 ? 20 : 10;
+  }
+
+  function gradeWithinScale(value, max) {
+    if (value == null || value === '') return true;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 && number <= gradeMaxScale(max);
+  }
+
+  function validateGradeInput(input, notify = true) {
+    if (!input || input.disabled || input.readOnly || input.value === '' || input.value == null) return true;
+    const maxScale = gradeMaxScale(input.dataset.maxScale || input.max);
+    const value = Number(input.value);
+    if (Number.isFinite(value) && value >= 0 && value <= maxScale) {
+      input.style.border = '';
+      delete input.dataset.gradeRejected;
+      return true;
+    }
+
+    input.value = '';
+    input.style.border = '2px solid #dc2626';
+    input.dataset.gradeRejected = '1';
+    if (notify) {
+      const subject = [...(currentSubjects || []), ...(evalSubjects || []), ...(examSubjects || [])]
+        .find(item => String(item.id) === String(input.dataset.subject));
+      const subjectName = input.dataset.subjectName || (subject && subject.name) || 'Matière';
+      gradeToast(`⛔ Saisie refusée : la note de ${subjectName} doit être comprise entre 0 et ${maxScale} !`, true);
+    }
+    return false;
+  }
+
+  function validateGradeInputs(inputs) {
+    let valid = true;
+    let notified = false;
+    Array.from(inputs || []).forEach(input => {
+      if (input.dataset.lockedByOther === '1' || input.readOnly || input.disabled) return;
+      const inputValid = validateGradeInput(input, !notified);
+      if (!inputValid) {
+        valid = false;
+        notified = true;
+      }
+    });
+    return valid;
   }
 
   async function loadMatieres(classId) {
@@ -2945,7 +3002,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     }
     const subject = evalSubjects.find(s => String(s.id) === String(evalSubjectId)) || null;
     const term = evalTerm || 1;
-    const max = subject ? subject.max : 10;
+    const maxScale = gradeMaxScale(subject && subject.max);
     const rows = evalStudents;
     panel.innerHTML = `
       <div class="card" style="margin-top:16px">
@@ -2976,8 +3033,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                 <th>N°</th>
                 <th>Élève</th>
                 <th>Sexe</th>
-                <th>${subject ? esc(subject.name) + ` <span style="font-weight:400;color:#64748b">(/${esc(max)})</span>` : 'Note'}</th>
-                <th>Note /10</th>
+                <th>${subject ? esc(subject.name) + ` <span style="font-weight:400;color:#64748b">(/${maxScale})</span>` : 'Note'}</th>
+                <th>Note /${maxScale}</th>
               </tr>
             </thead>
             <tbody>
@@ -2986,7 +3043,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                   <td>${i + 1}</td>
                   <td>${isFemaleStudent(s) ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
+                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
                   <td class="moyenne-cell">—</td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
@@ -3014,7 +3071,11 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   async function loadEvalGrades() {
     const inputs = viewContainer.querySelectorAll('.eval-grade-input');
-    inputs.forEach(i => { i.value = ''; });
+    inputs.forEach(i => {
+      i.value = '';
+      i.style.border = '';
+      delete i.dataset.gradeRejected;
+    });
     recomputeEvalAverages();
     if (!evalClass || !evalSubjectId || !inputs.length) return;
     const term = evalTerm || 1;
@@ -3050,7 +3111,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (locked) {
         input.readOnly = true;
         input.disabled = false;
-        input.title = 'Saisi par un autre enseignant — lecture seule';
+        input.title = 'Saisi par un autre agent — modification interdite';
         input.style.backgroundColor = '#f1f5f9';
         input.style.cursor = 'not-allowed';
         input.dataset.lockedByOther = '1';
@@ -3110,6 +3171,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
     const rows = Array.from(viewContainer.querySelectorAll('#evalGradeTable [data-eval-row]'));
+    const gradeInputs = rows.map(row => row.querySelector('.eval-grade-input')).filter(Boolean);
+    if (!validateGradeInputs(gradeInputs)) return;
     const btn = viewContainer.querySelector('#evalSaveNotesBtn');
     const entries = [];
     for (const row of rows) {
@@ -3122,7 +3185,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         eleveId: inp.dataset.student,
         matiereId: evalSubjectId,
         note: parseFloat(raw),
-        bareme: sub ? sub.max : null
+        bareme: sub ? sub.max : null,
+        subjectName: sub ? sub.name : 'Matière'
       });
     }
     if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
@@ -3140,7 +3204,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveEvalGradeInput(input) {
-    if (input.dataset.lockedByOther === '1') return;
+    if (input.dataset.lockedByOther === '1' || input.dataset.gradeRejected === '1') return;
+    if (!validateGradeInput(input)) return;
     if (!evalClass || !evalSubjectId) return;
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
@@ -3392,6 +3457,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!examSession) return;
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { gradeToast('Aucune note à enregistrer.'); return; }
+    if (!validateGradeInputs(inputs) || inputs.some(input => input.dataset.gradeRejected === '1')) return;
     const payloadsByKey = new Map();
     for (const input of inputs) {
       const raw = input.value;
@@ -4042,6 +4108,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const trimestre = options.trimestre != null ? options.trimestre : 1;
     const classeId = options.classeId != null ? options.classeId : (currentClass ? currentClass.id : null);
     if (!list.length) return { ok: true, saved: 0, failed: 0, error: null, savedRows: [] };
+    const invalidEntry = list.find(entry => !gradeWithinScale(entry.note, entry.bareme));
+    if (invalidEntry) {
+      const maxScale = gradeMaxScale(invalidEntry.bareme);
+      const error = new Error(`⛔ Saisie refusée : la note de ${invalidEntry.subjectName || 'Matière'} doit être comprise entre 0 et ${maxScale} !`);
+      gradeToast(error.message, true);
+      return { ok: false, saved: 0, failed: list.length, error, savedRows: [] };
+    }
 
     const detectedCols = await detectNotesCols();
     const readResult = await runWithRetry(supabase, () => {
@@ -4133,6 +4206,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveNoteRow(eleveId, matiereId, trimestre, note, bareme, classeIdOverride) {
+    if (!gradeWithinScale(note, bareme)) {
+      const maxScale = gradeMaxScale(bareme);
+      const error = new Error(`⛔ Saisie refusée : la note doit être comprise entre 0 et ${maxScale} !`);
+      gradeToast(error.message, true);
+      return { ok: false, error };
+    }
     const classeId = classeIdOverride != null ? classeIdOverride : (currentClass ? currentClass.id : null);
     const cols = await detectNotesCols();
     const has = (name) => !cols || cols.includes(name);
@@ -4199,6 +4278,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         for (const nc of ['note', 'valeur']) {
           const v = { trimestre, classe_id: classeId };
           v[eleve] = eleveId; v[mat] = matiereId; v[nc] = note;
+          if (currentUserId) v.recorded_by = currentUserId;
           variants.push(v);
           if (bareme != null) variants.push({ ...v, bareme });
         }
@@ -4216,7 +4296,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveGrade(input) {
-    if (input.dataset.lockedByOther === '1') return;
+    if (input.dataset.lockedByOther === '1' || input.dataset.gradeRejected === '1') return;
+    if (!validateGradeInput(input)) return;
     const eleveId = input.dataset.student;
     const matiereId = input.dataset.subject;
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
@@ -4480,7 +4561,33 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'export-grades') exportGradesCSV();
   });
 
+  viewContainer.addEventListener('input', (e) => {
+    const input = e.target;
+    if (!input.matches('.grade-input, .eval-grade-input, .exam-grade-input')) return;
+    if (validateGradeInput(input)) return;
+    if (input.classList.contains('grade-input')) recomputeAverages();
+    else if (input.classList.contains('eval-grade-input')) recomputeEvalAverages();
+    else recomputeExamAverages();
+  });
+
+  viewContainer.addEventListener('focusin', (e) => {
+    const input = e.target;
+    if (input.matches('.grade-input, .eval-grade-input, .exam-grade-input') && input.dataset.gradeRejected === '1') {
+      delete input.dataset.gradeRejected;
+      input.style.border = '';
+    }
+  });
+
   viewContainer.addEventListener('change', (e) => {
+    const input = e.target;
+    if (input.matches('.grade-input, .eval-grade-input, .exam-grade-input')) {
+      if (input.dataset.gradeRejected === '1' || !validateGradeInput(input)) {
+        if (input.classList.contains('grade-input')) recomputeAverages();
+        else if (input.classList.contains('eval-grade-input')) recomputeEvalAverages();
+        else recomputeExamAverages();
+        return;
+      }
+    }
     if (e.target.classList.contains('fin-annee-decision') || e.target.classList.contains('fin-annee-flag')) {
       syncFinAnneeRowsFromUI();
       const statsWrap = viewContainer.querySelector('#finAnneeStatsSheetWrap');
