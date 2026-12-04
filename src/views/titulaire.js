@@ -63,6 +63,7 @@ import {
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
+import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 
 installNumberInputGuards();
 
@@ -927,7 +928,7 @@ export function setupTitulaire(container, state, render, supabase) {
   async function saveAllNotes() {
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
     const seen = new Set();
-    const writes = [];
+    const entries = [];
     for (const inp of viewContainer.querySelectorAll('.grade-input')) {
       const key = `${inp.dataset.student}:${inp.dataset.subject}`;
       if (seen.has(key)) continue;
@@ -935,19 +936,25 @@ export function setupTitulaire(container, state, render, supabase) {
       const raw = inp.value;
       if (raw === '' || raw == null) continue;
       const sub = currentSubjects.find(s => s.id === inp.dataset.subject);
-      writes.push(saveNoteRow(inp.dataset.student, inp.dataset.subject, term, parseFloat(raw), sub ? sub.max : null));
+      entries.push({
+        eleveId: inp.dataset.student,
+        matiereId: inp.dataset.subject,
+        note: parseFloat(raw),
+        bareme: sub ? sub.max : null
+      });
     }
     const saveBtn = viewContainer.querySelector('#saveNotesBtn');
-    const results = await withFeedback(saveBtn, 'Enregistrement…', () => Promise.all(writes));
-    let ok = 0, fail = 0, firstErr = null;
-    results.forEach(res => {
-      if (res && res.ok) ok++;
-      else { fail++; if (!firstErr && res && res.error) firstErr = res.error; }
-    });
-    if (ok === 0 && fail === 0) { gradeToast('Aucune note à enregistrer.'); return; }
-    if (fail > 0 && firstErr) {
-      gradeErrorBanner(firstErr);
-      alert(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s).\nErreur Supabase : ' + (firstErr.message || '') + (firstErr.details ? ('\n' + firstErr.details) : ''));
+    if (!entries.length) { gradeToast('Aucune note à enregistrer.'); return; }
+    // Une seule requête groupée (par lots de 50) au lieu d'une requête par note.
+    const result = await withFeedback(saveBtn, 'Enregistrement…', () => saveNotesBatch(entries, {
+      classeId: currentClass ? currentClass.id : null,
+      trimestre: term
+    }));
+    const ok = (result && result.saved) || 0;
+    const fail = entries.length - ok;
+    if (fail > 0 && result && result.error) {
+      gradeErrorBanner(result.error);
+      alert(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s).\nErreur Supabase : ' + (result.error.message || '') + (result.error.details ? ('\n' + result.error.details) : ''));
     } else {
       try { invalidateTable('notes'); } catch (e) { /* ignore */ }
     }
@@ -3018,21 +3025,27 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
     const rows = Array.from(viewContainer.querySelectorAll('#evalGradeTable [data-eval-row]'));
     const btn = viewContainer.querySelector('#evalSaveNotesBtn');
+    const entries = [];
+    for (const row of rows) {
+      const inp = row.querySelector('.eval-grade-input');
+      if (!inp) continue;
+      const raw = inp.value;
+      if (raw === '' || raw == null) continue;
+      entries.push({
+        eleveId: inp.dataset.student,
+        matiereId: evalSubjectId,
+        note: parseFloat(raw),
+        bareme: sub ? sub.max : null
+      });
+    }
     if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
-    let ok = 0, fail = 0, firstErr = null;
     try {
-      for (const row of rows) {
-        const inp = row.querySelector('.eval-grade-input');
-        if (!inp) continue;
-        const raw = inp.value;
-        if (raw === '' || raw == null) continue;
-        const eleveId = inp.dataset.student;
-        const res = await saveNoteRow(eleveId, evalSubjectId, term, parseFloat(raw), sub ? sub.max : null, evalClass.id);
-        if (res && res.ok) ok++;
-        else { fail++; if (!firstErr && res && res.error) firstErr = res.error; }
-      }
-      if (ok === 0 && fail === 0) { gradeToast('Aucune note à enregistrer.'); return; }
-      if (fail > 0 && firstErr) gradeErrorBanner(firstErr);
+      if (!entries.length) { gradeToast('Aucune note à enregistrer.'); return; }
+      // Un seul upsert groupé pour toutes les notes de la matière.
+      const result = await saveNotesBatch(entries, { classeId: evalClass.id, trimestre: term });
+      const ok = result ? result.saved : 0;
+      const fail = entries.length - ok;
+      if (fail > 0 && result && result.error) gradeErrorBanner(result.error);
       gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '💾 Enregistrer les notes'; }
@@ -3291,33 +3304,38 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!examSession) return;
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { gradeToast('Aucune note à enregistrer.'); return; }
-    const writes = inputs.map(async input => {
+    const payloadsByKey = new Map();
+    for (const input of inputs) {
       const raw = input.value;
       const eleveId = input.dataset.student;
       const matiereId = input.dataset.subject;
-      if (!eleveId || !matiereId) return null;
-      if (matiereId === examSportSubjectId) return null;
-      const payload = {
+      if (!eleveId || !matiereId) continue;
+      if (matiereId === examSportSubjectId) continue;
+      payloadsByKey.set(`${eleveId}:${matiereId}`, {
         exam_blanc_id: examSession.id,
         eleve_id: eleveId,
         matiere_id: matiereId,
         note: (raw === '' || raw == null) ? null : parseFloat(raw)
-      };
-      const { error } = await supabase.from('notes_examens_blancs')
-        .upsert(payload, { onConflict: 'exam_blanc_id,eleve_id,matiere_id' });
-      return { payload, error };
-    });
-    const results = await Promise.all(writes);
-    let ok = 0, fail = 0, firstErr = null;
-    results.filter(Boolean).forEach(({ payload, error }) => {
-      if (error) { fail += 1; if (!firstErr) firstErr = error; return; }
-      ok += 1;
+      });
+    }
+    const payloads = Array.from(payloadsByKey.values());
+    if (!payloads.length) { gradeToast('Aucune note à enregistrer.'); return; }
+    // Un seul upsert groupé (lots de 50) au lieu d'une requête par note.
+    const result = await upsertInChunks(
+      supabase,
+      'notes_examens_blancs',
+      payloads,
+      'exam_blanc_id,eleve_id,matiere_id'
+    );
+    const ok = result.saved || 0;
+    const fail = payloads.length - ok;
+    (result.savedRows || []).forEach(payload => {
       const existing = examNotes.find(n => String(n.eleve_id) === String(payload.eleve_id)
         && String(n.matiere_id) === String(payload.matiere_id));
       if (existing) existing.note = payload.note;
       else examNotes.push({ ...payload, source: 'exam' });
     });
-    if (firstErr) gradeErrorBanner(firstErr);
+    if (result.error) gradeErrorBanner(result.error);
     gradeToast(ok + ' note(s) enregistrée(s)' + (fail ? ', ' + fail + ' échec(s)' : ''));
     // L'UI est déjà à jour : aucun rechargement complet de la vue.
     recomputeExamAverages();
@@ -3888,6 +3906,126 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   window.educcebOpenStudentForm = (student) => openStudentForm(student || null);
+
+  function makeNoteRowId() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) { /* navigateur ancien */ }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+      const random = (Math.random() * 16) | 0;
+      const value = char === 'x' ? random : ((random & 0x3) | 0x8);
+      return value.toString(16);
+    });
+  }
+
+  /** Repli exceptionnel : ancien enregistrement ligne par ligne (schéma inconnu). */
+  async function saveNotesRowByRow(entries, classeId, trimestre) {
+    const savedRows = [];
+    let firstError = null;
+    for (const entry of entries) {
+      const res = await saveNoteRow(entry.eleveId, entry.matiereId, trimestre, entry.note, entry.bareme, classeId);
+      if (res && res.ok) savedRows.push(entry);
+      else if (!firstError) firstError = (res && res.error) ? res.error : new Error('Échec de l’enregistrement');
+    }
+    return {
+      ok: !firstError,
+      saved: savedRows.length,
+      failed: entries.length - savedRows.length,
+      error: firstError,
+      savedRows
+    };
+  }
+
+  /**
+   * Enregistre toutes les notes en un seul upsert groupé (lots de 50 maximum),
+   * avec réessai automatique sur `Failed to fetch` et rafraîchissement de session.
+   * L'upsert utilise l'id existant (ou un id généré) pour ne jamais créer de
+   * doublons, même si la table `notes` n'a pas de contrainte unique composite.
+   */
+  async function saveNotesBatch(entries, options = {}) {
+    const unique = new Map();
+    (entries || []).forEach(entry => {
+      if (!entry || !entry.eleveId || !entry.matiereId) return;
+      unique.set(`${entry.eleveId}:${entry.matiereId}`, entry);
+    });
+    const list = Array.from(unique.values());
+    const trimestre = options.trimestre != null ? options.trimestre : 1;
+    const classeId = options.classeId != null ? options.classeId : (currentClass ? currentClass.id : null);
+    if (!list.length) return { ok: true, saved: 0, failed: 0, error: null, savedRows: [] };
+
+    const detectedCols = await detectNotesCols();
+    const readResult = await runWithRetry(supabase, () => {
+      let query = supabase.from('notes').select('*').eq('trimestre', trimestre);
+      // On ne filtre par classe que si la colonne est connue : un schéma
+      // inconnu (table vide) ne doit pas bloquer l'enregistrement.
+      if (classeId && detectedCols && detectedCols.includes('classe_id')) {
+        query = query.eq('classe_id', classeId);
+      }
+      return query;
+    });
+    if (readResult && readResult.error) {
+      return { ok: false, saved: 0, failed: list.length, error: readResult.error, savedRows: [] };
+    }
+
+    const existing = (readResult && readResult.data) || [];
+    const sample = existing[0] || null;
+    const cols = detectedCols || (sample ? Object.keys(sample) : null);
+    const has = (name) => !cols || cols.includes(name);
+    const eleveCol = sample
+      ? (sample.student_id !== undefined && sample.eleve_id === undefined ? 'student_id' : 'eleve_id')
+      : ((has('student_id') && !has('eleve_id')) ? 'student_id' : 'eleve_id');
+    const matiereCol = sample
+      ? (sample.subject_id !== undefined && sample.matiere_id === undefined ? 'subject_id' : 'matiere_id')
+      : ((has('subject_id') && !has('matiere_id')) ? 'subject_id' : 'matiere_id');
+    const noteCol = sample
+      ? (sample.valeur !== undefined && sample.note === undefined ? 'valeur' : 'note')
+      : ((has('valeur') && !has('note')) ? 'valeur' : 'note');
+
+    const existingByKey = new Map();
+    existing.forEach(row => {
+      const key = `${row[eleveCol]}:${row[matiereCol]}`;
+      if (!existingByKey.has(key)) existingByKey.set(key, row);
+    });
+
+    const now = new Date().toISOString();
+    const rows = list.map(entry => {
+      const found = existingByKey.get(`${entry.eleveId}:${entry.matiereId}`);
+      const row = {
+        id: (found && found.id) ? found.id : makeNoteRowId(),
+        trimestre
+      };
+      row[eleveCol] = entry.eleveId;
+      row[matiereCol] = entry.matiereId;
+      row[noteCol] = entry.note;
+      if (has('eleve_id') && has('student_id')) { row.eleve_id = entry.eleveId; row.student_id = entry.eleveId; }
+      if (has('matiere_id') && has('subject_id')) { row.matiere_id = entry.matiereId; row.subject_id = entry.matiereId; }
+      if (classeId != null && has('classe_id')) row.classe_id = classeId;
+      if (has('bareme') && entry.bareme != null) row.bareme = entry.bareme;
+      if (has('updated_at')) row.updated_at = now;
+      return row;
+    });
+
+    const result = await upsertInChunks(supabase, 'notes', rows, 'id');
+    if (result.ok) {
+      notesCols = cols || notesCols;
+      notesNoteCol = noteCol;
+      notesHasBareme = has('bareme');
+      return result;
+    }
+
+    // Seul un problème de schéma justifie l'ancien repli ligne par ligne.
+    const message = String(result.error && result.error.message ? result.error.message : '').toLowerCase();
+    const schemaIssue = result.error && (
+      result.error.code === '42703' ||
+      result.error.code === 'PGRST204' ||
+      message.includes('column') ||
+      message.includes('schema cache')
+    );
+    if (schemaIssue) return saveNotesRowByRow(list, classeId, trimestre);
+    return result;
+  }
 
   async function detectNotesCols() {
     if (notesCols) return notesCols;
