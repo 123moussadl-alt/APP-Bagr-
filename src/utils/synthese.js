@@ -373,29 +373,41 @@ export function renderBilanTrimestrielHTML({
 
   return `
     <style>
-      .synthese-sheet { box-sizing:border-box; width:100%; max-width:283mm; padding:2mm; font:7.5pt Arial,sans-serif; line-height:1.2; page-break-inside:avoid; break-inside:avoid; }
-      .synthese-sheet table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:7.2pt; }
-      .synthese-sheet th, .synthese-sheet td { white-space:normal !important; overflow-wrap:break-word !important; line-height:1.2 !important; padding:2px 3px !important; }
-      .synthese-sheet > div { margin-top:4px !important; margin-bottom:4px !important; }
-      .synthese-sheet .synthese-header { gap:8px !important; padding-bottom:3px !important; }
-      .synthese-sheet .synthese-header > div { font-size:8pt !important; line-height:1.2 !important; }
-      .synthese-sheet .synthese-header strong { font-size:8pt !important; }
-      .synthese-sheet .synthese-title { margin:4px 0 !important; font-size:10pt !important; line-height:1.2 !important; }
-      .synthese-sheet .synthese-overview { grid-template-columns:43% 55% !important; gap:5px !important; }
-      .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:4px !important; margin-bottom:4px !important; }
-      .synthese-sheet .synthese-average-layout { gap:6px !important; margin-bottom:4px !important; }
-      .synthese-sheet .synthese-difficulties { margin:4px auto !important; }
-      .synthese-sheet .synthese-signatures { margin-top:5px !important; }
-      .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:4px !important; margin:4px 0 !important; }
-      .synthese-sheet .synthese-signatures > div:last-child { gap:8px !important; }
-      .synthese-sheet .synthese-teacher-signature { min-height:34px !important; padding:2px !important; }
-      .synthese-sheet .synthese-teacher-signature img { max-height:22px !important; }
-      .synthese-sheet .digital-signature-person { font-size:7pt !important; }
-      .synthese-sheet .digital-signature-ink { min-height:12px !important; height:auto !important; margin:0 auto !important; }
-      .synthese-sheet .digital-signature-people { gap:4px !important; }
+      .synthese-sheet { box-sizing:border-box; width:100%; max-width:283mm; padding:1mm; font:7pt Arial,sans-serif; line-height:1.05; page-break-inside:avoid; break-inside:avoid; }
+      .synthese-sheet table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:6.8pt; }
+      .synthese-sheet th, .synthese-sheet td { white-space:normal !important; overflow-wrap:anywhere !important; line-height:1.05 !important; padding:1px 2px !important; }
+      .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
+      .synthese-sheet > div { margin-top:2px !important; margin-bottom:2px !important; }
+      .synthese-sheet .synthese-header { gap:5px !important; padding-bottom:2px !important; }
+      .synthese-sheet .synthese-header > div { font-size:7pt !important; line-height:1.05 !important; }
+      .synthese-sheet .synthese-header strong { font-size:7pt !important; }
+      .synthese-sheet .synthese-title { margin:2px 0 !important; font-size:8pt !important; line-height:1.05 !important; }
+      .synthese-sheet .synthese-title strong { font-size:8pt !important; }
+      .synthese-sheet .synthese-overview { grid-template-columns:43% 55% !important; gap:3px !important; }
+      .synthese-sheet .synthese-overview > div > div:first-child { font-size:7pt !important; line-height:1.05 !important; }
+      .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:2px !important; margin-bottom:2px !important; }
+      .synthese-sheet .synthese-average-layout { gap:3px !important; margin-bottom:2px !important; }
+      .synthese-sheet .synthese-average-distribution > div:first-child,
+      .synthese-sheet .synthese-average-panel > div:first-child { font-size:7pt !important; margin-bottom:1px !important; }
+      .synthese-sheet .synthese-difficulties { margin:2px auto !important; }
+      .synthese-sheet .synthese-signatures { margin-top:2px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+      .synthese-sheet .synthese-signatures > div:first-child { font-size:7pt !important; }
+      .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:2px !important; margin:2px 0 !important; }
+      .synthese-sheet .synthese-signatures > div:last-child { gap:4px !important; }
+      .synthese-sheet .synthese-teacher-signature { min-height:22px !important; padding:1px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+      .synthese-sheet .synthese-teacher-signature > div:first-child { font-size:6.5pt !important; margin-bottom:1px !important; }
+      .synthese-sheet .synthese-teacher-signature img { max-height:14px !important; }
+      .synthese-sheet .synthese-director-signature .digital-signature-stamp { max-height:14px !important; }
+      .synthese-sheet .digital-signature-person { font-size:6.5pt !important; }
+      .synthese-sheet .digital-signature-ink { min-height:8px !important; height:auto !important; margin:0 auto !important; }
+      .synthese-sheet .digital-signature-people { gap:2px !important; }
+      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:28px !important; height:28px !important; min-width:28px !important; min-height:28px !important; }
+      .synthese-sheet .synthese-average-distribution { padding:2px !important; margin-bottom:2px !important; }
+      .synthese-sheet .synthese-average-distribution td { padding:1px !important; font-size:6.5pt !important; }
+      .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:6.5pt !important; }
       @media print {
-        @page { size:A4 landscape; margin:5mm; }
-        .synthese-sheet { page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+        @page { size:A4 landscape; margin:7mm; }
+        .synthese-sheet { width:283mm !important; max-width:283mm !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
       }
     </style>
     <div class="synthese-sheet">
