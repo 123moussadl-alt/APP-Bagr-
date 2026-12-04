@@ -3,7 +3,7 @@
  * Pattern : render (HTML shell) + setup (logique + délégation d'événements)
  */
 
-import { esc, formatClassName } from '../utils/format.js';
+import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
@@ -707,7 +707,7 @@ export function setupEncadreur(container, state, render, supabase) {
     const tauxTrim = matched
       ? matched.pctT
       : (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '' ? Number(pai.taux_trimestre) : null);
-    const ecart = tauxDepart != null && tauxTrim != null ? Math.round((tauxTrim - tauxDepart) * 10) / 10 : null;
+    const ecart = tauxDepart != null && tauxTrim != null ? Math.round((tauxTrim - tauxDepart) * 100) / 100 : null;
     const rows = [
       ['Fiche Synthèse Trimestrielle', 'T' + term],
       ['École', schoolName || ''],
@@ -718,11 +718,11 @@ export function setupEncadreur(container, state, render, supabase) {
       ...subjectRows.map(row => [
         row.name,
         row.bPass + '/' + row.bComp,
-        row.pctG + '%',
+        formatPct(row.pctG),
         row.gPass + '/' + row.gComp,
-        row.pctF + '%',
+        formatPct(row.pctF),
         row.tPass + '/' + row.tComp,
-        row.pctT + '%'
+        formatPct(row.pctT)
       ]),
       [],
       ['Plus forte moyenne', averageSummary.highest == null ? '' : averageSummary.highest.toFixed(2) + ' / 10'],
@@ -730,9 +730,9 @@ export function setupEncadreur(container, state, render, supabase) {
       ['Moyenne de la classe', averageSummary.classAverage == null ? '' : averageSummary.classAverage.toFixed(2) + ' / 10'],
       [],
       ['PAI — Discipline', pai && pai.discipline || ''],
-      ['PAI — Taux de début d’année (%)', tauxDepart == null ? '' : tauxDepart],
-      ['PAI — Taux du trimestre (%)', tauxTrim == null ? '' : tauxTrim],
-      ['PAI — Écart (%)', ecart == null ? '' : ecart],
+      ['PAI — Taux de début d’année (%)', tauxDepart == null ? '' : formatPct(tauxDepart)],
+      ['PAI — Taux du trimestre (%)', tauxTrim == null ? '' : formatPct(tauxTrim)],
+      ['PAI — Écart (%)', ecart == null ? '' : formatPct(ecart)],
       ['Difficultés', pai && pai.difficultes || ''],
       ['Suggestions', pai && pai.suggestions || '']
     ];
@@ -1330,7 +1330,7 @@ export function setupEncadreur(container, state, render, supabase) {
           <div class="stat-row">
             <div class="stat-box"><strong>${totalComposed}</strong><span>Ont composé</span></div>
             <div class="stat-box"><strong>${totalStudents}</strong><span>Élèves évalués</span></div>
-            <div class="stat-box"><strong>${totalStudents ? Math.round((totalComposed / totalStudents) * 1000) / 10 : 0}%</strong><span>Taux de composition</span></div>
+            <div class="stat-box"><strong>${formatPct(totalStudents ? (totalComposed / totalStudents) * 100 : 0)}</strong><span>Taux de composition</span></div>
           </div>
           <div class="table-wrap">
             <table>

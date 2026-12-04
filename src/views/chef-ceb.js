@@ -1,5 +1,5 @@
 /** Espace Chef de la CEB : consultation centralisée des fiches, registres et agents. */
-import { esc, formatClassName } from '../utils/format.js';
+import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents, studentFullName } from '../utils/students.js';
 import { downloadXLSX, printPage } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
@@ -268,7 +268,10 @@ export function setupChefCEB(container, state, render, supabase) {
       ['Enseignant(s)', teachers.map(p => p.full_name).filter(Boolean).join(', ') || '—'],
       [],
       ['Matière', 'Barème', 'Composants G', 'Réussis G', 'Composants F', 'Réussis F', 'Total composé', 'Total réussis', '% G', '% F', '% T'],
-      ...subjectRows.map(row => [row.name, row.max, row.bComp, row.bPass, row.gComp, row.gPass, row.tComp, row.tPass, row.pctG, row.pctF, row.pctT])
+      ...subjectRows.map(row => [
+        row.name, row.max, row.bComp, row.bPass, row.gComp, row.gPass, row.tComp, row.tPass,
+        formatPct(row.pctG), formatPct(row.pctF), formatPct(row.pctT)
+      ])
     ];
     const averages = (students || []).filter(student => student.status !== 'A').map(student => {
       let weighted = 0, totalCoef = 0, count = 0;
@@ -384,8 +387,8 @@ export function setupChefCEB(container, state, render, supabase) {
       ['Présences possibles', r.possG, r.possF, r.possT],
       ['Présences effectives', r.effG, r.effF, r.effT],
       ['Absences', r.absG, r.absF, r.absT],
-      ['Taux de présence (%)', r.pctPresG, r.pctPresF, r.pctPresT],
-      ['Taux d’absence (%)', r.pctAbsG, r.pctAbsF, r.pctAbsT]
+      ['Taux de présence (%)', formatPct(r.pctPresG), formatPct(r.pctPresF), formatPct(r.pctPresT)],
+      ['Taux d’absence (%)', formatPct(r.pctAbsG), formatPct(r.pctAbsF), formatPct(r.pctAbsT)]
     ];
     const detailRows = [['Indicateur', 'Valeur'], ...Object.entries(currentRegister.rows?.[0] || {}).map(([key, value]) => [key, value])];
     downloadXLSX(`arret_mensuel_${baseName}_${String(selectedMonth).toLowerCase()}.xlsx`, [

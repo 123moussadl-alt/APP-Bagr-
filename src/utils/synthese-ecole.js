@@ -1,4 +1,4 @@
-import { esc, normalizeNotes } from './format.js';
+import { esc, formatPct, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 import { computeSubjectRows } from './synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from './effectifs.js';
@@ -114,7 +114,7 @@ export function computeSchoolTermSynthesis(classesData, term) {
 
     ['boys', 'girls', 'total'].forEach(group => {
       row.rate[group] = row.composed[group]
-        ? Math.round(row.passed[group] / row.composed[group] * 1000) / 10
+        ? Math.round(row.passed[group] / row.composed[group] * 10000) / 100
         : null;
     });
 
@@ -130,7 +130,7 @@ export function computeSchoolTermSynthesis(classesData, term) {
         const bFail = Math.max(0, bComp - bPass);
         const gFail = Math.max(0, gComp - gPass);
         const tFail = Math.max(0, tComp - tPass);
-        const pct = (n, d) => d ? Math.round(n / d * 1000) / 10 : 0;
+        const pct = (n, d) => d ? Math.round(n / d * 10000) / 100 : 0;
         return {
           name: String(subject.name || '').trim(),
           bComp, gComp, tComp,
@@ -156,7 +156,7 @@ export function computeSchoolTermSynthesis(classesData, term) {
   }));
   ['boys', 'girls', 'total'].forEach(group => {
     totals.rate[group] = totals.composed[group]
-      ? Math.round(totals.passed[group] / totals.composed[group] * 1000) / 10
+      ? Math.round(totals.passed[group] / totals.composed[group] * 10000) / 100
       : null;
   });
   return { rows, totals };
@@ -170,7 +170,7 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
     { key: 'total', label: 'T', color: '#16a34a' }
   ];
   const border = 'border:1px solid #cbd5e1;padding:6px 8px';
-  const rate = value => value == null ? '—' : `${value.toFixed(1)}%`;
+  const rate = value => value == null ? '—' : formatPct(value);
   const renderOverviewCells = (values, isRate = false) => groups.map(group =>
     `<td style="${border};text-align:center;color:${group.color};${group.key === 'total' ? 'font-weight:700' : ''}">${isRate ? rate(values[group.key]) : values[group.key]}</td>`
   ).join('');
@@ -185,7 +185,7 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
     const gftHead = subjects.map(() => `<th style="${border};text-align:center;color:#111827">G</th><th style="${border};text-align:center;color:#dc2626">F</th><th style="${border};text-align:center;color:#16a34a;font-weight:700">T</th>`).join('');
     const gftCells = (b, g, t, fmt = v => v) => `<td style="${border};text-align:center;color:#111827">${fmt(b)}</td><td style="${border};text-align:center;color:#dc2626">${fmt(g)}</td><td style="${border};text-align:center;color:#16a34a;font-weight:700">${fmt(t)}</td>`;
     const countRow = (label, bKey, gKey, tKey) => `<tr><th style="${border};text-align:left">${label}</th>${subjects.map(s => gftCells(s[bKey], s[gKey], s[tKey])).join('') || `<td colspan="3" style="${border};text-align:center">—</td>`}</tr>`;
-    const pctRow = (label) => `<tr><th style="${border};text-align:left">${label}</th>${subjects.map(s => gftCells(s.bPassPct, s.gPassPct, s.tPassPct, v => `${Number(v||0).toFixed(1)}%`)).join('') || `<td colspan="3" style="${border};text-align:center">—</td>`}</tr>`;
+    const pctRow = (label) => `<tr><th style="${border};text-align:left">${label}</th>${subjects.map(s => gftCells(s.bPassPct, s.gPassPct, s.tPassPct, v => formatPct(v || 0))).join('') || `<td colspan="3" style="${border};text-align:center">—</td>`}</tr>`;
     return `
       <div style="break-inside:avoid;margin-bottom:18px">
         <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;margin:0 0 6px;font-weight:700">
@@ -287,7 +287,7 @@ export function schoolTermSynthesisCSVRows(schoolName, term, summary) {
     };
     dataRow('Ayant eu la moyenne (≥ 5)', 'bPass', 'gPass', 'tPass', v => v);
     dataRow("N'ayant pas eu la moyenne (< 5)", 'bFail', 'gFail', 'tFail', v => v);
-    dataRow('Taux de réussite (%)', 'bPassPct', 'gPassPct', 'tPassPct', v => `${Number(v || 0).toFixed(1)}%`);
+    dataRow('Taux de réussite (%)', 'bPassPct', 'gPassPct', 'tPassPct', v => formatPct(v || 0));
   });
   return rows;
 }

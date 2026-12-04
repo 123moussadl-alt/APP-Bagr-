@@ -4,7 +4,7 @@
  * Utilisé par : Directeur, Encadreur pédagogique et Chef de la CEB.
  */
 
-import { esc, normalizeNotes } from './format.js';
+import { esc, formatPct, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 import { computeComposedDefaults } from './effectifs.js';
 import { filterExistingClasses } from './synthese-ecole.js';
@@ -12,54 +12,9 @@ import { downloadXLSX, printPage, wirePDFExportButton } from './export.js';
 import { openPreview } from './preview.js';
 
 export const SYNOPTIC_SUBCYCLES = [
-  {
-    key: 'CP',
-    label: 'SOUS-CYCLE CP',
-    levels: ['CP1', 'CP2'],
-    disciplines: [
-      { id: 'LECTURE', label: 'LECTURE', exact: ['lecture', 'lecture courante'], aliases: ['lecture', 'francais'] },
-      { id: 'CALCUL', label: 'CALCUL', exact: ['calcul', 'mathematiques', 'maths', 'math', 'arithmetique'], aliases: ['calcul', 'mathematique', 'arithmetique', 'operations', 'probleme'] },
-      { id: 'LANGAGE', label: 'LANGAGE', exact: ['langage', 'expression orale'], aliases: ['langage', 'expression orale', 'communication'] },
-      { id: 'EXERCICES_OBS', label: "EXERCICES D'OBS./SENSORIELS", exact: ["exercices d'observation", 'exercices sensoriels', 'exercices d obs', "exercices d'obs", 'observation', 'exercices sensoriel'], aliases: ['sensoriel', "exercices d'obs", 'exercices d obs', 'observation', 'eveil'] },
-      { id: 'ECRITURE', label: 'ÉCRITURE', exact: ['ecriture', 'graphisme', 'copie'], aliases: ['ecriture', 'graphisme', 'copie'] },
-      { id: 'ECM', label: 'ÉDUCATION CIVIQUE ET MORALE', exact: ['education civique et morale', 'ecm', 'education civique', 'morale'], aliases: ['civique', 'morale', 'ecm', 'civisme'] }
-    ]
-  },
-  {
-    key: 'CE',
-    label: 'SOUS-CYCLE CE',
-    levels: ['CE1', 'CE2'],
-    disciplines: [
-      { id: 'LECTURE', label: 'LECTURE', exact: ['lecture', 'lecture courante'], aliases: ['lecture'] },
-      { id: 'OPERATIONS', label: 'OPÉRATIONS', exact: ['operations', 'operation'], aliases: ['operation', 'calcul'] },
-      { id: 'PROBLEME', label: 'PROBLÈME', exact: ['probleme', 'problemes', 'resolution de probleme'], aliases: ['probleme'] },
-      { id: 'GRAMMAIRE', label: 'GRAMMAIRE', exact: ['grammaire'], aliases: ['grammaire'] },
-      { id: 'CONJUGAISON', label: 'CONJUGAISON', exact: ['conjugaison'], aliases: ['conjugaison'] },
-      { id: 'ORTHOGRAPHE', label: 'ORTHOGRAPHE', exact: ['orthographe', 'dictee'], aliases: ['orthographe', 'dictee'] },
-      { id: 'EXP_ECRITE', label: 'EXP. ÉCRITE', exact: ['expression ecrite', 'exp ecrite', 'exp. ecrite'], aliases: ['expression ecrite', 'exp ecrite', 'redaction'] },
-      { id: 'HIST_GEO', label: 'HIST.-GÉO', exact: ['histoire geographie', 'histoire-geographie', 'hist-geo', 'hist.-geo', 'hist geo', 'histoire', 'geographie'], aliases: ['histoire', 'geographie', 'hist geo', 'hist-geo'] },
-      { id: 'OBSERVATION', label: 'OBSERVATION', exact: ['observation', "sciences d'observation", 'sciences', 'eveil'], aliases: ['observation', 'science', 'eveil'] },
-      { id: 'VOCABULAIRE', label: 'VOCABULAIRE', exact: ['vocabulaire', 'lexique'], aliases: ['vocabulaire', 'lexique'] },
-      { id: 'ANGLAIS', label: 'ANGLAIS', exact: ['anglais', 'english'], aliases: ['anglais', 'english'] },
-      { id: 'ECM', label: 'ÉDUCATION CIVIQUE ET MORALE', exact: ['education civique et morale', 'ecm', 'education civique', 'morale'], aliases: ['civique', 'morale', 'ecm', 'civisme'] }
-    ]
-  },
-  {
-    key: 'CM',
-    label: 'SOUS-CYCLE CM',
-    levels: ['CM1', 'CM2'],
-    disciplines: [
-      { id: 'LECTURE', label: 'LECTURE', exact: ['lecture', 'lecture courante'], aliases: ['lecture'] },
-      { id: 'OPERATIONS', label: 'OPÉRATIONS', exact: ['operations', 'operation'], aliases: ['operation', 'calcul'] },
-      { id: 'PROBLEME', label: 'PROBLÈME', exact: ['probleme', 'problemes', 'resolution de probleme'], aliases: ['probleme'] },
-      { id: 'ETUDE_TEXTE', label: 'ÉTUDE DE TEXTE', exact: ['etude de texte', 'comprehension de texte'], aliases: ['etude de texte', 'comprehension'] },
-      { id: 'HIST_GEO', label: 'HIST.-GÉO', exact: ['histoire geographie', 'histoire-geographie', 'hist-geo', 'hist.-geo', 'hist geo', 'histoire', 'geographie'], aliases: ['histoire', 'geographie', 'hist geo', 'hist-geo'] },
-      { id: 'SCIENCES', label: 'SCIENCES', exact: ['sciences', "sciences d'observation", 'svt', 'eveil / sciences', 'observation'], aliases: ['science', 'observation', 'eveil', 'svt'] },
-      { id: 'REDACTION', label: 'RÉDACTION', exact: ['redaction', 'expression ecrite', 'composition francaise'], aliases: ['redaction', 'expression ecrite'] },
-      { id: 'ANGLAIS', label: 'ANGLAIS', exact: ['anglais', 'english'], aliases: ['anglais', 'english'] },
-      { id: 'ECM', label: 'ÉDUCATION CIVIQUE ET MORALE', exact: ['education civique et morale', 'ecm', 'education civique', 'morale'], aliases: ['civique', 'morale', 'ecm', 'civisme'] }
-    ]
-  }
+  { key: 'CP', label: 'SOUS-CYCLE CP', levels: ['CP1', 'CP2'] },
+  { key: 'CE', label: 'SOUS-CYCLE CE', levels: ['CE1', 'CE2'] },
+  { key: 'CM', label: 'SOUS-CYCLE CM', levels: ['CM1', 'CM2'] }
 ];
 
 const DISC_STORAGE_KEY = 'educ_synoptique_disciplines_v1';
@@ -117,104 +72,86 @@ export function subcycleKeyForClass(cls) {
   return '';
 }
 
-function matchSubjectToDiscipline(subjectName, disciplines) {
-  const n = normText(subjectName);
-  if (!n) return null;
-  for (const d of disciplines) {
-    if (d.exact.some(ex => normText(ex) === n)) return d.id;
-  }
-  for (const d of disciplines) {
-    if (d.aliases.some(al => {
-      const na = normText(al);
-      return na.length >= 4 && (n.includes(na) || na.includes(n));
-    })) {
-      return d.id;
-    }
-  }
-  return null;
-}
-
-/**
- * Détermine, à partir des classes déjà chargées, les disciplines qui ont
- * réellement une note enregistrée pour le trimestre demandé.
- * Retourne `{ CP: Set<discId>, CE: Set<discId>, CM: Set<discId> }`.
- * 100 % synchrone — aucune requête Supabase supplémentaire, aucun Promise.
- */
-export function computeEvaluatedDisciplines(classesData, term) {
-  const map = {};
-  SYNOPTIC_SUBCYCLES.forEach(sc => { map[sc.key] = new Set(); });
-  const existing = filterExistingClasses(toList(classesData));
-  existing.forEach(cd => {
-    const scKey = subcycleKeyForClass(cd.cls);
-    const sc = SYNOPTIC_SUBCYCLES.find(item => item.key === scKey);
-    if (!sc) return;
-    const subjectById = new Map();
-    toList(cd.subjects).forEach(sub => {
-      if (!sub || sub.id == null) return;
-      subjectById.set(String(sub.id), sub);
-    });
-    toList(cd.notes).forEach(n => {
-      if (!n || typeof n !== 'object') return;
-      const termVal = n.trimestre !== undefined ? n.trimestre : n.term;
-      if (String(termVal) !== String(term)) return;
-      const noteVal = n.note !== undefined ? n.note : n.valeur;
-      if (gradeNumber(noteVal) == null) return;
-      const mid = n.matiere_id !== undefined ? n.matiere_id : (n.subject_id !== undefined ? n.subject_id : n.matiere);
-      if (mid == null || mid === '') return;
-      const sub = subjectById.get(String(mid));
-      const candidateName = sub && sub.name ? sub.name : String(mid);
-      const discId = matchSubjectToDiscipline(candidateName, sc.disciplines);
-      if (discId) map[scKey].add(discId);
+function gradedSubjectsForClass(classData, term) {
+  const subjectById = new Map();
+  toList(classData.subjects).forEach(subject => {
+    if (!subject || subject.id == null) return;
+    subjectById.set(String(subject.id), subject);
+  });
+  const grouped = new Map();
+  dedupeTermNotes(classData.notes, term).forEach(note => {
+    const subject = subjectById.get(String(note.matiere_id));
+    const name = String(
+      (subject && (subject.name || subject.nom)) ||
+      note.subject_name || note.matiere_name ||
+      (typeof note.matiere === 'string' ? note.matiere : '')
+    ).trim();
+    const id = normText(name);
+    if (!id) return;
+    if (!grouped.has(id)) grouped.set(id, { id, name, entries: [] });
+    const maximum = Number(subject && (subject.max ?? subject.bareme));
+    grouped.get(id).entries.push({
+      studentId: String(note.eleve_id),
+      value: gradeNumber(note.note),
+      max: Number.isFinite(maximum) && maximum > 0 ? maximum : 10
     });
   });
-  return map;
+  return Array.from(grouped.values());
+}
+
+/** Returns the distinct named subjects with recorded grades for each sub-cycle. */
+export function computeEvaluatedDisciplines(classesData, term) {
+  const subjectsBySubcycle = Object.fromEntries(SYNOPTIC_SUBCYCLES.map(sc => [sc.key, new Map()]));
+  filterExistingClasses(toList(classesData)).forEach(classData => {
+    const subjects = subjectsBySubcycle[subcycleKeyForClass(classData.cls)];
+    if (!subjects) return;
+    gradedSubjectsForClass(classData, term).forEach(subject => {
+      if (!subjects.has(subject.id)) subjects.set(subject.id, { id: subject.id, name: subject.name });
+    });
+  });
+  return Object.fromEntries(Object.entries(subjectsBySubcycle)
+    .map(([key, subjects]) => [key, Array.from(subjects.values())]));
 }
 
 function normalizeEvaluatedMap(evaluated) {
-  const map = {};
-  SYNOPTIC_SUBCYCLES.forEach(sc => { map[sc.key] = new Set(); });
-  if (!evaluated) return { map, provided: false };
-  if (Array.isArray(evaluated) || evaluated instanceof Set) {
-    toList(evaluated).forEach(raw => {
-      const n = normText(raw);
-      if (!n) return;
-      SYNOPTIC_SUBCYCLES.forEach(sc => {
-        sc.disciplines.forEach(d => {
-          if (normText(d.label) === n || normText(d.id) === n) map[sc.key].add(d.id);
-        });
-      });
+  const map = Object.fromEntries(SYNOPTIC_SUBCYCLES.map(sc => [sc.key, []]));
+  if (!evaluated || typeof evaluated !== 'object') return { map, provided: false };
+  SYNOPTIC_SUBCYCLES.forEach(sc => {
+    const seen = new Set();
+    toList(evaluated[sc.key]).forEach(subject => {
+      const name = typeof subject === 'string'
+        ? subject
+        : String(subject && (subject.name || subject.label) || '');
+      const id = String(subject && typeof subject === 'object' && subject.id || normText(name));
+      if (!name.trim() || !id || seen.has(id)) return;
+      seen.add(id);
+      map[sc.key].push({ id, name: name.trim() });
     });
-    return { map, provided: true };
-  }
-  if (typeof evaluated === 'object') {
-    SYNOPTIC_SUBCYCLES.forEach(sc => {
-      toList(evaluated[sc.key]).forEach(id => {
-        if (id != null) map[sc.key].add(String(id));
-      });
-    });
-    return { map, provided: true };
-  }
-  return { map, provided: false };
+  });
+  return { map, provided: true };
+}
+
+function selectedSubjectIds(selectedDisciplines, subcycleKey, availableSubjects) {
+  const ids = availableSubjects.map(subject => subject.id);
+  const saved = selectedDisciplines && selectedDisciplines[subcycleKey];
+  if (!Array.isArray(saved)) return ids;
+  const savedIds = new Set(saved.map(String));
+  if (savedIds.size && !ids.some(id => savedIds.has(id))) return ids;
+  return ids.filter(id => savedIds.has(id));
 }
 
 export function loadSelectedDisciplines(scopeKey = 'default') {
-  const defaults = {};
-  SYNOPTIC_SUBCYCLES.forEach(sc => {
-    defaults[sc.key] = sc.disciplines.map(d => d.id);
-  });
   try {
     const raw = localStorage.getItem(`${DISC_STORAGE_KEY}_${scopeKey}`) || localStorage.getItem(DISC_STORAGE_KEY);
-    if (!raw) return defaults;
+    if (!raw) return {};
     const parsed = JSON.parse(raw);
     const out = {};
     SYNOPTIC_SUBCYCLES.forEach(sc => {
-      const validIds = new Set(sc.disciplines.map(d => d.id));
-      const arr = Array.isArray(parsed?.[sc.key]) ? parsed[sc.key].filter(id => validIds.has(id)) : null;
-      out[sc.key] = arr || defaults[sc.key];
+      if (Array.isArray(parsed && parsed[sc.key])) out[sc.key] = parsed[sc.key].map(String);
     });
     return out;
   } catch (_) {
-    return defaults;
+    return {};
   }
 }
 
@@ -329,7 +266,10 @@ export async function loadSynoptiqueSchoolsData(supabase, schoolIds = []) {
 
 function dedupeTermNotes(notes, term) {
   const map = new Map();
-  (normalizeNotes(notes) || []).forEach(n => {
+  const rawNotes = toList(notes);
+  const normalized = normalizeNotes(rawNotes);
+  normalized.forEach((note, index) => {
+    const n = { ...rawNotes[index], ...note };
     if (String(n.trimestre) !== String(term)) return;
     if (gradeNumber(n.note) == null) return;
     const sid = n.eleve_id;
@@ -343,9 +283,11 @@ function dedupeTermNotes(notes, term) {
 
 function formatPctClean(num, den) {
   if (!den || den <= 0) return '—';
-  const pct = Math.round((num / den) * 1000) / 10;
-  if (!Number.isFinite(pct)) return '—';
-  return pct.toFixed(1).replace('.', ',') + '%';
+  return formatPct((num / den) * 100);
+}
+
+function percentageNumber(num, den) {
+  return den > 0 ? Number(((num / den) * 100).toFixed(2)) : null;
 }
 
 export function computeTableauSynoptique({ schools = [], classesData = [], term = 1 }) {
@@ -372,11 +314,23 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
     });
 
     const levelSet = [...new Set(scClasses.map(cd => extractClassLevel(cd.cls)).filter(Boolean))];
+    const subjectsByClass = new Map();
+    const disciplinesById = new Map();
+    scClasses.forEach(classData => {
+      const subjects = gradedSubjectsForClass(classData, term);
+      subjectsByClass.set(classData, subjects);
+      subjects.forEach(subject => {
+        if (!disciplinesById.has(subject.id)) {
+          disciplinesById.set(subject.id, { id: subject.id, label: subject.name });
+        }
+      });
+    });
+    const disciplines = Array.from(disciplinesById.values());
     const disciplineStats = {};
-    sc.disciplines.forEach(d => {
-      disciplineStats[d.id] = {
-        id: d.id,
-        label: d.label,
+    disciplines.forEach(subject => {
+      disciplineStats[subject.id] = {
+        id: subject.id,
+        label: subject.label,
         fLow: 0, gLow: 0, tLow: 0,
         fHigh: 0, gHigh: 0, tHigh: 0,
         fPct: '—', gPct: '—', tPct: '—',
@@ -384,41 +338,23 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
       };
     });
 
-    scClasses.forEach(cd => {
-      const noteMap = dedupeTermNotes(cd.notes, term);
-      // Map each subject id in this class to an authorized discipline in this subcycle
-      const subjectsByDisc = new Map();
-      (cd.subjects || []).forEach(sub => {
-        const discId = matchSubjectToDiscipline(sub.name, sc.disciplines);
-        if (!discId) return;
-        if (!subjectsByDisc.has(discId)) subjectsByDisc.set(discId, []);
-        subjectsByDisc.get(discId).push(sub);
-      });
-
-      const activeStudents = (cd.students || []).filter(isActiveStudent);
-      subjectsByDisc.forEach((matchedSubs, discId) => {
-        const bucket = disciplineStats[discId];
+    scClasses.forEach(classData => {
+      const activeStudents = (classData.students || []).filter(isActiveStudent);
+      (subjectsByClass.get(classData) || []).forEach(subject => {
+        const bucket = disciplineStats[subject.id];
         if (!bucket) return;
-
+        const entriesByStudent = new Map();
+        subject.entries.forEach(entry => {
+          if (!entriesByStudent.has(entry.studentId)) entriesByStudent.set(entry.studentId, []);
+          entriesByStudent.get(entry.studentId).push(entry);
+        });
         activeStudents.forEach(student => {
-          let sum10 = 0;
-          let count = 0;
-          matchedSubs.forEach(sub => {
-            const nr = noteMap.get(`${String(student.id)}_${String(sub.id)}`);
-            if (!nr) return;
-            const raw = gradeNumber(nr.note);
-            if (raw == null) return;
-            const max = Number.parseFloat(sub.max) || 10;
-            const scoreOn10 = (raw / (max > 0 ? max : 10)) * 10;
-            sum10 += scoreOn10;
-            count += 1;
-          });
-          if (!count) return;
-          const avg10 = sum10 / count;
+          const entries = entriesByStudent.get(String(student.id)) || [];
+          if (!entries.length) return;
+          const average = entries.reduce((sum, entry) => sum + (entry.value / entry.max) * 10, 0) / entries.length;
           const gender = normText(student.gender || student.sexe).toUpperCase();
-          const isLow = avg10 < 5;
-
-          if (isLow) {
+          const low = average < 5;
+          if (low) {
             bucket.tLow += 1;
             if (gender === 'F') bucket.fLow += 1;
             else if (gender === 'M') bucket.gLow += 1;
@@ -431,7 +367,7 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
       });
     });
 
-    sc.disciplines.forEach(d => {
+    disciplines.forEach(d => {
       const b = disciplineStats[d.id];
       const fDen = b.fLow + b.fHigh;
       const gDen = b.gLow + b.gHigh;
@@ -439,9 +375,9 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
       b.fPct = formatPctClean(b.fHigh, fDen);
       b.gPct = formatPctClean(b.gHigh, gDen);
       b.tPct = formatPctClean(b.tHigh, tDen);
-      b.fPctNum = fDen > 0 ? Math.round((b.fHigh / fDen) * 1000) / 10 : null;
-      b.gPctNum = gDen > 0 ? Math.round((b.gHigh / gDen) * 1000) / 10 : null;
-      b.tPctNum = tDen > 0 ? Math.round((b.tHigh / tDen) * 1000) / 10 : null;
+      b.fPctNum = percentageNumber(b.fHigh, fDen);
+      b.gPctNum = percentageNumber(b.gHigh, gDen);
+      b.tPctNum = percentageNumber(b.tHigh, tDen);
     });
 
     return {
@@ -452,7 +388,7 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
       composedBoys: scComposedBoys,
       composedGirls: scComposedGirls,
       composedTotal: scComposedBoys + scComposedGirls,
-      disciplines: sc.disciplines,
+      disciplines,
       disciplineStats
     };
   });
@@ -491,17 +427,14 @@ export function renderTableauSynoptiqueHTML({
   const emptySubcycles = toList(computed.subcycles).filter(sc => sc.existingClassCount === 0);
 
   const subcycleBlocks = activeSubcycles.map(sc => {
-    const rawSelected = selectedDisciplines && selectedDisciplines[sc.key] != null
-      ? toList(selectedDisciplines[sc.key])
-      : sc.disciplines.map(d => d.id);
-    const allowedIds = new Set(rawSelected);
-    const evalSet = evaluatedProvided ? (evaluatedMap[sc.key] || new Set()) : new Set();
-    const visibleDiscs = sc.disciplines.filter(d => allowedIds.has(d.id) && evalSet.has(d.id));
+    const evaluatedSubjects = evaluatedProvided ? (evaluatedMap[sc.key] || []) : sc.disciplines;
+    const selectedIds = new Set(selectedSubjectIds(selectedDisciplines, sc.key, evaluatedSubjects));
+    const visibleDiscs = evaluatedSubjects.filter(subject => selectedIds.has(subject.id));
     const levelsText = sc.existingLevels.length ? sc.existingLevels.join(' + ') : sc.key;
     const commentVal = comments[sc.key] || '';
 
     const headCols = visibleDiscs.map(d =>
-      `<th colspan="3" style="${border};background:#f1f5f9;text-align:center;font-size:9.5px;line-height:1.2">${esc(d.label)}</th>`
+      `<th colspan="3" style="${border};background:#f1f5f9;text-align:center;font-size:9.5px;line-height:1.2">${esc(d.name || d.label)}</th>`
     ).join('') || `<th colspan="3" style="${border};background:#f1f5f9;text-align:center">Aucune discipline cochée</th>`;
 
     const fgtHeadCols = visibleDiscs.map(() =>
@@ -603,8 +536,6 @@ export function renderTableauSynoptiqueHTML({
 }
 
 export function renderDisciplinesFilterBar(selectedDisciplines, evaluatedSubjectNormIds) {
-  // Normalise l'entrée (Set, objet { CP: Set }, tableau de noms/ids…) en
-  // { CP: Set<discId>, CE: Set, CM: Set } afin de ne jamais itérer un Promise.
   const { map: evaluatedMap } = normalizeEvaluatedMap(evaluatedSubjectNormIds);
 
   return `
@@ -612,8 +543,7 @@ export function renderDisciplinesFilterBar(selectedDisciplines, evaluatedSubject
       <div style="font-weight:700;font-size:12px;color:#0f3d23;margin-bottom:6px">⚙️ Choisir les disciplines (uniquement celles réellement évaluées) :</div>
       <div style="display:flex;flex-direction:column;gap:6px">
         ${SYNOPTIC_SUBCYCLES.map(sc => {
-          const evaluatedSet = evaluatedMap[sc.key] || new Set();
-          const shown = sc.disciplines.filter(d => evaluatedSet.has(d.id));
+          const shown = evaluatedMap[sc.key] || [];
           if (!shown.length) {
             return `
               <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px">
@@ -621,19 +551,14 @@ export function renderDisciplinesFilterBar(selectedDisciplines, evaluatedSubject
                 <span style="color:#64748b">Aucune discipline évaluée pour ce trimestre.</span>
               </div>`;
           }
-          const hasSavedSelection = Array.isArray(selectedDisciplines && selectedDisciplines[sc.key]);
-          const saved = toList(selectedDisciplines && selectedDisciplines[sc.key]);
-          // An empty saved array means the user explicitly unchecked every option.
-          const effectiveChecked = hasSavedSelection
-            ? new Set(shown.filter(d => saved.includes(d.id)).map(d => d.id))
-            : new Set(shown.map(d => d.id));
+          const effectiveChecked = new Set(selectedSubjectIds(selectedDisciplines, sc.key, shown));
           return `
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px">
               <strong style="min-width:48px;color:#1e3a8a">${esc(sc.key)} :</strong>
               ${shown.map(d => `
                 <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;background:#fff;padding:2px 7px;border:1px solid #cbd5e1;border-radius:6px">
                   <input type="checkbox" class="syn-disc-toggle" data-subcycle="${esc(sc.key)}" data-disc="${esc(d.id)}" ${effectiveChecked.has(d.id) ? 'checked' : ''}>
-                  <span>${esc(d.label)}</span>
+                  <span>${esc(d.name)}</span>
                 </label>
               `).join('')}
             </div>`;
@@ -687,10 +612,13 @@ export function wireSynoptiqueInteractiveControls({
     cb.addEventListener('change', () => {
       const scKey = cb.dataset.subcycle;
       const discId = cb.dataset.disc;
-      const list = new Set(selectedDisciplines[scKey] || []);
+      const renderArgs = getRenderArgs();
+      const available = (renderArgs.computed && renderArgs.computed.subcycles || [])
+        .find(sc => sc.key === scKey)?.disciplines || [];
+      const list = new Set(selectedSubjectIds(selectedDisciplines, scKey, available));
       if (cb.checked) list.add(discId);
       else list.delete(discId);
-      const order = (SYNOPTIC_SUBCYCLES.find(s => s.key === scKey)?.disciplines || []).map(d => d.id);
+      const order = available.map(subject => subject.id);
       selectedDisciplines[scKey] = order.filter(id => list.has(id));
       saveSelectedDisciplines(selectedDisciplines, scopeKey);
       repaintSheet();
@@ -770,12 +698,12 @@ export function exportTableauSynoptiqueXLSX({
   const summaryRows = [...headerRows];
 
   activeSubcycles.forEach(sc => {
-    const allowedIds = new Set((selectedDisciplines && selectedDisciplines[sc.key]) || sc.disciplines.map(d => d.id));
-    const visibleDiscs = sc.disciplines.filter(d => allowedIds.has(d.id));
+    const selectedIds = new Set(selectedSubjectIds(selectedDisciplines, sc.key, sc.disciplines));
+    const visibleDiscs = sc.disciplines.filter(subject => selectedIds.has(subject.id));
     const discHeaders = ['Tranches / Taux'];
     const fgtHeaders = [''];
     visibleDiscs.forEach(d => {
-      discHeaders.push(d.label, '', '');
+      discHeaders.push(d.name || d.label, '', '');
       fgtHeaders.push('F', 'G', 'T');
     });
 

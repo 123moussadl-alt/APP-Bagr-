@@ -4,7 +4,7 @@
  * Notes stockées exclusivement dans `notes_examens_blancs` (jamais les notes trimestrielles).
  */
 
-import { esc } from './format.js';
+import { esc, formatPct } from './format.js';
 import { sortStudents } from './students.js';
 import { signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
@@ -114,7 +114,7 @@ export function rangLabel(row) {
 
 function rate(part, total) {
   if (!total) return '—';
-  return ((part / total) * 100).toFixed(1) + '%';
+  return formatPct((part / total) * 100);
 }
 
 export function computeExamStats(rows, subjects) {
@@ -224,9 +224,9 @@ export function renderExamSyntheseHTML(context) {
   // Compose official 7-column subject success rate table
   // Columns: Matière | G Nbre | G % | F Nbre | F % | Total Nbre | Total %
   const subjectRows = stats.bySubject.map(item => {
-    const gPct = item.boysTotal ? ((item.g / item.boysTotal) * 100).toFixed(1) + '%' : '—';
-    const fPct = item.girlsTotal ? ((item.f / item.girlsTotal) * 100).toFixed(1) + '%' : '—';
-    const tPct = item.total ? ((item.t / item.total) * 100).toFixed(1) + '%' : '—';
+    const gPct = item.boysTotal ? formatPct((item.g / item.boysTotal) * 100) : '—';
+    const fPct = item.girlsTotal ? formatPct((item.f / item.girlsTotal) * 100) : '—';
+    const tPct = item.total ? formatPct((item.t / item.total) * 100) : '—';
     return `<tr>
       <td style="border:1px solid #333;padding:5px 6px">${esc(item.subject.name)}</td>
       <td style="border:1px solid #333;padding:5px 6px;text-align:center">${item.g}</td>
@@ -248,9 +248,9 @@ export function renderExamSyntheseHTML(context) {
   const boysCompose = rows.filter(r => r.gender === 'M' && !r.abandon).length;
   const girlsCompose = rows.filter(r => r.gender === 'F' && !r.abandon).length;
   const totalCompose = boysCompose + girlsCompose;
-  const boysPct = boysCompose ? ((boysAyantMoy / boysCompose) * 100).toFixed(1) + '%' : '—';
-  const girlsPct = girlsCompose ? ((girlsAyantMoy / girlsCompose) * 100).toFixed(1) + '%' : '—';
-  const totalPct = totalCompose ? ((totalAyantMoy / totalCompose) * 100).toFixed(1) + '%' : '—';
+  const boysPct = boysCompose ? formatPct((boysAyantMoy / boysCompose) * 100) : '—';
+  const girlsPct = girlsCompose ? formatPct((girlsAyantMoy / girlsCompose) * 100) : '—';
+  const totalPct = totalCompose ? formatPct((totalAyantMoy / totalCompose) * 100) : '—';
 
   const titulaireSign = signatureStackHTML({ label: 'Le Titulaire', name: titulaireName, signatureUrl: signatureUrlForProfile({ signature_url: titulaireSignature }), alt: 'Signature du titulaire' });
   const directeurSign = signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directeurName, signatureUrl: signatureUrlForProfile({ signature_url: directeurSignature }), alt: 'Signature du directeur' });

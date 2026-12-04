@@ -3,7 +3,7 @@
  * Pattern : render (HTML shell) + setup (logique + délégation d'événements)
  */
 
-import { esc, formatNumber, defaultSubjects, formatClassName } from '../utils/format.js';
+import { esc, formatNumber, formatPct, defaultSubjects, formatClassName } from '../utils/format.js';
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
@@ -2146,7 +2146,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         throw new Error(`${label} doit être un nombre valide.`);
       }
       const clamped = Math.min(100, Math.max(0, value));
-      return Math.round(clamped * 10) / 10;
+      return Math.round(clamped * 100) / 100;
     };
 
     const updateEcart = () => {
@@ -2156,7 +2156,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(tauxDepartInput.value) : NaN;
       if (Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
         const ec = tauxTrim - tauxDepart;
-        ecartEl.textContent = (ec >= 0 ? '+' : '') + ec.toFixed(2) + '%';
+        ecartEl.textContent = (ec >= 0 ? '+' : '') + formatPct(ec);
         ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
       } else { ecartEl.textContent = '—'; }
     };
@@ -2314,11 +2314,11 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     rows.push(['Effectif début année (G/F/Total)', numbers.effectifs.debutGarcons, numbers.effectifs.debutFilles, numbers.totals.debutTotal]);
     rows.push(['Effectif composé (G/F/Total)', numbers.effectifs.composeGarcons, numbers.effectifs.composeFilles, numbers.totals.composeTotal]);
     rows.push(['Ayant la moyenne (G/F/Total)', numbers.ayantBoys, numbers.ayantGirls, numbers.ayantTotal]);
-    rows.push(['% ayant la moyenne (G/F/Total)', numbers.pctAyantGarcons + '%', numbers.pctAyantFilles + '%', numbers.pctAyantTotal + '%']);
+    rows.push(['% ayant la moyenne (G/F/Total)', formatPct(numbers.pctAyantGarcons), formatPct(numbers.pctAyantFilles), formatPct(numbers.pctAyantTotal)]);
     rows.push([]);
     rows.push(['Matière', 'G ayant la moyenne', '% G', 'F ayant la moyenne', '% F', 'Total ayant la moyenne', '% Total']);
     numbers.subjectRows.forEach(r => {
-      rows.push([r.name, r.bPass + '/' + r.bComp, r.pctG + '%', r.gPass + '/' + r.gComp, r.pctF + '%', r.tPass + '/' + r.tComp, r.pctT + '%']);
+      rows.push([r.name, r.bPass + '/' + r.bComp, formatPct(r.pctG), r.gPass + '/' + r.gComp, formatPct(r.pctF), r.tPass + '/' + r.tComp, formatPct(r.pctT)]);
     });
     const averageSummary = computeClassAverageSummary(list, subjects, allNotes, term);
     rows.push([]);
@@ -2328,9 +2328,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const pai = currentSynthese.pai || {};
     rows.push([]);
     rows.push(['PAI — Discipline', pai.discipline || '']);
-    rows.push(['PAI — Taux début année (%)', pai.taux_depart != null && pai.taux_depart !== '' ? pai.taux_depart : '']);
-    rows.push(['PAI — Taux trimestre (%)', pai.taux_trimestre != null && pai.taux_trimestre !== '' ? pai.taux_trimestre : '']);
-    rows.push(['PAI — Écart (%)', pai.ecart != null && pai.ecart !== '' ? pai.ecart : '']);
+    rows.push(['PAI — Taux début année (%)', pai.taux_depart != null && pai.taux_depart !== '' ? formatPct(pai.taux_depart) : '']);
+    rows.push(['PAI — Taux trimestre (%)', pai.taux_trimestre != null && pai.taux_trimestre !== '' ? formatPct(pai.taux_trimestre) : '']);
+    rows.push(['PAI — Écart (%)', pai.ecart != null && pai.ecart !== '' ? formatPct(pai.ecart) : '']);
     rows.push(['Difficultés rencontrées', pai.difficultes || '']);
     rows.push(['Suggestions', pai.suggestions || '']);
     downloadCSV('fiche_synthese_T' + term + '.csv', rows);

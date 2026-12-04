@@ -34,9 +34,9 @@ export function formatClassName(classe) {
 }
 
 export function formatPct(val) {
-  if (val === null || val === undefined || isNaN(val)) return '0%';
-  const pct = Math.round(val * 10000) / 100;
-  return pct + '%';
+  const value = Number(val);
+  if (!Number.isFinite(value)) return '0%';
+  return Number.isInteger(value) ? `${value}%` : `${value.toFixed(2)}%`;
 }
 
 export function formatPhone(phone) {

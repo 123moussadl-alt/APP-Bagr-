@@ -3,7 +3,7 @@
  * Partagé entre Titulaire, Directeur et Encadreur.
  */
 
-import { esc } from './format.js';
+import { esc, formatPct } from './format.js';
 import { sortStudents } from './students.js';
 import { profileMatchesVisa, signaturePeopleHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
@@ -67,9 +67,7 @@ export function renderDailyVisaBlock({ dateStr, dailyVisas = {}, canVisaDirecteu
 }
 
 export function formatRatePercent(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return '0.00%';
-  return n.toFixed(2) + '%';
+  return formatPct(value);
 }
 
 export function ratePair(effective, possible, absences) {

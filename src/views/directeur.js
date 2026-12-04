@@ -3,7 +3,7 @@
  * Pattern : render (HTML shell) + setup (logique + délégation d'événements)
  */
 
-import { esc, formatClassName, normalizeNotes } from '../utils/format.js';
+import { esc, formatClassName, formatPct, normalizeNotes } from '../utils/format.js';
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
@@ -2060,7 +2060,7 @@ export function setupDirecteur(container, state, render, supabase) {
       const denominator = eff ? eff[group] : counts[group].evaluated;
       counts[group].denominator = denominator;
       counts[group].rate = denominator
-        ? Math.round(counts[group].passed / denominator * 1000) / 10
+        ? (counts[group].passed / denominator) * 100
         : null;
     });
     return counts;
@@ -2091,7 +2091,7 @@ export function setupDirecteur(container, state, render, supabase) {
           .filter(row => row.tComp > 0)
       };
     });
-    const formatRate = value => value == null ? '—' : `${value.toFixed(1)}%`;
+    const formatRate = value => value == null ? '—' : formatPct(value);
     const passMetric = group => `${group.passed} <span style="font-weight:400">(${formatRate(group.rate)})</span>`;
     const groups = [
       { key: 'boys', label: 'Garçons', color: '#111827' },
@@ -2154,11 +2154,11 @@ export function setupDirecteur(container, state, render, supabase) {
                     <tr>
                       <td style="border:1px solid #cbd5e1;padding:8px">${esc(subject.name || '—')}</td>
                       <td style="border:1px solid #cbd5e1;padding:8px;text-align:center">${subject.bPass}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center">${subject.pctG.toFixed(1)}%</td>
+                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center">${formatPct(subject.pctG)}</td>
                       <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#dc2626">${subject.gPass}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#dc2626">${subject.pctF.toFixed(1)}%</td>
+                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#dc2626">${formatPct(subject.pctF)}</td>
                       <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#16a34a;font-weight:700">${subject.tPass}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#16a34a;font-weight:700">${subject.pctT.toFixed(1)}%</td>
+                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#16a34a;font-weight:700">${formatPct(subject.pctT)}</td>
                     </tr>
                   `).join('') || '<tr><td colspan="7" style="border:1px solid #cbd5e1;padding:10px;text-align:center">Aucune discipline évaluée pour ce trimestre.</td></tr>'}
                 </tbody>
@@ -2474,7 +2474,8 @@ const synScopeKey = 'dir';
     computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm, effectifs)
       .filter(subject => subject.tComp > 0)
       .forEach(subject => rows.push([
-        subject.name, subject.bPass, subject.pctG, subject.gPass, subject.pctF, subject.tPass, subject.pctT
+        subject.name, subject.bPass, formatPct(subject.pctG), subject.gPass, formatPct(subject.pctF),
+        subject.tPass, formatPct(subject.pctT)
       ]));
     downloadCSV(`fiche_synthese_${schoolTermClassId}_T${schoolTerm}.csv`, rows);
   }

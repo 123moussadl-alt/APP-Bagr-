@@ -3,7 +3,7 @@
  * Utilisée par le Titulaire, le Directeur, l'Encadreur et le Chef de la CEB.
  */
 
-import { esc, formatClassName, normalizeNotes } from './format.js';
+import { esc, formatClassName, formatPct, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 import { effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
 import { normalizePaiDiscipline } from './pai.js';
@@ -14,7 +14,7 @@ function round1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
 function clampPct(v) {
   const n = Number(v);
   if (!Number.isFinite(n)) return 0;
-  return Math.min(100, Math.max(0, round1(n)));
+  return Math.min(100, Math.max(0, Math.round(n * 100) / 100));
 }
 function pctOf(pass, examined) {
   const p = Math.max(0, Number(pass) || 0);
@@ -304,7 +304,7 @@ export function renderBilanTrimestrielHTML({
   if (attendanceRate == null && typeof window !== 'undefined' && window.__cebAttendanceRate != null) {
     attendanceRate = window.__cebAttendanceRate;
   }
-  const attendanceText = attendanceRate != null ? Number(attendanceRate).toFixed(2) + '%' : '—';
+  const attendanceText = attendanceRate != null ? formatPct(attendanceRate) : '—';
 
   // Distribution par tranche entière (0 ? 10)
   const brackets = [];
@@ -334,7 +334,7 @@ export function renderBilanTrimestrielHTML({
   const formatEcart = (start, trim) => {
     if (!Number.isFinite(start) || !Number.isFinite(trim)) return '—';
     const value = parseFloat(trim) - parseFloat(start);
-    return (value >= 0 ? '+' : '') + value.toFixed(2) + '%';
+    return (value >= 0 ? '+' : '') + formatPct(value);
   };
   const ecartText = formatEcart(tauxDepart, tauxTrimFinal);
   const currentDecision = ['Poursuivre', 'Fin'].includes((pai && pai.decision) || '') ? pai.decision : 'Poursuivre';
@@ -345,10 +345,10 @@ export function renderBilanTrimestrielHTML({
     : `<strong>${esc(discipline || '—')}</strong>`;
   const tauxControl = editable
     ? `<div style="position:relative;display:inline-block"><input type="number" id="paiTaux" class="pai-taux" min="0" max="100" step="0.01" value="${tauxDepart != null ? tauxDepart : ''}" placeholder="Ex: 45" style="padding-right:24px"><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);color:#64748b;font-weight:700">%</span></div>`
-    : `<strong>${tauxDepart != null ? tauxDepart + '%' : '—'}</strong>`;
+    : `<strong>${tauxDepart != null ? formatPct(tauxDepart) : '—'}</strong>`;
   const tauxTrimControl = editable
     ? `<span style="display:inline-flex;align-items:center;gap:2px"><input type="number" id="paiTauxTrim" class="pai-taux" min="0" max="100" step="0.01" value="${tauxTrimFinal != null ? tauxTrimFinal : ''}" placeholder="Ex: 50" style="width:74px"${paiRow ? ' readonly' : ''}><strong>%</strong></span>`
-    : `<strong>${tauxTrimFinal != null ? tauxTrimFinal + '%' : '—'}</strong>`;
+    : `<strong>${tauxTrimFinal != null ? formatPct(tauxTrimFinal) : '—'}</strong>`;
   const decisionControl = editable
     ? `<span class="pai-decision-control">
         <span class="pai-decision-text" id="paiDecisionText">${esc(currentDecision)}</span>
@@ -444,9 +444,9 @@ export function renderBilanTrimestrielHTML({
               </tr>
             </thead>
             <tbody>
-              <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${ayantBoys}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center" data-eff-cell="pctAyantGarcons">${pctAyantGarcons} %</td></tr>
-              <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${ayantGirls}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626" data-eff-cell="pctAyantFilles">${pctAyantFilles} %</td></tr>
-              <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${ayantTotal}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a" data-eff-cell="pctAyantTotal">${pctAyantTotal} %</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${ayantBoys}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center" data-eff-cell="pctAyantGarcons">${formatPct(pctAyantGarcons)}</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${ayantGirls}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626" data-eff-cell="pctAyantFilles">${formatPct(pctAyantFilles)}</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${ayantTotal}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a" data-eff-cell="pctAyantTotal">${formatPct(pctAyantTotal)}</td></tr>
             </tbody>
           </table>
           <table class="synthese-mini-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.2pt;margin-bottom:4px">
@@ -482,11 +482,11 @@ export function renderBilanTrimestrielHTML({
                 <tr>
                   <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(r.name)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center">${r.bPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${r.pctG}%</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${formatPct(r.pctG)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${r.pctF}%</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${formatPct(r.pctF)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${r.tPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong data-eff-subject="${index}" data-eff-gender="T">${r.pctT}%</strong></td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong data-eff-subject="${index}" data-eff-gender="T">${formatPct(r.pctT)}</strong></td>
                 </tr>
               `).join('') || '<tr><td colspan="7" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
             </tbody>
@@ -527,8 +527,8 @@ export function renderBilanTrimestrielHTML({
               <tbody>
                 <tr>
                   <td style="border:1px solid #000;padding:4px 6px;text-align:left" data-pai-cell="discipline">${esc(discipline || "—")}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxDepart">${tauxDepart != null ? tauxDepart + "%" : "—"}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxTrim">${tauxTrimFinal != null ? tauxTrimFinal + "%" : "—"}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxDepart">${tauxDepart != null ? formatPct(tauxDepart) : "—"}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxTrim">${tauxTrimFinal != null ? formatPct(tauxTrimFinal) : "—"}</td>
                   <td style="border:1px solid #000;padding:4px 6px;text-align:center" id="paiEcart" data-pai-cell="ecart">${esc(ecartText)}</td>
                   <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="decision">${esc(currentDecision)}</td>
                 </tr>
@@ -569,7 +569,7 @@ export function renderBilanTrimestrielHTML({
         </div>
         <div style="display:flex;justify-content:space-between;gap:24px">
           <div class="synthese-teacher-signature" style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:4px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
+            <div style="border-top:1px solid #333;padding-top:2px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
           </div>
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">
@@ -591,14 +591,14 @@ export function renderBilanTrimestrielHTML({
 export function applyPaiToSheet(sheetEl, pai) {
   if (!sheetEl) return;
   const discipline = (pai && pai.discipline) ? pai.discipline : '—';
-  const tauxDepart = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? (pai.taux_depart + '%') : '—';
-  const tauxTrim = (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '') ? (pai.taux_trimestre + '%') : '—';
+  const tauxDepart = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? formatPct(pai.taux_depart) : '—';
+  const tauxTrim = (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '') ? formatPct(pai.taux_trimestre) : '—';
   const start = (pai && pai.taux_depart != null && pai.taux_depart !== '') ? parseFloat(pai.taux_depart) : NaN;
   const trim = (pai && pai.taux_trimestre != null && pai.taux_trimestre !== '') ? parseFloat(pai.taux_trimestre) : NaN;
   let ecart = '—';
   if (Number.isFinite(start) && Number.isFinite(trim)) {
     const v = trim - start;
-    ecart = (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+    ecart = (v >= 0 ? '+' : '') + formatPct(v);
   }
   const decision = (pai && pai.decision) ? pai.decision : 'Poursuivre';
   const set = (key, value) => {
@@ -694,16 +694,16 @@ export function applyBilanEffectifs(sheetEl, numbers) {
   set('composeGarcons', effectifs.composeGarcons);
   set('composeFilles', effectifs.composeFilles);
   set('composeTotal', totals.composeTotal);
-  set('pctAyantGarcons', `${numbers.pctAyantGarcons} %`);
-  set('pctAyantFilles', `${numbers.pctAyantFilles} %`);
-  set('pctAyantTotal', `${numbers.pctAyantTotal} %`);
+  set('pctAyantGarcons', formatPct(numbers.pctAyantGarcons));
+  set('pctAyantFilles', formatPct(numbers.pctAyantFilles));
+  set('pctAyantTotal', formatPct(numbers.pctAyantTotal));
 
   (subjectRows || []).forEach((row, index) => {
     sheetEl.querySelectorAll(`[data-eff-subject="${index}"]`).forEach(node => {
       const gender = node.getAttribute('data-eff-gender');
-      if (gender === 'G') node.textContent = `${row.pctG}%`;
-      else if (gender === 'F') node.textContent = `${row.pctF}%`;
-      else if (gender === 'T') node.textContent = `${row.pctT}%`;
+      if (gender === 'G') node.textContent = formatPct(row.pctG);
+      else if (gender === 'F') node.textContent = formatPct(row.pctF);
+      else if (gender === 'T') node.textContent = formatPct(row.pctT);
     });
   });
 }
@@ -734,7 +734,7 @@ export function syncPaiToolbarRate(container, subjectRows) {
     const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(String(tauxDepartInput.value).replace(',', '.')) : NaN;
     if (Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
       const ec = Math.round((tauxTrim - tauxDepart) * 100) / 100;
-      ecartEl.textContent = (ec >= 0 ? '+' : '') + ec.toFixed(2) + '%';
+      ecartEl.textContent = (ec >= 0 ? '+' : '') + formatPct(ec);
       ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
     } else {
       ecartEl.textContent = '—';
