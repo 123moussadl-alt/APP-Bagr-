@@ -76,28 +76,8 @@ function blankGroup() {
   return { boys: 0, girls: 0, total: 0 };
 }
 
-function isExistingClass(item) {
-  if (!item || !item.cls) return false;
-  // Only classes actually created/opened in the school: must have a class record and at least
-  // students or a titulaire/teacher assignment. We keep classes with students or teacher.
-  const hasStudents = Array.isArray(item.students) && item.students.length > 0;
-  const hasTeacher = !!(item.cls.titulaire_id || item.cls.titulaireId);
-  const hasSubjects = Array.isArray(item.subjects) && item.subjects.length > 0;
-  const hasNotes = Array.isArray(item.notes) && item.notes.length > 0;
-  return hasStudents || hasTeacher || hasSubjects || hasNotes || !!item.cls.id;
-}
-
 export function filterExistingClasses(classesData) {
-  // Strict: only classes that exist in this school records and have evidence of being opened.
-  // A class record created in DB is "opened"; to be extra strict, require students or titulaire or subjects/notes.
-  return (classesData || []).filter(item => {
-    if (!item || !item.cls) return false;
-    const hasStudents = Array.isArray(item.students) && item.students.length > 0;
-    const hasTeacher = !!(item.cls.titulaire_id || item.cls.titulaireId);
-    const hasSubjects = Array.isArray(item.subjects) && item.subjects.length > 0;
-    const hasNotes = Array.isArray(item.notes) && item.notes.length > 0;
-    return hasStudents || hasTeacher || hasSubjects || hasNotes;
-  });
+  return (classesData || []).filter(item => item && item.cls && item.cls.id != null && item.cls.id !== '');
 }
 
 export function computeSchoolTermSynthesis(classesData, term) {

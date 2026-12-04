@@ -5,10 +5,10 @@
 
 import { esc, formatClassName, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
-import { computeComposedDefaults, computeEffectifDefaults, effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
+import { effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
 import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
-import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
+import { normalizeConseilClassLabel } from './teachers.js';
 
 function round1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
 function clampPct(v) {
@@ -21,6 +21,35 @@ function pctOf(pass, examined) {
   const e = Math.max(0, Number(examined) || 0);
   if (e <= 0) return 0;
   return clampPct((Math.min(p, e) * 100) / e);
+}
+function parseGrade(value) {
+  if (value == null || value === '') return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const parsed = Number(raw.replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function studentGender(student) {
+  const value = String(student && (student.gender || student.sexe) || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  if (value === 'F' || value === 'FILLE' || value === 'FEMININ') return 'F';
+  if (value === 'M' || value === 'GARCON') return 'M';
+  return '';
+}
+function studentId(student) {
+  const id = student && (student.id ?? student.eleve_id ?? student.student_id);
+  return id == null ? '' : String(id);
+}
+function isActiveStudent(student) {
+  const status = String(student && student.status || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  return !['A', 'ABSENT', 'ABSENTE', 'ABANDON', 'ABANDONNE', 'ABANDONNEE'].includes(status);
 }
 function uniqueStudentsById(students) {
   const seen = new Set();
@@ -41,7 +70,7 @@ function dedupeNotesByStudentSubjectTerm(notes, term) {
   (normalizeNotes(notes) || []).forEach(n => {
     const noteTerm = n.trimestre != null ? n.trimestre : n.term;
     if (String(noteTerm) !== String(term)) return;
-    if (n.note == null || n.note === '') return;
+    if (parseGrade(n.note) == null) return;
     const sid = n.eleve_id ?? n.student_id;
     const mid = n.matiere_id ?? n.subject_id;
     if (sid == null || mid == null || sid === '' || mid === '') return;
@@ -57,69 +86,80 @@ function dedupeNotesByStudentSubjectTerm(notes, term) {
   return Array.from(map.values());
 }
 
-export function computeSubjectRows(students, subjects, notes, term, effectifs) {
-  const list = sortStudents(uniqueStudentsById(students || []));
+function computeComposedCounts(students, notes, term) {
+  const active = sortStudents(uniqueStudentsById(students || [])).filter(isActiveStudent);
+  const activeById = new Map(active.map(student => [studentId(student), student]).filter(([id]) => id));
+  const composedIds = new Set(dedupeNotesByStudentSubjectTerm(notes, term)
+    .map(note => String(note.eleve_id ?? note.student_id))
+    .filter(id => activeById.has(id)));
+  const composedStudents = Array.from(composedIds, id => activeById.get(id));
+  return {
+    boys: composedStudents.filter(student => studentGender(student) === 'M').length,
+    girls: composedStudents.filter(student => studentGender(student) === 'F').length,
+    total: composedStudents.length
+  };
+}
+
+export function computeSubjectRows(students, subjects, notes, term, _effectifs) {
+  const list = sortStudents(uniqueStudentsById(students || [])).filter(isActiveStudent);
   const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
-  const eff = effectifs ? normalizeEffectifs(effectifs) : null;
+  const composed = computeComposedCounts(list, dedupedNotes, term);
+  const activeIds = new Set(list.map(studentId).filter(Boolean));
 
   return (subjects || []).map(sub => {
     const subId = sub.id ?? sub.subject_id;
-    const subNotes = dedupedNotes.filter(n => String(n.matiere_id ?? n.subject_id) === String(subId));
+    const subNotes = dedupedNotes.filter(n =>
+      String(n.matiere_id ?? n.subject_id) === String(subId) &&
+      activeIds.has(String(n.eleve_id ?? n.student_id))
+    );
     const noteByStudent = new Map();
     subNotes.forEach(n => {
       const sid = n.eleve_id ?? n.student_id;
       if (sid == null || sid === '') return;
-      noteByStudent.set(String(sid), Number(n.note));
+      const value = parseGrade(n.note);
+      if (value != null) noteByStudent.set(String(sid), value);
     });
 
-    const boys = list.filter(s => s.gender === 'M');
-    const girls = list.filter(s => s.gender === 'F');
-    const has = (s) => noteByStudent.has(String(s.id));
+    const composedStudents = list.filter(student => noteByStudent.has(studentId(student)));
     const isPass = (s) => {
-      const raw = noteByStudent.get(String(s.id));
+      const raw = noteByStudent.get(studentId(s));
       const bareme = Number(sub.bareme ?? sub.max ?? 10) || 10;
       return Number.isFinite(raw) && ((raw / bareme) * 10) >= 5;
     };
 
-    const bComp = boys.filter(has).length;
-    const gComp = girls.filter(has).length;
-    const bPass = Math.min(boys.filter(s => has(s) && isPass(s)).length, bComp);
-    const gPass = Math.min(girls.filter(s => has(s) && isPass(s)).length, gComp);
-    const tComp = bComp + gComp;
-    const tPass = Math.min(bPass + gPass, tComp);
-
-    // Percentages use configured "ayant composé" denominators when provided;
-    // fall back to actual composed counts. Clamp to 0-100.
-    const denomG = eff ? Math.max(0, Number(eff.composeGarcons) || 0) : bComp;
-    const denomF = eff ? Math.max(0, Number(eff.composeFilles) || 0) : gComp;
-    const denomT = eff ? Math.max(0, (Number(eff.composeGarcons) || 0) + (Number(eff.composeFilles) || 0)) : tComp;
-
-    return {
+    const bComp = composedStudents.filter(student => studentGender(student) === 'M').length;
+    const gComp = composedStudents.filter(student => studentGender(student) === 'F').length;
+    const tComp = composedStudents.length;
+    const bPass = composedStudents.filter(student => studentGender(student) === 'M' && isPass(student)).length;
+    const gPass = composedStudents.filter(student => studentGender(student) === 'F' && isPass(student)).length;
+    const tPass = composedStudents.filter(isPass).length;
+    const row = {
       name: sub.name, max: parseFloat(sub.max) || 10,
       bComp, bPass, gComp, gPass, tComp, tPass,
-      pctG: pctOf(bPass, denomG),
-      pctF: pctOf(gPass, denomF),
-      pctT: pctOf(tPass, denomT)
+      pctG: pctOf(bPass, bComp || composed.boys),
+      pctF: pctOf(gPass, gComp || composed.girls),
+      pctT: pctOf(tPass, tComp || composed.total)
     };
-  });
+    return tComp ? row : null;
+  }).filter(Boolean);
 }
 
 /** Moyennes trimestrielles pondérées des élèves ayant au moins une note. */
 function computeStudentAverages(list, subjects, notes, term) {
   const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const averages = [];
-  uniqueStudentsById(list || []).filter(student => student.status !== 'A').forEach(student => {
+  uniqueStudentsById(list || []).filter(isActiveStudent).forEach(student => {
     let weighted = 0;
     let coefs = 0;
     let count = 0;
     (subjects || []).forEach(sub => {
       const note = dedupedNotes.find(row =>
-        String(row.eleve_id ?? row.student_id) === String(student.id) &&
+        String(row.eleve_id ?? row.student_id) === studentId(student) &&
         String(row.matiere_id ?? row.subject_id) === String(sub.id ?? sub.subject_id)
       );
       if (!note) return;
-      const value = parseFloat(note.note);
-      if (!Number.isFinite(value)) return;
+      const value = parseGrade(note.note);
+      if (value == null) return;
       const max = parseFloat(sub.max ?? sub.bareme) || 10;
       const coef = parseFloat(sub.coef ?? sub.coefficient) || 1;
       weighted += (value / max) * coef;
@@ -134,24 +174,28 @@ function computeStudentAverages(list, subjects, notes, term) {
   return averages;
 }
 
-/**
- * Tous les chiffres de la Fiche Synthèse, avec les effectifs saisis en
- * dénominateur des taux de réussite (matières et bilan du trimestre).
- */
+/** Chiffres de la fiche : les effectifs composés proviennent des notes du trimestre. */
 export function computeBilanNumbers({ students, subjects, notes, term, effectifs }) {
   const list = sortStudents(uniqueStudentsById(students || []));
   // Début d'année: NEVER auto-overwrite with roster count; default 0, persisted values win.
-  const defaults = { debutGarcons: 0, debutFilles: 0, ...computeComposedDefaults(list, notes, term) };
+  const composed = computeComposedCounts(list, notes, term);
+  const defaults = {
+    debutGarcons: 0,
+    debutFilles: 0,
+    composeGarcons: composed.boys,
+    composeFilles: composed.girls
+  };
   const eff = normalizeEffectifs(effectifs, defaults);
-  const totals = effectifTotals(eff);
-  const subjectRows = computeSubjectRows(list, subjects, notes, term, eff);
+  eff.composeGarcons = composed.boys;
+  eff.composeFilles = composed.girls;
+  const totals = { ...effectifTotals(eff), composeTotal: composed.total };
+  const subjectRows = computeSubjectRows(list, subjects, notes, term);
   const studentAverages = computeStudentAverages(list, subjects, notes, term);
 
-  const ayantBoysRaw = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'M').length;
-  const ayantGirlsRaw = studentAverages.filter(item => item.avg >= 5 && item.student.gender === 'F').length;
-  const ayantBoys = Math.min(ayantBoysRaw, eff.composeGarcons);
-  const ayantGirls = Math.min(ayantGirlsRaw, eff.composeFilles);
-  const ayantTotal = Math.min(ayantBoys + ayantGirls, totals.composeTotal);
+  const havingAverage = studentAverages.filter(item => item.avg >= 5);
+  const ayantBoys = havingAverage.filter(item => studentGender(item.student) === 'M').length;
+  const ayantGirls = havingAverage.filter(item => studentGender(item.student) === 'F').length;
+  const ayantTotal = havingAverage.length;
 
   return {
     list,
@@ -164,7 +208,7 @@ export function computeBilanNumbers({ students, subjects, notes, term, effectifs
     ayantTotal,
     pctAyantGarcons: pctOf(ayantBoys, eff.composeGarcons),
     pctAyantFilles: pctOf(ayantGirls, eff.composeFilles),
-    pctAyantTotal: pctOf(ayantTotal, totals.composeTotal)
+    pctAyantTotal: pctOf(ayantTotal, composed.total)
   };
 }
 
@@ -313,10 +357,17 @@ export function renderBilanTrimestrielHTML({
     : `<strong class="pai-decision-text">${esc(currentDecision)}</strong>`;
 
   const classColumn = normalizeConseilClassLabel(className) || String(className || '').toUpperCase();
-  const conseilLabels = Array.from(new Set([
-    ...CONSEIL_CLASS_LABELS,
-    ...Object.keys(conseilByClass || {}).map(normalizeConseilClassLabel)
-  ].filter(Boolean)));
+  const existingClassLabels = Array.isArray(conseilByClass && conseilByClass.__existingClassLabels)
+    ? conseilByClass.__existingClassLabels
+    : [];
+  const hasExistingClassLabels = Array.isArray(conseilByClass && conseilByClass.__existingClassLabels);
+  const conseilLabels = Array.from(new Set(
+    hasExistingClassLabels
+      ? existingClassLabels.map(normalizeConseilClassLabel)
+      : [classColumn, ...Object.keys(conseilByClass || {})
+        .filter(label => label !== '__existingClassLabels')
+        .map(normalizeConseilClassLabel)]
+  )).filter(Boolean);
 
   return `
     <style>
@@ -396,6 +447,13 @@ export function renderBilanTrimestrielHTML({
               <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${ayantBoys}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center" data-eff-cell="pctAyantGarcons">${pctAyantGarcons} %</td></tr>
               <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${ayantGirls}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626" data-eff-cell="pctAyantFilles">${pctAyantFilles} %</td></tr>
               <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${ayantTotal}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a" data-eff-cell="pctAyantTotal">${pctAyantTotal} %</td></tr>
+            </tbody>
+          </table>
+          <table class="synthese-mini-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.2pt;margin-bottom:4px">
+            <tbody>
+              <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">Forte moyenne</td><td class="synthese-strong-green" style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(forte)}</td></tr>
+              <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">Faible moyenne</td><td class="synthese-strong-red" style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(faible)}</td></tr>
+              <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">Moyenne de la classe</td><td style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(moyenne)}</td></tr>
             </tbody>
           </table>
         </div>
@@ -478,13 +536,10 @@ export function renderBilanTrimestrielHTML({
             </table>
           </section>
 
-          <section class="synthese-average-panel synthese-mini-table" style="width:34%;flex:0 0 34%;border:1px solid #000;padding:4px;background:#fff;display:flex;align-items:center;box-sizing:border-box">
+          <section class="synthese-average-panel" style="width:34%;flex:0 0 34%;border:1px solid #000;padding:4px;background:#fff;display:flex;align-items:center;box-sizing:border-box">
             <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.2pt">
               <tbody>
-                <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;font-size:8.2pt;white-space:normal;overflow-wrap:break-word;line-height:1.2">Forte moyenne</td><td class="synthese-strong-green" style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(forte)}</td></tr>
-                <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;font-size:8.2pt;white-space:normal;overflow-wrap:break-word;line-height:1.2">Faible moyenne</td><td class="synthese-strong-red" style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(faible)}</td></tr>
-                <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;font-size:8.2pt;white-space:normal;overflow-wrap:break-word;line-height:1.2">Moyenne de la classe</td><td style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2"><strong>${fmtAvg(moyenne)}</strong></td></tr>
-                <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Taux de fréquentation</td><td style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap"><strong>${esc(attendanceText)}</strong></td></tr>
+                <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">Taux de fréquentation</td><td style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2"><strong>${esc(attendanceText)}</strong></td></tr>
               </tbody>
             </table>
           </section>

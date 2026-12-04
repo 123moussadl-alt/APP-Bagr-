@@ -153,6 +153,7 @@ export async function fetchSchoolConseilByClass(supabase, schoolId) {
   }
 
   const result = Object.fromEntries(Array.from(grouped, ([label, people]) => [label, Array.from(people.values())]));
+  result.__existingClassLabels = Array.from(new Set(labelById.values())).filter(Boolean);
   setCached(key, result);
   return result;
 }

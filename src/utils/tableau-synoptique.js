@@ -75,6 +75,19 @@ function normText(value) {
     .trim();
 }
 
+function gradeNumber(value) {
+  if (value == null || value === '') return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const parsed = Number(raw.replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isActiveStudent(student) {
+  const status = normText(student && student.status).toUpperCase();
+  return !['A', 'ABSENT', 'ABSENTE', 'ABANDON', 'ABANDONNE', 'ABANDONNEE'].includes(status);
+}
+
 /**
  * Garde-fou universel : transforme n'importe quelle valeur en tableau sûr à
  * itérer. Empêche définitivement `e.forEach is not a function` (Promise,
@@ -145,7 +158,7 @@ export function computeEvaluatedDisciplines(classesData, term) {
       const termVal = n.trimestre !== undefined ? n.trimestre : n.term;
       if (String(termVal) !== String(term)) return;
       const noteVal = n.note !== undefined ? n.note : n.valeur;
-      if (noteVal == null || noteVal === '') return;
+      if (gradeNumber(noteVal) == null) return;
       const mid = n.matiere_id !== undefined ? n.matiere_id : (n.subject_id !== undefined ? n.subject_id : n.matiere);
       if (mid == null || mid === '') return;
       const sub = subjectById.get(String(mid));
@@ -318,7 +331,7 @@ function dedupeTermNotes(notes, term) {
   const map = new Map();
   (normalizeNotes(notes) || []).forEach(n => {
     if (String(n.trimestre) !== String(term)) return;
-    if (n.note == null || n.note === '') return;
+    if (gradeNumber(n.note) == null) return;
     const sid = n.eleve_id;
     const mid = n.matiere_id;
     if (sid == null || mid == null || sid === '' || mid === '') return;
@@ -382,7 +395,7 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
         subjectsByDisc.get(discId).push(sub);
       });
 
-      const activeStudents = (cd.students || []).filter(s => s && s.status !== 'A');
+      const activeStudents = (cd.students || []).filter(isActiveStudent);
       subjectsByDisc.forEach((matchedSubs, discId) => {
         const bucket = disciplineStats[discId];
         if (!bucket) return;
@@ -393,8 +406,8 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
           matchedSubs.forEach(sub => {
             const nr = noteMap.get(`${String(student.id)}_${String(sub.id)}`);
             if (!nr) return;
-            const raw = Number.parseFloat(nr.note);
-            if (!Number.isFinite(raw)) return;
+            const raw = gradeNumber(nr.note);
+            if (raw == null) return;
             const max = Number.parseFloat(sub.max) || 10;
             const scoreOn10 = (raw / (max > 0 ? max : 10)) * 10;
             sum10 += scoreOn10;
@@ -402,7 +415,7 @@ export function computeTableauSynoptique({ schools = [], classesData = [], term 
           });
           if (!count) return;
           const avg10 = sum10 / count;
-          const gender = String(student.gender || student.sexe || '').toUpperCase();
+          const gender = normText(student.gender || student.sexe).toUpperCase();
           const isLow = avg10 < 5;
 
           if (isLow) {
@@ -482,11 +495,8 @@ export function renderTableauSynoptiqueHTML({
       ? toList(selectedDisciplines[sc.key])
       : sc.disciplines.map(d => d.id);
     const allowedIds = new Set(rawSelected);
-    let visibleDiscs = sc.disciplines.filter(d => allowedIds.has(d.id));
-    if (evaluatedProvided) {
-      const evalSet = evaluatedMap[sc.key] || new Set();
-      visibleDiscs = visibleDiscs.filter(d => evalSet.has(d.id));
-    }
+    const evalSet = evaluatedProvided ? (evaluatedMap[sc.key] || new Set()) : new Set();
+    const visibleDiscs = sc.disciplines.filter(d => allowedIds.has(d.id) && evalSet.has(d.id));
     const levelsText = sc.existingLevels.length ? sc.existingLevels.join(' + ') : sc.key;
     const commentVal = comments[sc.key] || '';
 
