@@ -5,7 +5,6 @@
 
 import { esc } from './format.js';
 import { sortStudents } from './students.js';
-import { signaturePeopleHTML, signatureStackHTML } from './signature.js';
 
 function findNote(notes, eleveId, matiereId, term) {
   if (!notes) return null;
@@ -30,6 +29,81 @@ function rankSuffix(rank, isGirl, tie) {
   if (tie) s += ' ex';
   return rank + s;
 }
+
+function appreciationFor(moy) {
+  if (moy == null || isNaN(moy)) return '—';
+  const value = Number(moy);
+  if (value >= 8.5) return 'Excellent travail';
+  if (value >= 7.0) return 'Très bien';
+  if (value >= 6.0) return 'Bien';
+  if (value >= 5.0) return 'Assez bien';
+  if (value >= 4.0) return 'Passable — Peut mieux faire';
+  return "Insuffisant — Doit redoubler d'efforts";
+}
+
+/**
+ * Mise en page des bulletins trimestriels : strictement 2 bulletins par page
+ * A4 paysage, avec une ligne de découpe verticale entre les deux.
+ */
+const TRIMESTER_BULLETIN_STYLE = `
+<style>
+  .bulletin-trimestre-grid { display: block; }
+  .bulletin-trimestre-grid .bulletin-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    page-break-after: always;
+    break-after: page;
+  }
+  .bulletin-trimestre-grid .bulletin-pair:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .bulletin-trimestre-grid .bulletin-sheet {
+    max-width: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 8px 10px;
+    box-sizing: border-box;
+    page-break-after: auto;
+    break-after: auto;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    border: 1.5px solid #000;
+    font-size: 9.5pt;
+  }
+  .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
+    border-right: 2px dashed #94a3b8;
+  }
+  @media print {
+    @page { size: A4 landscape; margin: 6mm; }
+    .bulletin-trimestre-grid .bulletin-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      page-break-inside: avoid;
+      break-inside: avoid;
+      page-break-after: always;
+      break-after: page;
+    }
+    .bulletin-trimestre-grid .bulletin-pair:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+    .bulletin-trimestre-grid .bulletin-sheet {
+      page-break-after: auto !important;
+      break-after: auto !important;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      box-shadow: none !important;
+      border: 1.5px solid #000 !important;
+    }
+    .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
+      border-right: 2px dashed #94a3b8 !important;
+    }
+  }
+</style>`;
 
 export function renderBulletinsHTML({ students, subjects, notes, term, className, schoolName, teacherName, teacherSigners }) {
   const stats = sortStudents(students).filter(s => s.status !== 'A').map(s => {
@@ -65,7 +139,7 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
 
   const termLabel = term === 1 ? '1er TRIMESTRE' : (term === 2 ? '2e TRIMESTRE' : '3e TRIMESTRE');
 
-return stats.map(x => {
+  const cards = stats.map(x => {
     const r = rankMap[x.s.id];
     const rang = x.s.status === 'A' ? 'A' : (r ? rankSuffix(r.rank, x.isGirl, r.tie) : '—');
     const abandon = x.s.status === 'A';
@@ -117,17 +191,27 @@ return stats.map(x => {
           </thead>
           <tbody>${tbodyHtml}</tbody>
         </table>
-        <div style="display:flex;justify-content:space-between;margin-top:34px">
+        <div style="margin-top:8px;font-size:10.5px;font-weight:700">
+          Appréciation : <span style="color:#1d4ed8">${esc(appreciationFor(x.moy))}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:26px">
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">${signaturePeopleHTML(teacherSigners, teacherName || '', 'Le(s) Titulaire(s)')}</div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le Titulaire</div>
           </div>
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Les Parents / Tuteur</div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Visa des parents</div>
           </div>
         </div>
       </div>
     `;
-  }).join('');
+  });
+  const pairs = [];
+  for (let i = 0; i < cards.length; i += 2) {
+    const second = cards[i + 1] || '';
+    const pairClass = second ? 'bulletin-pair' : 'bulletin-pair bulletin-pair--solo';
+    pairs.push(`<div class="${pairClass}">${cards[i]}${second}</div>`);
+  }
+  return `${TRIMESTER_BULLETIN_STYLE}<div class="bulletin-trimestre-grid">${pairs.join('')}</div>`;
 }
 
 function rankRows(rows, field) {
@@ -185,12 +269,16 @@ export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teache
     const nom = parts[0] || '';
     const prenom = parts.slice(1).join(' ');
     const rank = ranks.annual[row.s.id];
-    const rangText = row.abandon ? 'Abandon (A)' : (rank ? String(rank.rank) : '—');
+    const rangText = row.abandon ? 'Abandon (A)' : (rank ? rankSuffix(rank.rank, isGirl, rank.tie) : '—');
     const decision = String(row.decision || '').trim();
     const exclu = !!row.abandon || decision === 'Abandon (A)';
     const redouble = !exclu && decision === 'Redouble';
     const passe = !exclu && !redouble;
-    const directorSignature = signatureStackHTML({ label: 'Le Directeur', name: directorName, signatureUrl: directorSignatureUrl, alt: 'Signature du Directeur' });
+    // Aucun cachet numérique : le directeur apposera son cachet et sa
+    // signature à l'encre sur le document imprimé.
+    const directorSignature = `
+      <div style="font-weight:800;text-decoration:underline">Le Directeur</div>
+      <div style="min-height:20px;margin-top:14px;font-weight:700">${esc(directorName || '')}</div>`;
     return `<div class="bulletin-sheet bulletin-annuel-sheet" style="font-family:Arial,sans-serif;width:100%;max-width:100%;margin:0 auto 18px;background:#fff;color:#111;padding:8px 10px;box-sizing:border-box;font-size:10pt;line-height:1.45;border:1.5px solid #000">
       <div class="bulletin-header" style="border-bottom:1px solid #111;padding-bottom:5px;margin-bottom:6px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.2;font-size:10pt">
@@ -221,8 +309,8 @@ export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teache
         ${boxRow('REDOUBLE', redouble)}
         ${boxRow('EXCLU(e)', exclu)}
       </div>
-      <div style="margin-top:8px;text-align:center;font-size:8.5pt">
-        <div style="border-top:1px solid #333;margin:4px 10px 0;padding-top:3px;min-height:34px">${directorSignature}</div>
+      <div style="margin-top:8px;display:flex;justify-content:flex-end;font-size:8.5pt">
+        <div style="text-align:center;min-width:220px;border-top:1px solid #333;margin:4px 10px 0;padding-top:3px;min-height:34px">${directorSignature}</div>
       </div>
     </div>`;
   }).join('');
@@ -239,7 +327,7 @@ export function annualBulletinCSVRows(rows, className) {
   const totalStudents = list.length;
   const rankText = (row, rank) => row.abandon
     ? 'Abandon (A)'
-    : (rank ? `${rankSuffix(rank.rank, row.isGirl, rank.tie)} / ${totalStudents} élèves` : '—');
+    : (rank ? `${rankSuffix(rank.rank, row.isGirl || row.s.gender === 'F', rank.tie)} / ${totalStudents} élèves` : '—');
   const decisionText = row => {
     const raw = String(row.decision || '').trim();
     if (row.abandon || raw === 'Abandon (A)') return 'Abandon (A)';
@@ -260,7 +348,7 @@ export function annualBulletinCSVRows(rows, className) {
       rankText(row, ranks.t3[row.s.id]),
       row.annual == null ? '' : row.annual.toFixed(2),
       row.abandon
-        ? `Abandon (A) — ${rankSuffix(totalStudents, row.isGirl, false)} / ${totalStudents} élèves`
+        ? `Abandon (A) — ${rankSuffix(totalStudents, row.isGirl || row.s.gender === 'F', false)} / ${totalStudents} élèves`
         : rankText(row, ranks.annual[row.s.id]),
       decisionText(row)
     ])

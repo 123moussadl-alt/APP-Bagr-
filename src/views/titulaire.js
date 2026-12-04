@@ -158,6 +158,7 @@ export function setupTitulaire(container, state, render, supabase) {
   let currentAnnualBulletinTeacher = '';
   let currentAnnualBulletinSigners = [];
   let currentAnnualBulletinSchool = '';
+  let currentAnnualBulletinDirector = '';
   let currentPropRows = [];
   let currentPropSchoolName = '';
   let finAnneeTab = 'liste';
@@ -1411,6 +1412,26 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     currentAnnualBulletinSchool = schoolName;
 
+    // Nom réel du directeur de l'école (jamais celui du titulaire de classe).
+    let directorName = '';
+    if (cls.school_id) {
+      try {
+        const { data: director } = await supabase.from('profiles')
+          .select('full_name')
+          .eq('role', 'directeur')
+          .eq('school_id', cls.school_id)
+          .order('full_name')
+          .limit(1)
+          .maybeSingle();
+        directorName = (director && director.full_name) || '';
+      } catch (e) { /* ignore */ }
+    }
+    if (!directorName) {
+      const rp = state.realProfile || state.profile || {};
+      if (rp.role === 'directeur' && rp.full_name) directorName = rp.full_name;
+    }
+    currentAnnualBulletinDirector = directorName;
+
     let teacherNames = [];
     let teacherSigners = [];
     try {
@@ -1467,7 +1488,7 @@ export function setupTitulaire(container, state, render, supabase) {
           teacherName: currentAnnualBulletinTeacher,
           teacherSigners: currentAnnualBulletinSigners,
           studentId,
-          directorName: (state.realProfile || state.profile || {}).full_name || ''
+          directorName: currentAnnualBulletinDirector
         }) || '<p style="color:#64748b">Aucun élève à afficher.</p>';
         sheet.innerHTML = `<div class="bulletins-annuels-grid">${html}</div>`;
       }
@@ -1505,7 +1526,7 @@ export function setupTitulaire(container, state, render, supabase) {
       schoolYear: state.activeSchoolYear || '',
       teacherName: currentAnnualBulletinTeacher,
       teacherSigners: currentAnnualBulletinSigners,
-      directorName: (state.realProfile || state.profile || {}).full_name || ''
+      directorName: currentAnnualBulletinDirector
     })}</div>`;
     try {
       await exportPDF(sheet, 'bulletins_annuels.pdf', { orientation: 'landscape', format: 'a4', margin: 6 });
