@@ -2395,7 +2395,8 @@ const synScopeKey = 'dir';
             signerTitle: "Le Directeur de l'École",
             signerName: directorSigners.length ? (actualProfile.full_name || '') : '',
             signerProfile: directorSigners.length ? actualProfile : null,
-            stampHTML: directorStampSVG
+            stampHTML: directorStampSVG,
+            evaluatedSubjectNormIds
           }),
           pdfBtn: viewContainer.querySelector('#schoolTermPdf'),
           printBtn: viewContainer.querySelector('#dirSynPrintBtn'),

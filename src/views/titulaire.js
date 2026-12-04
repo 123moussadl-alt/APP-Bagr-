@@ -666,6 +666,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const list = sortStudents(students || []);
 
     const girlRowStyle = 'color:#dc2626;font-weight:600;';
+    const girlInputStyle = 'color:#dc2626;font-weight:600;';
     const splitName = (fullName) => {
       const parts = String(fullName || '').trim().split(/\s+/);
       return { nom: parts[0] || '', prenom: parts.slice(1).join(' ') };
@@ -673,6 +674,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const entryRows = (subject) => {
       const rows = list.map((s, i) => {
         const st = s.gender === 'F' ? girlRowStyle : '';
+        const inputStyle = s.gender === 'F' ? ` style="${girlInputStyle}"` : '';
         const { nom, prenom } = splitName(s.full_name);
         const search = esc(`${s.full_name || ''} ${nom} ${prenom}`);
         return `
@@ -681,7 +683,7 @@ export function setupTitulaire(container, state, render, supabase) {
             <td style="${st}">${esc(nom)}</td>
             <td style="${st}">${esc(prenom)}</td>
             <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-            <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"></td>
+            <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"${inputStyle}></td>
           </tr>`;
       }).join('');
       if (!rows) return '<tr id="notesEmptyRow" data-default-text="Aucun élève"><td colspan="5">Aucun élève</td></tr>';
@@ -708,16 +710,18 @@ export function setupTitulaire(container, state, render, supabase) {
             </select>
           </div>
           <button class="btn secondary" data-action="go-matieres" style="margin-bottom:2px">📚 Gérer les matières</button>
-          <button class="btn" data-action="save-all-notes" id="saveNotesBtn" style="margin-bottom:2px">💾 Enregistrer les notes</button>
           <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">👁️ Aperçu Cahier des Notes</button>
           <button class="btn secondary" data-action="print-notes" style="margin-bottom:2px">🖨️ Imprimer / PDF</button>
           <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📊 Exporter Excel (.xlsx)</button>
         </div>
 
         <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — <span id="entrySubjectLabel">${esc(initialSubject ? initialSubject.name + ' (/ ' + initialSubject.max + ')' : '')}</span></h4>
-        <div style="display:flex;gap:8px;align-items:center;margin:8px 0 10px;max-width:520px">
-          <input type="text" id="notesSearchInput" aria-label="Rechercher un élève par nom ou prénom" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:220px">
-          <button type="button" class="btn secondary small" data-clear-search="notesSearchInput" aria-label="Effacer la recherche" style="display:none">✕</button>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 10px">
+          <div style="display:flex;gap:8px;align-items:center;flex:1 1 320px;max-width:520px;min-width:0">
+            <input type="text" id="notesSearchInput" aria-label="Rechercher un élève par nom ou prénom" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:0;width:100%">
+            <button type="button" class="btn secondary small" data-clear-search="notesSearchInput" aria-label="Effacer la recherche" style="display:none">✕</button>
+          </div>
+          <button class="btn" data-action="save-all-notes" id="saveNotesBtn" style="margin:0;white-space:nowrap">💾 Enregistrer les notes</button>
         </div>
         <div class="table-wrap">
           <table id="gradeEntryTable">
@@ -758,7 +762,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td style="${st}">${i + 1}</td>
                   <td style="${st}">${nameCell}</td>
                   <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-                  ${subjects.map(sub => `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"></td>`).join('')}
+                  ${subjects.map(sub => `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${s.gender === 'F' ? ` style="${girlInputStyle}"` : ''}></td>`).join('')}
                   <td class="total-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;${st}">—</td>
                   <td class="moyenne-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;${st}">—</td>
                   <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;${st}">—</td>
@@ -810,12 +814,34 @@ export function setupTitulaire(container, state, render, supabase) {
     const eleveKey = sample.eleve_id !== undefined ? 'eleve_id' : (sample.student_id !== undefined ? 'student_id' : 'eleve_id');
     const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
     const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
+    const hasNoteCol = (name) => (notes || []).some(n => n && Object.prototype.hasOwnProperty.call(n, name));
+    const authorKey = hasNoteCol('recorded_by') ? 'recorded_by'
+      : (hasNoteCol('teacher_id') ? 'teacher_id' : (hasNoteCol('created_by') ? 'created_by' : null));
+    const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
-    (notes || []).forEach(n => { map[`${n[eleveKey]}:${n[matKey]}`] = n[noteKey]; });
+    (notes || []).forEach(n => { map[`${n[eleveKey]}:${n[matKey]}`] = n; });
     inputs.forEach(input => {
       const key = `${input.dataset.student}:${input.dataset.subject}`;
-      const v = map[key];
+      const n = map[key];
+      const v = n ? n[noteKey] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
+      const authorId = n && authorKey ? n[authorKey] : null;
+      const locked = !!(v !== undefined && v !== null && v !== '' && authorId && String(authorId) !== currentUserId);
+      if (locked) {
+        input.readOnly = true;
+        input.disabled = false;
+        input.title = '🔒 Saisi par un autre enseignant — lecture seule';
+        input.style.backgroundColor = '#f1f5f9';
+        input.style.cursor = 'not-allowed';
+        input.dataset.lockedByOther = '1';
+      } else {
+        input.readOnly = false;
+        input.disabled = false;
+        input.removeAttribute('title');
+        input.style.backgroundColor = '';
+        input.style.cursor = '';
+        delete input.dataset.lockedByOther;
+      }
     });
     recomputeAverages();
   }
@@ -933,6 +959,7 @@ export function setupTitulaire(container, state, render, supabase) {
       const key = `${inp.dataset.student}:${inp.dataset.subject}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      if (inp.dataset.lockedByOther === '1') continue;
       const raw = inp.value;
       if (raw === '' || raw == null) continue;
       const sub = currentSubjects.find(s => s.id === inp.dataset.subject);
@@ -2936,7 +2963,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                   <td>${i + 1}</td>
                   <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""></td>
+                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${s.gender === 'F' ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
                   <td class="moyenne-cell">—</td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
@@ -2974,17 +3001,40 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       .eq('classe_id', evalClass.id)
       .eq('trimestre', term);
     const subjectKey = String(evalSubjectId);
+    const hasNoteCol = (name) => (notes || []).some(n => n && Object.prototype.hasOwnProperty.call(n, name));
+    const authorKey = hasNoteCol('recorded_by') ? 'recorded_by'
+      : (hasNoteCol('teacher_id') ? 'teacher_id' : (hasNoteCol('created_by') ? 'created_by' : null));
+    const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => {
       const matKey = n.matiere_id !== undefined ? n.matiere_id : n.subject_id;
       if (String(matKey) !== subjectKey) return;
       const eleveKey = n.eleve_id !== undefined ? n.eleve_id : n.student_id;
-      const noteKey = n.note !== undefined ? n.note : n.valeur;
-      if (eleveKey !== undefined && noteKey !== undefined && noteKey !== null) map[String(eleveKey)] = noteKey;
+      if (eleveKey === undefined) return;
+      map[String(eleveKey)] = n;
     });
+    const noteCol = (notes || []).some(n => n && n.note !== undefined) ? 'note' : 'valeur';
     inputs.forEach(input => {
-      const v = map[String(input.dataset.student)];
-      input.value = (v !== undefined) ? v : '';
+      const row = map[String(input.dataset.student)];
+      const v = row ? row[noteCol] : null;
+      input.value = (v !== undefined && v !== null) ? v : '';
+      const authorId = row && authorKey ? row[authorKey] : null;
+      const locked = !!(v !== undefined && v !== null && v !== '' && authorId && String(authorId) !== currentUserId);
+      if (locked) {
+        input.readOnly = true;
+        input.disabled = false;
+        input.title = '🔒 Saisi par un autre enseignant — lecture seule';
+        input.style.backgroundColor = '#f1f5f9';
+        input.style.cursor = 'not-allowed';
+        input.dataset.lockedByOther = '1';
+      } else {
+        input.readOnly = false;
+        input.disabled = false;
+        input.removeAttribute('title');
+        input.style.backgroundColor = '';
+        input.style.cursor = '';
+        delete input.dataset.lockedByOther;
+      }
     });
     recomputeEvalAverages();
   }
@@ -3029,6 +3079,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     for (const row of rows) {
       const inp = row.querySelector('.eval-grade-input');
       if (!inp) continue;
+      if (inp.dataset.lockedByOther === '1') continue;
       const raw = inp.value;
       if (raw === '' || raw == null) continue;
       entries.push({
@@ -3053,6 +3104,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveEvalGradeInput(input) {
+    if (input.dataset.lockedByOther === '1') return;
     if (!evalClass || !evalSubjectId) return;
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
@@ -3989,6 +4041,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (!existingByKey.has(key)) existingByKey.set(key, row);
     });
 
+    const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const now = new Date().toISOString();
     const rows = list.map(entry => {
       const found = existingByKey.get(`${entry.eleveId}:${entry.matiereId}`);
@@ -4004,6 +4057,14 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (classeId != null && has('classe_id')) row.classe_id = classeId;
       if (has('bareme') && entry.bareme != null) row.bareme = entry.bareme;
       if (has('updated_at')) row.updated_at = now;
+      // Auteur de la saisie : l'utilisateur qui enregistre cette note.
+      // On n'écrit la colonne que si elle est réellement connue du schéma,
+      // afin de ne jamais casser l'enregistrement sur une base non migrée.
+      if (currentUserId && cols) {
+        if (cols.includes('recorded_by')) row.recorded_by = currentUserId;
+        if (cols.includes('teacher_id')) row.teacher_id = currentUserId;
+        if (cols.includes('created_by') && !found) row.created_by = currentUserId;
+      }
       return row;
     });
 
@@ -4064,6 +4125,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     base[noteCol] = note;
     if (has('classe_id')) base.classe_id = classeId;
     if (has('bareme') && bareme != null) base.bareme = bareme;
+    const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
+    if (currentUserId && cols) {
+      if (cols.includes('recorded_by')) base.recorded_by = currentUserId;
+      if (cols.includes('teacher_id')) base.teacher_id = currentUserId;
+      if (cols.includes('created_by')) base.created_by = currentUserId;
+    }
 
     // 2) Schéma connu -> insert direct, sinon update de la ligne existante
     if (cols) {
@@ -4114,6 +4181,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveGrade(input) {
+    if (input.dataset.lockedByOther === '1') return;
     const eleveId = input.dataset.student;
     const matiereId = input.dataset.subject;
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
