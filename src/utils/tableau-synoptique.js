@@ -8,7 +8,6 @@ import { esc, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 import { computeComposedDefaults } from './effectifs.js';
 import { filterExistingClasses } from './synthese-ecole.js';
-import { signatureBlockHTML, signatureImageHTML, signatureUrlForProfile } from './signature.js';
 import { downloadXLSX, printPage, wirePDFExportButton } from './export.js';
 import { openPreview } from './preview.js';
 
@@ -76,6 +75,19 @@ function normText(value) {
     .trim();
 }
 
+/**
+ * Garde-fou universel : transforme n'importe quelle valeur en tableau sûr à
+ * itérer. Empêche définitivement `e.forEach is not a function` (Promise,
+ * objet Supabase `{ data }`, Set, objet simple…).
+ */
+export function toList(x) {
+  if (Array.isArray(x)) return x;
+  if (x && Array.isArray(x.data)) return x.data;
+  if (x instanceof Set) return Array.from(x);
+  if (x && typeof x === 'object') return Object.values(x);
+  return [];
+}
+
 export function extractClassLevel(cls) {
   const raw = `${cls?.level || ''} ${cls?.niveau || ''} ${cls?.name || ''} ${cls?.nom || ''}`.toUpperCase();
   const m = raw.match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/);
@@ -107,6 +119,69 @@ function matchSubjectToDiscipline(subjectName, disciplines) {
     }
   }
   return null;
+}
+
+/**
+ * Détermine, à partir des classes déjà chargées, les disciplines qui ont
+ * réellement une note enregistrée pour le trimestre demandé.
+ * Retourne `{ CP: Set<discId>, CE: Set<discId>, CM: Set<discId> }`.
+ * 100 % synchrone — aucune requête Supabase supplémentaire, aucun Promise.
+ */
+export function computeEvaluatedDisciplines(classesData, term) {
+  const map = {};
+  SYNOPTIC_SUBCYCLES.forEach(sc => { map[sc.key] = new Set(); });
+  const existing = filterExistingClasses(toList(classesData));
+  existing.forEach(cd => {
+    const scKey = subcycleKeyForClass(cd.cls);
+    const sc = SYNOPTIC_SUBCYCLES.find(item => item.key === scKey);
+    if (!sc) return;
+    const subjectById = new Map();
+    toList(cd.subjects).forEach(sub => {
+      if (!sub || sub.id == null) return;
+      subjectById.set(String(sub.id), sub);
+    });
+    toList(cd.notes).forEach(n => {
+      if (!n || typeof n !== 'object') return;
+      const termVal = n.trimestre !== undefined ? n.trimestre : n.term;
+      if (String(termVal) !== String(term)) return;
+      const noteVal = n.note !== undefined ? n.note : n.valeur;
+      if (noteVal == null || noteVal === '') return;
+      const mid = n.matiere_id !== undefined ? n.matiere_id : (n.subject_id !== undefined ? n.subject_id : n.matiere);
+      if (mid == null || mid === '') return;
+      const sub = subjectById.get(String(mid));
+      const candidateName = sub && sub.name ? sub.name : String(mid);
+      const discId = matchSubjectToDiscipline(candidateName, sc.disciplines);
+      if (discId) map[scKey].add(discId);
+    });
+  });
+  return map;
+}
+
+function normalizeEvaluatedMap(evaluated) {
+  const map = {};
+  SYNOPTIC_SUBCYCLES.forEach(sc => { map[sc.key] = new Set(); });
+  if (!evaluated) return { map, provided: false };
+  if (Array.isArray(evaluated) || evaluated instanceof Set) {
+    toList(evaluated).forEach(raw => {
+      const n = normText(raw);
+      if (!n) return;
+      SYNOPTIC_SUBCYCLES.forEach(sc => {
+        sc.disciplines.forEach(d => {
+          if (normText(d.label) === n || normText(d.id) === n) map[sc.key].add(d.id);
+        });
+      });
+    });
+    return { map, provided: true };
+  }
+  if (typeof evaluated === 'object') {
+    SYNOPTIC_SUBCYCLES.forEach(sc => {
+      toList(evaluated[sc.key]).forEach(id => {
+        if (id != null) map[sc.key].add(String(id));
+      });
+    });
+    return { map, provided: true };
+  }
+  return { map, provided: false };
 }
 
 export function loadSelectedDisciplines(scopeKey = 'default') {
@@ -397,13 +472,21 @@ export function renderTableauSynoptiqueHTML({
   const termOrdinal = computed.term === 1 ? '1er' : computed.term === 2 ? '2e' : '3e';
   const yearLabel = activeSchoolYear || '';
   const border = 'border:1px solid #000;padding:4px 5px';
+  const { map: evaluatedMap, provided: evaluatedProvided } = normalizeEvaluatedMap(evaluatedSubjectNormIds);
 
-  const activeSubcycles = (computed.subcycles || []).filter(sc => sc.existingClassCount > 0);
-  const emptySubcycles = (computed.subcycles || []).filter(sc => sc.existingClassCount === 0);
+  const activeSubcycles = toList(computed.subcycles).filter(sc => sc.existingClassCount > 0);
+  const emptySubcycles = toList(computed.subcycles).filter(sc => sc.existingClassCount === 0);
 
   const subcycleBlocks = activeSubcycles.map(sc => {
-    const allowedIds = new Set((selectedDisciplines && selectedDisciplines[sc.key]) || sc.disciplines.map(d => d.id));
-    const visibleDiscs = sc.disciplines.filter(d => allowedIds.has(d.id));
+    const rawSelected = selectedDisciplines && selectedDisciplines[sc.key] != null
+      ? toList(selectedDisciplines[sc.key])
+      : sc.disciplines.map(d => d.id);
+    const allowedIds = new Set(rawSelected);
+    let visibleDiscs = sc.disciplines.filter(d => allowedIds.has(d.id));
+    if (evaluatedProvided) {
+      const evalSet = evaluatedMap[sc.key] || new Set();
+      visibleDiscs = visibleDiscs.filter(d => evalSet.has(d.id));
+    }
     const levelsText = sc.existingLevels.length ? sc.existingLevels.join(' + ') : sc.key;
     const commentVal = comments[sc.key] || '';
 
@@ -460,18 +543,14 @@ export function renderTableauSynoptiqueHTML({
   }).join('') || '<div class="empty">Aucune classe existante avec des élèves ou des notes pour cette sélection.</div>';
 
   const generalObs = comments.general || '';
-  const sigUrl = signerProfile ? signatureUrlForProfile(signerProfile) : '';
-  const sigImg = signatureImageHTML(sigUrl, signerTitle, 'max-height:46px;width:auto;object-fit:contain;margin:4px auto 0;display:block');
 
   return `
     <div class="landscape-sheet wide-sheet synoptique-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
-        <div style="font-size:9.5pt;line-height:1.35;text-transform:uppercase;font-weight:700">
-          <div>MINISTÈRE DE L'ENSEIGNEMENT DE BASE, DE L'ALPHABÉTISATION ET DE LA PROMOTION DES LANGUES NATIONALES</div>
-          <div>RÉGION DU NAKAMBÉ</div>
-          <div>DIRECTION RÉGIONALE DE L'ÉDUCATION PRÉSCOLAIRE, PRIMAIRE ET NON FORMELLE DU NAKAMBÉ</div>
-          <div>DIRECTION PROVINCIALE DU BOULGOU</div>
-          <div>CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ</div>
+        <div style="font-size:9.5pt;line-height:1.35;font-weight:700">
+          <div>CEB DE BAGRÉ</div>
+          <div>${isSingleSchool ? `École : ${esc(schoolName || '—')}` : `Nombre d'écoles : ${esc(computed.schoolCount)}`}</div>
+          <div>Année scolaire : ${esc(yearLabel || '—')}</div>
         </div>
         <div style="text-align:center;font-size:9.5pt;line-height:1.35;white-space:nowrap">
           <div style="font-weight:800">BURKINA FASO</div>
@@ -509,59 +588,44 @@ export function renderTableauSynoptiqueHTML({
           ? `<textarea rows="2" class="synoptique-comment-box" data-syn-comment="general" placeholder="Observations générales...">${esc(generalObs)}</textarea>`
           : `<div class="synoptique-comment-static">${esc(generalObs) || '&nbsp;'}</div>`}
       </div>
-
-      <div style="display:flex;justify-content:flex-end;margin-top:10px;break-inside:avoid">
-        <div style="text-align:center;min-width:260px">
-          <div style="font-weight:800;font-size:10.5pt;text-decoration:underline">${esc(signerTitle)}</div>
-          <div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:4px">
-            ${stampHTML || ''}
-            <div>
-              ${sigImg}
-              ${signerName ? `<div style="font-size:9.5pt;font-weight:700;margin-top:2px">${esc(signerName)}</div>` : ''}
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   `;
 }
 
 export function renderDisciplinesFilterBar(selectedDisciplines, evaluatedSubjectNormIds) {
-  // Build a Set of evaluated discipline IDs (normalized), merged with standard list
-  const evaluatedIds = new Set();
-  if (evaluatedSubjectNormIds) {
-    evaluatedSubjectNormIds.forEach(norm => {
-      SYNOPTIC_SUBCYCLES.forEach(sc => {
-        sc.disciplines.forEach(d => {
-          if (normText(d.label) === norm || normText(d.id) === norm) evaluatedIds.add(d.id);
-        });
-      });
-    });
-  }
-  // Merge: start from whatever is already selected, then ensure evaluated subjects are included
-  const mergedDisciplines = {};
-  SYNOPTIC_SUBCYCLES.forEach(sc => {
-    const discIds = sc.disciplines.map(d => d.id);
-    const checkedSet = new Set((selectedDisciplines && selectedDisciplines[sc.key]) || discIds);
-    // Force-check any evaluated discipline even if not yet in storage
-    (evaluatedIds[sc.key] || []).forEach(evId => {
-      checkedSet.add(evId);
-    });
-    mergedDisciplines[sc.key] = checkedSet;
-  });
+  // Normalise l'entrée (Set, objet { CP: Set }, tableau de noms/ids…) en
+  // { CP: Set<discId>, CE: Set, CM: Set } afin de ne jamais itérer un Promise.
+  const { map: evaluatedMap } = normalizeEvaluatedMap(evaluatedSubjectNormIds);
 
   return `
     <div class="no-print synoptique-disciplines-bar" style="margin-top:10px;padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px">
-      <div style="font-weight:700;font-size:12px;color:#0f3d23;margin-bottom:6px">Disciplines autorisées par sous-cycle :</div>
+      <div style="font-weight:700;font-size:12px;color:#0f3d23;margin-bottom:6px">⚙️ Choisir les disciplines (uniquement celles réellement évaluées) :</div>
       <div style="display:flex;flex-direction:column;gap:6px">
         ${SYNOPTIC_SUBCYCLES.map(sc => {
-          const checkedSet = mergedDisciplines[sc.key] || new Set((selectedDisciplines && selectedDisciplines[sc.key]) || sc.disciplines.map(d => d.id));
+          const evaluatedSet = evaluatedMap[sc.key] || new Set();
+          const shown = sc.disciplines.filter(d => evaluatedSet.has(d.id));
+          if (!shown.length) {
+            return `
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px">
+                <strong style="min-width:48px;color:#1e3a8a">${esc(sc.key)} :</strong>
+                <span style="color:#64748b">Aucune discipline évaluée pour ce trimestre.</span>
+              </div>`;
+          }
+          const saved = toList(selectedDisciplines && selectedDisciplines[sc.key]);
+          // Pré-coché par défaut : si aucune sélection sauvegardée n'existe,
+          // toutes les disciplines réellement évaluées sont cochées.
+          const checkedSet = new Set(shown.map(d => d.id));
+          let effectiveChecked = checkedSet;
+          if (saved.length) {
+            const intersect = new Set(shown.filter(d => saved.includes(d.id)).map(d => d.id));
+            effectiveChecked = intersect.size ? intersect : checkedSet;
+          }
           return `
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px">
               <strong style="min-width:48px;color:#1e3a8a">${esc(sc.key)} :</strong>
-              ${sc.disciplines.map(d => `
+              ${shown.map(d => `
                 <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;background:#fff;padding:2px 7px;border:1px solid #cbd5e1;border-radius:6px">
-                  <input type="checkbox" class="syn-disc-toggle" data-subcycle="${esc(sc.key)}" data-disc="${esc(d.id)}" ${checkedSet.has(d.id) ? 'checked' : ''}>
+                  <input type="checkbox" class="syn-disc-toggle" data-subcycle="${esc(sc.key)}" data-disc="${esc(d.id)}" ${effectiveChecked.has(d.id) ? 'checked' : ''}>
                   <span>${esc(d.label)}</span>
                 </label>
               `).join('')}
@@ -682,11 +746,11 @@ export function exportTableauSynoptiqueXLSX({
   const termOrdinal = computed.term === 1 ? '1er' : computed.term === 2 ? '2e' : '3e';
   const sheets = [];
   const headerRows = [
-    ["MINISTÈRE DE L'ENSEIGNEMENT DE BASE, DE L'ALPHABÉTISATION ET DE LA PROMOTION DES LANGUES NATIONALES"],
-    ['RÉGION DU NAKAMBÉ — DIRECTION PROVINCIALE DU BOULGOU — CEB DE BAGRÉ'],
+    ['CEB DE BAGRÉ'],
+    [isSingleSchool ? `École : ${schoolName}` : `Nombre d'écoles : ${computed.schoolCount}`],
+    [`Année scolaire : ${activeSchoolYear || ''}`],
     [`TABLEAU SYNOPTIQUE DES RÉSULTATS DES ÉVALUATIONS HARMONISÉES DU ${termOrdinal} TRIMESTRE ${activeSchoolYear || ''}`],
     [
-      isSingleSchool ? `École : ${schoolName}` : `Nombre d'écoles : ${computed.schoolCount}`,
       `Classes existantes : ${computed.existingClassesCount}`,
       `Composés G : ${computed.composedBoys}`,
       `F : ${computed.composedGirls}`,

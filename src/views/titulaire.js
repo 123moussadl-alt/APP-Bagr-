@@ -21,7 +21,8 @@ import {
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import {
   computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
-  renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls
+  renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
+  computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
@@ -1857,40 +1858,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const commentScopeKey = `titulaire_${schoolData.id}_T${term}_${state.activeSchoolYear || ''}`;
       const selected = loadSelectedDisciplines(scopeKey);
 
-      // Collect actually evaluated subjects from notes for the selected trimester
-      const evaluatedSubjectNormIds = (async () => {
-        const allNormIds = new Set();
-        try {
-          // Query notes for the school's classes and the selected trimester
-          const classIds = (classesData || []).map(c => String(c.cls.id)).filter(Boolean);
-          if (classIds.length > 0) {
-            const { data: notesData, error } = await supabase
-              .from('notes')
-              .select('matiere_id, subject_id, trimestre, note')
-              .in('class_id', classIds)
-              .gte('trimestre', 1)
-              .lte('trimestre', 3);
-            if (!error && notesData && Array.isArray(notesData)) {
-              notesData.forEach(n => {
-                const mid = n.matiere_id || n.subject_id;
-                if (mid) {
-                  const norm = normalizeNotes
-                    ? normalizeNotes(String(mid))
-                    : String(mid)
-                        .normalize('NFD')
-                        .replace(/[\u0300-\u036f]/g, '')
-                        .toLowerCase()
-                        .replace(/[.'’/\\_-]+/g, ' ')
-                        .replace(/\s+/g, ' ')
-                        .trim();
-                  allNormIds.add(norm);
-                }
-              });
-            }
-          }
-        } catch (_) { /* keep empty set if query fails */ }
-        return Array.from(allNormIds);
-      })();
+      // Déterminé à partir des classes/notes déjà chargées : aucune requête
+      // supplémentaire, aucun Promise → plus de `forEach is not a function`.
+      const toList = (x) => Array.isArray(x) ? x : (x && Array.isArray(x.data)) ? x.data : (x instanceof Set) ? Array.from(x) : (x && typeof x === 'object') ? Object.values(x) : [];
+      const evaluatedSubjectNormIds = computeEvaluatedDisciplines(toList(classesData), term);
 
       const renderArgs = {
         computed,
