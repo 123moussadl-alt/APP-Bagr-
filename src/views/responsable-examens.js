@@ -15,6 +15,9 @@ import {
 } from '../utils/examens-blancs-sport.js';
 import { examSessionLabel } from '../utils/examens-blancs.js';
 import { swrQuery, cacheKey, cacheKeys, setCached } from '../utils/fastCache.js';
+import { installNumberInputGuards } from '../utils/numberInput.js';
+
+installNumberInputGuards();
 
 const CEP_OPTIONS = ['CEP seul', 'CEP + EG', 'CEP + BP'];
 

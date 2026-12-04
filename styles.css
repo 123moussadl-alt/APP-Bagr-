@@ -43,6 +43,17 @@ input, textarea, select {
   -ms-user-select: text;
 }
 
+/* Champs numériques / notes : masquer les flèches d'incrément (spinners). */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 body {
   margin: 0;
   font-family: 'Inter', Arial, "Segoe UI", sans-serif;

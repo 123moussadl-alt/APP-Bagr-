@@ -62,6 +62,9 @@ import {
   cacheKey, cacheKeys, getCached, invalidateTable, refreshCached, setCached, swrQuery
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
+import { installNumberInputGuards } from '../utils/numberInput.js';
+
+installNumberInputGuards();
 
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
@@ -677,7 +680,7 @@ export function setupTitulaire(container, state, render, supabase) {
             <td style="${st}">${esc(nom)}</td>
             <td style="${st}">${esc(prenom)}</td>
             <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-            <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"></td>
+            <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"></td>
           </tr>`;
       }).join('');
       if (!rows) return '<tr id="notesEmptyRow" data-default-text="Aucun élève"><td colspan="5">Aucun élève</td></tr>';
@@ -754,7 +757,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td style="${st}">${i + 1}</td>
                   <td style="${st}">${nameCell}</td>
                   <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-                  ${subjects.map(sub => `<td style="${st}"><input type="number" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"></td>`).join('')}
+                  ${subjects.map(sub => `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"></td>`).join('')}
                   <td class="total-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;${st}">—</td>
                   <td class="moyenne-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;${st}">—</td>
                   <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;${st}">—</td>
@@ -2926,7 +2929,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                   <td>${i + 1}</td>
                   <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td><input type="number" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""></td>
+                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""></td>
                   <td class="moyenne-cell">—</td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}

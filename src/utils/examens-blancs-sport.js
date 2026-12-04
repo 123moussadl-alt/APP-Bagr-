@@ -272,7 +272,7 @@ export function renderSportSheetHTML(rows, context = {}) {
   const body = rows.map(row => {
     const st = row.gender === 'F' ? 'color:#dc2626;font-weight:600;' : '';
     const input = (attr, value, extra = '') => editable
-      ? `<input type="number" step="0.01" class="sport-input" data-student="${esc(row.id)}" data-sport-${attr}="${esc(row.id)}" value="${esc(value === '' || value == null ? '' : value)}" ${extra}>`
+      ? `<input type="number" inputmode="decimal" step="0.01" class="sport-input" data-student="${esc(row.id)}" data-sport-${attr}="${esc(row.id)}" value="${esc(value === '' || value == null ? '' : value)}" ${extra}>`
       : esc(value === '' || value == null ? '—' : value);
     return `
       <tr data-sport-row="${esc(row.id)}">

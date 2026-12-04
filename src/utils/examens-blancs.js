@@ -164,7 +164,7 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
         <td style="${st}">${esc(nom)}</td>
         <td style="${st}">${esc(prenom)}</td>
         <td style="${st}">${row.gender === 'M' ? 'M' : (row.gender === 'F' ? 'F' : '')}</td>
-        <td style="${st}"><input type="number" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="${esc(subject ? (row.values[subject.id] ?? '') : '')}" class="exam-grade-input" data-student="${esc(row.id)}" data-subject="${esc(subject ? subject.id : '')}"${auto ? ' readonly title="Note calculée automatiquement depuis l\'épreuve de sport"' : ''}></td>
+        <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(subject ? subject.max : '')}" value="${esc(subject ? (row.values[subject.id] ?? '') : '')}" class="exam-grade-input" data-student="${esc(row.id)}" data-subject="${esc(subject ? subject.id : '')}"${auto ? ' readonly title="Note calculée automatiquement depuis l\'épreuve de sport"' : ''}></td>
       </tr>`;
   }).join('') || '<tr><td colspan="5">Aucun élève</td></tr>';
 

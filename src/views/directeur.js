@@ -59,6 +59,9 @@ import {
   monthNameForDate, previousWorkingDate, readDailyAgentBackup, readLocalAgentRecordsForPeriod,
   writeDailyAgentBackup
 } from '../utils/agents.js';
+import { installNumberInputGuards } from '../utils/numberInput.js';
+
+installNumberInputGuards();
 
 export function renderDirecteur(state, render, supabase) {
   const profile = state.profile;
