@@ -301,7 +301,7 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       return;
     }
-    if (e.target.closest('[data-action="school-term-preview"]') || e.target.closest('[data-action="school-term-print"]')) {
+    if (e.target.closest('[data-action="school-term-preview"]')) {
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       if (sheet) openPreview({
         title: 'Synthèse Trimestrielle de l’École',
@@ -309,6 +309,10 @@ export function setupDirecteur(container, state, render, supabase) {
         onPrint: printPage,
         onCSV: exportSchoolTermCSV
       });
+      return;
+    }
+    if (e.target.closest('[data-action="school-term-print"]')) {
+      window.print();
       return;
     }
     if (e.target.closest('[data-action="school-term-excel"]')) {
@@ -2406,11 +2410,36 @@ const synScopeKey = 'dir';
           ${mode === 'school' ? renderDisciplinesFilterBar(loadSelectedDisciplines(synScopeKey), evaluatedSubjectNormIds) : ''}
           ${mode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term, pai: details && details.pai, subjects: classData && classData.subjects }) : ''}
         </div>
-        <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}</div>
+        <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}${mode === 'class' ? `
+          <style>
+            @page { size: A4 landscape; margin: 10mm; }
+            #schoolTermSheet { display:flex !important; flex-direction:column !important; justify-content:space-between !important; min-height:190mm !important; margin:0 !important; }
+            #schoolTermSheet .synthese-sheet { box-sizing:border-box !important; display:flex !important; flex-direction:column !important; justify-content:space-between !important; width:277mm !important; max-width:277mm !important; min-height:190mm !important; padding:0 !important; font:11px Arial,sans-serif !important; line-height:1.3 !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+            #schoolTermSheet .synthese-sheet table { width:100% !important; font-size:11px !important; }
+            #schoolTermSheet .synthese-sheet th,
+            #schoolTermSheet .synthese-sheet td { padding:5px 6px !important; font-size:11px !important; line-height:1.3 !important; white-space:normal !important; overflow-wrap:anywhere !important; }
+            #schoolTermSheet .synthese-sheet .synthese-header > div,
+            #schoolTermSheet .synthese-sheet .synthese-header strong { font-size:14px !important; line-height:1.3 !important; }
+            #schoolTermSheet .synthese-sheet .synthese-title { margin:4px 0 !important; font-size:14px !important; line-height:1.3 !important; }
+            #schoolTermSheet .synthese-sheet .synthese-title strong { font-size:14px !important; }
+            #schoolTermSheet .synthese-sheet > div { margin-top:4px !important; margin-bottom:4px !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview { gap:8px !important; }
+            #schoolTermSheet .synthese-sheet .synthese-average-layout { gap:8px !important; margin-bottom:4px !important; }
+            #schoolTermSheet .synthese-sheet .synthese-signatures { margin-top:8px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+            #schoolTermSheet .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:6px !important; margin:4px 0 6px !important; }
+            #schoolTermSheet .synthese-sheet .synthese-teacher-signature { min-height:38px !important; padding:4px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+            #schoolTermSheet .synthese-sheet .synthese-teacher-signature img,
+            #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { max-height:24px !important; }
+            #schoolTermSheet .synthese-sheet .digital-signature-person { font-size:11px !important; }
+            #schoolTermSheet .synthese-sheet .digital-signature-ink { min-height:14px !important; }
+            #schoolTermSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:32px !important; height:32px !important; min-width:32px !important; min-height:32px !important; }
+            #schoolTermSheet .synthese-sheet .synthese-difficulties { margin:5px auto !important; }
+            #schoolTermSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
+          </style>` : ''}</div>
       `;
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       const orientation = 'landscape';
-      const margin = 7;
+      const margin = 10;
       if (mode === 'school' && synComputed) {
         wireSynoptiqueInteractiveControls({
           container: viewContainer,

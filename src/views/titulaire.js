@@ -2135,14 +2135,40 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         ${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}
       </div>
       <div class="card" style="margin-top:16px">
-        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}</div>
+        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}
+          <style>
+            @page { size: A4 landscape; margin: 10mm; }
+            #syntheseSheet { display:flex !important; flex-direction:column !important; justify-content:space-between !important; min-height:190mm !important; margin:0 !important; }
+            #syntheseSheet .synthese-sheet { box-sizing:border-box !important; display:flex !important; flex-direction:column !important; justify-content:space-between !important; width:277mm !important; max-width:277mm !important; min-height:190mm !important; padding:0 !important; font:11px Arial,sans-serif !important; line-height:1.3 !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+            #syntheseSheet .synthese-sheet table { width:100% !important; font-size:11px !important; }
+            #syntheseSheet .synthese-sheet th,
+            #syntheseSheet .synthese-sheet td { padding:5px 6px !important; font-size:11px !important; line-height:1.3 !important; white-space:normal !important; overflow-wrap:anywhere !important; }
+            #syntheseSheet .synthese-sheet .synthese-header > div,
+            #syntheseSheet .synthese-sheet .synthese-header strong { font-size:14px !important; line-height:1.3 !important; }
+            #syntheseSheet .synthese-sheet .synthese-title { margin:4px 0 !important; font-size:14px !important; line-height:1.3 !important; }
+            #syntheseSheet .synthese-sheet .synthese-title strong { font-size:14px !important; }
+            #syntheseSheet .synthese-sheet > div { margin-top:4px !important; margin-bottom:4px !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview { gap:8px !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-layout { gap:8px !important; margin-bottom:4px !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures { margin-top:8px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:6px !important; margin:4px 0 6px !important; }
+            #syntheseSheet .synthese-sheet .synthese-teacher-signature { min-height:38px !important; padding:4px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+            #syntheseSheet .synthese-sheet .synthese-teacher-signature img,
+            #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { max-height:24px !important; }
+            #syntheseSheet .synthese-sheet .digital-signature-person { font-size:11px !important; }
+            #syntheseSheet .synthese-sheet .digital-signature-ink { min-height:14px !important; }
+            #syntheseSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:32px !important; height:32px !important; min-width:32px !important; min-height:32px !important; }
+            #syntheseSheet .synthese-sheet .synthese-difficulties { margin:5px auto !important; }
+            #syntheseSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
+          </style>
+        </div>
       </div>`;
 
     wirePDFExportButton(
       viewContainer.querySelector('[data-action="synth-pdf"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
       `fiche_synthese_T${term}.pdf`,
-      { orientation: 'landscape', format: 'a4', margin: 7 }
+      { orientation: 'landscape', format: 'a4', margin: 10 }
     );
     wireWordExportButton(
       viewContainer.querySelector('[data-action="synth-word"]'),
