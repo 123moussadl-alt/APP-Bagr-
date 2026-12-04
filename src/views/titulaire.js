@@ -840,16 +840,16 @@ export function setupTitulaire(container, state, render, supabase) {
       const n = map[key];
       const v = n ? n[noteKey] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = n && (n.recorded_by || n.teacher_id || n.created_by) || null;
-      const hasNumericGrade = v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
-      const locked = !!(hasNumericGrade && authorId && String(authorId) !== currentUserId);
+      const authorId = n && n.recorded_by;
+      const hasGrade = v !== undefined && v !== null && v !== '';
+      const locked = !!(hasGrade && authorId && String(authorId) !== currentUserId);
       const cell = input.parentElement;
       const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
       if (oldIndicator) oldIndicator.remove();
       if (locked) {
         input.readOnly = true;
         input.disabled = true;
-        input.title = 'Note déjà saisie par un autre agent — modification interdite';
+        input.title = 'Déjà évalué par un autre agent — lecture seule';
         input.style.backgroundColor = '#f1f5f9';
         input.style.color = '#475569';
         input.style.cursor = 'not-allowed';
@@ -3108,7 +3108,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (locked) {
         input.readOnly = true;
         input.disabled = true;
-        input.title = 'Note saisie par un autre agent — lecture seule';
+        input.title = 'Déjà évalué par un autre agent — lecture seule';
         input.style.backgroundColor = '#f1f5f9';
         input.style.color = '#475569';
         input.style.cursor = 'not-allowed';
