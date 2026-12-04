@@ -355,7 +355,10 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const lastSeen = profile.derniere_activite ? new Date(profile.derniere_activite) : null;
       const hasValidLastSeen = lastSeen && !isNaN(lastSeen.getTime());
       const isOnline = hasValidLastSeen && (Date.now() - lastSeen.getTime()) < 3 * 60 * 1000;
-      const presenceLabel = isOnline ? '🟢 En ligne' : (hasValidLastSeen ? `⚪ Hors ligne (vu le ${lastSeen.toLocaleDateString('fr-FR')})` : '⚪ Hors ligne');
+      const lastSeenLabel = hasValidLastSeen
+        ? `Vu le ${lastSeen.toLocaleDateString('fr-FR')} à ${lastSeen.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+        : '';
+      const presenceLabel = isOnline ? '🟢 En ligne' : (hasValidLastSeen ? `⚪ Hors ligne — ${lastSeenLabel}` : '⚪ Hors ligne');
       const schoolLabel = (profile.school_id || profile.ecole_id)
         ? (schools.find(s => String(s.id) === String(profile.school_id || profile.ecole_id))?.name || profile.ecole_nom || '—')
         : 'CEB de Bagré';

@@ -611,15 +611,12 @@ export function renderDisciplinesFilterBar(selectedDisciplines, evaluatedSubject
                 <span style="color:#64748b">Aucune discipline évaluée pour ce trimestre.</span>
               </div>`;
           }
+          const hasSavedSelection = Array.isArray(selectedDisciplines && selectedDisciplines[sc.key]);
           const saved = toList(selectedDisciplines && selectedDisciplines[sc.key]);
-          // Pré-coché par défaut : si aucune sélection sauvegardée n'existe,
-          // toutes les disciplines réellement évaluées sont cochées.
-          const checkedSet = new Set(shown.map(d => d.id));
-          let effectiveChecked = checkedSet;
-          if (saved.length) {
-            const intersect = new Set(shown.filter(d => saved.includes(d.id)).map(d => d.id));
-            effectiveChecked = intersect.size ? intersect : checkedSet;
-          }
+          // An empty saved array means the user explicitly unchecked every option.
+          const effectiveChecked = hasSavedSelection
+            ? new Set(shown.filter(d => saved.includes(d.id)).map(d => d.id))
+            : new Set(shown.map(d => d.id));
           return `
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:11.5px">
               <strong style="min-width:48px;color:#1e3a8a">${esc(sc.key)} :</strong>

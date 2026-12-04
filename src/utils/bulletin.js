@@ -30,6 +30,15 @@ function rankSuffix(rank, isGirl, tie) {
   return rank + s;
 }
 
+function isFemaleStudent(student) {
+  const gender = String(student && (student.gender || student.sexe) || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  return gender === 'F' || gender === 'FILLE' || gender === 'FEMININ';
+}
+
 function appreciationFor(moy) {
   if (moy == null || isNaN(moy)) return '—';
   const value = Number(moy);
@@ -122,10 +131,11 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
       return { sub, note };
     });
     const moy = (count > 0 && sumCoef > 0) ? (sumPN / sumCoef * 10) : null;
-    return { s, rows, sumPoints, moy, count, isGirl: s.gender === 'F' };
+    return { s, rows, sumPoints, moy, count, isGirl: isFemaleStudent(s) };
   });
 
   const graded = stats.filter(x => x.moy != null);
+  const composedCount = graded.length;
   const sorted = [...graded].sort((a, b) => b.moy - a.moy);
   const rankMap = {};
   const moyCount = {};
@@ -144,7 +154,6 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
     const rang = x.s.status === 'A' ? 'A' : (r ? rankSuffix(r.rank, x.isGirl, r.tie) : '—');
     const abandon = x.s.status === 'A';
     const nameStyle = x.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
-    const totalStudents = students.length;
     const sumMax = subjects.reduce((a, s) => a + (parseFloat(s.max) || 10), 0);
     const rowsHtml = x.rows.map(row => {
       const noteTxt = row.note != null ? (esc(row.note) + ' / ' + esc(row.sub.max)) : '—';
@@ -164,7 +173,7 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
       '</tr>';
     const rangRow = '<tr style="' + printExact + '">' +
       '<td style="border:1px solid #333;padding:6px;color:#9f1239;font-weight:700">RANG</td>' +
-      '<td style="border:1px solid #333;padding:6px;text-align:center;color:#9f1239;font-weight:700">' + (rang !== '—' ? rang + ' / ' + totalStudents + ' élèves' : '—') + '</td>' +
+      '<td style="border:1px solid #333;padding:6px;text-align:center;color:#9f1239;font-weight:700">' + (rang !== '—' ? rang + ' / ' + composedCount : '—') + '</td>' +
       '</tr>';
     const tbodyHtml = abandon
       ? '<tr><td colspan="2" style="border:1px solid #333;padding:6px;text-align:center;color:#dc2626;font-weight:700">ABANDON (A)</td></tr>'

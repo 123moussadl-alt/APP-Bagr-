@@ -319,8 +319,32 @@ export function renderBilanTrimestrielHTML({
   ].filter(Boolean)));
 
   return `
+    <style>
+      .synthese-sheet { box-sizing:border-box; width:100%; max-width:283mm; padding:2mm; font:7.5pt Arial,sans-serif; line-height:1.2; page-break-inside:avoid; break-inside:avoid; }
+      .synthese-sheet table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:7.2pt; }
+      .synthese-sheet th, .synthese-sheet td { white-space:normal !important; overflow-wrap:break-word !important; line-height:1.2 !important; padding:2px 3px !important; }
+      .synthese-sheet > div { margin-top:4px !important; margin-bottom:4px !important; }
+      .synthese-sheet .synthese-header { gap:8px !important; padding-bottom:3px !important; }
+      .synthese-sheet .synthese-header > div { font-size:8pt !important; line-height:1.2 !important; }
+      .synthese-sheet .synthese-header strong { font-size:8pt !important; }
+      .synthese-sheet .synthese-title { margin:4px 0 !important; font-size:10pt !important; line-height:1.2 !important; }
+      .synthese-sheet .synthese-overview { grid-template-columns:43% 55% !important; gap:5px !important; }
+      .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:4px !important; margin-bottom:4px !important; }
+      .synthese-sheet .synthese-average-layout { gap:6px !important; margin-bottom:4px !important; }
+      .synthese-sheet .synthese-difficulties { margin:4px auto !important; }
+      .synthese-sheet .synthese-signatures { margin-top:5px !important; }
+      .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:4px !important; margin:4px 0 !important; }
+      .synthese-sheet .synthese-signatures > div:last-child { gap:8px !important; }
+      .synthese-sheet .synthese-teacher-signature { min-height:34px !important; padding:2px !important; }
+      .synthese-sheet .synthese-teacher-signature img { max-height:22px !important; }
+      .synthese-sheet .digital-signature-person { font-size:7pt !important; }
+      @media print {
+        @page { size:A4 landscape; margin:5mm; }
+        .synthese-sheet { page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+      }
+    </style>
     <div class="synthese-sheet">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px">
+      <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px">
         <div style="font-size:11pt;line-height:1.35;text-align:left;flex:1">
           <strong style="font-size:11pt">CIRCONSCRIPTION D'EDUCATION DE BASE DE BAGRE</strong><br>
           <span>*-*-*-*-*-*</span><br>
@@ -335,11 +359,11 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
 
-      <div style="width:100%;text-align:center;margin:10px 0 12px">
+      <div class="synthese-title" style="width:100%;text-align:center;margin:10px 0 12px">
         <strong style="font-size:15pt;font-weight:800;letter-spacing:.3px;text-decoration:underline">BILAN Trimestriel n° ${esc(termLabel)}</strong>
       </div>
 
-      <div style="display:grid;grid-template-columns:44% 56%;gap:10px;align-items:start">
+      <div class="synthese-overview" style="display:grid;grid-template-columns:44% 56%;gap:10px;align-items:start">
         <div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
             <table style="width:100%;border-collapse:collapse;border:1px solid #000">
@@ -381,7 +405,7 @@ export function renderBilanTrimestrielHTML({
           <table style="width:100%;border-collapse:collapse;border:1px solid #000">
             <thead>
               <tr style="background:#f1f5f9">
-                <th rowspan="2" style="border:1px solid #000;padding:5px">Matière</th>
+                <th rowspan="2" style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">Matière</th>
                 <th colspan="2" style="border:1px solid #000;padding:5px">Garçons</th>
                 <th colspan="2" style="border:1px solid #000;padding:5px;color:#dc2626">Filles</th>
                 <th colspan="2" style="border:1px solid #000;padding:5px;color:#16a34a">Total</th>
@@ -398,7 +422,7 @@ export function renderBilanTrimestrielHTML({
             <tbody>
               ${subjectRows.map((r, index) => `
                 <tr>
-                  <td style="border:1px solid #000;padding:5px">${esc(r.name)}</td>
+                  <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(r.name)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center">${r.bPass}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${r.pctG}%</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gPass}</td>
@@ -457,21 +481,21 @@ export function renderBilanTrimestrielHTML({
           <section class="synthese-average-panel synthese-mini-table" style="width:34%;flex:0 0 34%;border:1px solid #000;padding:4px;background:#fff;display:flex;align-items:center;box-sizing:border-box">
             <table class="synthese-average-table" style="width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:8.2pt">
               <tbody>
-                <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Forte moyenne</td><td class="synthese-strong-green" style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap">${fmtAvg(forte)}</td></tr>
-                <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Faible moyenne</td><td class="synthese-strong-red" style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap">${fmtAvg(faible)}</td></tr>
-                <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Moyenne de la classe</td><td style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap"><strong>${fmtAvg(moyenne)}</strong></td></tr>
+                <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;font-size:8.2pt;white-space:normal;overflow-wrap:break-word;line-height:1.2">Forte moyenne</td><td class="synthese-strong-green" style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(forte)}</td></tr>
+                <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;font-size:8.2pt;white-space:normal;overflow-wrap:break-word;line-height:1.2">Faible moyenne</td><td class="synthese-strong-red" style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2">${fmtAvg(faible)}</td></tr>
+                <tr><td style="width:70%;border:1px solid #000;padding:3px 5px;font-weight:700;font-size:8.2pt;white-space:normal;overflow-wrap:break-word;line-height:1.2">Moyenne de la classe</td><td style="width:30%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:normal;overflow-wrap:break-word;line-height:1.2"><strong>${fmtAvg(moyenne)}</strong></td></tr>
                 <tr><td style="width:68%;border:1px solid #000;padding:3px 5px;font-weight:700;overflow-wrap:anywhere;font-size:8.2pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Taux de fréquentation</td><td style="width:32%;border:1px solid #000;padding:3px 4px;text-align:center;font-size:8.8pt;font-weight:700;white-space:nowrap"><strong>${esc(attendanceText)}</strong></td></tr>
               </tbody>
             </table>
           </section>
-        </div>      <div style="margin:10px auto;width:80%;text-align:center">
+        </div>              <div class="synthese-difficulties" style="margin:10px auto;width:80%;text-align:center">
         <div style="font-weight:700;text-decoration:underline;margin-bottom:4px">Difficultés rencontrées et suggestions</div>
         ${editable
           ? `<textarea id="syntheseDifficultes" rows="3" style="width:100%;padding:4px;border:1px dotted #333;resize:vertical">${esc((pai && pai.difficultes) || '')}</textarea>`
           : `<div style="border-bottom:1px dotted #333;min-height:22px">${esc((pai && pai.difficultes) || '')}</div><div style="border-bottom:1px dotted #333;min-height:22px"></div>`}
       </div>
 
-      <div style="margin-top:16px">
+      <div class="synthese-signatures" style="margin-top:16px">
         <div style="text-align:center;font-weight:800;text-decoration:underline;font-size:12pt">Le conseil des maîtres</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px;margin:6px 0 12px;font-size:9pt;text-align:center">
           ${conseilLabels.map(label => {
@@ -482,14 +506,14 @@ export function renderBilanTrimestrielHTML({
               `Signature de ${person.full_name || label}`,
               'display:block;margin:2px auto;max-height:32px;width:auto;height:auto;object-fit:contain;'
             )).join('');
-            return `<div style="border:1px solid #000;padding:4px 4px 6px;min-height:58px;display:flex;flex-direction:column;align-items:center;text-align:center">
+            return `<div class="synthese-teacher-signature" style="border:1px solid #000;padding:4px 4px 6px;min-height:58px;display:flex;flex-direction:column;align-items:center;text-align:center">
               <div style="font-weight:800;text-decoration:underline;margin-bottom:3px">${esc(label)}</div>
               <div style="display:flex;flex-direction:column;align-items:center;width:100%">${stacks}</div>
             </div>`;
           }).join('')}
         </div>
         <div style="display:flex;justify-content:space-between;gap:24px">
-          <div style="flex:1;text-align:center">
+          <div class="synthese-teacher-signature" style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
           </div>
           <div style="flex:1;text-align:center">

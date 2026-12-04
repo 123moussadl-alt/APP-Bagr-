@@ -67,6 +67,15 @@ import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 
 installNumberInputGuards();
 
+function isFemaleStudent(student) {
+  const gender = String(student && (student.gender || student.sexe) || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  return gender === 'F' || gender === 'FILLE' || gender === 'FEMININ';
+}
+
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
@@ -673,8 +682,9 @@ export function setupTitulaire(container, state, render, supabase) {
     };
     const entryRows = (subject) => {
       const rows = list.map((s, i) => {
-        const st = s.gender === 'F' ? girlRowStyle : '';
-        const inputStyle = s.gender === 'F' ? ` style="${girlInputStyle}"` : '';
+        const isGirl = isFemaleStudent(s);
+        const st = isGirl ? girlRowStyle : '';
+        const inputStyle = isGirl ? ` style="${girlInputStyle}"` : '';
         const { nom, prenom } = splitName(s.full_name);
         const search = esc(`${s.full_name || ''} ${nom} ${prenom}`);
         return `
@@ -762,7 +772,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td style="${st}">${i + 1}</td>
                   <td style="${st}">${nameCell}</td>
                   <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-                  ${subjects.map(sub => `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${s.gender === 'F' ? ` style="${girlInputStyle}"` : ''}></td>`).join('')}
+                  ${subjects.map(sub => `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(sub.max)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`).join('')}
                   <td class="total-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;${st}">—</td>
                   <td class="moyenne-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;${st}">—</td>
                   <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;${st}">—</td>
@@ -815,8 +825,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
     const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
     const hasNoteCol = (name) => (notes || []).some(n => n && Object.prototype.hasOwnProperty.call(n, name));
-    const authorKey = hasNoteCol('recorded_by') ? 'recorded_by'
-      : (hasNoteCol('teacher_id') ? 'teacher_id' : (hasNoteCol('created_by') ? 'created_by' : null));
+    const authorKeys = ['recorded_by', 'teacher_id', 'created_by'].filter(hasNoteCol);
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => { map[`${n[eleveKey]}:${n[matKey]}`] = n; });
@@ -825,15 +834,29 @@ export function setupTitulaire(container, state, render, supabase) {
       const n = map[key];
       const v = n ? n[noteKey] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = n && authorKey ? n[authorKey] : null;
+      const authorId = n && authorKeys
+        .map(key => n[key])
+        .find(value => value !== undefined && value !== null && value !== '');
       const locked = !!(v !== undefined && v !== null && v !== '' && authorId && String(authorId) !== currentUserId);
+      const cell = input.parentElement;
+      const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
+      if (oldIndicator) oldIndicator.remove();
       if (locked) {
         input.readOnly = true;
         input.disabled = false;
-        input.title = '🔒 Saisi par un autre enseignant — lecture seule';
+        input.title = 'Saisi par un autre enseignant — lecture seule';
         input.style.backgroundColor = '#f1f5f9';
         input.style.cursor = 'not-allowed';
         input.dataset.lockedByOther = '1';
+        if (cell) {
+          const indicator = document.createElement('span');
+          indicator.className = 'grade-lock-indicator';
+          indicator.textContent = '🔒';
+          indicator.title = 'Saisi par un autre enseignant — lecture seule';
+          indicator.setAttribute('aria-label', indicator.title);
+          indicator.style.cssText = 'margin-left:4px;font-size:12px;opacity:.7;vertical-align:middle';
+          input.insertAdjacentElement('afterend', indicator);
+        }
       } else {
         input.readOnly = false;
         input.disabled = false;
@@ -2961,9 +2984,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
               ${rows.map((s, i) => `
                 <tr data-eval-row="${esc(s.id)}">
                   <td>${i + 1}</td>
-                  <td>${s.gender === 'F' ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
+                  <td>${isFemaleStudent(s) ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${s.gender === 'F' ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
+                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${esc(max)}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
                   <td class="moyenne-cell">—</td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
@@ -3002,8 +3025,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       .eq('trimestre', term);
     const subjectKey = String(evalSubjectId);
     const hasNoteCol = (name) => (notes || []).some(n => n && Object.prototype.hasOwnProperty.call(n, name));
-    const authorKey = hasNoteCol('recorded_by') ? 'recorded_by'
-      : (hasNoteCol('teacher_id') ? 'teacher_id' : (hasNoteCol('created_by') ? 'created_by' : null));
+    const authorKeys = ['recorded_by', 'teacher_id', 'created_by'].filter(hasNoteCol);
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => {
@@ -3018,15 +3040,29 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const row = map[String(input.dataset.student)];
       const v = row ? row[noteCol] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = row && authorKey ? row[authorKey] : null;
+      const authorId = row && authorKeys
+        .map(key => row[key])
+        .find(value => value !== undefined && value !== null && value !== '');
       const locked = !!(v !== undefined && v !== null && v !== '' && authorId && String(authorId) !== currentUserId);
+      const cell = input.parentElement;
+      const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
+      if (oldIndicator) oldIndicator.remove();
       if (locked) {
         input.readOnly = true;
         input.disabled = false;
-        input.title = '🔒 Saisi par un autre enseignant — lecture seule';
+        input.title = 'Saisi par un autre enseignant — lecture seule';
         input.style.backgroundColor = '#f1f5f9';
         input.style.cursor = 'not-allowed';
         input.dataset.lockedByOther = '1';
+        if (cell) {
+          const indicator = document.createElement('span');
+          indicator.className = 'grade-lock-indicator';
+          indicator.textContent = '🔒';
+          indicator.title = input.title;
+          indicator.setAttribute('aria-label', input.title);
+          indicator.style.cssText = 'margin-left:4px;font-size:12px;opacity:.7;vertical-align:middle';
+          input.insertAdjacentElement('afterend', indicator);
+        }
       } else {
         input.readOnly = false;
         input.disabled = false;
@@ -4057,13 +4093,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (classeId != null && has('classe_id')) row.classe_id = classeId;
       if (has('bareme') && entry.bareme != null) row.bareme = entry.bareme;
       if (has('updated_at')) row.updated_at = now;
-      // Auteur de la saisie : l'utilisateur qui enregistre cette note.
-      // On n'écrit la colonne que si elle est réellement connue du schéma,
-      // afin de ne jamais casser l'enregistrement sur une base non migrée.
-      if (currentUserId && cols) {
-        if (cols.includes('recorded_by')) row.recorded_by = currentUserId;
-        if (cols.includes('teacher_id')) row.teacher_id = currentUserId;
-        if (cols.includes('created_by') && !found) row.created_by = currentUserId;
+      // Migration 006 ajoute recorded_by; use it for an empty table whose
+      // columns cannot be inferred from rows.
+      if (currentUserId) {
+        if (!cols || cols.includes('recorded_by')) row.recorded_by = currentUserId;
+        if (cols && cols.includes('teacher_id')) row.teacher_id = currentUserId;
+        if (cols && cols.includes('created_by')) row.created_by = currentUserId;
       }
       return row;
     });
@@ -4084,7 +4119,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       message.includes('column') ||
       message.includes('schema cache')
     );
-    if (schemaIssue) return saveNotesRowByRow(list, classeId, trimestre);
+    if (schemaIssue && !message.includes('recorded_by')) return saveNotesRowByRow(list, classeId, trimestre);
     return result;
   }
 
@@ -4126,10 +4161,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (has('classe_id')) base.classe_id = classeId;
     if (has('bareme') && bareme != null) base.bareme = bareme;
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
-    if (currentUserId && cols) {
-      if (cols.includes('recorded_by')) base.recorded_by = currentUserId;
-      if (cols.includes('teacher_id')) base.teacher_id = currentUserId;
-      if (cols.includes('created_by')) base.created_by = currentUserId;
+    if (currentUserId) {
+      if (!cols || cols.includes('recorded_by')) base.recorded_by = currentUserId;
+      if (cols && cols.includes('teacher_id')) base.teacher_id = currentUserId;
+      if (cols && cols.includes('created_by')) base.created_by = currentUserId;
     }
 
     // 2) Schéma connu -> insert direct, sinon update de la ligne existante
