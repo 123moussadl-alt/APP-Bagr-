@@ -8,7 +8,7 @@ import { sortStudents } from './students.js';
 import { effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
 import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
-import { normalizeConseilClassLabel } from './teachers.js';
+import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
 function round1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
 function clampPct(v) {
@@ -367,7 +367,9 @@ export function renderBilanTrimestrielHTML({
       : [classColumn, ...Object.keys(conseilByClass || {})
         .filter(label => label !== '__existingClassLabels')
         .map(normalizeConseilClassLabel)]
-  )).filter(Boolean);
+  )).filter(Boolean).sort((left, right) =>
+    CONSEIL_CLASS_LABELS.indexOf(left) - CONSEIL_CLASS_LABELS.indexOf(right)
+  );
 
   return `
     <style>
@@ -389,6 +391,8 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .synthese-teacher-signature { min-height:34px !important; padding:2px !important; }
       .synthese-sheet .synthese-teacher-signature img { max-height:22px !important; }
       .synthese-sheet .digital-signature-person { font-size:7pt !important; }
+      .synthese-sheet .digital-signature-ink { min-height:12px !important; height:auto !important; margin:0 auto !important; }
+      .synthese-sheet .digital-signature-people { gap:4px !important; }
       @media print {
         @page { size:A4 landscape; margin:5mm; }
         .synthese-sheet { page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }

@@ -832,8 +832,6 @@ export function setupTitulaire(container, state, render, supabase) {
     const eleveKey = sample.eleve_id !== undefined ? 'eleve_id' : (sample.student_id !== undefined ? 'student_id' : 'eleve_id');
     const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
     const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
-    const hasNoteCol = (name) => (notes || []).some(n => n && Object.prototype.hasOwnProperty.call(n, name));
-    const authorKeys = ['recorded_by', 'teacher_id', 'created_by'].filter(hasNoteCol);
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => { map[`${n[eleveKey]}:${n[matKey]}`] = n; });
@@ -842,18 +840,18 @@ export function setupTitulaire(container, state, render, supabase) {
       const n = map[key];
       const v = n ? n[noteKey] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = n && authorKeys
-        .map(key => n[key])
-        .find(value => value !== undefined && value !== null && value !== '');
-      const locked = !!(v !== undefined && v !== null && v !== '' && authorId && String(authorId) !== currentUserId);
+      const authorId = n && (n.recorded_by || n.teacher_id || n.created_by) || null;
+      const hasNumericGrade = v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
+      const locked = !!(hasNumericGrade && authorId && String(authorId) !== currentUserId);
       const cell = input.parentElement;
       const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
       if (oldIndicator) oldIndicator.remove();
       if (locked) {
         input.readOnly = true;
-        input.disabled = false;
-        input.title = 'Saisi par un autre agent — modification interdite';
+        input.disabled = true;
+        input.title = 'Note déjà saisie par un autre agent — modification interdite';
         input.style.backgroundColor = '#f1f5f9';
+        input.style.color = '#475569';
         input.style.cursor = 'not-allowed';
         input.dataset.lockedByOther = '1';
         if (cell) {
@@ -870,6 +868,8 @@ export function setupTitulaire(container, state, render, supabase) {
         input.disabled = false;
         input.removeAttribute('title');
         input.style.backgroundColor = '';
+        const student = students.find(item => String(item.id) === String(input.dataset.student));
+        input.style.color = student && isFemaleStudent(student) ? '#dc2626' : '';
         input.style.cursor = '';
         delete input.dataset.lockedByOther;
       }
@@ -3085,8 +3085,6 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       .eq('classe_id', evalClass.id)
       .eq('trimestre', term);
     const subjectKey = String(evalSubjectId);
-    const hasNoteCol = (name) => (notes || []).some(n => n && Object.prototype.hasOwnProperty.call(n, name));
-    const authorKeys = ['recorded_by', 'teacher_id', 'created_by'].filter(hasNoteCol);
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => {
@@ -3101,18 +3099,18 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const row = map[String(input.dataset.student)];
       const v = row ? row[noteCol] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = row && authorKeys
-        .map(key => row[key])
-        .find(value => value !== undefined && value !== null && value !== '');
-      const locked = !!(v !== undefined && v !== null && v !== '' && authorId && String(authorId) !== currentUserId);
+      const authorId = row && (row.recorded_by || row.teacher_id || row.created_by) || null;
+      const hasNumericGrade = v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
+      const locked = !!(hasNumericGrade && authorId && String(authorId) !== currentUserId);
       const cell = input.parentElement;
       const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
       if (oldIndicator) oldIndicator.remove();
       if (locked) {
         input.readOnly = true;
-        input.disabled = false;
-        input.title = 'Saisi par un autre agent — modification interdite';
+        input.disabled = true;
+        input.title = 'Note déjà saisie par un autre agent — modification interdite';
         input.style.backgroundColor = '#f1f5f9';
+        input.style.color = '#475569';
         input.style.cursor = 'not-allowed';
         input.dataset.lockedByOther = '1';
         if (cell) {
@@ -3129,6 +3127,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         input.disabled = false;
         input.removeAttribute('title');
         input.style.backgroundColor = '';
+        const student = evalStudents.find(item => String(item.id) === String(input.dataset.student));
+        input.style.color = student && isFemaleStudent(student) ? '#dc2626' : '';
         input.style.cursor = '';
         delete input.dataset.lockedByOther;
       }
@@ -4169,7 +4169,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       // Migration 006 ajoute recorded_by; use it for an empty table whose
       // columns cannot be inferred from rows.
       if (currentUserId) {
-        if (!cols || cols.includes('recorded_by')) row.recorded_by = currentUserId;
+        row.recorded_by = currentUserId;
         if (cols && cols.includes('teacher_id')) row.teacher_id = currentUserId;
         if (cols && cols.includes('created_by')) row.created_by = currentUserId;
       }
@@ -4241,7 +4241,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (has('bareme') && bareme != null) base.bareme = bareme;
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     if (currentUserId) {
-      if (!cols || cols.includes('recorded_by')) base.recorded_by = currentUserId;
+      base.recorded_by = currentUserId;
       if (cols && cols.includes('teacher_id')) base.teacher_id = currentUserId;
       if (cols && cols.includes('created_by')) base.created_by = currentUserId;
     }

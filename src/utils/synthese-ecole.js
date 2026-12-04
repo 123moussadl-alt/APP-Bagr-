@@ -80,9 +80,22 @@ export function filterExistingClasses(classesData) {
   return (classesData || []).filter(item => item && item.cls && item.cls.id != null && item.cls.id !== '');
 }
 
+function schoolClassOrder(cls) {
+  const label = String(cls && (cls.level || cls.niveau || cls.name || cls.nom) || '').toUpperCase();
+  const level = SCHOOL_LEVELS.find(value => new RegExp(`\\b${value}\\b`).test(label));
+  const index = level ? SCHOOL_LEVELS.indexOf(level) : SCHOOL_LEVELS.length;
+  return index;
+}
+
 export function computeSchoolTermSynthesis(classesData, term) {
   const existing = filterExistingClasses(classesData);
-  const rows = existing.map(classData => {
+  const orderedExisting = existing
+    .map((classData, index) => ({ classData, index }))
+    .sort((left, right) =>
+      schoolClassOrder(left.classData.cls) - schoolClassOrder(right.classData.cls) || left.index - right.index
+    )
+    .map(item => item.classData);
+  const rows = orderedExisting.map(classData => {
     const level = String(classData.cls.level || classData.cls.name || '').trim().toUpperCase();
     const row = {
       level,
