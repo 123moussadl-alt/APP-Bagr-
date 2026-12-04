@@ -3099,16 +3099,16 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const row = map[String(input.dataset.student)];
       const v = row ? row[noteCol] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = row && (row.recorded_by || row.teacher_id || row.created_by) || null;
-      const hasNumericGrade = v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
-      const locked = !!(hasNumericGrade && authorId && String(authorId) !== currentUserId);
+      const authorId = row && row.recorded_by;
+      const hasGrade = v !== undefined && v !== null && v !== '';
+      const locked = !!(hasGrade && authorId && String(authorId) !== currentUserId);
       const cell = input.parentElement;
       const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
       if (oldIndicator) oldIndicator.remove();
       if (locked) {
         input.readOnly = true;
         input.disabled = true;
-        input.title = 'Note déjà saisie par un autre agent — modification interdite';
+        input.title = 'Note saisie par un autre agent — lecture seule';
         input.style.backgroundColor = '#f1f5f9';
         input.style.color = '#475569';
         input.style.cursor = 'not-allowed';
