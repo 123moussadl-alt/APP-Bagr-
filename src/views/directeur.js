@@ -2462,6 +2462,52 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
             #schoolTermSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
             #schoolTermSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child table,
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table,
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel,
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel table,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child table { border:0 !important; background:transparent !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child td,
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table td,
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel th,
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child th,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td { border:0 !important; background:transparent !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child tbody tr:not(:first-child) td,
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table tbody td,
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td { border-bottom:1px dotted #475569 !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead,
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead tr { display:block !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th { display:none !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th:first-child { display:block !important; text-align:left !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th:first-child:after { content:" (≥ 5/10)"; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child tr { background:transparent !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type tbody tr { display:grid !important; grid-template-columns:1fr auto 1fr !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type tbody td { display:block !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type td:nth-child(3):before { content:"soit "; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:nth-of-type(2) td { text-align:left !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:nth-of-type(2) td:last-child { text-align:right !important; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel table { display:block !important; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel thead { display:none !important; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel tbody,
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel tbody tr { display:block !important; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td { display:flex !important; justify-content:space-between !important; gap:2mm !important; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td:nth-child(1):before { content:"Discipline"; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td:nth-child(2):before { content:"% de début"; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td:nth-child(3):before { content:"% du trimestre"; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td:nth-child(4):before { content:"Ecart"; }
+            #schoolTermSheet .synthese-sheet .synthese-pai-panel td:nth-child(5):before { content:"Décision"; }
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child table,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child tbody,
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child tr { display:block !important; }
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td { display:inline-block !important; }
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td:first-child { width:70% !important; }
+            #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td:last-child { width:30% !important; text-align:right !important; }
+            #schoolTermSheet .synthese-sheet .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { border:0 !important; border-bottom:1px dotted #475569 !important; }
+            #schoolTermSheet .synthese-sheet .director-stamp-inline,
+            #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { display:none !important; }
             #schoolTermSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
           </style>` : ''}</div>
       `;

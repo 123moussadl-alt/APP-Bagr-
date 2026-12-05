@@ -2187,6 +2187,52 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
             #syntheseSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
             #syntheseSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child table,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel table,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child table { border:0 !important; background:transparent !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child td,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table td,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel th,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child th,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td { border:0 !important; background:transparent !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child tbody tr:not(:first-child) td,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table tbody td,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td { border-bottom:1px dotted #475569 !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead tr { display:block !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th { display:none !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th:first-child { display:block !important; text-align:left !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th:first-child:after { content:" (≥ 5/10)"; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child tr { background:transparent !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type tbody tr { display:grid !important; grid-template-columns:1fr auto 1fr !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type tbody td { display:block !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type td:nth-child(3):before { content:"soit "; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:nth-of-type(2) td { text-align:left !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table:nth-of-type(2) td:last-child { text-align:right !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel table { display:block !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel thead { display:none !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel tbody,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel tbody tr { display:block !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td { display:flex !important; justify-content:space-between !important; gap:2mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td:nth-child(1):before { content:"Discipline"; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td:nth-child(2):before { content:"% de début"; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td:nth-child(3):before { content:"% du trimestre"; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td:nth-child(4):before { content:"Ecart"; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td:nth-child(5):before { content:"Décision"; }
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child table,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child tbody,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child tr { display:block !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td { display:inline-block !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td:first-child { width:70% !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td:last-child { width:30% !important; text-align:right !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { border:0 !important; border-bottom:1px dotted #475569 !important; }
+            #syntheseSheet .synthese-sheet .director-stamp-inline,
+            #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { display:none !important; }
             #syntheseSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
           </style>
         </div>
