@@ -15,7 +15,7 @@ import {
 import { openPreview } from '../utils/preview.js';
 import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import {
-  renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
+  renderSyntheseHTML, renderBilanTrimestrielHTML, openBilanTrimestrielPrintWindow, computeSubjectRows, computeClassAverageSummary,
   computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs, applyPaiToSheet
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
@@ -2129,7 +2129,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <button class="btn" data-action="csv-synth">📥 Excel/CSV</button>
           <button class="btn" data-action="synth-pdf">📄 Exporter en PDF</button>
           <button class="btn secondary" data-action="synth-word">📝 Exporter en Word (.doc)</button>
-          <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+          <button class="btn secondary" data-action="synth-print">🖨️ Imprimer / PDF</button>
         </div>
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
         ${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}
@@ -2247,12 +2247,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       syntheseHeader.children[1].append(classHeading);
     }
 
-    wirePDFExportButton(
-      viewContainer.querySelector('[data-action="synth-pdf"]'),
-      () => viewContainer.querySelector('#syntheseSheet'),
-      `fiche_synthese_T${term}.pdf`,
-      { orientation: 'portrait', format: 'a4', margin: 10 }
+    const printBilan = () => openBilanTrimestrielPrintWindow(
+      viewContainer.querySelector('#syntheseSheet'),
+      `BILAN Trimestriel T${term}`
     );
+    viewContainer.querySelector('[data-action="synth-pdf"]')?.addEventListener('click', printBilan);
+    viewContainer.querySelector('[data-action="synth-print"]')?.addEventListener('click', printBilan);
     wireWordExportButton(
       viewContainer.querySelector('[data-action="synth-word"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
@@ -4627,7 +4627,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (sheet && currentSynthese) {
         const previewSheet = sheet.cloneNode(true);
         previewSheet.querySelectorAll('.no-print, button').forEach(node => node.remove());
-        openPreview({ title: 'Fiche Synthèse Trimestrielle', html: previewSheet.innerHTML, onPrint: () => window.print(), onCSV: exportSynthCSV });
+        openPreview({
+          title: 'Fiche Synthèse Trimestrielle',
+          html: previewSheet.innerHTML,
+          onPrint: () => openBilanTrimestrielPrintWindow(sheet, 'Fiche Synthèse Trimestrielle'),
+          onCSV: exportSynthCSV
+        });
       }
     }
     else if (action === 'csv-synth') exportSynthCSV();

@@ -16,7 +16,7 @@ import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/t
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { stampHTMLForProfile } from '../utils/stamp.js';
 import {
-  computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, computeBilanNumbers,
+  computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, openBilanTrimestrielPrintWindow, computeBilanNumbers,
   renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
@@ -306,13 +306,18 @@ export function setupDirecteur(container, state, render, supabase) {
       if (sheet) openPreview({
         title: 'Synthèse Trimestrielle de l’École',
         html: sheet.innerHTML,
-        onPrint: printPage,
+        onPrint: schoolTermMode === 'class'
+          ? () => openBilanTrimestrielPrintWindow(sheet, `BILAN Trimestriel T${schoolTerm}`)
+          : printPage,
         onCSV: exportSchoolTermCSV
       });
       return;
     }
     if (e.target.closest('[data-action="school-term-print"]')) {
-      window.print();
+      openBilanTrimestrielPrintWindow(
+        viewContainer.querySelector('#schoolTermSheet'),
+        `BILAN Trimestriel T${schoolTerm}`
+      );
       return;
     }
     if (e.target.closest('[data-action="school-term-excel"]')) {
@@ -2548,12 +2553,18 @@ const synScopeKey = 'dir';
           filenameBase: `tableau_synoptique_${String(school.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
         });
       } else {
-        wirePDFExportButton(
-          viewContainer.querySelector('#schoolTermPdf'),
-          sheet,
-          `synthese_ecole_${term}_directeur.pdf`,
-          { orientation, format: 'a4', margin }
-        );
+        if (mode === 'class') {
+          viewContainer.querySelector('#schoolTermPdf')?.addEventListener('click', () => {
+            openBilanTrimestrielPrintWindow(sheet, `BILAN Trimestriel T${term}`);
+          });
+        } else {
+          wirePDFExportButton(
+            viewContainer.querySelector('#schoolTermPdf'),
+            sheet,
+            `synthese_ecole_${term}_directeur.pdf`,
+            { orientation, format: 'a4', margin }
+          );
+        }
         wireWordExportButton(
           viewContainer.querySelector('#schoolTermWord'),
           sheet,

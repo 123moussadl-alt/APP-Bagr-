@@ -602,6 +602,197 @@ export function renderBilanTrimestrielHTML({
     </div>`;
 }
 
+export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Trimestriel') {
+  const source = sheetElement && (
+    sheetElement.matches('.synthese-sheet')
+      ? sheetElement
+      : sheetElement.querySelector('.synthese-sheet')
+  );
+  if (!source) {
+    alert('La fiche BILAN Trimestriel est introuvable.');
+    return;
+  }
+
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) {
+    alert('Autorisez les fenêtres contextuelles pour imprimer la fiche BILAN Trimestriel.');
+    return;
+  }
+
+  const copy = source.cloneNode(true);
+  const header = copy.querySelector('.synthese-header');
+  const reportTitle = copy.querySelector('.synthese-title');
+  const overview = copy.querySelector('.synthese-overview');
+  const averageDistribution = copy.querySelector('.synthese-average-distribution');
+  const averageLayout = copy.querySelector('.synthese-average-layout');
+  const difficulties = copy.querySelector('.synthese-difficulties');
+  const signatures = copy.querySelector('.synthese-signatures');
+  const summary = overview && overview.children[0];
+  const subjects = overview && overview.children[1];
+
+  if (!header || !reportTitle || !summary || !subjects || !averageDistribution || !averageLayout || !difficulties || !signatures) {
+    printWindow.close();
+    alert('La fiche BILAN Trimestriel est incomplète et ne peut pas être imprimée.');
+    return;
+  }
+
+  const doc = document;
+  const sheet = doc.createElement('main');
+  sheet.className = 'sheet';
+
+  const zone1 = doc.createElement('header');
+  zone1.className = 'zone zone-header';
+  zone1.append(header, reportTitle);
+
+  const zone2 = doc.createElement('section');
+  zone2.className = 'zone zone-middle';
+  const leftColumn = doc.createElement('div');
+  leftColumn.className = 'left-column';
+  leftColumn.append(summary, averageDistribution, averageLayout);
+  const rightColumn = doc.createElement('div');
+  rightColumn.className = 'right-column';
+  rightColumn.append(subjects);
+  zone2.append(leftColumn, rightColumn);
+
+  const zone3 = doc.createElement('footer');
+  zone3.className = 'zone zone-footer';
+  const difficultyInput = difficulties.querySelector('textarea');
+  if (difficultyInput) {
+    const savedText = doc.createElement('div');
+    savedText.className = 'difficulty-entry';
+    savedText.textContent = difficultyInput.value;
+    difficultyInput.replaceWith(savedText);
+  }
+  Array.from(difficulties.children).slice(1).forEach(line => line.classList.add('difficulty-writing-line'));
+  while (difficulties.querySelectorAll('.difficulty-writing-line').length < 2) {
+    const line = doc.createElement('div');
+    line.className = 'difficulty-writing-line';
+    difficulties.append(line);
+  }
+
+  signatures.querySelectorAll('.director-stamp-inline, .digital-signature-stamp, .blue-circular-stamp').forEach(stamp => stamp.remove());
+  const directorCaption = signatures.lastElementChild
+    && signatures.lastElementChild.children[1]
+    && signatures.lastElementChild.children[1].firstElementChild
+    && signatures.lastElementChild.children[1].firstElementChild.firstElementChild;
+  if (directorCaption) directorCaption.textContent = "Monsieur le Directeur de l'école";
+  const directorSignature = signatures.querySelector('.synthese-director-signature');
+  if (directorSignature && directorSignature.parentElement) {
+    const stampSpace = doc.createElement('div');
+    stampSpace.className = 'physical-stamp-space';
+    directorSignature.parentElement.append(stampSpace);
+  }
+  zone3.append(difficulties, signatures);
+  sheet.append(zone1, zone2, zone3);
+
+  const printCSS = `
+    @page { size: A4 portrait; margin: 10mm; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; color: #000; background: #fff; }
+    body { width: 190mm; margin: 0 auto; }
+    .sheet { width: 100%; min-height: 275mm; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: "Times New Roman", serif; font-size: 11.5pt; color: #000; page-break-inside: avoid; break-inside: avoid; overflow: visible; }
+    .zone-header { flex: 0 0 auto; }
+    .synthese-header { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 5mm !important; padding: 0 0 2mm !important; border-bottom: 1px solid #000 !important; }
+    .synthese-header > div { min-width: 0 !important; flex: 1 !important; font-family: "Times New Roman", serif !important; font-size: 9.5pt !important; line-height: 1.2 !important; text-align: left !important; }
+    .synthese-header > div:last-child { align-items: flex-end !important; text-align: right !important; }
+    .synthese-header strong { font-size: 9.5pt !important; }
+    .synthese-class-heading { display: block !important; margin-top: 1mm !important; }
+    .synthese-title { width: 100% !important; margin: 3mm 0 2mm !important; text-align: center !important; font-size: 13pt !important; line-height: 1.2 !important; }
+    .synthese-title strong { font-size: 13pt !important; }
+    .zone-middle { display: grid; grid-template-columns: 44% 54%; gap: 2%; align-items: start; flex: 1 0 auto; min-height: 0; }
+    .left-column, .right-column { min-width: 0; }
+    .left-column { display: flex; flex-direction: column; gap: 2mm; font-size: 8.5pt; line-height: 1.2; }
+    .left-column > div:first-child > div:first-child { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 2mm !important; margin: 0 0 1mm !important; }
+    .left-column table { width: 100% !important; border-collapse: collapse !important; table-layout: fixed !important; font-size: 8.2pt !important; }
+    .left-column > div:first-child > div:first-child table,
+    .left-column > div:first-child > table:first-of-type,
+    .synthese-pai-panel,
+    .synthese-pai-panel table,
+    .synthese-average-layout > section:last-child,
+    .synthese-average-layout > section:last-child table { border: 0 !important; background: transparent !important; }
+    .left-column > div:first-child > div:first-child th,
+    .left-column > div:first-child > div:first-child td,
+    .left-column > div:first-child > table:first-of-type th,
+    .left-column > div:first-child > table:first-of-type td,
+    .synthese-pai-panel th, .synthese-pai-panel td,
+    .synthese-average-layout > section:last-child th,
+    .synthese-average-layout > section:last-child td { border: 0 !important; background: transparent !important; padding: 1.2mm 1mm !important; line-height: 1.15 !important; }
+    .left-column > div:first-child > div:first-child tbody tr:not(:first-child) td,
+    .left-column > div:first-child > table:first-of-type tbody td,
+    .synthese-pai-panel td,
+    .synthese-average-layout > section:last-child td { border-bottom: 1px dotted #475569 !important; }
+    .left-column > div:first-child > table:first-of-type thead th:not(:first-child) { display: none !important; }
+    .left-column > div:first-child > table:first-of-type thead th:first-child { text-align: left !important; }
+    .left-column > div:first-child > table:first-of-type thead th:first-child::after { content: " (≥ 5/10)"; }
+    .left-column > div:first-child > table:first-of-type tbody tr { display: grid !important; grid-template-columns: 1fr auto auto !important; }
+    .left-column > div:first-child > table:first-of-type tbody td { display: block !important; }
+    .left-column > div:first-child > table:first-of-type tbody td:nth-child(3)::before { content: "soit "; }
+    .synthese-mini-table { margin: 0 !important; }
+    .synthese-mini-table td { padding: 1.2mm 1mm !important; line-height: 1.15 !important; }
+    .synthese-average-distribution { width: 100% !important; margin: 0 !important; padding: 1.5mm !important; border: 1px solid #000 !important; background: #fff !important; }
+    .synthese-average-distribution > div:first-child { margin-bottom: 1mm !important; font-size: 8.5pt !important; }
+    .synthese-average-table { table-layout: fixed !important; font-size: 7pt !important; }
+    .synthese-average-table td { padding: 1mm .5mm !important; line-height: 1.05 !important; white-space: normal !important; }
+    .synthese-average-layout { display: flex !important; flex-direction: column !important; gap: 1.5mm !important; width: 100% !important; margin: 0 !important; }
+    .synthese-pai-panel, .synthese-average-layout > section:last-child { box-sizing: border-box !important; width: 100% !important; flex: none !important; padding: 0 !important; }
+    .synthese-pai-panel > div:first-child { margin-bottom: 1mm !important; font-size: 8.5pt !important; }
+    .synthese-pai-panel table { font-size: 7.3pt !important; }
+    .synthese-pai-panel thead { display: none !important; }
+    .synthese-pai-panel tbody, .synthese-pai-panel tbody tr { display: block !important; }
+    .synthese-pai-panel td { display: flex !important; justify-content: space-between !important; gap: 2mm !important; overflow-wrap: anywhere !important; }
+    .synthese-pai-panel td:nth-child(1)::before { content: "Discipline"; }
+    .synthese-pai-panel td:nth-child(2)::before { content: "% de début"; }
+    .synthese-pai-panel td:nth-child(3)::before { content: "% du trimestre"; }
+    .synthese-pai-panel td:nth-child(4)::before { content: "Écart"; }
+    .synthese-pai-panel td:nth-child(5)::before { content: "Décision"; }
+    .synthese-average-layout > section:last-child table,
+    .synthese-average-layout > section:last-child tbody,
+    .synthese-average-layout > section:last-child tr { display: block !important; }
+    .synthese-average-layout > section:last-child td { display: inline-block !important; }
+    .synthese-average-layout > section:last-child td:first-child { width: 70% !important; }
+    .synthese-average-layout > section:last-child td:last-child { width: 30% !important; text-align: right !important; }
+    .right-column > div:first-child { margin: 0 0 1.5mm !important; text-align: center !important; font-size: 9pt !important; line-height: 1.2 !important; }
+    .right-column table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; border: 1px solid #000 !important; font-size: 7pt !important; }
+    .right-column th, .right-column td { border: 1px solid #000 !important; padding: .8mm .5mm !important; line-height: 1.1 !important; white-space: normal !important; overflow-wrap: break-word !important; }
+    .right-column thead th[colspan="2"] { width: 24% !important; }
+    .right-column thead tr:first-child th:first-child,
+    .right-column tbody td:first-child { width: 28% !important; }
+    .right-column thead tr:nth-child(2) th,
+    .right-column tbody td:not(:first-child) { width: 12% !important; }
+    .zone-footer { display: flex; flex-direction: column; justify-content: flex-end; gap: 2mm; margin-top: 4mm; }
+    .synthese-difficulties { width: 100% !important; margin: 0 !important; text-align: left !important; font-size: 8.5pt !important; }
+    .synthese-difficulties > div:first-child { margin-bottom: 1mm !important; }
+    .difficulty-entry { min-height: 5mm; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px dotted #475569; }
+    .difficulty-writing-line { min-height: 5mm !important; border-bottom: 1px dotted #475569 !important; }
+    .synthese-signatures { margin: 1mm 0 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .synthese-signatures > div:first-child { font-size: 9.5pt !important; }
+    .synthese-signatures > div:nth-child(2) { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(18mm, 1fr)) !important; gap: 1.5mm !important; margin: 1mm 0 3mm !important; font-size: 8pt !important; }
+    .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { min-height: 10mm !important; padding: 1mm !important; border: 0 !important; border-bottom: 1px dotted #475569 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .synthese-teacher-signature img { max-height: 8mm !important; }
+    .synthese-signatures > div:last-child { display: flex !important; justify-content: space-between !important; gap: 8mm !important; margin-top: 10px !important; min-height: 65px !important; }
+    .synthese-signatures > div:last-child > div { flex: 1 !important; min-width: 0 !important; text-align: center !important; }
+    .synthese-signatures > div:last-child > div > div:first-child { min-height: 5mm; padding-top: 1mm !important; border-top: 1px solid #333 !important; }
+    .synthese-director-signature { min-height: 8mm !important; font-size: 11.5pt !important; }
+    .synthese-director-signature img { max-height: 12mm !important; }
+    .digital-signature-person { font-size: 11.5pt !important; }
+    .digital-signature-ink { min-height: 8mm !important; }
+    .physical-stamp-space { min-height: 15mm; }
+    .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
+    @media print {
+      html, body { width: 190mm; margin: 0 auto; }
+      .sheet { min-height: 275mm; }
+    }
+  `;
+  const printDoc = printWindow.document;
+  printDoc.open();
+  printDoc.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${printCSS}</style></head><body>${sheet.outerHTML}</body></html>`);
+  printDoc.close();
+  printWindow.focus();
+  window.setTimeout(() => {
+    if (!printWindow.closed) printWindow.print();
+  }, 250);
+}
+
 
 /** Met à jour à chaud les cellules PAI de la feuille (Discipline, taux, écart, décision). */
 export function applyPaiToSheet(sheetEl, pai) {
