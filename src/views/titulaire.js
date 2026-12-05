@@ -2137,45 +2137,82 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       <div class="card" style="margin-top:16px">
         <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}
           <style>
-            @page { size: A4 landscape; margin: 10mm; }
-            #syntheseSheet { display:flex !important; flex-direction:column !important; justify-content:space-between !important; min-height:190mm !important; margin:0 !important; }
-            #syntheseSheet .synthese-sheet { box-sizing:border-box !important; display:flex !important; flex-direction:column !important; justify-content:space-between !important; width:277mm !important; max-width:277mm !important; min-height:190mm !important; padding:0 !important; font:11px Arial,sans-serif !important; line-height:1.3 !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
-            #syntheseSheet .synthese-sheet table { width:100% !important; font-size:11px !important; }
-            #syntheseSheet .synthese-sheet th,
-            #syntheseSheet .synthese-sheet td { padding:5px 6px !important; font-size:11px !important; line-height:1.3 !important; white-space:normal !important; overflow-wrap:anywhere !important; }
-            #syntheseSheet .synthese-sheet .synthese-header > div,
-            #syntheseSheet .synthese-sheet .synthese-header strong { font-size:14px !important; line-height:1.3 !important; }
-            #syntheseSheet .synthese-sheet .synthese-title { margin:4px 0 !important; font-size:14px !important; line-height:1.3 !important; }
-            #syntheseSheet .synthese-sheet .synthese-title strong { font-size:14px !important; }
-            #syntheseSheet .synthese-sheet > div { margin-top:4px !important; margin-bottom:4px !important; }
-            #syntheseSheet .synthese-sheet .synthese-overview { gap:8px !important; }
-            #syntheseSheet .synthese-sheet .synthese-average-layout { gap:8px !important; margin-bottom:4px !important; }
-            #syntheseSheet .synthese-sheet .synthese-signatures { margin-top:8px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
-            #syntheseSheet .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:6px !important; margin:4px 0 6px !important; }
-            #syntheseSheet .synthese-sheet .synthese-teacher-signature { min-height:38px !important; padding:4px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
-            #syntheseSheet .synthese-sheet .synthese-teacher-signature img,
-            #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { max-height:24px !important; }
-            #syntheseSheet .synthese-sheet .digital-signature-person { font-size:11px !important; }
-            #syntheseSheet .synthese-sheet .digital-signature-ink { min-height:14px !important; }
-            #syntheseSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:32px !important; height:32px !important; min-width:32px !important; min-height:32px !important; }
-            #syntheseSheet .synthese-sheet .synthese-difficulties { margin:5px auto !important; }
+            @page { size: A4 portrait; margin: 10mm; }
+            #syntheseSheet { display:flex !important; flex-direction:column !important; justify-content:space-between !important; min-height:277mm !important; margin:0 !important; }
+            #syntheseSheet .synthese-sheet { box-sizing:border-box !important; display:grid !important; grid-template-columns:minmax(0,45fr) minmax(0,55fr) !important; grid-template-areas:"header header" "title title" "summary subjects" "distribution subjects" "pai subjects" "difficulties difficulties" "signatures signatures" !important; grid-template-rows:auto auto auto auto auto auto auto !important; align-content:space-between !important; gap:1.5mm 2mm !important; width:190mm !important; max-width:190mm !important; min-height:277mm !important; padding:0 !important; font:9px Arial,sans-serif !important; line-height:1.15 !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+            #syntheseSheet .synthese-sheet .synthese-header { grid-area:header !important; display:flex !important; position:relative !important; gap:4mm !important; padding-bottom:2mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-header > div { min-width:0 !important; font-size:10px !important; line-height:1.2 !important; }
+            #syntheseSheet .synthese-sheet .synthese-header strong { font-size:10px !important; line-height:1.2 !important; }
+            #syntheseSheet .synthese-sheet .synthese-class-heading { display:block !important; margin-top:1mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-title { grid-area:title !important; margin:1mm 0 2mm !important; font-size:12px !important; line-height:1.2 !important; }
+            #syntheseSheet .synthese-sheet .synthese-title strong { font-size:13px !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview { display:contents !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child { grid-area:summary !important; min-width:0 !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) { grid-area:subjects !important; grid-row:3 / span 3 !important; min-width:0 !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child { grid-template-columns:1fr 1fr !important; gap:1mm !important; margin-bottom:1mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child table { table-layout:fixed !important; font-size:9px !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child th,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:first-child td { padding:1px 2px !important; font-size:9px !important; line-height:1.12 !important; }
+            #syntheseSheet .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:9px !important; line-height:1.15 !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) > div:first-child { font-size:10px !important; line-height:1.2 !important; margin-bottom:1mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) table { table-layout:fixed !important; font-size:9px !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) th,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) td { padding:1px 1.5px !important; font-size:9px !important; line-height:1.08 !important; overflow-wrap:anywhere !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) th:first-child,
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) td:first-child { width:27% !important; }
+            #syntheseSheet .synthese-sheet > div:nth-of-type(4) { display:contents !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-distribution { grid-area:distribution !important; margin:0 !important; padding:1mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-distribution > div:first-child { font-size:8.5px !important; margin-bottom:1px !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-table { table-layout:fixed !important; font-size:7.5px !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-table td { padding:1px !important; font-size:7.5px !important; line-height:1.05 !important; white-space:nowrap !important; }
+            #syntheseSheet .synthese-sheet .synthese-average-layout { grid-area:pai !important; display:flex !important; flex-direction:column !important; gap:1mm !important; width:100% !important; margin:0 !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel,
+            #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child { box-sizing:border-box !important; width:100% !important; flex:none !important; padding:1mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel > div:first-child { font-size:8.5px !important; margin-bottom:1px !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel table { table-layout:fixed !important; font-size:8px !important; }
+            #syntheseSheet .synthese-sheet .synthese-pai-panel th,
+            #syntheseSheet .synthese-sheet .synthese-pai-panel td { padding:1px !important; font-size:8px !important; line-height:1.08 !important; overflow-wrap:anywhere !important; }
+            #syntheseSheet .synthese-sheet .synthese-difficulties { grid-area:difficulties !important; width:100% !important; margin:1mm 0 !important; font-size:9px !important; }
+            #syntheseSheet .synthese-sheet .synthese-difficulties textarea { height:10mm !important; min-height:10mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures { grid-area:signatures !important; margin:1mm 0 0 !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:first-child { font-size:10px !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:nth-child(2) { grid-template-columns:repeat(auto-fit,minmax(22mm,1fr)) !important; gap:1mm !important; margin:1mm 0 2mm !important; font-size:8.5px !important; }
+            #syntheseSheet .synthese-sheet .synthese-teacher-signature { min-height:14mm !important; padding:1mm !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+            #syntheseSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child { gap:8mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child { font-size:0 !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Monsieur le Directeur de l'école"; font-size:9px !important; }
+            #syntheseSheet .synthese-sheet .digital-signature-person { font-size:9.5px !important; }
+            #syntheseSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
+            #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
+            #syntheseSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
+            #syntheseSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
             #syntheseSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
           </style>
         </div>
       </div>`;
 
+    const syntheseHeader = viewContainer.querySelector('#syntheseSheet .synthese-header');
+    const classHeading = syntheseHeader && syntheseHeader.children[0]
+      ? syntheseHeader.children[0].querySelector('strong:last-of-type')
+      : null;
+    if (classHeading && syntheseHeader.children[1]) {
+      classHeading.classList.add('synthese-class-heading');
+      syntheseHeader.children[1].append(classHeading);
+    }
+
     wirePDFExportButton(
       viewContainer.querySelector('[data-action="synth-pdf"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
       `fiche_synthese_T${term}.pdf`,
-      { orientation: 'landscape', format: 'a4', margin: 10 }
+      { orientation: 'portrait', format: 'a4', margin: 10 }
     );
     wireWordExportButton(
       viewContainer.querySelector('[data-action="synth-word"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
       `fiche_synthese_T${term}.doc`,
       `Fiche Synthèse Trimestrielle T${term}`,
-      { orientation: 'landscape' }
+      { orientation: 'portrait' }
     );
     const sel = viewContainer.querySelector('#synthTerm');
     if (sel) sel.addEventListener('change', () => renderSynthese());
