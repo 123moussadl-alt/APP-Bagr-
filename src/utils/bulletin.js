@@ -5,6 +5,7 @@
 
 import { esc } from './format.js';
 import { sortStudents } from './students.js';
+import { signatureImageHTML, signatureUrlForProfile } from './signature.js';
 
 function findNote(notes, eleveId, matiereId, term) {
   if (!notes) return null;
@@ -115,6 +116,14 @@ const TRIMESTER_BULLETIN_STYLE = `
 </style>`;
 
 export function renderBulletinsHTML({ students, subjects, notes, term, className, schoolName, teacherName, teacherSigners }) {
+  const teacherSignatures = (Array.isArray(teacherSigners) ? teacherSigners : [])
+    .map(person => signatureImageHTML(
+      signatureUrlForProfile(person),
+      'Signature du Maître',
+      'display:block;margin:2px auto;max-height:34px;width:auto;height:auto;object-fit:contain;'
+    ))
+    .filter(Boolean)
+    .join('');
   const stats = sortStudents(students).filter(s => s.status !== 'A').map(s => {
     let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
     const rows = subjects.map(sub => {
@@ -159,7 +168,7 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
       const noteTxt = row.note != null ? (esc(row.note) + ' / ' + esc(row.sub.max)) : '—';
       return '<tr>' +
         '<td style="border:1px solid #333;padding:6px">' + esc(row.sub.name) + '</td>' +
-        '<td style="border:1px solid #333;padding:6px;text-align:center">' + noteTxt + '</td>' +
+        '<td style="border:1px solid #333;padding:6px;text-align:center;font-weight:700">' + noteTxt + '</td>' +
         '</tr>';
     }).join('') || '<tr><td colspan="2" style="border:1px solid #333;padding:6px;text-align:center">Aucune matière</td></tr>';
     const printExact = '-webkit-print-color-adjust:exact;print-color-adjust:exact';
@@ -203,12 +212,14 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
         <div style="margin-top:8px;font-size:10.5px;font-weight:700">
           Appréciation : <span style="color:#1d4ed8">${esc(appreciationFor(x.moy))}</span>
         </div>
-        <div style="display:flex;justify-content:space-between;margin-top:26px">
+        <div style="display:flex;justify-content:space-between;margin-top:18px">
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le Titulaire</div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le Maître</div>
+            <div style="min-height:38px;display:flex;align-items:center;justify-content:center">${teacherSignatures}</div>
           </div>
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Visa des parents</div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Les Parents</div>
+            <div style="min-height:38px"></div>
           </div>
         </div>
       </div>

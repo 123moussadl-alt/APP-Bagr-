@@ -275,7 +275,7 @@ export function latestClosedMonthAttendanceRate(registres, term) {
 export function renderBilanTrimestrielHTML({
   schoolName, cls, students, subjects, notes, term, pai,
   teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl,
-  directorStampSVG = '', directorName = '',
+  directorName = '',
   effectifs, editable, activeSchoolYear, conseilByClass, attendanceRate: attendanceRateProp, registres
 }) {
   const numbers = computeBilanNumbers({ students, subjects, notes, term, effectifs });
@@ -590,10 +590,9 @@ export function renderBilanTrimestrielHTML({
           </div>
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">
-              <div style="font-weight:700;text-decoration:underline;margin-bottom:2px">Le Directeur / La Directrice de l'école</div>
+              <div style="font-weight:700;text-decoration:underline;margin-bottom:2px">Le / La Directeur / Directrice de l'école</div>
               <div class="synthese-director-signature" style="display:inline-flex;align-items:center;gap:8px;justify-content:center;width:100%">
                 ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
-                ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
                 ${directorFullName ? `<strong>${esc(directorFullName)}</strong>` : ''}
               </div>
             </div>
@@ -671,12 +670,12 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     difficulties.append(line);
   }
 
-  signatures.querySelectorAll('.director-stamp-inline, .digital-signature-stamp, .blue-circular-stamp').forEach(stamp => stamp.remove());
+  signatures.querySelectorAll('.director-stamp-inline, .blue-circular-stamp').forEach(stamp => stamp.remove());
   const directorCaption = signatures.lastElementChild
     && signatures.lastElementChild.children[1]
     && signatures.lastElementChild.children[1].firstElementChild
     && signatures.lastElementChild.children[1].firstElementChild.firstElementChild;
-  if (directorCaption) directorCaption.textContent = "Monsieur le Directeur de l'école";
+  if (directorCaption) directorCaption.textContent = "Le / La Directeur / Directrice de l'école";
   const directorSignature = signatures.querySelector('.synthese-director-signature');
   if (directorSignature && directorSignature.parentElement) {
     const stampSpace = doc.createElement('div');

@@ -15,7 +15,7 @@ import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
-import { stampHTMLForProfile } from '../utils/stamp.js';
+import { fetchDirectorProfile, stampHTMLForProfile } from '../utils/stamp.js';
 import {
   computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, computeBilanNumbers,
   renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
@@ -2240,11 +2240,12 @@ export function setupDirecteur(container, state, render, supabase) {
         const loadDetails = async () => {
           if (!classData) return null;
           const classId = classData.cls.id;
-          const [linksResult, conseil, paiResult, visaResult] = await Promise.all([
+          const [linksResult, conseil, paiResult, visaResult, directorProfile] = await Promise.all([
             fetchClassTeacherProfiles(supabase, classId, classData.cls).catch(error => ({ error })),
             fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id).catch(() => ({})),
             loadPaiRecord(supabase, classId, term).then(pai => ({ pai })).catch(error => ({ error })),
-            supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
+            supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId),
+            fetchDirectorProfile(supabase, { schoolId: classData.cls.school_id || school.id })
           ]);
           if (linksResult.error) return { error: `Impossible de charger les titulaires : ${linksResult.error.message || linksResult.error}` };
           if (paiResult.error) return { error: `Impossible de charger le PAI : ${paiResult.error.message || paiResult.error}` };
@@ -2267,6 +2268,7 @@ export function setupDirecteur(container, state, render, supabase) {
           ]);
           return {
             teacherSigners,
+            directorProfile,
             conseilByClass: conseil || {},
             pai: paiResult.pai || null,
             visaDirecteur,
@@ -2340,7 +2342,7 @@ const synScopeKey = 'dir';
         });
       } else if (classData && details && !details.error) {
         const teacherSigners = details.teacherSigners || [];
-        const matchedDirector = profileMatchesVisa(details.visaDirecteur, actualProfile) ? actualProfile : null;
+        const directorProfile = details.directorProfile || null;
         classEffectifs = details.classEffectifs;
         reportHTML = renderBilanTrimestrielHTML({
           schoolName: school.name,
@@ -2354,9 +2356,8 @@ const synScopeKey = 'dir';
           teacherSigners,
           conseilByClass: details.conseilByClass || {},
           visaDirecteur: details.visaDirecteur,
-          visaDirecteurSignatureUrl: matchedDirector ? signatureUrlForProfile(matchedDirector) : '',
-          directorStampSVG,
-          directorName: directorSigners.length ? (actualProfile.full_name || '') : '',
+          visaDirecteurSignatureUrl: signatureUrlForProfile(directorProfile),
+          directorName: directorProfile?.full_name || '',
           effectifs: classEffectifs,
           editable: false,
           activeSchoolYear: state.activeSchoolYear,
@@ -2370,7 +2371,9 @@ const synScopeKey = 'dir';
       schoolTermExport = {
         mode, school, summary, synComputed, synScopeKey, synCommentKey, classData,
         effectifs: classEffectifs,
-        directorName: directorSigners.length ? (actualProfile.full_name || '') : ''
+        directorName: mode === 'class'
+          ? (details && details.directorProfile && details.directorProfile.full_name) || ''
+          : (directorSigners.length ? (actualProfile.full_name || '') : '')
       };
       viewContainer.innerHTML = `
         <div class="card">
