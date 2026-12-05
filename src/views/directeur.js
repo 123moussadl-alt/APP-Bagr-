@@ -11,12 +11,13 @@ import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExpo
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
+import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { stampHTMLForProfile } from '../utils/stamp.js';
 import {
-  computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, openBilanTrimestrielPrintWindow, computeBilanNumbers,
+  computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, computeBilanNumbers,
   renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
@@ -2415,7 +2416,8 @@ const synScopeKey = 'dir';
           ${mode === 'school' ? renderDisciplinesFilterBar(loadSelectedDisciplines(synScopeKey), evaluatedSubjectNormIds) : ''}
           ${mode === 'class' && classEffectifs ? renderEffectifsToolbarHTML({ effectifs: classEffectifs, term, pai: details && details.pai, subjects: classData && classData.subjects }) : ''}
         </div>
-        <div id="schoolTermSheet" style="margin-top:16px">${reportHTML}${mode === 'class' ? `
+        ${mode === 'class' ? '<div class="fiche-synthese-preview">' : ''}
+        <div id="schoolTermSheet" class="${mode === 'class' ? 'fiche-synthese-a4' : ''}" style="margin-top:16px">${reportHTML}${mode === 'class' ? `
           <style>
             @page { size: A4 portrait; margin: 10mm; }
             #schoolTermSheet { display:flex !important; flex-direction:column !important; justify-content:space-between !important; min-height:277mm !important; margin:0 !important; }
@@ -2514,7 +2516,9 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .director-stamp-inline,
             #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { display:none !important; }
             #schoolTermSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
+            ${BILAN_FIXED_SHEET_CSS}
           </style>` : ''}</div>
+        ${mode === 'class' ? '</div>' : ''}
       `;
       if (mode === 'class') {
         const syntheseHeader = viewContainer.querySelector('#schoolTermSheet .synthese-header');

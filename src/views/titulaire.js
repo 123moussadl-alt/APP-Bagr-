@@ -14,8 +14,9 @@ import {
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
 import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
-  renderSyntheseHTML, renderBilanTrimestrielHTML, openBilanTrimestrielPrintWindow, computeSubjectRows, computeClassAverageSummary,
+  renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
   computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs, applyPaiToSheet
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
@@ -2135,7 +2136,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         ${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}
       </div>
       <div class="card" style="margin-top:16px">
-        <div id="syntheseSheet">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}
+        <div class="fiche-synthese-preview">
+          <div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students: list, subjects, notes: allNotes, term, pai, teacherNames, teacherSigners, conseilByClass, visaDirecteur, visaDirecteurSignatureUrl: directorSignatureUrl, directorStampSVG, directorName: directorCtx.profile?.full_name || '', effectifs, editable: true, activeSchoolYear: state.activeSchoolYear, attendanceRate })}
           <style>
             @page { size: A4 portrait; margin: 10mm; }
             #syntheseSheet { display:flex !important; flex-direction:column !important; justify-content:space-between !important; min-height:277mm !important; margin:0 !important; }
@@ -2234,7 +2236,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .director-stamp-inline,
             #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { display:none !important; }
             #syntheseSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
+            ${BILAN_FIXED_SHEET_CSS}
           </style>
+          </div>
         </div>
       </div>`;
 
