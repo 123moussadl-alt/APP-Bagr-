@@ -2326,9 +2326,14 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(tauxDepartInput.value) : NaN;
       if (Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
         const ec = tauxTrim - tauxDepart;
-        ecartEl.textContent = (ec >= 0 ? '+' : '') + formatPct(ec);
-        ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
-      } else { ecartEl.textContent = '—'; }
+        ecartEl.textContent = (ec > 0 ? '+' : '') + formatPct(ec);
+        ecartEl.style.color = ec > 0 ? '#16a34a' : (ec < 0 ? '#dc2626' : '#000000');
+        ecartEl.style.fontWeight = '700';
+      } else {
+        ecartEl.textContent = '—';
+        ecartEl.style.color = '#000000';
+        ecartEl.style.fontWeight = '700';
+      }
     };
 
     const recomputeSubjectRows = () => {

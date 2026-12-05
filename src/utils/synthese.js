@@ -334,9 +334,10 @@ export function renderBilanTrimestrielHTML({
   const formatEcart = (start, trim) => {
     if (!Number.isFinite(start) || !Number.isFinite(trim)) return '—';
     const value = parseFloat(trim) - parseFloat(start);
-    return (value >= 0 ? '+' : '') + formatPct(value);
+    return (value > 0 ? '+' : '') + formatPct(value);
   };
   const ecartText = formatEcart(tauxDepart, tauxTrimFinal);
+  const ecartColor = ecartText.startsWith('+') ? '#16a34a' : (ecartText.startsWith('-') ? '#dc2626' : '#000000');
   const currentDecision = ['Poursuivre', 'Fin'].includes((pai && pai.decision) || '') ? pai.decision : 'Poursuivre';
 
   const teacherStr = (teacherNames || []).filter(name => name && !String(name).includes('Aperçu')).join(', ') || 'Le(s) Titulaire(s)';
@@ -545,7 +546,7 @@ export function renderBilanTrimestrielHTML({
                   <td style="border:1px solid #000;padding:4px 6px;text-align:left" data-pai-cell="discipline">${esc(discipline || "—")}</td>
                   <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxDepart">${tauxDepart != null ? formatPct(tauxDepart) : "—"}</td>
                   <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="tauxTrim">${tauxTrimFinal != null ? formatPct(tauxTrimFinal) : "—"}</td>
-                  <td style="border:1px solid #000;padding:4px 6px;text-align:center" id="paiEcart" data-pai-cell="ecart">${esc(ecartText)}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center;color:${ecartColor};font-weight:700" id="paiEcart" data-pai-cell="ecart">${esc(ecartText)}</td>
                   <td style="border:1px solid #000;padding:4px 6px;text-align:center" data-pai-cell="decision">${esc(currentDecision)}</td>
                 </tr>
               </tbody>
@@ -805,7 +806,7 @@ export function applyPaiToSheet(sheetEl, pai) {
   let ecart = '—';
   if (Number.isFinite(start) && Number.isFinite(trim)) {
     const v = trim - start;
-    ecart = (v >= 0 ? '+' : '') + formatPct(v);
+    ecart = (v > 0 ? '+' : '') + formatPct(v);
   }
   const decision = (pai && pai.decision) ? pai.decision : 'Poursuivre';
   const set = (key, value) => {
@@ -815,7 +816,13 @@ export function applyPaiToSheet(sheetEl, pai) {
   set('tauxDepart', tauxDepart);
   set('tauxTrim', tauxTrim);
   const ecartEl = sheetEl.querySelector('#paiEcart');
-  if (ecartEl) { ecartEl.textContent = ecart; ecartEl.style.color = (Number.isFinite(start) && Number.isFinite(trim) && (trim - start) >= 0) ? '#16a34a' : '#dc2626'; }
+  if (ecartEl) {
+    ecartEl.textContent = ecart;
+    ecartEl.style.color = Number.isFinite(start) && Number.isFinite(trim)
+      ? ((trim - start) > 0 ? '#16a34a' : ((trim - start) < 0 ? '#dc2626' : '#000000'))
+      : '#000000';
+    ecartEl.style.fontWeight = '700';
+  }
   set('decision', decision);
 }
 
@@ -941,11 +948,13 @@ export function syncPaiToolbarRate(container, subjectRows) {
     const tauxDepart = tauxDepartInput && tauxDepartInput.value !== '' ? parseFloat(String(tauxDepartInput.value).replace(',', '.')) : NaN;
     if (Number.isFinite(tauxDepart) && Number.isFinite(tauxTrim)) {
       const ec = Math.round((tauxTrim - tauxDepart) * 100) / 100;
-      ecartEl.textContent = (ec >= 0 ? '+' : '') + formatPct(ec);
-      ecartEl.style.color = ec >= 0 ? '#16a34a' : '#dc2626';
+      ecartEl.textContent = (ec > 0 ? '+' : '') + formatPct(ec);
+      ecartEl.style.color = ec > 0 ? '#16a34a' : (ec < 0 ? '#dc2626' : '#000000');
+      ecartEl.style.fontWeight = '700';
     } else {
       ecartEl.textContent = '—';
-      ecartEl.style.color = '';
+      ecartEl.style.color = '#000000';
+      ecartEl.style.fontWeight = '700';
     }
   }
   return match;
