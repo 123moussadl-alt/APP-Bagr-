@@ -7,13 +7,13 @@ export function normalizePaiDiscipline(value) {
     .toLocaleLowerCase();
 }
 
-function paiBackupKey(classId, term) {
-  return `pai-${classId}-T${term}`;
+function paiBackupKey(classId, term, { schoolId = '', schoolYear = '' } = {}) {
+  return `pai-v2-${encodeURIComponent(String(schoolId || ''))}-${encodeURIComponent(String(classId || ''))}-T${encodeURIComponent(String(term || ''))}-${encodeURIComponent(String(schoolYear || ''))}`;
 }
 
-export function readPaiBackup(classId, term) {
+export function readPaiBackup(classId, term, scope) {
   try {
-    const saved = localStorage.getItem(paiBackupKey(classId, term));
+    const saved = localStorage.getItem(paiBackupKey(classId, term, scope));
     if (!saved) return null;
     return JSON.parse(saved);
   } catch (error) {
@@ -22,28 +22,34 @@ export function readPaiBackup(classId, term) {
   }
 }
 
-export function writePaiBackup(record) {
+export function writePaiBackup(record, scope = {}) {
   const backup = { ...record, local_saved_at: new Date().toISOString() };
-  localStorage.setItem(paiBackupKey(record.classe_id, record.trimestre), JSON.stringify(backup));
+  const keyScope = {
+    schoolId: scope.schoolId || record.ecole_id || '',
+    schoolYear: scope.schoolYear || ''
+  };
+  localStorage.setItem(paiBackupKey(record.classe_id, record.trimestre, keyScope), JSON.stringify(backup));
   return backup;
 }
 
-export async function loadPaiRecord(supabase, classId, term) {
-  const backup = readPaiBackup(classId, term);
-  const { data, error } = await supabase
-    .from('pai')
-    .select('*')
-    .eq('classe_id', classId)
-    .eq('trimestre', term)
-    .limit(1);
-  if (error) {
+export async function loadPaiRecord(supabase, classId, term, scope = {}) {
+  const backup = readPaiBackup(classId, term, scope);
+  try {
+    const { data, error } = await supabase
+      .from('pai')
+      .select('*')
+      .eq('classe_id', classId)
+      .eq('trimestre', term)
+      .limit(1);
+    if (error) throw error;
+    return backup ? { ...(data && data[0] ? data[0] : {}), ...backup } : (data && data[0]) || null;
+  } catch (error) {
     if (backup) {
       console.warn('Lecture Supabase du PAI impossible; utilisation de la sauvegarde locale.', error);
       return backup;
     }
     throw error;
   }
-  return backup ? { ...(data && data[0] ? data[0] : {}), ...backup } : (data && data[0]) || null;
 }
 
 export async function savePaiRecord(supabase, record) {

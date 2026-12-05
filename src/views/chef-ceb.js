@@ -205,7 +205,10 @@ export function setupChefCEB(container, state, render, supabase) {
       const [linksR, conseilByClass, pai, directorMetadata, effectifs, attendanceRate] = await Promise.all([
         fetchClassTeacherProfiles(supabase, scope.classId, cls),
         fetchSchoolConseilByClass(supabase, cls.school_id || scope.schoolId).catch(() => ({})),
-        loadPaiRecord(supabase, scope.classId, scope.term),
+        loadPaiRecord(supabase, scope.classId, scope.term, {
+          schoolId: cls.school_id || scope.schoolId,
+          schoolYear: scope.year || ''
+        }),
         director ? loadStampMetadata(supabase, director.id).catch(() => ({})) : Promise.resolve({}),
         loadEffectifs(supabase, scope.classId, scope.term, computeEffectifDefaults(students, notes, scope.term)),
         fetchBilanAttendanceRate(supabase, {
@@ -237,7 +240,7 @@ export function setupChefCEB(container, state, render, supabase) {
         ? stampHTMLForProfile({ ...director, ...directorMetadata, role: 'directeur' }, schoolName)
         : '';
       currentFiche = { schoolName, cls, students, subjects, notes, term, pai, teachers, effectifs };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director && profileMatchesVisa(visa, director) ? signatureUrlForProfile(director) : '', directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}`;
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director ? signatureUrlForProfile(director) : '', directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}`;
       wireEffectifsInputs({
         container: target,
         classId: scope.classId,

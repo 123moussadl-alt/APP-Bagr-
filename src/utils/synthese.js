@@ -561,7 +561,7 @@ export function renderBilanTrimestrielHTML({
             </table>
           </section>
         </div>              <div class="synthese-difficulties" style="margin:10px auto;width:80%;text-align:center">
-        <div style="font-weight:700;text-decoration:underline;margin-bottom:4px">Difficultés rencontrées et suggestions</div>
+        <div style="font-size:13pt;font-weight:700;text-decoration:underline;margin-bottom:4px">Difficultés rencontrées et suggestions</div>
         ${editable
           ? `<textarea id="syntheseDifficultes" rows="3" style="width:100%;padding:4px;border:1px dotted #333;resize:vertical">${esc((pai && pai.difficultes) || '')}</textarea>`
           : `<div style="border-bottom:1px dotted #333;min-height:22px">${esc((pai && pai.difficultes) || '')}</div><div style="border-bottom:1px dotted #333;min-height:22px"></div>`}

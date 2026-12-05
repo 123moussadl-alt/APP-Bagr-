@@ -2243,7 +2243,10 @@ export function setupDirecteur(container, state, render, supabase) {
           const [linksResult, conseil, paiResult, visaResult, directorProfile] = await Promise.all([
             fetchClassTeacherProfiles(supabase, classId, classData.cls).catch(error => ({ error })),
             fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id).catch(() => ({})),
-            loadPaiRecord(supabase, classId, term).then(pai => ({ pai })).catch(error => ({ error })),
+            loadPaiRecord(supabase, classId, term, {
+              schoolId: classData.cls.school_id || school.id,
+              schoolYear: state.activeSchoolYear || ''
+            }).then(pai => ({ pai })).catch(error => ({ error })),
             supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId),
             fetchDirectorProfile(supabase, { schoolId: classData.cls.school_id || school.id })
           ]);
@@ -2466,7 +2469,7 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child { gap:8mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child { font-size:0 !important; }
-            #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Monsieur le Directeur de l'école"; font-size:9px !important; }
+            #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Le / La Directeur / Directrice de l'école"; font-size:9px !important; }
             #schoolTermSheet .synthese-sheet .digital-signature-person { font-size:9.5px !important; }
             #schoolTermSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,

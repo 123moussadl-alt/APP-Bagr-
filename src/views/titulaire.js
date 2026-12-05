@@ -1976,8 +1976,11 @@ export function setupTitulaire(container, state, render, supabase) {
     downloadCSV('propositions_fin_annee.csv', rows);
   }
 
-  async function loadPai(classId, term) {
-    return await loadPaiRecord(supabase, classId, term);
+  async function loadPai(classId, term, schoolId) {
+    return await loadPaiRecord(supabase, classId, term, {
+      schoolId,
+      schoolYear: state.activeSchoolYear || ''
+    });
   }
 
   async function renderSchoolSynoptique() {
@@ -2097,7 +2100,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     // Ces quatre chargements sont indépendants : une seule attente réseau.
     const [effectifs, pai, directorCtx, attendanceRate] = await Promise.all([
       loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(list, allNotes, term)),
-      loadPai(cls.id, term).catch(error => {
+      loadPai(cls.id, term, cls.school_id).catch(error => {
         console.error('Impossible de charger le PAI depuis Supabase.', error);
         alert('Impossible de charger les données du PAI : ' + (error && error.message ? error.message : String(error)));
         return null;
@@ -2116,6 +2119,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
     viewContainer.innerHTML = `
       <div class="card">
+        <style>@media print { .synthese-save-button { display: none !important; } }</style>
         <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:180px">
             <label>Trimestre</label>
@@ -2130,6 +2134,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <button class="btn" data-action="csv-synth">📥 Excel/CSV</button>
           <button class="btn" data-action="synth-pdf">📄 Exporter en PDF</button>
           <button class="btn secondary" data-action="synth-word">📝 Exporter en Word (.doc)</button>
+          <button class="btn no-print synthese-save-button" data-action="save-synthese">💾 Enregistrer la fiche synthèse</button>
           <button class="btn secondary" data-action="synth-print">🖨️ Imprimer / PDF</button>
         </div>
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
@@ -2183,7 +2188,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
             #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child { gap:8mm !important; }
             #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child { font-size:0 !important; }
-            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Monsieur le Directeur de l'école"; font-size:9px !important; }
+            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Le / La Directeur / Directrice de l'école"; font-size:9px !important; }
             #syntheseSheet .synthese-sheet .digital-signature-person { font-size:9.5px !important; }
             #syntheseSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
             #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
@@ -2285,7 +2290,11 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const tauxDepartInput = viewContainer.querySelector('#paiTaux');
     const tauxTrimInput = viewContainer.querySelector('#paiTauxTrim');
     const statusEl = viewContainer.querySelector('#paiSaveStatus');
-    const saveButton = viewContainer.querySelector('[data-action="save-pai"]');
+    const saveButtons = [
+      viewContainer.querySelector('[data-action="save-pai"]'),
+      viewContainer.querySelector('[data-action="save-synthese"]')
+    ].filter(Boolean);
+    const saveButtonLabels = new Map(saveButtons.map(button => [button, button.textContent]));
     let manualTauxTrim = initialPai && initialPai.taux_trimestre != null
       ? String(initialPai.taux_trimestre)
       : '';
@@ -2388,7 +2397,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
     const saveDraftLocally = () => {
       try {
-        writePaiBackup(buildPaiRecord());
+        writePaiBackup(buildPaiRecord(), { schoolId, schoolYear: state.activeSchoolYear || '' });
         showStatus('Modifications enregistrées localement. Cliquez sur Enregistrer pour synchroniser avec Supabase.', 'pending');
       } catch (error) {
         console.error('Impossible de sauvegarder le brouillon local du PAI.', error);
@@ -2397,16 +2406,17 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     };
 
     const save = async () => {
-      if (!saveButton) return;
-      const oldText = saveButton.textContent;
-      saveButton.disabled = true;
-      saveButton.textContent = 'Enregistrement…';
+      if (!saveButtons.length) return;
+      saveButtons.forEach(button => {
+        button.disabled = true;
+        button.textContent = 'Enregistrement…';
+      });
       try {
         const record = buildPaiRecord();
         let localSaved = false;
         let localError = null;
         try {
-          writePaiBackup(record);
+          writePaiBackup(record, { schoolId, schoolYear: state.activeSchoolYear || '' });
           localSaved = true;
         } catch (error) {
           localError = error;
@@ -2435,8 +2445,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       } catch (error) {
         showStatus(error && error.message ? error.message : String(error), 'error');
       } finally {
-        saveButton.disabled = false;
-        saveButton.textContent = oldText;
+        saveButtons.forEach(button => {
+          button.disabled = false;
+          button.textContent = saveButtonLabels.get(button);
+        });
       }
     };
 
@@ -2476,7 +2488,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     ['#syntheseDifficultes', '#syntheseSuggestions'].forEach(selector => {
       viewContainer.querySelector(selector)?.addEventListener('input', saveDraftLocally);
     });
-    if (saveButton) saveButton.addEventListener('click', save);
+    saveButtons.forEach(button => button.addEventListener('click', save));
     return { recomputeSubjectRows };
   }
 

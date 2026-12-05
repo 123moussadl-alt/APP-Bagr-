@@ -660,9 +660,12 @@ export function setupEncadreur(container, state, render, supabase) {
     }));
   }
 
-  async function loadPaiForEncadreur(classId, term) {
+  async function loadPaiForEncadreur(classId, term, schoolId) {
     try {
-      return await loadPaiRecord(supabase, classId, term);
+      return await loadPaiRecord(supabase, classId, term, {
+        schoolId,
+        schoolYear: state.activeSchoolYear || ''
+      });
     } catch (error) {
       console.error('Impossible de charger le PAI pour l’Encadreur.', error);
       alert('Impossible de charger les données du PAI : ' + (error && error.message ? error.message : String(error)));
@@ -841,7 +844,7 @@ export function setupEncadreur(container, state, render, supabase) {
           cls.school_id ? supabase.from('schools').select('name').eq('id', cls.school_id).single() : Promise.resolve({ data: null }),
           fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
           fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
-          Promise.resolve(loadPaiForEncadreur(classId, term)),
+          Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id)),
           supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
         ]);
         const students = sortStudents(studentsRes.data || []);
@@ -1187,7 +1190,7 @@ export function setupEncadreur(container, state, render, supabase) {
           cls.school_id ? supabase.from('schools').select('name').eq('id', cls.school_id).single() : Promise.resolve({ data: null }),
           fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
           fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
-          Promise.resolve(loadPaiForEncadreur(classId, term)),
+          Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id)),
           supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
         ]);
         const students = sortStudents(studentsRes.data || []);
