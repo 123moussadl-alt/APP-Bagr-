@@ -107,17 +107,18 @@ export async function syncPendingChanges(user) {
   await clearProcessedChanges();
 }
 
-export function setupOnlineSync(onSyncComplete) {
+/**
+ * Sécurité production : le retour du réseau ne rejoue JAMAIS automatiquement
+ * des écritures en attente. Une note mise en cache hors ligne ne doit jamais
+ * écraser une note saisie entre-temps par un autre enseignant.
+ * La synchronisation manuelle reste possible via `syncPendingChanges`.
+ */
+export function setupOnlineSync(onOnline) {
   if (typeof window === 'undefined') return;
-  window.addEventListener('online', async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        await syncPendingChanges();
-        if (onSyncComplete) onSyncComplete();
-      }
-    } catch (e) {
-      console.error('Erreur sync auto:', e);
-    }
+  let notified = false;
+  window.addEventListener('online', () => {
+    if (notified) return;
+    notified = true;
+    if (typeof onOnline === 'function') onOnline();
   });
 }

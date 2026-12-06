@@ -8,7 +8,7 @@ import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } f
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import {
-  FIN_ANNEE_DECISIONS, buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
+  buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
   loadFinAnneeState, renderFinAnneeStatsHTML, saveFinAnneeState, setStudentDecision, setStudentCCEBDecision, setStudentFlag,
   computeStudentScolarite, getHandicapCode
 } from '../utils/fin-annee.js';
@@ -1731,24 +1731,65 @@ export function setupTitulaire(container, state, render, supabase) {
 
   function propSheetsHTML(rows, cls, editable = false) {
     const list = rows || [];
-    const clsName = String(cls?.level || cls?.niveau || cls?.name || '');
-    const showAge = isMockExamEligibleClass(clsName);
     const nextClass = finAnneeNextClass(cls);
     const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
-    const decisionOptions = Array.from(new Set([passLabel, ...FIN_ANNEE_DECISIONS.filter(d => !/^Passe au|^Admis en 6e/.test(d))]));
-    const colCount = showAge ? 12 : 11;
+    const colCount = 14;
     return `
       <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet">
       <style>
         @page { size: A4 landscape; margin: 8mm; }
         @page finAnneeListe { size: A4 landscape; margin: 8mm; }
-        .fin-annee-liste-sheet { page: finAnneeListe; width: 100%; }
-        .fin-annee-liste-sheet table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:10px; }
-        .fin-annee-liste-sheet th,.fin-annee-liste-sheet td { border:1px solid #000; padding:3px 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; }
-        .fin-annee-liste-sheet th { background:#f1f5f9; font-weight:700; }
-        .fin-annee-liste-sheet td.nom-cell { white-space:normal; overflow-wrap:anywhere; line-height:1.2; }
-        .fin-annee-liste-sheet .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:10px; padding:2px; border:1px solid #94a3b8; background:#fff; }
+        .fin-annee-liste-sheet {
+          page: finAnneeListe;
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          background: #ffffff;
+          border: 2px solid #1e293b;
+          outline: 1px solid #1e293b;
+          outline-offset: -4px;
+          padding: 6mm;
+          -webkit-box-decoration-break: clone;
+          box-decoration-break: clone;
+        }
+        .fin-annee-liste-sheet table {
+          width: 100% !important;
+          min-width: 0 !important;
+          max-width: 100% !important;
+          border-collapse: collapse;
+          table-layout: fixed;
+          font-size: 10pt;
+        }
+        .fin-annee-liste-sheet th,
+        .fin-annee-liste-sheet td {
+          border: 1px solid #000;
+          padding: 3px 4px;
+          font-size: 9.5pt;
+          line-height: 1.15;
+          overflow: hidden;
+          overflow-wrap: anywhere;
+          word-wrap: break-word;
+          white-space: normal;
+          vertical-align: middle;
+        }
+        .fin-annee-liste-sheet th { background: #f1f5f9; font-weight: 700; }
+        .fin-annee-liste-sheet td.nom-cell { white-space: normal; overflow-wrap: anywhere; line-height: 1.15; }
+        .fin-annee-liste-sheet .table-wrap { overflow: visible !important; }
+        .fin-annee-liste-sheet thead { display: table-header-group; }
+        .fin-annee-liste-sheet tr { break-inside: avoid; page-break-inside: avoid; }
+        .fin-annee-liste-sheet .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:9.5pt; padding:2px; border:1px solid #94a3b8; background:#fff; }
         @media print {
+          .fin-annee-liste-sheet {
+            padding: 6mm !important;
+            border: 2px solid #1e293b !important;
+            outline: 1px solid #1e293b !important;
+            outline-offset: -4px !important;
+          }
+          .fin-annee-liste-sheet table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; font-size: 9.5pt !important; }
+          .fin-annee-liste-sheet th,
+          .fin-annee-liste-sheet td { padding: 3px 4px !important; font-size: 9.5pt !important; line-height: 1.15 !important; }
+          .fin-annee-liste-sheet thead { display: table-header-group !important; }
+          .fin-annee-liste-sheet tr { break-inside: avoid !important; page-break-inside: avoid !important; }
           .fin-annee-liste-sheet .no-print { display:none !important; }
           .fin-annee-liste-sheet .no-print-input { border:none !important; background:transparent !important; padding:0 !important; appearance:none; -webkit-appearance:none; }
           .fin-annee-liste-sheet select.no-print-input { color:#000 !important; }
@@ -1771,38 +1812,40 @@ export function setupTitulaire(container, state, render, supabase) {
       <div class="table-wrap" style="overflow-x:auto">
       <table>
         <colgroup>
-          <col style="width:40px">
-          <col style="width:190px">
-          <col style="width:45px">
-          ${showAge ? '<col style="width:65px">' : ''}
-          <col style="width:60px">
-          <col style="width:72px">
-          <col style="width:55px">
-          <col style="width:55px">
-          <col style="width:55px">
-          <col style="width:72px">
-          <col style="width:52px">
-          <col style="width:125px">
-          <col style="width:95px">
+          <col style="width:4%">
+          <col style="width:8%">
+          <col style="width:18%">
+          <col style="width:5%">
+          <col style="width:9%">
+          <col style="width:6%">
+          <col style="width:8%">
+          <col style="width:6%">
+          <col style="width:6%">
+          <col style="width:6%">
+          <col style="width:7%">
+          <col style="width:5%">
+          <col style="width:8%">
+          <col style="width:4%">
         </colgroup>
         <thead>
           <tr>
             <th rowspan="2">N°</th>
-            <th rowspan="2">Nom et Prénom(s)</th>
-            <th rowspan="2">SEXE</th>
-            ${showAge ? '<th rowspan="2">Âge</th>' : ''}
+            <th rowspan="2">Matricule</th>
+            <th rowspan="2">Nom &amp; Prénom(s)</th>
+            <th rowspan="2">Sexe</th>
+            <th rowspan="2">Date de naissance / Âge</th>
             <th rowspan="2">Scolarité</th>
-            <th rowspan="2">Type de handicap</th>
+            <th rowspan="2">Handicap</th>
             <th colspan="3">Moyenne</th>
-            <th rowspan="2" style="color:#15803d;background:#f0fdf4">Moyenne Générale</th>
+            <th rowspan="2" style="color:#15803d;background:#f0fdf4">Moy. Gén.</th>
             <th rowspan="2">Rang</th>
-            <th rowspan="2">Propositions du Conseil</th>
+            <th rowspan="2">Proposition du conseil</th>
             <th rowspan="2">Décision du CCEB</th>
           </tr>
           <tr>
-            <th style="color:#1d4ed8;background:#eff6ff">1er Tr.</th>
-            <th style="color:#6d28d9;background:#f5f3ff">2e Tr.</th>
-            <th style="color:#b45309;background:#fffbeb">3e Tr.</th>
+            <th style="color:#1d4ed8;background:#eff6ff">Moy. T1</th>
+            <th style="color:#6d28d9;background:#f5f3ff">Moy. T2</th>
+            <th style="color:#b45309;background:#fffbeb">Moy. T3</th>
           </tr>
         </thead>
         <tbody>
@@ -1814,7 +1857,13 @@ export function setupTitulaire(container, state, render, supabase) {
             const nameStyle = `color:${genderColor};font-weight:700;`;
             const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
             const decision = String(r.decision || (editable ? passLabel : ''));
-            const age = r.s?.age ?? r.s?.age_ans ?? '—';
+            const matricule = r.s?.matricule || r.s?.numero_inscription || r.s?.numero || '—';
+            const dobRaw = String(r.s?.date_naissance || r.s?.dateNaissance || '').slice(0, 10);
+            const dobMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dobRaw);
+            const ageValue = r.s?.age ?? r.s?.age_ans;
+            const dobLabel = dobMatch
+              ? `${dobMatch[3]}/${dobMatch[2]}/${dobMatch[1]}`
+              : (ageValue != null && ageValue !== '' ? `${ageValue} ans` : '—');
             const scolarite = computeStudentScolarite(r.s, cls?.level || cls?.niveau || cls?.name || '');
             const handicapType = (r.s?.is_handicap || String(r.s?.handicap || '').trim() || getHandicapCode(r.s)) ? getHandicapCode(r.s) : '';
             const handicapStyle = handicapType ? 'color:#dc2626;font-weight:700;' : genderTextStyle;
@@ -1824,9 +1873,10 @@ export function setupTitulaire(container, state, render, supabase) {
             const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
             return `<tr style="${genderTextStyle}">
               <td style="text-align:center;${genderBoldStyle}">${i + 1}</td>
+              <td style="text-align:center;${genderTextStyle}">${esc(matricule)}</td>
               <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
               <td style="text-align:center;${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
-              ${showAge ? `<td style="text-align:center;${genderTextStyle}">${esc(age)}</td>` : ''}
+              <td style="text-align:center;${genderTextStyle}">${esc(dobLabel)}</td>
               <td style="text-align:center;${genderTextStyle}">${scolarite > 0 ? String(scolarite).padStart(2, '0') : '—'}</td>
               <td style="text-align:center;${handicapStyle}">${esc(handicapType)}</td>
               <td style="text-align:center;${t1Style}">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
@@ -1835,8 +1885,8 @@ export function setupTitulaire(container, state, render, supabase) {
               <td style="text-align:center;${annualStyle}">${annualTxt}</td>
               <td style="text-align:center;${genderBoldStyle}">${esc(rg)}</td>
               <td style="text-align:center;${genderTextStyle}"><span style="${genderBoldStyle}">${esc(decision)}</span></td>
-              <td style="text-align:center">${editable
-                ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="">`
+              <td style="text-align:center;${genderTextStyle}">${editable
+                ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="" style="color:${genderColor}">`
                 : esc(r.ccebDecision || '')}</td>
             </tr>`;
           }).join('') || `<tr><td colspan="${colCount}" style="text-align:center;padding:8px">Aucun élève</td></tr>`}
@@ -1969,15 +2019,18 @@ export function setupTitulaire(container, state, render, supabase) {
   function exportPropCSV() {
     syncFinAnneeRowsFromUI();
     if (!currentPropRows.length || !currentClass) { alert("Ouvrez les Propositions de fin d'année d'abord."); return; }
-    const showAge = isMockExamEligibleClass(currentClass?.name || currentClass?.level || currentClass?.niveau);
-    const rows = [['N°', 'Nom et Prénom(s)', 'SEXE', ...(showAge ? ['Âge'] : []), 'Scolarité', 'Type de handicap', '1er Tr.', '2e Tr.', '3e Tr.', 'Moyenne Générale', 'Rang', 'Propositions du Conseil', 'Décision du CCEB']];
+    const rows = [['N°', 'Matricule', 'Nom & Prénom(s)', 'Sexe', 'Date de naissance / Âge', 'Scolarité', 'Handicap', 'Moy. T1', 'Moy. T2', 'Moy. T3', 'Moy. Gén.', 'Rang', 'Proposition du conseil', 'Décision du CCEB']];
     currentPropRows.forEach((r, i) => {
       const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '');
       const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '');
-      const age = r.s?.age ?? r.s?.age_ans ?? '';
+      const matricule = r.s?.matricule || r.s?.numero_inscription || r.s?.numero || '';
+      const dobRaw = String(r.s?.date_naissance || r.s?.dateNaissance || '').slice(0, 10);
+      const dobMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dobRaw);
+      const ageValue = r.s?.age ?? r.s?.age_ans;
+      const dobLabel = dobMatch ? `${dobMatch[3]}/${dobMatch[2]}/${dobMatch[1]}` : (ageValue != null && ageValue !== '' ? `${ageValue} ans` : '');
       const scolarite = computeStudentScolarite(r.s, currentClass?.level || currentClass?.niveau || currentClass?.name || '');
       const handicapType = (r.s?.is_handicap || String(r.s?.handicap || '').trim() || getHandicapCode(r.s)) ? getHandicapCode(r.s) : '';
-      rows.push([i + 1, r.s.full_name, r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : ''), ...(showAge ? [age] : []), scolarite > 0 ? String(scolarite).padStart(2, '0') : '', handicapType, r.t1, r.t2, r.t3, annualTxt, rg, r.decision || '', r.ccebDecision || '']);
+      rows.push([i + 1, matricule, r.s.full_name, r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : ''), dobLabel, scolarite > 0 ? String(scolarite).padStart(2, '0') : '', handicapType, r.t1, r.t2, r.t3, annualTxt, rg, r.decision || '', r.ccebDecision || '']);
     });
     downloadCSV('propositions_fin_annee.csv', rows);
   }

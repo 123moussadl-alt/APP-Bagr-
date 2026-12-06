@@ -134,6 +134,7 @@ function applyDemoUser(account) {
 async function init() {
   try {
     initAppNavigation();
+    setupOfflineSafety();
     // Toute mutation Supabase invalide immédiatement le cache des vues.
     if (!isDemoMode) instrumentSupabaseCache(supabase);
 
@@ -158,7 +159,7 @@ async function init() {
         try {
           await loadProfile();
           setupOnlineSync(() => {
-            showToast('Modifications hors-ligne synchronisées');
+            showToast('Connexion rétablie — enregistrement à nouveau possible.');
           });
           routeToDashboard();
         } catch (error) {
@@ -175,6 +176,7 @@ async function init() {
         state.authenticatedRole = null;
         state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
         // Un autre utilisateur peut se connecter sur le même navigateur.
+        clearOfflineDataCache();
         clearCacheByPrefix('');
         corePrefetchSignature = '';
         renderLoginView();
@@ -185,7 +187,9 @@ async function init() {
     if (session) {
       state.user = session.user;
       await loadProfile();
-      setupOnlineSync();
+      setupOnlineSync(() => {
+        showToast('Connexion rétablie — enregistrement à nouveau possible.');
+      });
       routeToDashboard();
     } else {
       renderLoginView();
@@ -341,6 +345,57 @@ function showToast(msg, duration = 3000) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   setTimeout(() => toastEl.classList.remove('show'), duration);
+}
+
+/** Badge discret de connexion : visible en mode lecture seule hors ligne. */
+function setupNetworkStatusBadge() {
+  if (typeof document === 'undefined' || document.getElementById('networkStatusBadge')) return;
+  const badge = document.createElement('div');
+  badge.id = 'networkStatusBadge';
+  badge.className = 'network-status-badge';
+  badge.setAttribute('role', 'status');
+  badge.setAttribute('aria-live', 'polite');
+  badge.style.display = 'none';
+  document.body.appendChild(badge);
+
+  let hideTimer = null;
+  const paint = () => {
+    if (navigator.onLine === false) {
+      if (hideTimer) clearTimeout(hideTimer);
+      hideTimer = null;
+      badge.textContent = '🟠 Hors ligne (lecture seule)';
+      badge.classList.add('offline');
+      badge.classList.remove('online');
+      badge.style.display = 'block';
+      return;
+    }
+    badge.textContent = '🟢 En ligne';
+    badge.classList.add('online');
+    badge.classList.remove('offline');
+    badge.style.display = 'block';
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      badge.style.display = 'none';
+      hideTimer = null;
+    }, 3500);
+  };
+
+  window.addEventListener('offline', paint);
+  window.addEventListener('online', paint);
+  paint();
+}
+
+function clearOfflineDataCache() {
+  if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+  const controller = navigator.serviceWorker.controller;
+  if (controller) controller.postMessage({ type: 'CLEAR_DATA_CACHE' });
+}
+
+function setupOfflineSafety() {
+  setupNetworkStatusBadge();
+  window.addEventListener('educceb:offline-write-blocked', () => {
+    showToast('🟠 Hors ligne — lecture seule : enregistrement impossible. Reconnectez-vous à Internet.', 6000);
+  });
 }
 
 function friendlyError(err, fallback) {
@@ -2086,6 +2141,7 @@ window.logout = async () => {
   state.realProfile = null;
   state.isDualDirector = undefined;
   state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
+  clearOfflineDataCache();
   clearCacheByPrefix('');
   corePrefetchSignature = '';
   if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }

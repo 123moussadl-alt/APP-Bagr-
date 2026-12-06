@@ -216,6 +216,43 @@ function isHeartbeat(method, args) {
   return columns.length === 1 && columns[0] === 'derniere_activite';
 }
 
+function isOfflineReadOnly() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/**
+ * Refuse toute écriture Supabase hors ligne. Le résultat imite un builder
+ * PostgREST (chaînable et thenable) pour que les `await ... .select().single()`
+ * existants reçoivent simplement `{ error }` sans lever d'exception imprévue.
+ */
+function offlineMutationResult(table, method) {
+  const error = new Error('Hors ligne — lecture seule : enregistrement impossible. Reconnectez-vous à Internet.');
+  error.code = 'OFFLINE_READ_ONLY';
+  error.table = table;
+  error.method = method;
+  try {
+    window.dispatchEvent(new CustomEvent('educceb:offline-write-blocked', {
+      detail: { table, method }
+    }));
+  } catch (dispatchError) { /* ignore */ }
+  const response = Promise.resolve({
+    data: null,
+    error,
+    count: null,
+    status: 0,
+    statusText: 'OFFLINE_READ_ONLY'
+  });
+  const proxy = new Proxy(response, {
+    get(target, prop) {
+      if (prop === 'then' || prop === 'catch' || prop === 'finally') {
+        return target[prop].bind(target);
+      }
+      return () => proxy;
+    }
+  });
+  return proxy;
+}
+
 function wrapBuilder(builder, table) {
   if (!builder || typeof builder !== 'object') return builder;
   return new Proxy(builder, {
@@ -225,6 +262,9 @@ function wrapBuilder(builder, table) {
 
       if (MUTATION_METHODS.has(prop)) {
         return (...args) => {
+          // Aucune mutation hors ligne : le cache local ne doit jamais
+          // remplacer une note enregistrée par un autre enseignant.
+          if (isOfflineReadOnly()) return offlineMutationResult(table, prop);
           // Invalidation immédiate, avant même la réponse réseau.
           if (!isHeartbeat(prop, args)) invalidateTable(table);
           const result = value.apply(target, args);

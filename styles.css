@@ -1418,7 +1418,7 @@ body.app-drawer-open { overflow: hidden; }
 .arret-mois .arret-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .arret-mois > div:last-child { margin-top: 12px !important; gap: 12px !important; font-size: 12px !important; }
 .arret-mois > div:last-child > div { min-width: 0 !important; }
-.proposition-sheet table { min-width: 1250px; }
+.proposition-sheet table { width: 100%; min-width: 0; max-width: 100%; table-layout: fixed; }
 .proposition-sheet th, .proposition-sheet td { word-wrap: break-word; overflow-wrap: anywhere; white-space: normal; }
 .personnel-directory-table {
   width: 100%;
@@ -1544,8 +1544,8 @@ body.app-drawer-open { overflow: hidden; }
   .arret-mois h2 { margin: 8px 0 !important; font-size: 16px !important; line-height: 1.25 !important; }
   .arret-mois table { min-width: 0 !important; break-inside: avoid !important; page-break-inside: avoid !important; }
   .arret-mois th, .arret-mois td { padding: 8px 12px !important; font-size: 13px !important; line-height: 1.3 !important; word-wrap: break-word !important; overflow-wrap: break-word !important; white-space: normal !important; }
-  .proposition-sheet table { min-width: 0 !important; font-size: 8pt !important; }
-  .proposition-sheet th, .proposition-sheet td { padding: 3px !important; font-size: 8pt !important; line-height: 1.2 !important; }
+  .proposition-sheet table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; font-size: 9.5pt !important; }
+  .proposition-sheet th, .proposition-sheet td { padding: 3px 4px !important; font-size: 9.5pt !important; line-height: 1.15 !important; }
   .proposition-sheet input { border: 0 !important; padding: 0 !important; font: inherit !important; background: transparent !important; }
   .personnel-directory-sheet, .agent-reports-document, .agent-monthly-sheet,
   .statistician-wide-sheet, .wide-sheet { page: landscape; }
@@ -2693,4 +2693,35 @@ body.bg-mint {
     flex-wrap: wrap !important;
     max-width: 100%;
   }
+}
+
+/* Badge discret de connexion (lecture seule hors ligne). */
+.network-status-badge {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 2147483000;
+  max-width: calc(100vw - 28px);
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .18);
+  pointer-events: none;
+  background: #ffffff;
+}
+.network-status-badge.offline {
+  color: #9a3412;
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+.network-status-badge.online {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+@media print {
+  .network-status-badge { display: none !important; }
 }

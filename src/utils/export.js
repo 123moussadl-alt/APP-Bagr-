@@ -182,9 +182,12 @@ export async function exportPDF(element, filename, options = {}) {
     .arret-mois table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; table-layout: fixed !important; font-size: 13px !important; line-height: 1.3 !important; }
     .arret-mois th, .arret-mois td { padding: 8px 12px !important; font-size: 13px !important; line-height: 1.3 !important; word-wrap: break-word !important; overflow-wrap: break-word !important; white-space: normal !important; }
     .arret-mois h2 { margin: 8px 0 !important; font-size: 16px !important; line-height: 1.25 !important; }
-    .proposition-sheet table, .personnel-directory-table { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }
+    .proposition-sheet { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }
+    .proposition-sheet table, .personnel-directory-table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; table-layout: fixed !important; }
     .proposition-sheet th, .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { overflow-wrap: anywhere !important; white-space: normal !important; }
-    .landscape-sheet .proposition-sheet th, .landscape-sheet .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { padding: 3px !important; font-size: 8pt !important; line-height: 1.2 !important; }
+    .landscape-sheet .proposition-sheet th, .landscape-sheet .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { padding: 3px 4px !important; font-size: 9.5pt !important; line-height: 1.15 !important; }
+    .proposition-sheet thead { display: table-header-group !important; }
+    .proposition-sheet tr { break-inside: avoid !important; page-break-inside: avoid !important; }
     .agent-monthly-sheet table, .statistician-wide-sheet table, .wide-sheet table { width: 100% !important; table-layout: fixed !important; font-size: 8pt !important; }
     .agent-monthly-sheet th, .agent-monthly-sheet td, .statistician-wide-sheet th, .statistician-wide-sheet td, .wide-sheet th, .wide-sheet td { padding: 3px !important; font-size: 8pt !important; line-height: 1.2 !important; overflow-wrap: anywhere !important; white-space: normal !important; }
     .ceb-staff-scroll { overflow: visible !important; max-width: none !important; }

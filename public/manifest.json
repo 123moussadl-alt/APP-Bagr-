@@ -1,7 +1,7 @@
 {
   "id": "/",
   "name": "Educ'CEB Bagré",
-  "short_name": "Educ'CEB Bagré",
+  "short_name": "App Bagré",
   "description": "Plateforme officielle de gestion scolaire pour la Circonscription d'Éducation de Base de Bagré (Burkina Faso).",
   "lang": "fr",
   "dir": "ltr",
@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#ecfdf5",
-  "theme_color": "#15803d",
+  "background_color": "#ffffff",
+  "theme_color": "#16a34a",
   "categories": ["education", "productivity"],
   "prefer_related_applications": false,
   "icons": [
