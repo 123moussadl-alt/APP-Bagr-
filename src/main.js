@@ -449,11 +449,9 @@ function render() {
         const handlers = {
           onRegister: () => { state.view = 'register'; render(); },
           onLogin: handleLogin,
-          onInstall: installPWA,
           onForgot: () => { state.view = 'forgot'; render(); },
           onGoLogin: () => { state.view = 'login'; render(); },
-          onGoRegister: () => { state.view = 'register'; render(); },
-          isInstalled: isStandaloneApp()
+          onGoRegister: () => { state.view = 'register'; render(); }
         };
         appRoot.innerHTML = renderFn(handlers);
         if (setupFn) setupFn(appRoot, handlers);
@@ -768,7 +766,7 @@ async function openSettings() {
             </select>
           </div>
         </div>
-        <div class="settings-actions"><button class="btn" id="setSave">Enregistrer l'apparence</button><button type="button" class="btn secondary" id="settingsInstallApp">📲 Installer l'application</button></div>
+        <div class="settings-actions"><button class="btn" id="setSave">Enregistrer l'apparence</button></div>
       </section>
       <section class="settings-section">
         <h4>☁️ Sauvegarde de mes données</h4>
@@ -1400,11 +1398,6 @@ async function openSettings() {
     overlay.remove();
     showToast('Paramètres enregistrés.');
   });
-  const settingsInstall = overlay.querySelector('#settingsInstallApp');
-  if (settingsInstall) {
-    settingsInstall.addEventListener('click', () => installPWA());
-    if (isStandaloneApp()) settingsInstall.style.display = 'none';
-  }
   overlay.querySelector('#settingsBackupBtn')?.addEventListener('click', () => openBackupModal());
 }
 
@@ -1690,47 +1683,6 @@ function renderLoginView() {
 function isAdminEntryRequested() {
   return new URLSearchParams(window.location.search).get('admin') === '1' ||
     window.location.hash.toLowerCase() === '#admin';
-}
-
-let deferredInstallPrompt = null;
-
-function isIosInstall() {
-  const ua = window.navigator.userAgent || '';
-  return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-}
-
-function isStandaloneApp() {
-  return window.matchMedia('(display-mode: standalone)').matches
-    || window.matchMedia('(display-mode: fullscreen)').matches
-    || window.navigator.standalone === true;
-}
-
-async function installPWA() {
-  if (isStandaloneApp()) {
-    showToast('L’application est déjà installée sur cet appareil.');
-    return;
-  }
-
-  if (deferredInstallPrompt) {
-    const installPrompt = deferredInstallPrompt;
-    deferredInstallPrompt = null;
-    try {
-      await installPrompt.prompt();
-      const choice = await installPrompt.userChoice;
-      showToast(choice.outcome === 'accepted' ? 'Installation lancée.' : 'Installation annulée.');
-    } catch (error) {
-      console.error('Impossible de lancer l’installation de l’application :', error);
-      showToast('Impossible de lancer l’installation. Réessayez depuis le menu du navigateur.');
-    }
-    return;
-  }
-
-  if (isIosInstall()) {
-    showToast('Sur iPhone/iPad : touchez Partager, puis « Sur l’écran d’accueil ».', 6500);
-    return;
-  }
-
-  showToast('Pour installer : menu du navigateur (⋮) puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».', 6500);
 }
 
 async function handleLogin({ identifiant, password } = {}) {
@@ -2174,14 +2126,6 @@ if (typeof window !== 'undefined') {
       }).catch(() => {});
     });
   }
-  window.addEventListener('beforeinstallprompt', event => {
-    event.preventDefault();
-    deferredInstallPrompt = event;
-  });
-  window.addEventListener('appinstalled', () => {
-    deferredInstallPrompt = null;
-    showToast('Application installée.');
-  });
   window.addEventListener('hashchange', () => {
     if (!isAdminEntryRequested() && state.view !== 'admin-login' && state.view !== 'admin-principal') return;
     if (state.profile) routeToDashboard();

@@ -1794,41 +1794,47 @@ export function setupTitulaire(container, state, render, supabase) {
             <th rowspan="2">Scolarité</th>
             <th rowspan="2">Type de handicap</th>
             <th colspan="3">Moyenne</th>
-            <th rowspan="2">Moyenne Générale</th>
+            <th rowspan="2" style="color:#15803d;background:#f0fdf4">Moyenne Générale</th>
             <th rowspan="2">Rang</th>
             <th rowspan="2">Propositions du Conseil</th>
             <th rowspan="2">Décision du CCEB</th>
           </tr>
           <tr>
-            <th>1er Tr.</th>
-            <th>2e Tr.</th>
-            <th>3e Tr.</th>
+            <th style="color:#1d4ed8;background:#eff6ff">1er Tr.</th>
+            <th style="color:#6d28d9;background:#f5f3ff">2e Tr.</th>
+            <th style="color:#b45309;background:#fffbeb">3e Tr.</th>
           </tr>
         </thead>
         <tbody>
           ${list.map((r, i) => {
             const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
-            const nameStyle = r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
+            const genderColor = r.isGirl ? '#dc2626' : '#0f172a';
+            const genderTextStyle = `color:${genderColor};`;
+            const genderBoldStyle = `color:${genderColor};font-weight:700;`;
+            const nameStyle = `color:${genderColor};font-weight:700;`;
             const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
             const decision = String(r.decision || (editable ? passLabel : ''));
             const age = r.s?.age ?? r.s?.age_ans ?? '—';
             const scolarite = computeStudentScolarite(r.s, cls?.level || cls?.niveau || cls?.name || '');
             const handicapType = (r.s?.is_handicap || String(r.s?.handicap || '').trim() || getHandicapCode(r.s)) ? getHandicapCode(r.s) : '';
-            return `<tr>
-              <td style="text-align:center">${i + 1}</td>
+            const handicapStyle = handicapType ? 'color:#dc2626;font-weight:700;' : genderTextStyle;
+            const t1Style = 'color:#1d4ed8;background:#eff6ff;font-weight:700;';
+            const t2Style = 'color:#6d28d9;background:#f5f3ff;font-weight:700;';
+            const t3Style = 'color:#b45309;background:#fffbeb;font-weight:700;';
+            const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
+            return `<tr style="${genderTextStyle}">
+              <td style="text-align:center;${genderBoldStyle}">${i + 1}</td>
               <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
-              <td style="text-align:center;${r.isGirl ? 'color:#dc2626;font-weight:700' : ''}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
-              ${showAge ? `<td style="text-align:center">${esc(age)}</td>` : ''}
-              <td style="text-align:center">${scolarite > 0 ? String(scolarite).padStart(2, '0') : '—'}</td>
-              <td style="text-align:center">${esc(handicapType)}</td>
-              <td style="text-align:center">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
-              <td style="text-align:center">${r.t2 != null ? Number(r.t2).toFixed(2) : '—'}</td>
-              <td style="text-align:center">${r.t3 != null ? Number(r.t3).toFixed(2) : '—'}</td>
-              <td style="text-align:center;font-weight:700">${annualTxt}</td>
-              <td style="text-align:center">${esc(rg)}</td>
-              <td style="text-align:center">${editable
-                ? `<span style="${finAnneeDecisionStyle(decision)}">${esc(decision)}</span>`
-                : `<span style="${finAnneeDecisionStyle(decision)}">${esc(decision)}</span>`}</td>
+              <td style="text-align:center;${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
+              ${showAge ? `<td style="text-align:center;${genderTextStyle}">${esc(age)}</td>` : ''}
+              <td style="text-align:center;${genderTextStyle}">${scolarite > 0 ? String(scolarite).padStart(2, '0') : '—'}</td>
+              <td style="text-align:center;${handicapStyle}">${esc(handicapType)}</td>
+              <td style="text-align:center;${t1Style}">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
+              <td style="text-align:center;${t2Style}">${r.t2 != null ? Number(r.t2).toFixed(2) : '—'}</td>
+              <td style="text-align:center;${t3Style}">${r.t3 != null ? Number(r.t3).toFixed(2) : '—'}</td>
+              <td style="text-align:center;${annualStyle}">${annualTxt}</td>
+              <td style="text-align:center;${genderBoldStyle}">${esc(rg)}</td>
+              <td style="text-align:center;${genderTextStyle}"><span style="${genderBoldStyle}">${esc(decision)}</span></td>
               <td style="text-align:center">${editable
                 ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="">`
                 : esc(r.ccebDecision || '')}</td>

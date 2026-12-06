@@ -47,7 +47,6 @@ export function renderLogin({ adminAccess = false } = {}) {
         ${adminAccess
           ? '<p class="auth-footer"><a class="auth-link" href="/">Retour à la connexion</a></p>'
           : `
-            <button type="button" class="btn-install" data-action="install-app">📲 Installer / Télécharger l'application</button>
             <p class="auth-footer">
               Pas encore de compte ? <button type="button" class="auth-link register-btn">Créer un compte</button>
             </p>
@@ -87,7 +86,6 @@ export function renderLanding() {
         <h1>Educ'CEB Bagré</h1>
         <p class="landing-slogan">🎓 La rigueur pédagogique et l'innovation numérique au cœur de chaque classe de Bagré.</p>
         <p class="landing-sub">Plateforme officielle de gestion scolaire de la Circonscription d'Éducation de Base de Bagré (Burkina Faso).</p>
-        <button type="button" class="btn landing-cta btn-install" data-action="install-app">📲 Installer l'application</button>
       </section>
 
       <section class="landing-features" aria-label="Fonctionnalités clés">
@@ -110,7 +108,7 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function setupLogin(container, { onRegister, onLogin, onInstall, onForgot, onGoLogin, onGoRegister, isInstalled }) {
+export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister }) {
   const form = container.querySelector('#loginForm, #adminLoginForm');
   if (form) {
     form.addEventListener('submit', async (e) => {
@@ -135,14 +133,6 @@ export function setupLogin(container, { onRegister, onLogin, onInstall, onForgot
   if (registerBtn && onRegister) {
     registerBtn.addEventListener('click', () => onRegister());
   }
-
-  container.querySelectorAll('[data-action="install-app"]').forEach(installBtn => {
-    if (isInstalled) {
-      installBtn.style.display = 'none';
-      return;
-    }
-    if (onInstall) installBtn.addEventListener('click', onInstall);
-  });
 
   const forgotBtn = container.querySelector('.forgot-btn');
   if (forgotBtn && onForgot) {
