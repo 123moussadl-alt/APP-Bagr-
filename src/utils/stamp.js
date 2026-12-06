@@ -1,23 +1,29 @@
 /**
- * Cachet numérique circulaire bleu — Educ CEB Bagré.
+ * Cachet numérique circulaire officiel — Educ CEB Bagré.
  *
  * Le cachet est un SVG vectoriel (148 × 148) généré côté client. Sa
- * configuration est sauvegardée dans le profil (`stamp_enabled`,
- * `stamp_center_label`, `stamp_top_text`) et en localStorage comme source
- * locale de repli.
+ * configuration est légère (texte + couleur), sauvegardée dans le profil
+ * (`stamp_config` / champs historiques) et en localStorage comme repli.
+ * Aucune image lourde n'est stockée.
  */
 
 import { esc } from './format.js';
 import { signatureUrlForProfile } from './signature.js';
 import { cacheKey, cacheKeys, getCached, setCached } from './fastCache.js';
 
-export const STAMP_BLUE = '#1e3a8a';
+export const STAMP_BLUE = '#1e40af';
+export const STAMP_GREEN = '#15803d';
+export const STAMP_RED = '#b91c1c';
+export const STAMP_COLORS = [
+  { value: STAMP_BLUE, label: 'Bleu officiel' },
+  { value: STAMP_GREEN, label: 'Vert' },
+  { value: STAMP_RED, label: 'Rouge' }
+];
 
 const STAMP_STORAGE_PREFIX = 'educ_ceb_stamp_';
 const DIRECTOR_TOP_TEXT = 'CEB DE BAGRÉ';
 const CHEF_BOTTOM_TEXT = 'BAGRÉ';
 const CHEF_TOP_TEXT = "CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ";
-const CHEF_CENTER_LABEL = 'LE CEB';
 const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
 /** Cercle extérieur r=74, cercle intérieur r=50 : les textes sont centrés sur r=62. */
 const STAMP_CENTER = 80;
@@ -34,23 +40,46 @@ function stampRoles(role) {
   return role === 'chef_ceb' || role === 'directeur';
 }
 
+function parseConfig(value) {
+  if (!value) return null;
+  if (typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(String(value));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/** Normalise la couleur d'encre vers la palette officielle (ou un hexadécimal valide). */
+export function normalizeStampColor(value) {
+  const raw = String(value || '').trim();
+  const known = STAMP_COLORS.find(color => color.value.toLowerCase() === raw.toLowerCase());
+  if (known) return known.value;
+  return /^#[0-9a-f]{6}$/i.test(raw) ? raw : STAMP_BLUE;
+}
+
 function defaultCenterLabel(role, sexe) {
-  const female = String(sexe || '').toUpperCase() === 'F';
-  if (role === 'chef_ceb') return female ? 'LA CHEFFE DE LA CEB' : CHEF_CENTER_LABEL;
+  const female = ['F', 'FEMME', 'FILLE', 'FÉMININ', 'FEMININ'].includes(String(sexe || '').trim().toUpperCase());
+  if (role === 'chef_ceb') return female ? 'LA CHEFFE DE LA CEB' : 'LE CHEF DE LA CEB';
   return female ? 'LA DIRECTRICE' : 'LE DIRECTEUR';
 }
 
 function normalizeCenterLabel(role, label, fallback) {
   const value = String(label || '').trim();
-  if (role === 'chef_ceb' && value.toUpperCase() === 'LE CHEF DE LA CEB') return CHEF_CENTER_LABEL;
+  if (!value) return fallback;
+  // Compatibilité avec l'ancien libellé « LE CEB ».
+  if (role === 'chef_ceb' && value.toUpperCase() === 'LE CEB') return 'LE CHEF DE LA CEB';
   if (role === 'directeur') {
-    return DIRECTOR_CENTER_LABELS.find(option => option.toUpperCase() === value.toUpperCase()) || fallback;
+    return DIRECTOR_CENTER_LABELS.find(option => option.toUpperCase() === value.toUpperCase()) || value;
   }
-  return value || fallback;
+  return value;
 }
 
-function defaultTopText(role) {
-  return role === 'chef_ceb' ? CHEF_TOP_TEXT : DIRECTOR_TOP_TEXT;
+function defaultTopText(role, ceb) {
+  if (role === 'chef_ceb') return CHEF_TOP_TEXT;
+  const value = String(ceb || '').trim();
+  return value ? value.toUpperCase() : DIRECTOR_TOP_TEXT;
 }
 
 function defaultBottomText(role, schoolName) {
@@ -62,9 +91,10 @@ export function defaultStampConfig(role = '', profile = {}, schoolName = '') {
   return {
     enabled: true,
     role,
-    topText: defaultTopText(role),
+    topText: defaultTopText(role, profile.ceb),
     centerLabel: defaultCenterLabel(role, profile.sexe || profile.gender),
-    bottomText: defaultBottomText(role, schoolName)
+    bottomText: defaultBottomText(role, schoolName),
+    color: STAMP_BLUE
   };
 }
 
@@ -72,7 +102,9 @@ function readLocalConfig(userId) {
   if (!userId || typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(stampStorageKey(userId));
-    return raw ? JSON.parse(raw) : null;
+    const parsed = parseConfig(raw);
+    if (!parsed) return null;
+    return parseConfig(parsed.stamp_config) || parsed;
   } catch (error) {
     console.warn('Impossible de lire le cachet numérique local.', error);
     return null;
@@ -83,28 +115,41 @@ function readLocalConfig(userId) {
 export function loadStampConfig(profile = {}, schoolName = '') {
   const role = profile.role || '';
   const local = readLocalConfig(profile.id) || {};
+  const profileConfig = parseConfig(profile.stamp_config) || {};
   const fallback = defaultStampConfig(role, profile, schoolName);
-  const centerLabel = normalizeCenterLabel(role, profile.stamp_center_label || local.centerLabel, fallback.centerLabel);
-  const topText = role === 'directeur'
-    ? DIRECTOR_TOP_TEXT
-    : (profile.stamp_top_text || local.topText || fallback.topText);
-  const enabled = profile.stamp_enabled ?? local.enabled ?? fallback.enabled;
+  const merged = { ...fallback, ...local, ...profileConfig };
+
+  // Champs historiques du profil, conservés pour ne pas perdre les anciens réglages.
+  if (profile.stamp_top_text) merged.topText = profile.stamp_top_text;
+  if (profile.stamp_center_label) merged.centerLabel = profile.stamp_center_label;
+  if (profile.stamp_enabled != null) merged.enabled = profile.stamp_enabled;
+
+  const topText = String(merged.topText || '').trim() || fallback.topText;
+  const bottomText = String(merged.bottomText || '').trim() || fallback.bottomText;
   return {
-    enabled: enabled !== false,
+    enabled: merged.enabled !== false,
     role,
     topText,
-    centerLabel,
-    bottomText: role === 'directeur' ? defaultBottomText(role, schoolName) : CHEF_BOTTOM_TEXT
+    centerLabel: normalizeCenterLabel(role, merged.centerLabel, fallback.centerLabel),
+    bottomText,
+    color: normalizeStampColor(merged.color)
   };
 }
 
 export function saveStampConfig(userId, config) {
   if (!userId || typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(stampStorageKey(userId), JSON.stringify({
+    const normalized = {
       enabled: config.enabled !== false,
-      topText: config.topText || '',
-      centerLabel: config.centerLabel || ''
+      topText: String(config.topText || '').trim(),
+      centerLabel: String(config.centerLabel || '').trim(),
+      bottomText: String(config.bottomText || '').trim(),
+      color: normalizeStampColor(config.color)
+    };
+    localStorage.setItem(stampStorageKey(userId), JSON.stringify({
+      ...normalized,
+      // Copie explicite : les sauvegardes futures liront ce bloc léger.
+      stamp_config: normalized
     }));
   } catch (error) {
     console.warn('Impossible de sauvegarder le cachet numérique local.', error);
@@ -113,41 +158,41 @@ export function saveStampConfig(userId, config) {
 
 /** SVG vectoriel 148 × 148, double cercle et textes dans la bande annulaire. */
 export function stampSVG(config = {}) {
-  const isDirector = config.role === 'directeur';
-  const topText = isDirector ? DIRECTOR_TOP_TEXT : String(config.topText || CHEF_TOP_TEXT);
-  const bottomText = isDirector
-    ? String(config.bottomText || '').trim() || DIRECTOR_TOP_TEXT
-    : String(config.bottomText || CHEF_BOTTOM_TEXT);
+  const role = config.role || '';
+  const color = normalizeStampColor(config.color);
+  const fallback = defaultStampConfig(role, config, config.schoolName || '');
+  const topText = String(config.topText || '').trim() || fallback.topText;
+  const bottomText = String(config.bottomText || '').trim() || fallback.bottomText;
   const centerLabel = normalizeCenterLabel(
-    config.role,
+    role,
     config.centerLabel,
-    isDirector ? defaultCenterLabel('directeur', '') : 'LE DIRECTEUR'
+    defaultCenterLabel(role, config.sexe || config.gender)
   );
   // Les arcs sont centrés à r=62, entre le cercle extérieur (r=74) et intérieur (r=50).
   const topFontSize = Math.max(4.5, Math.min(10.5, 180 / Math.max(topText.length, 1)));
   const bottomFontSize = Math.max(4.5, Math.min(10.5, 170 / Math.max(bottomText.length * 0.58, 1)));
-  const centerFontSize = Math.max(8, Math.min(12, 150 / Math.max(centerLabel.length, 1)));
+  const centerFontSize = Math.max(7.5, Math.min(12, 150 / Math.max(centerLabel.length, 1)));
   const topArcId = `stamp-top-arc-${++arcIdCounter}`;
   const bottomArcId = `stamp-bottom-arc-${arcIdCounter}`;
   const left = (STAMP_CENTER - ARC_RADIUS).toFixed(1);
   const right = (STAMP_CENTER + ARC_RADIUS).toFixed(1);
-  return `<svg class="blue-circular-stamp" width="148" height="148" viewBox="0 0 160 160" style="width:148px;height:148px;min-width:148px;min-height:148px" role="img" aria-label="Cachet numérique circulaire bleu" xmlns="http://www.w3.org/2000/svg">
+  return `<svg class="blue-circular-stamp" width="148" height="148" viewBox="0 0 160 160" style="width:148px;height:148px;min-width:148px;min-height:148px" role="img" aria-label="Cachet numérique circulaire officiel" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <path id="${topArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},${STAMP_CENTER}" />
       <path id="${bottomArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 0 ${right},${STAMP_CENTER}" />
     </defs>
-    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${STAMP_BLUE}" stroke-width="2.8" />
-    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${INNER_RADIUS}" fill="none" stroke="${STAMP_BLUE}" stroke-width="1.6" />
-    <text fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="700" letter-spacing="0.2" dominant-baseline="central">
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${color}" stroke-width="2.8" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${INNER_RADIUS}" fill="none" stroke="${color}" stroke-width="1.6" />
+    <text fill="${color}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="700" letter-spacing="0.2" dominant-baseline="central">
       <textPath href="#${topArcId}" startOffset="50%" text-anchor="middle">${esc(topText)}</textPath>
     </text>
-    <text fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="700" letter-spacing="0.1" dominant-baseline="central">
+    <text fill="${color}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="700" letter-spacing="0.1" dominant-baseline="central">
       <textPath href="#${bottomArcId}" startOffset="50%" text-anchor="middle">${esc(bottomText)}</textPath>
     </text>
-    <text x="${left}" y="${STAMP_CENTER}" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
-    <text x="${right}" y="${STAMP_CENTER}" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
-    <text x="${STAMP_CENTER}" y="${STAMP_CENTER}" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="${centerFontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central">${esc(centerLabel)}</text>
-    <text x="${STAMP_CENTER}" y="99" fill="${STAMP_BLUE}" font-family="Arial, sans-serif" font-size="10" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${left}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${right}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${STAMP_CENTER}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="${centerFontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central">${esc(centerLabel)}</text>
+    <text x="${STAMP_CENTER}" y="99" fill="${color}" font-family="Arial, sans-serif" font-size="10" text-anchor="middle" dominant-baseline="central">★</text>
   </svg>`;
 }
 
@@ -170,11 +215,17 @@ export async function loadStampMetadata(supabase, profileId) {
   try {
     const { data, error } = await supabase
       .from('profiles')
+      .select('stamp_config,stamp_enabled,stamp_center_label,stamp_top_text')
+      .eq('id', profileId)
+      .maybeSingle();
+    if (!error) return data || {};
+    // Schéma historique sans colonne stamp_config.
+    const legacy = await supabase
+      .from('profiles')
       .select('stamp_enabled,stamp_center_label,stamp_top_text')
       .eq('id', profileId)
       .maybeSingle();
-    if (error) return {};
-    return data || {};
+    return legacy.error ? {} : (legacy.data || {});
   } catch (error) {
     return {};
   }

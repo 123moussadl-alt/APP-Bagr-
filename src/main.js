@@ -9,8 +9,8 @@ import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
 import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices } from './utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from './utils/school-year.js';
-import { isSignatureDataUrl, OFFICIAL_BLUE, signatureImageHTML, signatureStorageKey, signatureUrlForProfile } from './utils/signature.js';
-import { defaultStampConfig, loadStampConfig, saveStampConfig, stampHTML, stampSVG } from './utils/stamp.js';
+import { compressSignatureCanvas, isSignatureDataUrl, OFFICIAL_BLUE, signatureImageHTML, signatureStorageKey, signatureUrlForProfile } from './utils/signature.js';
+import { defaultStampConfig, loadStampConfig, saveStampConfig, STAMP_COLORS, stampHTML, stampSVG } from './utils/stamp.js';
 import {
   buildBackupPack,
   workbookToBlob,
@@ -175,6 +175,7 @@ async function init() {
         state.authenticatedAppRole = null;
         state.authenticatedRole = null;
         state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
+        stopPresenceTracking();
         // Un autre utilisateur peut se connecter sur le même navigateur.
         clearOfflineDataCache();
         clearCacheByPrefix('');
@@ -206,10 +207,20 @@ async function init() {
   }
 }
 
-let presenceInterval = null;
+let presenceTrackingStarted = false;
+let lastPresenceAt = 0;
+const PRESENCE_THROTTLE_MS = 10 * 60 * 1000;
 
-async function touchPresence() {
+/**
+ * Présence légère : plus aucune boucle `setInterval` en arrière-plan.
+ * La date d'activité n'est rafraîchie qu'au démarrage puis, au plus toutes
+ * les 10 minutes, lorsqu'un utilisateur revient sur l'onglet.
+ */
+async function touchPresence(force = false) {
   if (!state.user || !state.user.id || isDemoMode) return;
+  const now = Date.now();
+  if (!force && now - lastPresenceAt < PRESENCE_THROTTLE_MS) return;
+  lastPresenceAt = now;
   try {
     await supabase.from('profiles').update({ derniere_activite: new Date().toISOString() }).eq('id', state.user.id);
   } catch (error) {
@@ -217,10 +228,36 @@ async function touchPresence() {
   }
 }
 
+function onPresenceActivity() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  touchPresence(false);
+}
+
 function startPresenceTracking() {
-  if (presenceInterval) return;
-  touchPresence();
-  presenceInterval = setInterval(touchPresence, 60000);
+  if (presenceTrackingStarted) {
+    touchPresence(false);
+    return;
+  }
+  presenceTrackingStarted = true;
+  touchPresence(true);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onPresenceActivity);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', onPresenceActivity);
+  }
+}
+
+function stopPresenceTracking() {
+  lastPresenceAt = 0;
+  if (!presenceTrackingStarted) return;
+  presenceTrackingStarted = false;
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onPresenceActivity);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', onPresenceActivity);
+  }
 }
 
 async function loadProfile() {
@@ -670,7 +707,7 @@ async function openSettings() {
   const isSchoolRole = profileRole === 'titulaire' || profileRole === 'directeur';
   const isStampRole = profileRole === 'chef_ceb' || profileRole === 'directeur';
   const stampCenterOptions = profileRole === 'chef_ceb'
-    ? ['LE CEB', 'LA CHEFFE DE LA CEB']
+    ? ['LE CHEF DE LA CEB', 'LA CHEFFE DE LA CEB']
     : ['LE DIRECTEUR', 'LA DIRECTRICE'];
   const isEncadreur = profileRole === 'encadreur';
   const isDistrictRole = ['chef_ceb', 'chef_personnel', 'chef-personnel', 'statisticien'].includes(profileRole);
@@ -694,8 +731,44 @@ async function openSettings() {
     }
   }
   const profileSchoolId = profile.ecole_id || profile.school_id || '';
-  const schoolNameForStamp = schools.find(item => String(item.id) === String(profileSchoolId))?.name || profile.ecole_nom || '';
-  const savedStampConfig = loadStampConfig({ ...profile, role: profileRole }, schoolNameForStamp);
+  const stampSchool = schools.find(item => String(item.id) === String(profileSchoolId)) || null;
+  const schoolNameForStamp = stampSchool?.name || profile.ecole_nom || '';
+  const schoolCebForStamp = stampSchool?.ceb || profile.ceb || '';
+  const savedStampConfig = loadStampConfig({ ...profile, role: profileRole, ceb: schoolCebForStamp }, schoolNameForStamp);
+  const normalizedStampConfig = config => ({
+    enabled: config.enabled !== false,
+    topText: String(config.topText || '').trim(),
+    centerLabel: String(config.centerLabel || '').trim(),
+    bottomText: String(config.bottomText || '').trim(),
+    color: config.color || savedStampConfig.color
+  });
+  async function persistStampConfig(userId, config) {
+    const normalized = normalizedStampConfig(config);
+    saveStampConfig(userId, normalized);
+    if (isDemoMode || !userId) return;
+    const legacyFields = {
+      stamp_enabled: normalized.enabled,
+      stamp_center_label: normalized.centerLabel || null,
+      stamp_top_text: normalized.topText || null
+    };
+    try {
+      const { error } = await supabase.from('profiles').update(legacyFields).eq('id', userId);
+      if (error) throw error;
+    } catch (error) {
+      console.warn('Cachet sauvegardé localement (métadonnées profil indisponibles).', error);
+      return;
+    }
+    try {
+      // Colonne légère optionnelle : texte JSON, jamais d'image.
+      const { error } = await supabase
+        .from('profiles')
+        .update({ stamp_config: JSON.stringify(normalized) })
+        .eq('id', userId);
+      if (error) console.warn('Colonne stamp_config indisponible : cachet conservé localement.', error.message || error);
+    } catch (error) {
+      console.warn('Colonne stamp_config indisponible : cachet conservé localement.', error);
+    }
+  }
   let savedSignature = signatureUrlForProfile(profile);
   const currentClass = profile.classe_niveau || profile.classe_tenue || '';
   const currentDivision = (String(profile.division_classe || '').trim().toUpperCase() === 'A' || String(profile.division_classe || '').trim().toUpperCase() === 'B' || String(profile.division_classe || '').trim().toUpperCase() === 'C')
@@ -777,23 +850,30 @@ async function openSettings() {
           </div>
           ${isStampRole ? `
           <div class="form-group settings-stamp-field" style="grid-column:1/-1">
-            <label>Cachet numérique circulaire bleu</label>
+            <label>Cachet &amp; Signature</label>
             <div class="settings-stamp-layout">
               <div id="settingsStampPreview" class="settings-stamp-preview">${stampHTML(savedStampConfig) || stampSVG(savedStampConfig)}</div>
               <div class="settings-stamp-controls">
                 <label class="settings-stamp-toggle"><input type="checkbox" id="settingsStampEnabled" ${savedStampConfig.enabled ? 'checked' : ''}> Activer le cachet sur les documents officiels</label>
                 <div class="form-group">
-                  <label for="settingsStampCenter">Texte central du cachet</label>
-                  <select id="settingsStampCenter">${stampCenterOptions.map(option => `<option value="${esc(option)}"${savedStampConfig.centerLabel === option ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select>
+                  <label for="settingsStampTop">Mention haut du cercle</label>
+                  <input id="settingsStampTop" value="${esc(savedStampConfig.topText)}" placeholder="CEB DE BAGRÉ">
                 </div>
                 <div class="form-group">
-                  <label for="settingsStampTop">Texte de l'arc supérieur</label>
-                  <input id="settingsStampTop" value="${esc(savedStampConfig.topText)}"${profileRole === 'directeur' ? ' readonly' : ''}>
-                  <small>${profileRole === 'directeur'
-                    ? `L'arc supérieur est fixé à « CEB DE BAGRÉ » ; l'arc inférieur affiche « ${esc(savedStampConfig.bottomText)} ».`
-                    : `L'arc inférieur affiche toujours « ${esc(savedStampConfig.bottomText)} ».`}</small>
+                  <label for="settingsStampBottom">Nom de l'école bas du cercle</label>
+                  <input id="settingsStampBottom" value="${esc(savedStampConfig.bottomText)}" placeholder="Nom de l'école">
+                </div>
+                <div class="form-group">
+                  <label for="settingsStampCenter">Titre au centre : Le Directeur / La Directrice</label>
+                  <input id="settingsStampCenter" list="settingsStampCenterOptions" value="${esc(savedStampConfig.centerLabel)}">
+                  <datalist id="settingsStampCenterOptions">${stampCenterOptions.map(option => `<option value="${esc(option)}"></option>`).join('')}</datalist>
+                </div>
+                <div class="form-group">
+                  <label for="settingsStampColor">Couleur d'encre</label>
+                  <select id="settingsStampColor">${STAMP_COLORS.map(color => `<option value="${esc(color.value)}"${savedStampConfig.color === color.value ? ' selected' : ''}>${esc(color.label)}</option>`).join('')}</select>
                 </div>
                 <p id="settingsStampStatus" role="status" aria-live="polite"></p>
+                <button type="button" class="btn" id="settingsStampSave">💾 Enregistrer le cachet</button>
               </div>
             </div>
           </div>` : ''}
@@ -1036,11 +1116,13 @@ async function openSettings() {
         return;
       }
       validateButton.disabled = true;
-      signatureStatus.textContent = 'Enregistrement de la signature…';
+      signatureStatus.textContent = 'Compression et enregistrement de la signature…';
       signatureStatus.style.color = '#475569';
       try {
-        const signatureUrl = canvas.toDataURL('image/png');
+        const compressed = compressSignatureCanvas(canvas);
+        const signatureUrl = compressed.dataUrl;
         if (!isSignatureDataUrl(signatureUrl)) throw new Error('La signature générée est invalide.');
+        const sizeKb = Math.max(1, Math.round(compressed.bytes / 1024));
         if (isDemoMode) {
           const accounts = demoGetAccounts();
           const accountIndex = accounts.findIndex(item => item.id === userId);
@@ -1084,9 +1166,9 @@ async function openSettings() {
         if (state.preview && state.profile) state.preview = { ...state.preview, signature_url: signatureUrl };
         const preview = overlay.querySelector('#settingsSignaturePreview');
         preview.innerHTML = signatureImageHTML(signatureUrl, 'Signature enregistrée');
-        signatureStatus.textContent = 'Signature enregistrée.';
+        signatureStatus.textContent = `Signature enregistrée (${sizeKb} Ko, compressée).`;
         signatureStatus.style.color = '#15803d';
-        showToast('Signature enregistrée.');
+        showToast(`Signature enregistrée (${sizeKb} Ko).`);
         signatureOverlay.remove();
         render();
       } catch (error) {
@@ -1102,19 +1184,23 @@ async function openSettings() {
     const stampEnabledInput = overlay.querySelector('#settingsStampEnabled');
     const stampCenterInput = overlay.querySelector('#settingsStampCenter');
     const stampTopInput = overlay.querySelector('#settingsStampTop');
+    const stampBottomInput = overlay.querySelector('#settingsStampBottom');
+    const stampColorInput = overlay.querySelector('#settingsStampColor');
     const stampPreview = overlay.querySelector('#settingsStampPreview');
+    const stampStatus = overlay.querySelector('#settingsStampStatus');
+    const stampSaveButton = overlay.querySelector('#settingsStampSave');
+    const readStampConfig = () => normalizedStampConfig({
+      enabled: stampEnabledInput.checked,
+      topText: stampTopInput.value.trim() || savedStampConfig.topText,
+      centerLabel: stampCenterInput.value.trim() || savedStampConfig.centerLabel,
+      bottomText: stampBottomInput.value.trim() || savedStampConfig.bottomText,
+      color: stampColorInput.value || savedStampConfig.color
+    });
     const refreshStampPreview = () => {
-      const config = {
-        enabled: stampEnabledInput.checked,
-        role: profileRole,
-        topText: stampTopInput.value,
-        centerLabel: stampCenterInput.value,
-        bottomText: savedStampConfig.bottomText
-      };
-      stampPreview.innerHTML = stampSVG(config);
+      stampPreview.innerHTML = stampSVG({ ...readStampConfig(), role: profileRole, schoolName: schoolNameForStamp });
       stampPreview.style.opacity = stampEnabledInput.checked ? '1' : '0.45';
     };
-    [stampEnabledInput, stampCenterInput, stampTopInput].forEach(input => {
+    [stampEnabledInput, stampCenterInput, stampTopInput, stampBottomInput, stampColorInput].forEach(input => {
       input.addEventListener('input', refreshStampPreview);
       input.addEventListener('change', refreshStampPreview);
     });
@@ -1122,8 +1208,44 @@ async function openSettings() {
     stampCenterInput.addEventListener('input', () => { stampCenterTouched = true; });
     overlay.querySelector('#settingsSexe')?.addEventListener('change', event => {
       if (stampCenterTouched) return;
-      stampCenterInput.value = defaultStampConfig(profileRole, { sexe: event.target.value }, schoolNameForStamp).centerLabel;
+      stampCenterInput.value = defaultStampConfig(profileRole, { sexe: event.target.value, ceb: schoolCebForStamp }, schoolNameForStamp).centerLabel;
       refreshStampPreview();
+    });
+    stampSaveButton?.addEventListener('click', async () => {
+      const userId = state.user && state.user.id ? state.user.id : profile.id;
+      if (!userId) {
+        stampStatus.textContent = 'Identifiant utilisateur introuvable.';
+        stampStatus.style.color = '#dc2626';
+        return;
+      }
+      const config = readStampConfig();
+      stampSaveButton.disabled = true;
+      stampStatus.textContent = 'Enregistrement du cachet…';
+      stampStatus.style.color = '#475569';
+      try {
+        await persistStampConfig(userId, config);
+        const stampFields = {
+          stamp_enabled: config.enabled,
+          stamp_center_label: config.centerLabel,
+          stamp_top_text: config.topText,
+          stamp_config: JSON.stringify(config)
+        };
+        if (state.realProfile && state.realProfile.id === userId) {
+          state.realProfile = { ...state.realProfile, ...stampFields };
+        }
+        if (state.profile && state.profile.id === userId) {
+          state.profile = { ...state.profile, ...stampFields };
+        }
+        stampStatus.textContent = 'Cachet enregistré (paramètres légers, aucune image).';
+        stampStatus.style.color = '#15803d';
+        showToast('Cachet enregistré.');
+        refreshStampPreview();
+      } catch (error) {
+        stampStatus.textContent = error && error.message ? error.message : String(error);
+        stampStatus.style.color = '#dc2626';
+      } finally {
+        stampSaveButton.disabled = false;
+      }
     });
   }
 
@@ -1274,15 +1396,18 @@ async function openSettings() {
       const classTenue = canAssignClass ? canonicalClassName : null;
       const classNiveau = canAssignClass && classLevel ? classLevel : null;
       const legacyPhone = whatsappValue || profile.whatsapp_phone || '';
-      const stampConfig = isStampRole ? {
+      const stampConfig = isStampRole ? normalizedStampConfig({
         enabled: overlay.querySelector('#settingsStampEnabled').checked,
-        centerLabel: overlay.querySelector('#settingsStampCenter').value,
-        topText: overlay.querySelector('#settingsStampTop').value.trim() || savedStampConfig.topText
-      } : null;
+        centerLabel: overlay.querySelector('#settingsStampCenter').value.trim() || savedStampConfig.centerLabel,
+        topText: overlay.querySelector('#settingsStampTop').value.trim() || savedStampConfig.topText,
+        bottomText: overlay.querySelector('#settingsStampBottom').value.trim() || savedStampConfig.bottomText,
+        color: overlay.querySelector('#settingsStampColor').value || savedStampConfig.color
+      }) : null;
       const stampProfileFields = stampConfig ? {
         stamp_enabled: stampConfig.enabled,
         stamp_center_label: stampConfig.centerLabel,
-        stamp_top_text: stampConfig.topText
+        stamp_top_text: stampConfig.topText,
+        stamp_config: JSON.stringify(stampConfig)
       } : {};
       const profilePayload = {
         matricule: overlay.querySelector('#settingsMatricule').value.trim() || null,
@@ -1366,18 +1491,7 @@ async function openSettings() {
       }
 
       if (stampConfig) {
-        saveStampConfig(userId, stampConfig);
-        if (!isDemoMode) {
-          try {
-            const { error: stampError } = await supabase
-              .from('profiles')
-              .update(stampProfileFields)
-              .eq('id', userId);
-            if (stampError) throw stampError;
-          } catch (stampError) {
-            console.warn('Cachet sauvegardé localement (métadonnées profil indisponibles).', stampError);
-          }
-        }
+        await persistStampConfig(userId, stampConfig);
       }
 
       if (linkedClass && !isDemoMode) {
@@ -1788,7 +1902,7 @@ async function verifyPrincipalAdminAccess() {
   let profile = null;
   const { data: profileData } = await supabase
     .from('profiles')
-    .select('*')
+    .select('id,role')
     .eq('id', user.id)
     .maybeSingle();
   profile = profileData;
@@ -2141,6 +2255,7 @@ window.logout = async () => {
   state.realProfile = null;
   state.isDualDirector = undefined;
   state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
+  stopPresenceTracking();
   clearOfflineDataCache();
   clearCacheByPrefix('');
   corePrefetchSignature = '';

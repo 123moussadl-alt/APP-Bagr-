@@ -132,12 +132,13 @@ export function setupDirecteur(container, state, render, supabase) {
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const actualProfile = state.realProfile || state.profile || {};
   const stampSchoolId = actualProfile.school_id || actualProfile.ecole_id || actualProfile.ecole_nom || '';
-  const stampSchoolName = (state.schools || []).find(school => String(school.id) === String(stampSchoolId))?.name
+  const stampSchool = (state.schools || []).find(school => String(school.id) === String(stampSchoolId)) || null;
+  const stampSchoolName = stampSchool?.name
     || actualProfile.ecole_nom || actualProfile.school_name || '';
   const stampRole = state.profile?.role === 'directeur' || actualProfile.role === 'directeur'
     ? 'directeur'
     : (state.profile?.role || actualProfile.role);
-  const stampProfile = { ...actualProfile, role: stampRole };
+  const stampProfile = { ...actualProfile, role: stampRole, ceb: stampSchool?.ceb || actualProfile.ceb || '' };
   const directorStampSVG = stampHTMLForProfile(stampProfile, stampSchoolName);
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
   /** Ensures Director exam navigation UI state is consistent after role switches. */
@@ -694,8 +695,8 @@ export function setupDirecteur(container, state, render, supabase) {
           .in('role', ['titulaire', 'directeur'])
           .order('full_name');
         if (result.error) result = await supabase.from('profiles').select(PROFILE_DIRECTORY_COLUMNS).eq('ecole_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
-        if (result.error) result = await supabase.from('profiles').select('*').eq('school_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
-        if (result.error) result = await supabase.from('profiles').select('*').eq('ecole_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
+        if (result.error) result = await supabase.from('profiles').select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('school_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
+        if (result.error) result = await supabase.from('profiles').select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('ecole_id', sid).in('role', ['titulaire', 'directeur']).order('full_name');
         return result.error ? (getCached(key) || titulaires) : (result.data || []);
       } catch (error) {
         return getCached(key) || titulaires;
@@ -787,7 +788,7 @@ export function setupDirecteur(container, state, render, supabase) {
           supabase.from('profiles').select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('school_id', sid).order('full_name')
         ]);
         if (agentsResult.error) {
-          agentsResult = await supabase.from('profiles').select('*').eq('school_id', sid).order('full_name');
+          agentsResult = await supabase.from('profiles').select(PROFILE_LITE_WITH_NAME_COLUMNS).eq('school_id', sid).order('full_name');
         }
         return {
           school: schoolResult.data || null,
@@ -2208,7 +2209,7 @@ export function setupDirecteur(container, state, render, supabase) {
         `;
       }).join('') || '<p>Aucune classe dans votre école.</p>'}
       <div style="display:flex;justify-content:flex-end;margin-top:24px">
-        ${signatureBlockHTML('Le Directeur / La Directrice', directorSigners, actualProfile.full_name || '')}
+        ${signatureBlockHTML('Le Directeur / La Directrice', directorSigners, actualProfile.full_name || '', directorStampSVG)}
       </div>
     `;
   }

@@ -433,7 +433,8 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     let profilesError = profilesResult.error || null;
     if (profilesError) {
       try {
-        const retry = await supabase.from('profiles').select('*').order('full_name');
+        // Repli sans signature_url : jamais de base64 dans une liste d'utilisateurs.
+        const retry = await supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name');
         if (!retry.error) { profilesData = retry.data || []; profilesError = null; }
       } catch (_) {}
     }

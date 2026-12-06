@@ -166,6 +166,8 @@ export function setupTitulaire(container, state, render, supabase) {
   let notesNoteCol = null;
   let notesHasBareme = null;
   let notesCols = null;
+  /** Verrou anti double-clic pendant un enregistrement groupé de notes. */
+  let isSaving = false;
   let currentAnnualRows = [];
   let currentAnnualBulletinRows = [];
   let currentAnnualBulletinClass = null;
@@ -984,6 +986,7 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   async function saveAllNotes() {
+    if (isSaving) return;
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
     if (!validateGradeInputs(viewContainer.querySelectorAll('.grade-input'))) return;
     const seen = new Set();
@@ -1006,20 +1009,25 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     const saveBtn = viewContainer.querySelector('#saveNotesBtn');
     if (!entries.length) { gradeToast('Aucune note à enregistrer.'); return; }
-    // Une seule requête groupée (par lots de 50) au lieu d'une requête par note.
-    const result = await withFeedback(saveBtn, 'Enregistrement…', () => saveNotesBatch(entries, {
-      classeId: currentClass ? currentClass.id : null,
-      trimestre: term
-    }));
-    const ok = (result && result.saved) || 0;
-    const fail = entries.length - ok;
-    if (fail > 0 && result && result.error) {
-      gradeErrorBanner(result.error);
-      alert(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s).\nErreur Supabase : ' + (result.error.message || '') + (result.error.details ? ('\n' + result.error.details) : ''));
-    } else {
-      try { invalidateTable('notes'); } catch (e) { /* ignore */ }
+    isSaving = true;
+    try {
+      // Un seul upsert groupé pour toutes les notes modifiées de la classe.
+      const result = await withFeedback(saveBtn, 'Enregistrement…', () => saveNotesBatch(entries, {
+        classeId: currentClass ? currentClass.id : null,
+        trimestre: term
+      }));
+      const ok = (result && result.saved) || 0;
+      const fail = entries.length - ok;
+      if (fail > 0 && result && result.error) {
+        gradeErrorBanner(result.error);
+        alert(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s).\nErreur Supabase : ' + (result.error.message || '') + (result.error.details ? ('\n' + result.error.details) : ''));
+      } else {
+        try { invalidateTable('notes'); } catch (e) { /* ignore */ }
+      }
+      gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
+    } finally {
+      isSaving = false;
     }
-    gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
   }
 
   function termLabelFromSelect() {
@@ -3369,6 +3377,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveEvalNotes() {
+    if (isSaving) return;
     if (!evalClass || !evalSubjectId) { alert('Sélectionnez une classe et une matière.'); return; }
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
@@ -3392,6 +3401,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       });
     }
     if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
+    isSaving = true;
     try {
       if (!entries.length) { gradeToast('Aucune note à enregistrer.'); return; }
       // Un seul upsert groupé pour toutes les notes de la matière.
@@ -3402,6 +3412,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '💾 Enregistrer les notes'; }
+      isSaving = false;
     }
   }
 
@@ -3676,12 +3687,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     }
     const payloads = Array.from(payloadsByKey.values());
     if (!payloads.length) { gradeToast('Aucune note à enregistrer.'); return; }
-    // Un seul upsert groupé (lots de 50) au lieu d'une requête par note.
+    // Un seul upsert groupé (toutes les notes de la session d'examen).
     const result = await upsertInChunks(
       supabase,
       'notes_examens_blancs',
       payloads,
-      'exam_blanc_id,eleve_id,matiere_id'
+      'exam_blanc_id,eleve_id,matiere_id',
+      { chunkSize: Math.max(payloads.length, 1) }
     );
     const ok = result.saved || 0;
     const fail = payloads.length - ok;
@@ -4378,7 +4390,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return row;
     });
 
-    const result = await upsertInChunks(supabase, 'notes', rows, 'id');
+    // Toutes les notes modifiées partent dans un seul upsert groupé.
+    const result = await upsertInChunks(supabase, 'notes', rows, 'id', {
+      chunkSize: Math.max(rows.length, 1)
+    });
     if (result.ok) {
       notesCols = cols || notesCols;
       notesNoteCol = noteCol;
