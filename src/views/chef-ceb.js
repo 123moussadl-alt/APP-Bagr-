@@ -8,7 +8,7 @@ import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } 
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
-import { directorStampContext, loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
+import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import {
@@ -209,24 +209,29 @@ export function setupChefCEB(container, state, render, supabase) {
       trimestre: scope.term, annee: scope.year
     });
     const loader = async () => {
-      const [classR, studentsR, subjectsR, notesR, directorR, configsR] = await Promise.all([
-        supabase.from('classes').select('*').eq('id', scope.classId).single(), supabase.from('students').select('*').eq('class_id', scope.classId).order('full_name'), supabase.from('matieres').select('*').eq('class_id', scope.classId), supabase.from('notes').select('*').eq('classe_id', scope.classId), supabase.from('profiles').select('id,full_name,signature_url,sexe').eq('role', 'directeur').eq('school_id', scope.schoolId).order('full_name').limit(1).maybeSingle(), supabase.from('registre_configs').select('visa_directeur').eq('classe_id', scope.classId)
+      const [classR, studentsR, subjectsR, notesR, configsR, directorContext] = await Promise.all([
+        supabase.from('classes').select('*').eq('id', scope.classId).single(),
+        supabase.from('students').select('*').eq('class_id', scope.classId).order('full_name'),
+        supabase.from('matieres').select('*').eq('class_id', scope.classId),
+        supabase.from('notes').select('*').eq('classe_id', scope.classId),
+        supabase.from('registre_configs').select('visa_directeur').eq('classe_id', scope.classId),
+        directorStampContext(supabase, {
+          schoolId: scope.schoolId,
+          schoolName: selectedSchool()?.name || ''
+        })
       ]);
-      const queryError = classR.error || studentsR.error || subjectsR.error || notesR.error || directorR.error || configsR.error; if (queryError) throw queryError;
+      const queryError = classR.error || studentsR.error || subjectsR.error || notesR.error || configsR.error; if (queryError) throw queryError;
       const cls = classR.data;
       const schoolYear = cls.year || cls.annee_scolaire || scope.year || '';
       const students = sortStudents(studentsR.data || []);
       const notes = notesR.data || [];
-      const director = directorR.data;
-      // Queue indépendante : tout part en parallèle, seul le cachet attend le profil du directeur.
-      const [linksR, conseilByClass, pai, directorMetadata, effectifs, attendanceRate] = await Promise.all([
+      const [linksR, conseilByClass, pai, effectifs, attendanceRate] = await Promise.all([
         fetchClassTeacherProfiles(supabase, scope.classId, cls),
         fetchSchoolConseilByClass(supabase, cls.school_id || scope.schoolId).catch(() => ({})),
         loadPaiRecord(supabase, scope.classId, scope.term, {
           schoolId: cls.school_id || scope.schoolId,
           schoolYear
         }),
-        director ? loadStampMetadata(supabase, director.id).catch(() => ({})) : Promise.resolve({}),
         loadEffectifs(supabase, scope.classId, scope.term, computeEffectifDefaults(students, notes, scope.term)),
         fetchBilanAttendanceRate(supabase, {
           classId: scope.classId, schoolId: cls.school_id || scope.schoolId,
@@ -243,7 +248,7 @@ export function setupChefCEB(container, state, render, supabase) {
       return {
         schoolName: selectedSchool()?.name || '—', cls, students,
         subjects: (subjectsR.data || []).map(row => ({ id: row.id, name: row.nom, max: row.bareme, coef: row.coefficient ?? 1 })),
-        notes, term: scope.term, pai, teachers, conseilByClass, director, directorMetadata,
+        notes, term: scope.term, pai, teachers, conseilByClass, directorContext,
         visa: (configsR.data || []).map(row => row.visa_directeur).find(Boolean) || '',
         effectifs, attendanceRate
       };
@@ -252,12 +257,11 @@ export function setupChefCEB(container, state, render, supabase) {
       if (!data || !stillCurrent() || !target.isConnected) return;
       // Un rafraîchissement en fond ne doit pas écraser une saisie en cours.
       if (!meta && viewContainer.querySelector('input:focus')) return;
-      const { schoolName, cls, students, subjects, notes, term, pai, teachers, conseilByClass, director, directorMetadata, visa, effectifs, attendanceRate } = data;
-      const directorStampSVG = director
-        ? stampHTMLForProfile({ ...director, ...directorMetadata, role: 'directeur' }, schoolName)
-        : '';
+      const { schoolName, cls, students, subjects, notes, term, pai, teachers, conseilByClass, directorContext, visa, effectifs, attendanceRate } = data;
+      const director = directorContext?.profile;
+      const directorStampSVG = directorContext?.stampHTML || '';
       currentFiche = { schoolName, cls, students, subjects, notes, term, pai, teachers, effectifs };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director ? signatureUrlForProfile(director) : '', directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: directorContext?.signatureUrl || (director ? signatureUrlForProfile(director) : ''), directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;
       centerBilanClassHeading(target);
       wireEffectifsInputs({
         container: target,

@@ -196,12 +196,6 @@ export const BILAN_FIXED_SHEET_CSS = `
     min-width: 0 !important;
     text-align: center !important;
   }
-  #syntheseSheet .synthese-signatures > div:last-child > div:nth-child(2)::after,
-  #schoolTermSheet .synthese-signatures > div:last-child > div:nth-child(2)::after {
-    content: "";
-    display: block;
-    min-height: 15mm;
-  }
   #syntheseSheet .synthese-signatures > div:last-child .digital-signature-person,
   #syntheseSheet .synthese-director-signature strong,
   #schoolTermSheet .synthese-signatures > div:last-child .digital-signature-person,

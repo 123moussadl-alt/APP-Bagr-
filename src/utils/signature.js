@@ -129,7 +129,10 @@ export function signatureImageHTML(signatureUrl, alt = 'Signature', style) {
  * 2. signature tactile bleue éventuellement chevauchée par le cachet circulaire,
  * 3. nom complet (NOM Prénom(s)).
  */
-export function signatureStackHTML({ label = '', name = '', signatureUrl = '', alt = 'Signature', style = '', stamp = '' } = {}) {
+export function signatureStackHTML({
+  label = '', name = '', signatureUrl = '', alt = 'Signature', style = '', stamp = '',
+  titleStyle = '', nameStyle = ''
+} = {}) {
   const title = String(label || '').trim();
   const fullName = String(name || '').trim();
   if (!title && !fullName && !signatureUrl && !stamp) return '';
@@ -138,13 +141,13 @@ export function signatureStackHTML({ label = '', name = '', signatureUrl = '', a
     ? `<span class="digital-signature-ink">${stamp || ''}${img}</span>`
     : '';
   return `<span class="digital-signature-person" style="${SIGNATURE_STACK_STYLE}${style}">
-    ${title ? `<span class="digital-signature-title">${esc(title)}</span>` : ''}
+    ${title ? `<span class="digital-signature-title" style="${titleStyle}">${esc(title)}</span>` : ''}
     ${ink}
-    ${fullName ? `<span class="digital-signature-name">${esc(fullName)}</span>` : ''}
+    ${fullName ? `<span class="digital-signature-name" style="${nameStyle}">${esc(fullName)}</span>` : ''}
   </span>`;
 }
 
-function renderSignaturePerson(person, label = '', stamp = '') {
+function renderSignaturePerson(person, label = '', stamp = '', textStyles = {}) {
   const name = typeof person === 'string'
     ? person
     : (person && (person.full_name || person.nom_complet || person.name)) || '';
@@ -152,17 +155,19 @@ function renderSignaturePerson(person, label = '', stamp = '') {
   const signatureUrl = typeof person === 'object' && person
     ? signatureUrlForProfile(person)
     : '';
-  return signatureStackHTML({ label, name, signatureUrl, stamp, alt: `Signature de ${name}` });
+  return signatureStackHTML({
+    label, name, signatureUrl, stamp, ...textStyles, alt: `Signature de ${name}`
+  });
 }
 
-export function signaturePeopleHTML(people, fallbackNames = '', label = '', stamp = '') {
+export function signaturePeopleHTML(people, fallbackNames = '', label = '', stamp = '', textStyles = {}) {
   const profiles = Array.isArray(people) ? people : [];
-  const rendered = profiles.map(person => renderSignaturePerson(person, label, stamp)).filter(Boolean);
+  const rendered = profiles.map(person => renderSignaturePerson(person, label, stamp, textStyles)).filter(Boolean);
   if (rendered.length) return rendered.join('');
   const fallback = Array.isArray(fallbackNames)
     ? fallbackNames
     : String(fallbackNames || '').split(',').map(name => name.trim()).filter(Boolean);
-  return fallback.map(name => renderSignaturePerson(name, label, stamp)).filter(Boolean).join('');
+  return fallback.map(name => renderSignaturePerson(name, label, stamp, textStyles)).filter(Boolean).join('');
 }
 
 export function signatureBlockHTML(label, people, fallbackNames = '', stamp = '') {

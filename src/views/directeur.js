@@ -15,7 +15,7 @@ import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPri
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
-import { fetchDirectorProfile, stampHTMLForProfile } from '../utils/stamp.js';
+import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import {
   computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
   renderEffectifsToolbarHTML, wireEffectifsInputs
@@ -1965,7 +1965,7 @@ export function setupDirecteur(container, state, render, supabase) {
         const loadDetails = async () => {
           if (!classData) return null;
           const classId = classData.cls.id;
-          const [linksResult, conseil, paiResult, visaResult, directorProfile] = await Promise.all([
+          const [linksResult, conseil, paiResult, visaResult, directorContext] = await Promise.all([
             fetchClassTeacherProfiles(supabase, classId, classData.cls).catch(error => ({ error })),
             fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id).catch(() => ({})),
             loadPaiRecord(supabase, classId, term, {
@@ -1973,7 +1973,11 @@ export function setupDirecteur(container, state, render, supabase) {
               schoolYear: classData.cls.year || classData.cls.annee_scolaire || state.activeSchoolYear || ''
             }).then(pai => ({ pai })).catch(error => ({ error })),
             supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId),
-            fetchDirectorProfile(supabase, { schoolId: classData.cls.school_id || school.id })
+            directorStampContext(supabase, {
+              schoolId: classData.cls.school_id || school.id,
+              name: actualProfile?.role === 'directeur' ? actualProfile.full_name : '',
+              schoolName: school.name || ''
+            })
           ]);
           if (linksResult.error) return { error: `Impossible de charger les titulaires : ${linksResult.error.message || linksResult.error}` };
           if (paiResult.error) return { error: `Impossible de charger le PAI : ${paiResult.error.message || paiResult.error}` };
@@ -1997,7 +2001,7 @@ export function setupDirecteur(container, state, render, supabase) {
           ]);
           return {
             teacherSigners,
-            directorProfile,
+            directorContext,
             conseilByClass: conseil || {},
             pai: paiResult.pai || null,
             visaDirecteur,
@@ -2074,7 +2078,9 @@ const synScopeKey = 'dir';
         });
       } else if (classData && details && !details.error) {
         const teacherSigners = details.teacherSigners || [];
-        const directorProfile = details.directorProfile || null;
+        const directorContext = details.directorContext || {};
+        const directorProfile = directorContext.profile
+          || (actualProfile?.role === 'directeur' ? actualProfile : null);
         classEffectifs = details.classEffectifs;
         reportHTML = renderBilanTrimestrielHTML({
           schoolName: school.name,
@@ -2088,10 +2094,9 @@ const synScopeKey = 'dir';
           teacherSigners,
           conseilByClass: details.conseilByClass || {},
           visaDirecteur: details.visaDirecteur,
-          visaDirecteurSignatureUrl: signatureUrlForProfile(directorProfile),
-          directorStampSVG: directorProfile
-            ? stampHTMLForProfile({ ...directorProfile, role: 'directeur' }, school.name)
-            : directorStampSVG,
+          visaDirecteurSignatureUrl: directorContext.signatureUrl || signatureUrlForProfile(directorProfile),
+          directorStampSVG: directorContext.stampHTML
+            || (directorProfile ? stampHTMLForProfile({ ...directorProfile, role: 'directeur' }, school.name) : ''),
           directorName: directorProfile?.full_name || '',
           effectifs: classEffectifs,
           editable: false,
@@ -2195,8 +2200,6 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-teacher-signature { min-height:14mm !important; padding:1mm !important; page-break-inside:avoid !important; break-inside:avoid !important; }
             #schoolTermSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child { gap:8mm !important; }
-            #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child { font-size:0 !important; }
-            #schoolTermSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Le / La Directeur / Directrice de l'école"; font-size:9px !important; }
             #schoolTermSheet .synthese-sheet .digital-signature-person { font-size:9.5px !important; }
             #schoolTermSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,

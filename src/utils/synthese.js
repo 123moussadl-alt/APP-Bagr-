@@ -10,6 +10,9 @@ import { normalizePaiDiscipline } from './pai.js';
 import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
 import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
+const SYNTHESIS_SIGNATURE_TITLE_STYLE = 'font-family:Arial,sans-serif!important;font-size:9pt!important;font-weight:700!important;text-decoration:underline!important;line-height:1.2!important';
+const SYNTHESIS_SIGNATURE_NAME_STYLE = 'font-family:Arial,sans-serif!important;font-size:9pt!important;font-weight:700!important;text-decoration:none!important;line-height:1.2!important';
+
 function round1(v) { return Math.round((Number(v) || 0) * 10) / 10; }
 function clampPct(v) {
   const n = Number(v);
@@ -593,15 +596,21 @@ export function renderBilanTrimestrielHTML({
         </div>
         <div style="display:flex;justify-content:space-between;gap:24px">
           <div class="synthese-teacher-signature" style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:2px">${signaturePeopleHTML(teacherSigners, teacherStr, 'Le Maître chargé du cours')}</div>
+            <div style="border-top:1px solid #333;padding-top:2px">${signaturePeopleHTML(
+              teacherSigners,
+              teacherStr,
+              'Le / La Maître(sse) chargé(e) du cours',
+              '',
+              { titleStyle: SYNTHESIS_SIGNATURE_TITLE_STYLE, nameStyle: SYNTHESIS_SIGNATURE_NAME_STYLE }
+            )}</div>
           </div>
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">
-              <div style="font-weight:700;text-decoration:underline;margin-bottom:2px">Le / La Directeur / Directrice de l'école</div>
-              <div class="synthese-director-signature" style="display:inline-flex;align-items:center;gap:8px;justify-content:center;width:100%">
+              <div class="digital-signature-title" style="${SYNTHESIS_SIGNATURE_TITLE_STYLE}">Le Directeur / La Directrice de l'école</div>
+              <div class="synthese-director-signature" style="display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;width:100%">
                 ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
                 ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
-                ${directorFullName ? `<strong>${esc(directorFullName)}</strong>` : ''}
+                ${directorFullName ? `<span class="digital-signature-name" style="${SYNTHESIS_SIGNATURE_NAME_STYLE}">${esc(directorFullName)}</span>` : ''}
               </div>
             </div>
           </div>
@@ -678,18 +687,6 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     difficulties.append(line);
   }
 
-  signatures.querySelectorAll('.director-stamp-inline, .blue-circular-stamp').forEach(stamp => stamp.remove());
-  const directorCaption = signatures.lastElementChild
-    && signatures.lastElementChild.children[1]
-    && signatures.lastElementChild.children[1].firstElementChild
-    && signatures.lastElementChild.children[1].firstElementChild.firstElementChild;
-  if (directorCaption) directorCaption.textContent = "Le / La Directeur / Directrice de l'école";
-  const directorSignature = signatures.querySelector('.synthese-director-signature');
-  if (directorSignature && directorSignature.parentElement) {
-    const stampSpace = doc.createElement('div');
-    stampSpace.className = 'physical-stamp-space';
-    directorSignature.parentElement.append(stampSpace);
-  }
   zone3.append(difficulties, signatures);
   sheet.append(zone1, zone2, zone3);
 
@@ -781,10 +778,10 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .synthese-signatures > div:last-child > div { flex: 1 !important; min-width: 0 !important; text-align: center !important; }
     .synthese-signatures > div:last-child > div > div:first-child { min-height: 5mm; padding-top: 1mm !important; border-top: 1px solid #333 !important; }
     .synthese-director-signature { min-height: 8mm !important; font-size: 11.5pt !important; }
-    .synthese-director-signature img { max-height: 12mm !important; }
+    .synthese-director-signature img { max-height: 8mm !important; }
+    .director-stamp-inline .blue-circular-stamp { width: 12mm !important; height: 12mm !important; min-width: 12mm !important; min-height: 12mm !important; }
     .digital-signature-person { font-size: 11.5pt !important; }
     .digital-signature-ink { min-height: 8mm !important; }
-    .physical-stamp-space { min-height: 15mm; }
     .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
     @media print {
       html, body { width: 190mm; margin: 0 auto; }

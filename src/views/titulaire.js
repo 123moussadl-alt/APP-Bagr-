@@ -2448,8 +2448,6 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .synthese-teacher-signature { min-height:14mm !important; padding:1mm !important; page-break-inside:avoid !important; break-inside:avoid !important; }
             #syntheseSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
             #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child { gap:8mm !important; }
-            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child { font-size:0 !important; }
-            #syntheseSheet .synthese-sheet .synthese-signatures > div:last-child > div:nth-child(2) > div:first-child > div:first-child:after { content:"Le / La Directeur / Directrice de l'école"; font-size:9px !important; }
             #syntheseSheet .synthese-sheet .digital-signature-person { font-size:9.5px !important; }
             #syntheseSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
             #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
