@@ -120,7 +120,8 @@ export function renderBulletinsHTML({
   students, subjects, notes, term, className, schoolName, teacherName, teacherSigners,
   directorName = '', directorSignatureUrl = '', directorStampHTML = ''
 }) {
-  const teacherSignatures = (Array.isArray(teacherSigners) ? teacherSigners : [])
+  const signerList = (Array.isArray(teacherSigners) ? teacherSigners : []).filter(Boolean);
+  const teacherSignatures = signerList
     .map(person => signatureImageHTML(
       signatureUrlForProfile(person),
       'Signature du Maître',
@@ -128,11 +129,10 @@ export function renderBulletinsHTML({
     ))
     .filter(Boolean)
     .join('');
-  const directorSignature = signatureImageHTML(
-    directorSignatureUrl,
-    'Signature du Directeur',
-    'display:block;margin:2px auto;max-height:30px;width:auto;height:auto;object-fit:contain;'
-  );
+  const teacherNames = signerList
+    .map(person => String(person.full_name || '').trim())
+    .filter(Boolean)
+    .join(', ') || String(teacherName || '').trim();
   const stats = sortStudents(students).filter(s => s.status !== 'A').map(s => {
     let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
     const rows = subjects.map(sub => {
@@ -223,19 +223,11 @@ export function renderBulletinsHTML({
         </div>
         <div style="display:flex;justify-content:space-between;margin-top:18px">
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le Maître</div>
-            <div style="min-height:38px;display:flex;align-items:center;justify-content:center">${teacherSignatures}</div>
-          </div>
-          <div style="text-align:center;flex:1;min-width:0">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 12px">Le Directeur</div>
-            <div style="min-height:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative">
-              ${directorStampHTML || ''}
-              ${directorSignature}
-              <strong style="font-size:9px">${esc(directorName)}</strong>
-            </div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le / La Maître(sse)</div>
+            <div style="min-height:38px;display:flex;flex-direction:column;align-items:center;justify-content:center">${teacherSignatures}${teacherNames ? `<strong style="font-size:9px">${esc(teacherNames)}</strong>` : ''}</div>
           </div>
           <div style="text-align:center;flex:1">
-            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Les Parents</div>
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le Parent d'élève</div>
             <div style="min-height:38px"></div>
           </div>
         </div>
