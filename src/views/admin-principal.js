@@ -2,6 +2,7 @@ import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
+import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
@@ -352,6 +353,11 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         ? `<option value="${esc(profileRole)}" selected>${esc(roleLabel(profileRole))}</option>`
         : '');
       const accountName = profile.full_name || profile.identifiant || profile.id;
+      const deactivated = isAccountDeactivated(profile);
+      const pending = !deactivated && profile.est_actif === false;
+      const statusLabel = deactivated ? '🚪 Désactivé (affectation)' : pending ? '⏳ En attente' : '✅ Accès autorisé';
+      const statusColor = deactivated ? '#b91c1c' : pending ? '#b45309' : '#15803d';
+      const toggleLabel = deactivated ? '♻️ Réactiver' : pending ? '✅ Donner accès' : '🚪 Désactiver';
       const lastSeen = profile.derniere_activite ? new Date(profile.derniere_activite) : null;
       const hasValidLastSeen = lastSeen && !isNaN(lastSeen.getTime());
       const isOnline = hasValidLastSeen && (Date.now() - lastSeen.getTime()) < 3 * 60 * 1000;
@@ -365,16 +371,16 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const roleBadge = roleLabel(profileRole);
       const emploiBadge = profile.emploi || '—';
       return `
-        <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}">
-          <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${profile.est_actif === false ? '#b45309' : '#15803d'}">${profile.est_actif === false ? '⏳ En attente' : '✅ Accès autorisé'}</span></td>
+        <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}" data-deactivated="${deactivated ? '1' : '0'}">
+          <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${statusColor}">${statusLabel}</span></td>
           <td><select data-user-role aria-label="Fonction de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${roleOptions}</select><br><small class="admin-muted">${esc(roleBadge)}</small></td>
           <td><select data-user-employment aria-label="Emploi de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${employmentOptions(profileRole, profile.emploi || '')}</select><br><small class="admin-muted">${esc(emploiBadge)}</small></td>
           <td data-user-school-cell><span>${esc(schoolLabel)}</span>${readOnly ? '' : renderSchoolAssignment(profileRole, profile)}</td>
           <td><div style="display:flex;flex-direction:column;gap:6px">${readOnly ? '<span>Protégé</span>' : `
             <button type="button" class="btn btn-3d" data-action="save-user">💾 Enregistrer</button>
-            <button type="button" class="btn btn-3d" data-action="toggle-access">${profile.est_actif === false ? '✅ Donner accès' : '⛔ Suspendre'}</button>
+            <button type="button" class="btn btn-3d" data-action="toggle-access" style="${deactivated ? 'background:#ecfdf5;color:#166534' : (pending ? 'background:#eff6ff;color:#1d4ed8' : 'background:#fff1f2;color:#b91c1c')}">${toggleLabel}</button>
             <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser le mot de passe</button>
-            <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c">🗑️ Supprimer</button>`}</div></td>
+            <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c" title="Suppression définitive réservée aux comptes de test vides">🗑️ Supprimer</button>`}</div></td>
         </tr>`;
     }).join('') || '<tr><td colspan="5">Aucun compte correspondant.</td></tr>';
     accountStatus.textContent = `${list.length} compte(s) affiché(s) sur ${profiles.length}.`;
@@ -415,7 +421,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     }
 
     const [profilesSettled, schoolsSettled, classesSettled, studentsSettled, yearSettled] = await Promise.allSettled([
-      supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name'),
+      supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,statut,is_active,class_id,classe_id,derniere_activite').order('full_name'),
       supabase.from('schools').select('*').order('name'),
       supabase.from('classes').select('id', { count: 'exact', head: true }),
       supabase.from('students').select('id', { count: 'exact', head: true }),
@@ -530,18 +536,33 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       accountStatus.textContent = 'Profil mis à jour.'; accountStatus.style.color = '#15803d';
       await loadAdminData();
     } else if (action === 'toggle-access') {
-      const isActive = row.dataset.estActif === '1';
-      const nextActive = !isActive;
+      const isDeactivated = row.dataset.deactivated === '1';
+      const isActive = row.dataset.estActif === '1' && !isDeactivated;
+      const nextActive = isDeactivated || !isActive;
+      const name = row.querySelector('strong')?.textContent || profileId;
+      if (!nextActive) {
+        const confirmed = window.confirm(
+          `Désactiver le compte « ${name} » ?\n\n` +
+          'Sa classe sera libérée, mais les élèves, les notes et les classes sont strictement conservés. ' +
+          'Le compte pourra être réactivé plus tard.'
+        );
+        if (!confirmed) return;
+      }
       button.disabled = true;
-      const { error } = await supabase.from('profiles').update({ est_actif: nextActive }).eq('id', profileId);
-      button.disabled = false;
-      if (error) { accountStatus.textContent = `Échec de la mise à jour de l'accès : ${error.message}`; accountStatus.style.color = '#b91c1c'; return; }
-      row.dataset.estActif = nextActive ? '1' : '0';
-      row.querySelector('[data-action="toggle-access"]').textContent = nextActive ? '⛔ Suspendre' : '✅ Donner accès';
-      const statusEl = row.querySelector('[data-user-status]');
-      statusEl.textContent = nextActive ? '✅ Accès autorisé' : '⏳ En attente';
-      statusEl.style.color = nextActive ? '#15803d' : '#b45309';
-      accountStatus.textContent = nextActive ? 'Accès accordé.' : 'Accès suspendu.'; accountStatus.style.color = '#15803d';
+      button.textContent = nextActive ? '♻️ Réactivation…' : '🚪 Désactivation…';
+      const result = nextActive
+        ? await reactivateAccount(supabase, profileId, { restoreClass: true })
+        : await deactivateAccount(supabase, profileId, { releaseClass: true });
+      invalidateTable('profiles'); invalidateTable('classes');
+      if (result.status && result.status.via === 'local') {
+        accountStatus.textContent = '⚠️ Statut enregistré localement : les colonnes de statut ne sont pas disponibles dans la base.';
+        accountStatus.style.color = '#b45309';
+      }
+      await loadAdminData();
+      accountStatus.textContent = nextActive
+        ? '✅ Compte réactivé. Vous pouvez lui réattribuer une classe.'
+        : '🚪 Compte désactivé : affectation libérée, élèves et notes conservés.';
+      accountStatus.style.color = nextActive ? '#15803d' : '#b45309';
     } else if (action === 'reset-mdp') {
       const newPassword = window.prompt('Nouveau mot de passe pour ce compte (minimum 6 caractères) :');
       if (!newPassword || newPassword.trim().length < 6) { accountStatus.textContent = '❌ Mot de passe trop court (6 caractères minimum).'; accountStatus.style.color = '#b91c1c'; return; }
@@ -554,15 +575,43 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       accountStatus.textContent = '✅ Mot de passe réinitialisé.'; accountStatus.style.color = '#15803d';
     } else if (action === 'delete-user') {
       const name = row.querySelector('strong')?.textContent || profileId;
-      if (!window.confirm(`Supprimer définitivement le compte « ${name} » ? Cette action est irréversible.`)) return;
+      if (state.user && String(state.user.id) === String(profileId)) {
+        accountStatus.textContent = '❌ Vous ne pouvez pas supprimer votre propre compte.';
+        accountStatus.style.color = '#b91c1c';
+        return;
+      }
       button.disabled = true;
+      let hasPedagogicalData = false;
+      try {
+        const [links, ownedClasses, createdStudents] = await Promise.all([
+          supabase.from('class_teachers').select('class_id').eq('teacher_id', profileId),
+          supabase.from('classes').select('id').eq('titulaire_id', profileId),
+          supabase.from('students').select('id', { count: 'exact', head: true }).eq('created_by', profileId)
+        ]);
+        hasPedagogicalData =
+          (Array.isArray(links.data) && links.data.length > 0) ||
+          (Array.isArray(ownedClasses.data) && ownedClasses.data.length > 0) ||
+          (typeof createdStudents.count === 'number' && createdStudents.count > 0);
+      } catch (dependencyError) {
+        console.warn('Vérification des dépendances impossible :', dependencyError);
+      }
+      if (hasPedagogicalData) {
+        button.disabled = false;
+        accountStatus.textContent = '❌ Suppression refusée : ce compte est rattaché à une classe, des élèves ou des notes. Utilisez « 🚪 Désactiver » : les données sont conservées.';
+        accountStatus.style.color = '#b91c1c';
+        return;
+      }
+      if (!window.confirm(`Supprimer définitivement le compte de test « ${name} » ? Cette action est réservée aux comptes vides et irréversible.`)) {
+        button.disabled = false;
+        return;
+      }
       const request = supabase.rpc('admin_delete_user', { target_user_id: profileId });
       invalidateTable('profiles'); invalidateTable('classes');
       const { error } = await request;
       if (error) { button.disabled = false; accountStatus.textContent = `Échec de la suppression : ${error.message}`; accountStatus.style.color = '#b91c1c'; return; }
       profiles = profiles.filter(p => String(p.id) !== String(profileId));
       updateKpis(); renderAccounts();
-      accountStatus.textContent = 'Compte supprimé.'; accountStatus.style.color = '#15803d';
+      accountStatus.textContent = 'Compte de test supprimé.'; accountStatus.style.color = '#15803d';
     }
   });
 

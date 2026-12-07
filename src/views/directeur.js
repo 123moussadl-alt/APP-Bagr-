@@ -5,7 +5,7 @@
 
 import { esc, formatClassName, formatPct, normalizeNotes } from '../utils/format.js';
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
-import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
+import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
@@ -61,8 +61,20 @@ import {
   writeDailyAgentBackup
 } from '../utils/agents.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
+import { deactivateAccount, isAccountDeactivated, reactivateAccount } from '../utils/account-status.js';
 
 installNumberInputGuards();
+
+/** Notification discrète réutilisant l'élément global #toast de l'application. */
+function showToast(message, duration = 4000) {
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.add('show');
+  if (showToast._timer) clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.remove('show'), duration);
+}
 
 export function renderDirecteur(state, render, supabase) {
   const profile = state.profile;
@@ -245,6 +257,7 @@ export function setupDirecteur(container, state, render, supabase) {
     if (activeView === 'bilans' && bilansRows.length) exportBilansCSV();
     else if (activeView === 'school-synthese') exportSchoolTermCSV();
     else if (activeView === 'agents' && agentAttendanceTab === 'monthly') exportAgentMonthlyCSV();
+    else if (activeView === 'agents' && agentAttendanceTab === 'accounts') return;
     else if (activeView === 'agents') exportAgentDailyCSV();
     else if (activeView === 'examens-blancs' && dirExamTab === 'sport' && dirExamSportRows.length) {
       downloadCSV('epreuve_sport_eps.csv', sportCSVRows(dirExamSportRows, dirExamSportContext));
@@ -391,6 +404,38 @@ export function setupDirecteur(container, state, render, supabase) {
     if (agentTab) {
       agentAttendanceTab = agentTab.dataset.agentTab;
       renderAgentAttendanceTab();
+      return;
+    }
+    const dirAccountToggle = e.target.closest('[data-action="dir-toggle-account"]');
+    if (dirAccountToggle) {
+      e.preventDefault();
+      const profileId = dirAccountToggle.dataset.profileId;
+      const nextActive = dirAccountToggle.dataset.nextActive === '1';
+      const name = dirAccountToggle.dataset.profileName || profileId;
+      if (!profileId) return;
+      if (!nextActive) {
+        const confirmed = window.confirm(
+          `Désactiver le compte de « ${name} » ?\n\n` +
+          'Sa classe sera libérée, mais les élèves, les notes et les classes sont strictement conservés. ' +
+          'Le compte pourra être réactivé plus tard.'
+        );
+        if (!confirmed) return;
+      }
+      dirAccountToggle.disabled = true;
+      dirAccountToggle.textContent = nextActive ? '♻️ Réactivation…' : '🚪 Désactivation…';
+      const result = nextActive
+        ? await reactivateAccount(supabase, profileId, { restoreClass: true })
+        : await deactivateAccount(supabase, profileId, { releaseClass: true });
+      invalidateTable('profiles');
+      invalidateTable('classes');
+      if (result.status && result.status.via === 'local') {
+        showToast('⚠️ Statut enregistré localement (colonnes de statut indisponibles).', 6000);
+      } else {
+        showToast(nextActive
+          ? '✅ Compte réactivé. Vous pouvez lui réattribuer une classe.'
+          : '🚪 Compte désactivé : élèves, notes et classes conservés.', 6000);
+      }
+      await renderAgentAttendanceTab();
       return;
     }
     const agentPresence = e.target.closest('[data-action="agent-set-presence"]');
@@ -776,6 +821,7 @@ export function setupDirecteur(container, state, render, supabase) {
         <div class="nav-tabs" style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn ${agentAttendanceTab === 'daily' ? '' : 'secondary'}" data-agent-tab="daily">Appel Journalier des Agents</button>
           <button type="button" class="btn ${agentAttendanceTab === 'monthly' ? '' : 'secondary'}" data-agent-tab="monthly">Bilan Mensuel des Agents</button>
+          <button type="button" class="btn ${agentAttendanceTab === 'accounts' ? '' : 'secondary'}" data-agent-tab="accounts">🚪 Comptes &amp; accès</button>
         </div>
       </div>
       <div id="agentAttendancePanel"></div>
@@ -816,7 +862,7 @@ export function setupDirecteur(container, state, render, supabase) {
     });
   }
 
-  function renderAgentAttendanceTab() {
+  async function renderAgentAttendanceTab() {
     const panel = viewContainer.querySelector('#agentAttendancePanel');
     if (!panel) return;
     if (agentAttendanceTab === 'daily') {
@@ -839,7 +885,7 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
       `;
       loadDailyAgentAttendance();
-    } else {
+    } else if (agentAttendanceTab === 'monthly') {
       panel.innerHTML = `
         <div class="card">
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -865,7 +911,89 @@ export function setupDirecteur(container, state, render, supabase) {
         { orientation: 'landscape', format: 'a4', margin: 10 }
       );
       loadMonthlyAgentReport();
+    } else {
+      await loadDirectorAccounts(panel);
     }
+  }
+
+  async function loadDirectorAccounts(panel) {
+    if (!panel) return;
+    const sid = schoolId();
+    if (!sid) {
+      panel.innerHTML = '<div class="empty">Aucune école assignée.</div>';
+      return;
+    }
+    panel.innerHTML = '<div class="card" style="color:#64748b">Chargement des comptes du personnel…</div>';
+    let result = await supabase
+      .from('profiles')
+      .select('id,identifiant,full_name,role,emploi,est_actif,statut,is_active,school_id,ecole_id,class_id,classe_id')
+      .eq('school_id', sid)
+      .order('full_name');
+    if (result.error) {
+      result = await supabase
+        .from('profiles')
+        .select(PROFILE_DIRECTORY_COLUMNS)
+        .eq('school_id', sid)
+        .order('full_name');
+    }
+    if (result.error) {
+      panel.innerHTML = `<div class="card" style="color:#dc2626">Impossible de charger les comptes : ${esc(result.error.message || result.error)}</div>`;
+      return;
+    }
+    const currentId = state.user && state.user.id ? state.user.id : (state.profile && state.profile.id);
+    const accounts = (result.data || []).filter(profile =>
+      String(profile.id) !== String(currentId) && profile.role !== 'super_admin'
+    );
+    const rows = accounts.map(profile => {
+      const deactivated = isAccountDeactivated(profile);
+      const pending = !deactivated && profile.est_actif === false;
+      const active = !deactivated && !pending;
+      const label = deactivated ? '♻️ Réactiver' : pending ? '✅ Donner accès' : '🚪 Désactiver';
+      const status = deactivated ? '🚪 Désactivé (affectation)' : pending ? '⏳ En attente' : '✅ Accès autorisé';
+      const color = deactivated ? '#b91c1c' : pending ? '#b45309' : '#15803d';
+      const name = profile.full_name || profile.identifiant || profile.id;
+      return `
+        <tr data-profile-id="${esc(profile.id)}">
+          <td><strong>${esc(name)}</strong><br><small>${esc(profile.identifiant || '')}</small></td>
+          <td>${esc(roleLabel(profile.role))}<br><small>${esc(profile.emploi || '')}</small></td>
+          <td><span style="font-weight:700;color:${color}">${status}</span></td>
+          <td>
+            <button type="button" class="btn ${active ? 'secondary' : ''}" data-action="dir-toggle-account"
+              data-profile-id="${esc(profile.id)}"
+              data-profile-name="${esc(name)}"
+              data-next-active="${active ? '0' : '1'}">${label}</button>
+          </td>
+        </tr>`;
+    }).join('');
+    panel.innerHTML = `
+      <div class="card">
+        <h3 style="margin-top:0">👥 Comptes &amp; accès du personnel</h3>
+        <p style="color:#475569;line-height:1.5">
+          Un agent affecté hors de l'école peut être désactivé. Sa classe est libérée, mais
+          <strong>les élèves, les notes et les classes sont conservés</strong>. Utilisez « ♻️ Réactiver »
+          lorsqu'il revient.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Agent</th><th>Fonction</th><th>Statut</th><th>Action</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="4">Aucun compte du personnel dans cette école.</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function roleLabel(role) {
+    const labels = {
+      titulaire: 'Titulaire',
+      directeur: 'Directeur',
+      encadreur: 'Encadreur',
+      chef_ceb: 'Chef de la CEB',
+      chef_personnel: 'Chef du Personnel',
+      'chef-personnel': 'Chef du Personnel',
+      statisticien: 'Statisticien',
+      responsable_examens: 'Responsable des Examens'
+    };
+    return labels[role] || role || '—';
   }
 
   function dailyAgentRecords() {

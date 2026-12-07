@@ -136,7 +136,10 @@ export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin
 
   const forgotBtn = container.querySelector('.forgot-btn');
   if (forgotBtn && onForgot) {
-    forgotBtn.addEventListener('click', () => onForgot());
+    forgotBtn.addEventListener('click', () => {
+      const identifiantInput = container.querySelector('input[name="identifiant"]');
+      onForgot(identifiantInput ? identifiantInput.value : '');
+    });
   }
 
   const goLogin = container.querySelector('[data-action="go-login"]');
@@ -145,7 +148,8 @@ export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin
   if (goRegister && onGoRegister) goRegister.addEventListener('click', () => onGoRegister());
 }
 
-export function renderForgotPassword() {
+export function renderForgotPassword({ prefillIdentifiant = '' } = {}) {
+  const prefill = String(prefillIdentifiant || '');
   return `
     <div class="auth-container">
       <div class="auth-card">
@@ -158,10 +162,14 @@ export function renderForgotPassword() {
           <h1>Mot de passe oublié</h1>
           <p>Vérifiez votre identité pour réinitialiser votre mot de passe.</p>
         </div>
+        ${prefill ? `
+        <div role="status" style="margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:13px;line-height:1.5">
+          ⚠️ Ce nom d'utilisateur ou identifiant est déjà utilis\u00e9 par un compte existant. Vous ne pouvez pas cr\u00e9er un second compte : utilisez ce formulaire \u00ab Mot de passe oubli\u00e9 \u00bb pour r\u00e9initialiser votre acc\u00e8s.
+        </div>` : ''}
         <form id="forgotForm" class="auth-form">
           <div class="form-group">
             <label>Identifiant (Nom d'utilisateur / Email)</label>
-            <input type="text" name="identifiant" required>
+            <input id="forgotIdentifiant" type="text" name="identifiant" value="${esc(prefill)}" required ${prefill ? 'autofocus' : ''}>
           </div>
           <div class="form-group">
             <label>Matricule officiel</label>
@@ -188,9 +196,13 @@ export function renderForgotPassword() {
   `;
 }
 
-export function setupForgotPassword(container, { onDone, supabase }) {
+export function setupForgotPassword(container, { onDone, supabase, prefillIdentifiant = '' }) {
   const form = container.querySelector('#forgotForm');
   const status = container.querySelector('#forgotStatus');
+  if (prefillIdentifiant) {
+    const input = container.querySelector('#forgotIdentifiant');
+    if (input) setTimeout(() => { try { input.focus(); input.select(); } catch (_) {} }, 60);
+  }
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

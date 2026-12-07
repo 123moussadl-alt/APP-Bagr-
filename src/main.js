@@ -22,6 +22,15 @@ import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.j
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
 import { mountWelcomeHero } from './utils/welcome.js';
+import {
+  DEACTIVATION_MESSAGE,
+  DUPLICATE_ACCOUNT_MESSAGE,
+  deactivateAccount,
+  findDuplicateAccount,
+  isAccountDeactivated,
+  markLocalAccountDeactivated,
+  normalizePhone
+} from './utils/account-status.js';
 
 const viewModules = {
   login: () => import('./views/login.js'),
@@ -53,7 +62,8 @@ const state = {
   classe: null,
   students: [],
   grades: [],
-  examBlancs: []
+  examBlancs: [],
+  forgotPrefill: ''
 };
 
 const appRoot = document.getElementById('app');
@@ -122,6 +132,8 @@ function applyDemoUser(account) {
     structure: account.structure || (account.schoolName || 'CEB de Bagré'),
     whatsapp_phone: account.whatsapp || account.whatsappPhone,
     whatsapp: account.whatsapp || account.whatsappPhone,
+    statut: account.statut || null,
+    is_active: account.is_active,
     role,
     school_id: account.schoolId,
     followed_schools: account.ecolesEncadrees || account.followedSchools || []
@@ -144,6 +156,12 @@ async function init() {
       if (uid) {
         const account = demoGetAccounts().find(a => a.id === uid);
         if (account) {
+          if (isAccountDeactivated(account)) {
+            demoClearSession();
+            showToast(DEACTIVATION_MESSAGE, 10000);
+            renderLoginView();
+            return;
+          }
           applyDemoUser(account);
           return;
         }
@@ -158,6 +176,7 @@ async function init() {
         state.user = session.user;
         try {
           await loadProfile();
+          if (await blockDeactivatedSession(state.profile)) return;
           setupOnlineSync(() => {
             showToast('Connexion rétablie — enregistrement à nouveau possible.');
           });
@@ -188,6 +207,7 @@ async function init() {
     if (session) {
       state.user = session.user;
       await loadProfile();
+      if (await blockDeactivatedSession(state.profile)) return;
       setupOnlineSync(() => {
         showToast('Connexion rétablie — enregistrement à nouveau possible.');
       });
@@ -384,6 +404,31 @@ function showToast(msg, duration = 3000) {
   setTimeout(() => toastEl.classList.remove('show'), duration);
 }
 
+/**
+ * Bloque une session dont le compte a été désactivé (affectation hors
+ * province). Message exact, puis déconnexion : aucun accès au tableau de bord.
+ */
+async function blockDeactivatedSession(profile) {
+  if (!profile || profile.role === 'super_admin') return false;
+  if (!isAccountDeactivated(profile)) return false;
+  showToast(DEACTIVATION_MESSAGE, 10000);
+  try {
+    if (isDemoMode) demoClearSession();
+    else await supabase.auth.signOut();
+  } catch (_) {
+    /* déconnexion best-effort : le rendu ci-dessous bloque déjà l'accès. */
+  }
+  state.user = null;
+  state.profile = null;
+  state.realProfile = null;
+  state.preview = null;
+  state.authenticatedAppRole = null;
+  state.authenticatedRole = null;
+  stopPresenceTracking();
+  renderLoginView();
+  return true;
+}
+
 /** Badge discret de connexion : visible en mode lecture seule hors ligne. */
 function setupNetworkStatusBadge() {
   if (typeof document === 'undefined' || document.getElementById('networkStatusBadge')) return;
@@ -482,15 +527,28 @@ function renderViewFallback(view, error) {
 
 function render() {
   if (!appRoot) return;
-  if (state.profile && state.profile.est_actif === false && state.authenticatedAppRole !== 'super_admin' && !state.preview) {
-    appRoot.innerHTML = `
-      <div style="max-width:640px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);text-align:center;font-family:inherit">
-        <div style="font-size:42px;margin-bottom:10px">⏳</div>
-        <h2 style="margin:0 0 10px">Compte en attente d'autorisation</h2>
-        <p style="color:#475569;margin:0 0 22px">Compte en attente d'autorisation par l'Administrateur Principal de la CEB de Bagré</p>
-        <button type="button" class="btn" onclick="window.logout()">Se déconnecter</button>
-      </div>`;
-    return;
+  if (state.profile && state.authenticatedAppRole !== 'super_admin' && !state.preview) {
+    if (isAccountDeactivated(state.profile)) {
+      appRoot.innerHTML = `
+        <div style="max-width:680px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);text-align:center;font-family:inherit;border-top:6px solid #b91c1c">
+          <div style="font-size:42px;margin-bottom:10px">🚪</div>
+          <h2 style="margin:0 0 12px;color:#991b1b">Compte désactivé</h2>
+          <p style="color:#475569;margin:0 0 22px;line-height:1.55">${esc(DEACTIVATION_MESSAGE)}</p>
+          <p style="color:#64748b;margin:0 0 22px;font-size:13px">Vos élèves, notes et classes sont conservés. Votre Directeur ou l'Administrateur peut réactiver votre compte.</p>
+          <button type="button" class="btn" onclick="window.logout()">Se déconnecter</button>
+        </div>`;
+      return;
+    }
+    if (state.profile.est_actif === false) {
+      appRoot.innerHTML = `
+        <div style="max-width:640px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);text-align:center;font-family:inherit">
+          <div style="font-size:42px;margin-bottom:10px">⏳</div>
+          <h2 style="margin:0 0 10px">Compte en attente d'autorisation</h2>
+          <p style="color:#475569;margin:0 0 22px">Compte en attente d'autorisation par l'Administrateur Principal de la CEB de Bagré</p>
+          <button type="button" class="btn" onclick="window.logout()">Se déconnecter</button>
+        </div>`;
+      return;
+    }
   }
   if (isPrincipalAdmin()) initPreviewBar();
   else removePreviewBar();
@@ -532,8 +590,9 @@ function render() {
         if (module.setupLogin) module.setupLogin(appRoot, handlers);
       } else if (isForgotView) {
         const handlers = {
-          onDone: () => { state.view = 'login'; render(); },
-          supabase
+          onDone: () => { state.forgotPrefill = ''; state.view = 'login'; render(); },
+          supabase,
+          prefillIdentifiant: state.forgotPrefill || ''
         };
         appRoot.innerHTML = renderFn(handlers);
         if (module.setupForgotPassword) module.setupForgotPassword(appRoot, handlers);
@@ -541,7 +600,11 @@ function render() {
         const handlers = {
           onRegister: () => { state.view = 'register'; render(); },
           onLogin: handleLogin,
-          onForgot: () => { state.view = 'forgot'; render(); },
+          onForgot: (identifiant) => {
+            state.forgotPrefill = String(identifiant || '').trim();
+            state.view = 'forgot';
+            render();
+          },
           onGoLogin: () => { state.view = 'login'; render(); },
           onGoRegister: () => { state.view = 'register'; render(); }
         };
@@ -821,7 +884,7 @@ async function openSettings() {
       </section>
       <section class="settings-section">
         <h4>Gestion & Autorisation des Comptes Utilisateurs</h4>
-        <p style="color:#475569">Donnez l'accès (« ✅ Donner accès ») ou bloquez (« ⛔ Bloquer ») un compte utilisateur depuis le panneau Administrateur Principal.</p>
+        <p style="color:#475569">Donnez l'accès (« ✅ Donner accès »), désactivez un agent affecté ailleurs (« 🚪 Désactiver ») ou réactivez-le (« ♻️ Réactiver ») depuis le panneau Administrateur Principal. La désactivation libère l'affectation de classe sans jamais supprimer les élèves, notes ou classes. La suppression définitive (🗑️) reste réservée aux comptes de test vides.</p>
         <div class="settings-actions"><button type="button" class="btn" id="settingsOpenAdminAccounts">👥 Gérer les comptes utilisateurs</button></div>
       </section>` : `
       <section class="settings-section">
@@ -881,6 +944,15 @@ async function openSettings() {
         <p id="settingsProfileStatus" role="status" aria-live="polite"></p>
         <div class="settings-actions"><button class="btn" id="settingsProfileSave">Enregistrer mes paramètres</button></div>
       </section>`}
+      ${!isSuperAdminSettings && profile.id ? `
+      <section class="settings-section" style="border:1px solid #fecaca;background:#fff7f7;border-radius:12px;padding:14px">
+        <h4 style="margin-top:0;color:#991b1b">🚪 Affectation hors de la province</h4>
+        <p style="color:#475569;line-height:1.5">Si vous êtes affecté(e) hors de la province de Bagré, vous pouvez désactiver votre compte. <strong>Vos élèves, notes et classes sont conservés</strong> ; seule votre affectation de classe est libérée.</p>
+        <div class="settings-actions">
+          <button type="button" class="btn" id="settingsDeactivateAccount" style="background:#b91c1c;color:#fff;border-color:#991b1b">🚪 Affecté hors de la province — Désactiver mon compte</button>
+        </div>
+        <p id="settingsDeactivateStatus" role="status" aria-live="polite"></p>
+      </section>` : ''}
       <section class="settings-section">
         <h4>Options</h4>
         <div class="settings-profile-grid">
@@ -1560,6 +1632,53 @@ async function openSettings() {
       saveButton.disabled = false;
     }
   });
+  overlay.querySelector('#settingsDeactivateAccount')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const targetProfile = state.realProfile || state.profile || {};
+    const profileId = targetProfile.id;
+    const deactivateStatus = overlay.querySelector('#settingsDeactivateStatus');
+    if (!profileId) {
+      if (deactivateStatus) {
+        deactivateStatus.textContent = 'Impossible d’identifier votre compte. Réessayez après reconnexion.';
+        deactivateStatus.style.color = '#b91c1c';
+      }
+      return;
+    }
+    const confirmed = window.confirm(
+      'Confirmez-vous la désactivation de votre compte suite à votre affectation hors de la province ?\n\n' +
+      'Vos élèves, notes et classes restent intacts. Seule votre affectation de classe sera libérée. ' +
+      'Vous pourrez demander la réactivation à votre Directeur ou à l’Administrateur.'
+    );
+    if (!confirmed) return;
+    button.disabled = true;
+    button.textContent = 'Désactivation en cours…';
+    try {
+      await deactivateAccount(isDemoMode ? null : supabase, profileId, { releaseClass: !isDemoMode });
+      markLocalAccountDeactivated(profileId, true);
+      if (isDemoMode) {
+        const accounts = demoGetAccounts();
+        const index = accounts.findIndex(account => String(account.id) === String(profileId));
+        if (index >= 0) {
+          accounts[index] = { ...accounts[index], statut: 'inactif', is_active: false, est_actif: false };
+          demoSaveAccounts(accounts);
+        }
+      }
+      if (deactivateStatus) {
+        deactivateStatus.textContent = '✅ Compte désactivé. Vos élèves, notes et classes sont conservés.';
+        deactivateStatus.style.color = '#15803d';
+      }
+      showToast('Votre compte a été désactivé. Contactez votre Directeur ou l’Administrateur pour le réactiver.', 8000);
+      setTimeout(() => { try { window.logout(); } catch (_) {} }, 900);
+    } catch (error) {
+      console.error('Impossible de désactiver le compte :', error);
+      if (deactivateStatus) {
+        deactivateStatus.textContent = 'Échec de la désactivation : ' + (error && error.message ? error.message : String(error));
+        deactivateStatus.style.color = '#b91c1c';
+      }
+      button.disabled = false;
+      button.textContent = '🚪 Affecté hors de la province — Désactiver mon compte';
+    }
+  });
   overlay.querySelector('#setSave').addEventListener('click', () => {
     const next = { bg: (bgSel && bgSel.value) || '', size: (sizeSel && sizeSel.value) || '' };
     saveSettings(next);
@@ -1867,6 +1986,10 @@ async function handleLogin({ identifiant, password } = {}) {
       showToast('Identifiant ou mot de passe incorrect.');
       throw new Error('invalid_credentials');
     }
+    if (isAccountDeactivated(account)) {
+      showToast(DEACTIVATION_MESSAGE, 10000);
+      throw new Error('account_deactivated');
+    }
     demoSetSession(account.id);
     applyDemoUser(account);
     showToast('Connexion réussie.');
@@ -2023,8 +2146,16 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
 
   if (isDemoMode) {
     const accounts = demoGetAccounts();
-    if (accounts.some(a => a.identifiant === cleanId)) {
-      showToast('Cet identifiant est déjà utilisé. Choisissez-en un autre.');
+    const duplicate = accounts.find(a =>
+      String(a.identifiant || '').trim().toLowerCase() === cleanId.toLowerCase() ||
+      (cleanMatricule && String(a.matricule || '').trim().toLowerCase() === cleanMatricule.toLowerCase()) ||
+      (cleanWhatsapp && normalizePhone(a.whatsapp || a.whatsappPhone) === normalizePhone(cleanWhatsapp))
+    );
+    if (duplicate) {
+      showToast(DUPLICATE_ACCOUNT_MESSAGE, 9000);
+      state.forgotPrefill = duplicate?.identifiant || cleanId;
+      state.view = 'forgot';
+      render();
       throw new Error('duplicate_identifiant');
     }
 
@@ -2084,6 +2215,20 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   }
 
   // --- Mode Supabase ---
+  try {
+    const duplicate = await findDuplicateAccount(supabase, { identifiant: cleanId, whatsapp: cleanWhatsapp, matricule: cleanMatricule });
+    if (duplicate.duplicate) {
+      showToast(DUPLICATE_ACCOUNT_MESSAGE, 9000);
+      state.forgotPrefill = duplicate.match?.identifiant || cleanId;
+      state.view = 'forgot';
+      render();
+      throw new Error('duplicate_account');
+    }
+  } catch (duplicateError) {
+    if (duplicateError && duplicateError.message === 'duplicate_account') throw duplicateError;
+    console.warn('Vérification des doublons indisponible :', duplicateError);
+  }
+
   let followedSchoolIds = [];
   if (isEncadreur) {
     try {
@@ -2095,6 +2240,13 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   }
   const { data, error } = await supabase.auth.signUp({ email, password });
   if (error) {
+    if (/already registered|already exists|user.*exists|duplicate|déjà/i.test(error.message || '')) {
+      showToast(DUPLICATE_ACCOUNT_MESSAGE, 9000);
+      state.forgotPrefill = cleanId;
+      state.view = 'forgot';
+      render();
+      throw new Error('duplicate_account');
+    }
     showToast(friendlyError(error, 'Erreur d\'inscription'));
     throw error;
   }
@@ -2102,6 +2254,16 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   if (!data.user) {
     showToast('Inscription impossible. Réessayez.');
     throw new Error('no_user');
+  }
+
+  // Supabase peut renvoyer un utilisateur « fantôme » (identities vide) pour un
+  // e-mail déjà enregistré, sans lever d'erreur : on bloque aussi ce cas.
+  if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    showToast(DUPLICATE_ACCOUNT_MESSAGE, 9000);
+    state.forgotPrefill = cleanId;
+    state.view = 'forgot';
+    render();
+    throw new Error('duplicate_account');
   }
 
   if (!data.session) {
