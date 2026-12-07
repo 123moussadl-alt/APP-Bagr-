@@ -13,21 +13,20 @@ import { signaturePeopleHTML } from './signature.js';
 import { cacheKey, cacheKeys, getCached, setCached, swrQuery } from './fastCache.js';
 
 export const FIN_ANNEE_DECISIONS = [
-  'Passe au CP2', 'Passe au CE1', 'Passe au CE2', 'Passe au CM1', 'Passe au CM2',
-  'Admis en 6e', 'Redouble', 'Abandon'
+  'Passe', 'Admis au CEPD', 'Redouble', 'Abandon'
 ];
 
 function normDecision(value, nextClass = '') {
   const raw = String(value || '').trim().toLowerCase();
-  if (!raw) return nextClass ? `Passe au ${nextClass}` : 'Passe';
+  if (!raw) return nextClass ? (String(nextClass).toUpperCase() === '6E' ? 'Admis au CEPD' : 'Passe') : 'Passe';
   if (raw.includes('redoubl')) return 'Redouble';
   if (raw.includes('abandon') || raw === 'a') return 'Abandon';
   if (raw.includes('transf')) return 'Transféré';
   if (raw.includes('déc') || raw.includes('dece') || raw.includes('decede')) return 'Décédé';
-  if (raw.includes('admis') && raw.includes('6')) return 'Admis en 6e';
-  if (raw.includes('passe au')) return String(value).trim();
-  if (raw.includes('passe') || raw.includes('promu') || raw.includes('admis')) return nextClass ? `Passe au ${nextClass}` : 'Passe';
-  return String(value).trim() || (nextClass ? `Passe au ${nextClass}` : 'Passe');
+  if (raw.includes('cepd') || (raw.includes('admis') && raw.includes('6'))) return 'Admis au CEPD';
+  // Décision du conseil : toujours « Passe », sans nom de classe suivante.
+  if (raw.includes('passe') || raw.includes('promu') || raw.includes('admis')) return 'Passe';
+  return String(value).trim() || 'Passe';
 }
 
 export function isEDF(student) {
@@ -102,8 +101,8 @@ export function getStudentFlag(state, studentId, key) {
 
 function defaultPassDecision(row, nextClass = '') {
   if (row?.abandon || row?.s?.status === 'A') return 'Abandon';
-  if (String(nextClass || '').toUpperCase() === '6E') return 'Admis en 6e';
-  return nextClass ? `Passe au ${nextClass}` : 'Passe';
+  if (String(nextClass || '').toUpperCase() === '6E') return 'Admis au CEPD';
+  return 'Passe';
 }
 
 export function getStudentDecision(state, row, nextClass = '') {
@@ -201,22 +200,26 @@ function gftCounts(list, predicate) {
 export function computeFinAnneeStats(rows) {
   const all = rows || [];
   const byDecision = dec => r => normDecision(r.decision) === dec;
+  const isPromu = r => {
+    const d = normDecision(r.decision);
+    return d === 'Passe' || d === 'Admis au CEPD';
+  };
   const makeBlock = (label, list) => {
     const debut = gftCounts(list, () => true);
-    const finList = list.filter(r => !['D?c?d?', 'Transf?r?', 'Abandon'].includes(normDecision(r.decision)));
+    const finList = list.filter(r => !['Décédé', 'Transféré', 'Abandon'].includes(normDecision(r.decision)));
     const fin = gftCounts(list, r => finList.includes(r));
     return {
       label, debut, fin,
-      promus: gftCounts(list, byDecision('Promu / Passe')),
-      redoublants: gftCounts(list, byDecision('Redoublant')),
+      promus: gftCounts(list, isPromu),
+      redoublants: gftCounts(list, byDecision('Redouble')),
       abandons: gftCounts(list, byDecision('Abandon')),
-      transferts: gftCounts(list, byDecision('Transf?r?')),
-      deces: gftCounts(list, byDecision('D?c?d?'))
+      transferts: gftCounts(list, byDecision('Transféré')),
+      deces: gftCounts(list, byDecision('Décédé'))
     };
   };
   const classe = makeBlock('Ensemble de la classe', all);
-  const handicap = makeBlock('?l?ves en situation de handicap', all.filter(r => r.handicap || isHandicap(r.s)));
-  const edf = makeBlock('?l?ves d?plac?s forc?s (EDF)', all.filter(r => r.edf || isEDF(r.s)));
+  const handicap = makeBlock('Élèves en situation de handicap', all.filter(r => r.handicap || isHandicap(r.s)));
+  const edf = makeBlock('Élèves déplacés forcés (EDF)', all.filter(r => r.edf || isEDF(r.s)));
   const total = { ...makeBlock('GRAND TOTAL', all) }; // ensemble = grand total (sous-ensembles inclus)
   return { classe, handicap, edf, total };
 }
@@ -236,8 +239,8 @@ export function aggregateFinAnneeStats(statsList) {
   const list = (statsList || []).filter(Boolean);
   return {
     classe: sumBlock('Ensemble de la classe', list.map(s=>s.classe)),
-    handicap: sumBlock('?l?ves en situation de handicap', list.map(s=>s.handicap)),
-    edf: sumBlock('?l?ves d?plac?s forc?s (EDF)', list.map(s=>s.edf)),
+    handicap: sumBlock('Élèves en situation de handicap', list.map(s=>s.handicap)),
+    edf: sumBlock('Élèves déplacés forcés (EDF)', list.map(s=>s.edf)),
     total: sumBlock('GRAND TOTAL', list.map(s=>s.total))
   };
 }

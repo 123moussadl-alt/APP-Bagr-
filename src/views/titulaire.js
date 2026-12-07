@@ -13,6 +13,7 @@ import {
   computeStudentScolarite, getHandicapCode
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
+import { chunkArray, pageBreakMarkerHTML, pageFooterHTML } from '../utils/pagination.js';
 import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
@@ -1754,10 +1755,12 @@ export function setupTitulaire(container, state, render, supabase) {
   function propSheetsHTML(rows, cls, editable = false) {
     const list = rows || [];
     const nextClass = finAnneeNextClass(cls);
-    const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
+    const passLabel = nextClass === '6e' ? 'Admis au CEPD' : 'Passe';
     const colCount = 13;
+    const rowsPerPage = 22;
+    const pages = chunkArray(list, rowsPerPage);
+    const totalPages = pages.length;
     return `
-      <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet">
       <style>
         @page { size: A4 landscape; margin: 8mm; }
         @page finAnneeListe { size: A4 landscape; margin: 8mm; }
@@ -1829,6 +1832,10 @@ export function setupTitulaire(container, state, render, supabase) {
           .fin-annee-liste-sheet select.no-print-input { color:#000 !important; }
         }
       </style>
+      <div class="proposition-pages">
+      ${pages.map((chunk, pageIndex) => `
+        ${pageIndex > 0 ? pageBreakMarkerHTML(pageIndex + 1, totalPages) : ''}
+        <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet paginated-page-card">
       <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:12px">
         <div style="font-size:11px;line-height:1.45;font-weight:700;text-align:left">
           <div>CIRCONSCRIPTION D'ÉDUCATION DE BASE DE : BAGRÉ</div>
@@ -1881,7 +1888,7 @@ export function setupTitulaire(container, state, render, supabase) {
           </tr>
         </thead>
         <tbody>
-          ${list.map((r, i) => {
+          ${chunk.map((r, i) => {
             const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
             const genderColor = r.isGirl ? '#dc2626' : '#0f172a';
             const genderTextStyle = `color:${genderColor};`;
@@ -1898,7 +1905,7 @@ export function setupTitulaire(container, state, render, supabase) {
             const t3Style = 'color:#b45309;background:#fffbeb;font-weight:700;';
             const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
             return `<tr style="${genderTextStyle}">
-              <td style="text-align:center;${genderBoldStyle}">${i + 1}</td>
+              <td style="text-align:center;${genderBoldStyle}">${pageIndex * rowsPerPage + i + 1}</td>
               <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
               <td style="text-align:center;${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
               <td style="text-align:center;${genderTextStyle}">${esc(ageLabel)}</td>
@@ -1918,6 +1925,9 @@ export function setupTitulaire(container, state, render, supabase) {
         </tbody>
       </table>
       </div>
+      ${pageFooterHTML(pageIndex + 1, totalPages)}
+      </div>
+      `).join('')}
       </div>`;
   }
 
@@ -4898,7 +4908,7 @@ function renderRedoublerList() {
   const container = document.getElementById('redoublerBody');
   if (!container || !currentPropRows) return;
   const nextClass = finAnneeNextClass(currentClass);
-  const passLabel = nextClass === '6e' ? 'Admis en 6e' : (nextClass ? `Passe au ${nextClass}` : 'Passe');
+  const passLabel = nextClass === '6e' ? 'Admis au CEPD' : 'Passe';
   container.innerHTML = `
     <table style="width:100%;border-collapse:collapse;font-size:10px;max-height:550px;overflow:auto">
       <thead>

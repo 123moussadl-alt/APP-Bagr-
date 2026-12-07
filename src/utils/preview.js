@@ -3,6 +3,7 @@
  * Affiche le contenu HTML dans une fenêtre scrollable avec boutons
  * "Imprimer / PDF" et "Exporter Excel/CSV".
  */
+import { autoPaginatePrintArea } from './pagination.js';
 
 export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 Excel/CSV' }) {
   closePreview();
@@ -63,6 +64,8 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
     if (/^(Exporter Excel|Imprimer(?:\s*\/\s*PDF)?|Excel\/CSV)\s*$/.test(text)) node.remove();
   });
   paper.innerHTML = sheet.innerHTML;
+  // Découpe les longues listes en pages A4 distinctes + pied « Page X / Y ».
+  autoPaginatePrintArea(paper);
 
   body.appendChild(paper);
   modal.appendChild(header);

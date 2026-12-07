@@ -2725,3 +2725,106 @@ body.bg-mint {
 @media print {
   .network-status-badge { display: none !important; }
 }
+
+/* ============================================================================
+   PAGINATION UNIVERSELLE DES DOCUMENTS IMPRIMABLES
+   ----------------------------------------------------------------------------
+   - Aperçu écran : pages A4 encadrées, séparateurs « Saut de page »,
+     pied de page « Page X / Y ».
+   - Impression / PDF : en-têtes répétés, lignes non coupées, saut de page
+     entre chaque carte et numérotation @page.
+   ============================================================================ */
+.paginated-page-card {
+  margin-bottom: 16px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.print-page-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding-top: 6px;
+  font-size: 9pt;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.print-page-break-marker {
+  margin: 10px 0 16px;
+  padding: 6px 10px;
+  border-top: 1px dashed #94a3b8;
+  border-bottom: 1px dashed #94a3b8;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.print-paginated-tables {
+  width: 100%;
+}
+
+.print-paginated-tables .paginated-page-card table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+@media print {
+  .paginated-page-card {
+    margin: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .paginated-page-card:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .print-page-break-marker {
+    display: none !important;
+  }
+
+  /* En-têtes de colonnes répétés en haut de chaque page. */
+  thead {
+    display: table-header-group !important;
+  }
+
+  tfoot {
+    display: table-footer-group !important;
+  }
+
+  /* Aucune ligne d'élève / d'école coupée entre deux pages. */
+  tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Les longues listes ne doivent plus être rognées par une hauteur fixe. */
+  .landscape-sheet,
+  .wide-sheet,
+  .monthly-register-sheet,
+  .preview-doc-sheet,
+  .fin-annee-liste-sheet,
+  .table-wrap {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  /* Les fiches synthèse / bilans d'une seule page restent indivisibles. */
+  .fiche-synthese-a4,
+  .synthese-sheet {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
+
+@page {
+  @bottom-right {
+    content: "Page " counter(page) " / " counter(pages);
+    font-size: 9pt;
+  }
+}

@@ -9,6 +9,7 @@
 
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
+import { autoPaginatePrintArea } from './pagination.js';
 
 export function downloadCSV(filename, rows, sep = ';') {
   const csv = rows.map(r => r.map(c => {
@@ -337,5 +338,19 @@ export function wireWordExportButton(button, getElement, getFilename, getTitle, 
 }
 
 export function printPage() {
+  // Garantit la pagination des longues listes avant l'ouverture du dialogue
+  // d'impression (aperçu déjà ouvert ou feuilles imprimables de la vue).
+  try {
+    const preview = document.getElementById('previewPaper');
+    if (preview) {
+      autoPaginatePrintArea(preview);
+    } else {
+      document.querySelectorAll(
+        '.proposition-sheet, .fin-annee-liste-sheet, .monthly-register-sheet, .preview-doc-sheet, .wide-sheet, .landscape-sheet, .portrait-sheet'
+      ).forEach(sheet => autoPaginatePrintArea(sheet));
+    }
+  } catch (error) {
+    console.warn('Pagination avant impression impossible.', error);
+  }
   window.print();
 }
