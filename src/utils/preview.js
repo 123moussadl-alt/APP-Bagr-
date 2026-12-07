@@ -13,7 +13,8 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   overlay.style.cssText = 'position:fixed;inset:0;z-index:11000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px';
 
   const modal = document.createElement('div');
-  modal.style.cssText = 'background:#fff;border-radius:8px;width:100%;max-width:920px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.35)';
+  const isPropositionSheet = /class="[^"]*\bproposition-pages\b/.test(html || '');
+  modal.style.cssText = `background:#fff;border-radius:8px;width:100%;max-width:${isPropositionSheet ? '1240px' : '920px'};max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.35)`;
 
   const header = document.createElement('div');
   header.className = 'preview-header no-print';
@@ -52,7 +53,7 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   const paper = document.createElement('div');
   const isSyntheseSheet = /class="[^"]*\bsynthese-sheet\b/.test(html || '');
   paper.id = 'previewPaper';
-  paper.style.cssText = `background:#fff;padding:24px;box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:${isSyntheseSheet ? '1122px' : '800px'};min-height:${isSyntheseSheet ? '793px' : '500px'}`;
+  paper.style.cssText = `background:#fff;padding:${isPropositionSheet ? '0' : '24px'};box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:${isSyntheseSheet || isPropositionSheet ? '1122px' : '800px'};min-height:${isSyntheseSheet || isPropositionSheet ? '793px' : '500px'}`;
 
   // La feuille A4 ne contient jamais les actions : elles restent dans la barre ci-dessus.
   const sheet = document.createElement('div');

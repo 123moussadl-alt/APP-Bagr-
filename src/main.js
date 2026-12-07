@@ -25,6 +25,7 @@ import { mountWelcomeHero } from './utils/welcome.js';
 import {
   DEACTIVATION_MESSAGE,
   DUPLICATE_ACCOUNT_MESSAGE,
+  DUPLICATE_CHECK_UNAVAILABLE_MESSAGE,
   deactivateAccount,
   findDuplicateAccount,
   isAccountDeactivated,
@@ -306,7 +307,9 @@ async function loadProfile() {
     const profile = data;
     const schoolId = profile.school_id || profile.ecole_id;
     const classTenue = profile.classe_tenue || profile.classe_niveau;
-    if ((profile.role === 'titulaire' || profile.role === 'directeur') && schoolId && classTenue && !(profile.class_id || profile.classe_id)) {
+    if (!isAccountDeactivated(profile) &&
+      (profile.role === 'titulaire' || profile.role === 'directeur') &&
+      schoolId && classTenue && !(profile.class_id || profile.classe_id)) {
       try {
         const { data: existing } = await supabase.from('classes').select('*').eq('school_id', schoolId).limit(200);
         let cls = (existing || []).find(c =>
@@ -1653,7 +1656,20 @@ async function openSettings() {
     button.disabled = true;
     button.textContent = 'Désactivation en cours…';
     try {
-      await deactivateAccount(isDemoMode ? null : supabase, profileId, { releaseClass: !isDemoMode });
+      const result = await deactivateAccount(isDemoMode ? null : supabase, profileId, { releaseClass: !isDemoMode });
+      if (!result.status.ok) throw new Error('La désactivation du compte n’a pas été confirmée.');
+      if (!result.released.ok) {
+        const detail = result.released.error && result.released.error.message
+          ? ` ${result.released.error.message}`
+          : '';
+        if (deactivateStatus) {
+          deactivateStatus.textContent = `Compte désactivé, mais la libération de l’affectation n’a pas été confirmée.${detail}`;
+          deactivateStatus.style.color = '#b91c1c';
+        }
+        showToast('Compte désactivé, mais l’affectation de classe n’a pas été libérée. Contactez l’Administrateur.', 10000);
+        setTimeout(() => { try { window.logout(); } catch (_) {} }, 900);
+        return;
+      }
       markLocalAccountDeactivated(profileId, true);
       if (isDemoMode) {
         const accounts = demoGetAccounts();
@@ -2226,7 +2242,9 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     }
   } catch (duplicateError) {
     if (duplicateError && duplicateError.message === 'duplicate_account') throw duplicateError;
-    console.warn('Vérification des doublons indisponible :', duplicateError);
+    console.error('Inscription bloquée : la vérification des doublons est indisponible.', duplicateError);
+    showToast(DUPLICATE_CHECK_UNAVAILABLE_MESSAGE, 9000);
+    throw duplicateError;
   }
 
   let followedSchoolIds = [];

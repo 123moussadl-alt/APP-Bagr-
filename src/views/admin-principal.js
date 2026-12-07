@@ -550,10 +550,28 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       }
       button.disabled = true;
       button.textContent = nextActive ? '♻️ Réactivation…' : '🚪 Désactivation…';
-      const result = nextActive
-        ? await reactivateAccount(supabase, profileId, { restoreClass: true })
-        : await deactivateAccount(supabase, profileId, { releaseClass: true });
+      let result;
+      try {
+        result = nextActive
+          ? await reactivateAccount(supabase, profileId, { restoreClass: true })
+          : await deactivateAccount(supabase, profileId, { releaseClass: true });
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = nextActive ? '♻️ Réactiver' : '🚪 Désactiver';
+        accountStatus.textContent = `Échec de la mise à jour du compte : ${error.message || error}`;
+        accountStatus.style.color = '#b91c1c';
+        return;
+      }
       invalidateTable('profiles'); invalidateTable('classes');
+      if (!nextActive && !result.released.ok) {
+        const detail = result.released.error && result.released.error.message
+          ? ` ${result.released.error.message}`
+          : '';
+        await loadAdminData();
+        accountStatus.textContent = `Compte désactivé, mais la libération de l’affectation n’a pas été confirmée.${detail}`;
+        accountStatus.style.color = '#b91c1c';
+        return;
+      }
       if (result.status && result.status.via === 'local') {
         accountStatus.textContent = '⚠️ Statut enregistré localement : les colonnes de statut ne sont pas disponibles dans la base.';
         accountStatus.style.color = '#b45309';

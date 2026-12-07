@@ -152,6 +152,7 @@ export function autoPaginatePrintArea(root, options = {}) {
   tables.reverse().forEach(table => {
     if (!table.isConnected) return;
     if (table.closest('.print-paginated-tables')) return;
+    if (table.closest('.proposition-pages')) return;
     if (table.closest(SINGLE_PAGE_SELECTOR)) return;
 
     const tbody = table.tBodies[0];

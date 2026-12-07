@@ -423,11 +423,29 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       dirAccountToggle.disabled = true;
       dirAccountToggle.textContent = nextActive ? '♻️ Réactivation…' : '🚪 Désactivation…';
-      const result = nextActive
-        ? await reactivateAccount(supabase, profileId, { restoreClass: true })
-        : await deactivateAccount(supabase, profileId, { releaseClass: true });
+      let result;
+      try {
+        result = nextActive
+          ? await reactivateAccount(supabase, profileId, { restoreClass: true })
+          : await deactivateAccount(supabase, profileId, { releaseClass: true });
+      } catch (error) {
+        showToast(`Échec de la mise à jour du compte : ${error.message || error}`, 10000);
+        dirAccountToggle.disabled = false;
+        dirAccountToggle.textContent = nextActive ? '♻️ Réactiver' : '🚪 Désactiver';
+        return;
+      }
       invalidateTable('profiles');
       invalidateTable('classes');
+      if (!nextActive && !result.released.ok) {
+        const detail = result.released.error && result.released.error.message
+          ? ` ${result.released.error.message}`
+          : '';
+        showToast(`Compte désactivé, mais la libération de l’affectation n’a pas été confirmée.${detail}`, 10000);
+        dirAccountToggle.disabled = false;
+        dirAccountToggle.textContent = '🚪 Réessayer la libération';
+        await renderAgentAttendanceTab();
+        return;
+      }
       if (result.status && result.status.via === 'local') {
         showToast('⚠️ Statut enregistré localement (colonnes de statut indisponibles).', 6000);
       } else {

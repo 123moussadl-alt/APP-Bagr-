@@ -13,7 +13,7 @@ import {
   computeStudentScolarite, getHandicapCode
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
-import { chunkArray, pageBreakMarkerHTML, pageFooterHTML } from '../utils/pagination.js';
+import { pageBreakMarkerHTML, pageFooterHTML } from '../utils/pagination.js';
 import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
@@ -1844,26 +1844,43 @@ export function setupTitulaire(container, state, render, supabase) {
     const nextClass = finAnneeNextClass(cls);
     const passLabel = nextClass === '6e' ? 'Admis au CEPD' : 'Passe';
     const colCount = 13;
-    const rowsPerPage = 22;
-    const pages = chunkArray(list, rowsPerPage);
+    const firstPageRows = 20;
+    const continuationPageRows = 24;
+    const pages = list.length > firstPageRows
+      ? [
+        list.slice(0, firstPageRows),
+        ...Array.from(
+          { length: Math.ceil((list.length - firstPageRows) / continuationPageRows) },
+          (_, index) => list.slice(
+            firstPageRows + index * continuationPageRows,
+            firstPageRows + (index + 1) * continuationPageRows
+          )
+        )
+      ]
+      : [list];
     const totalPages = pages.length;
     return `
       <style>
-        @page { size: A4 landscape; margin: 8mm; }
-        @page finAnneeListe { size: A4 landscape; margin: 8mm; }
+        @page { size: A4 landscape; margin: 5mm; }
+        @page finAnneeListe { size: A4 landscape; margin: 5mm; }
         .fin-annee-liste-sheet {
           page: finAnneeListe;
           width: 100%;
-          max-width: 100%;
+          max-width: 297mm;
+          aspect-ratio: 297 / 210;
           box-sizing: border-box;
           background: #ffffff;
           border: 2px solid #1e293b;
           outline: 1px solid #1e293b;
           outline-offset: -4px;
           padding: 6mm;
+          margin: 0 auto 16px;
+          display: flex;
+          flex-direction: column;
           -webkit-box-decoration-break: clone;
           box-decoration-break: clone;
         }
+        .proposition-pages { width: 100%; overflow-x: auto; }
         .fin-annee-liste-sheet table {
           width: 100% !important;
           min-width: 0 !important;
@@ -1875,9 +1892,9 @@ export function setupTitulaire(container, state, render, supabase) {
         .fin-annee-liste-sheet th,
         .fin-annee-liste-sheet td {
           border: 1px solid #000;
-          padding: 3px 4px;
-          font-size: 9.5pt;
-          line-height: 1.15;
+          padding: 6px 8px;
+          font-size: 9pt;
+          line-height: 1.05;
           overflow: hidden;
           overflow-wrap: anywhere;
           word-wrap: break-word;
@@ -1892,26 +1909,32 @@ export function setupTitulaire(container, state, render, supabase) {
           white-space: nowrap;
           text-align: center;
           vertical-align: middle;
-          max-height: 95px;
-          padding: 4px 2px;
+          height: 85px;
         }
         .fin-annee-liste-sheet td.nom-cell,
-        .fin-annee-liste-sheet td.conseil-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
-        .fin-annee-liste-sheet .table-wrap { overflow: visible !important; }
+        .fin-annee-liste-sheet td.conseil-cell { overflow: hidden; text-overflow: ellipsis; line-height: 1.05; }
+        .fin-annee-liste-sheet td.nom-cell { white-space: nowrap; }
+        .fin-annee-liste-sheet .table-wrap { width: 100%; overflow-x: auto; }
         .fin-annee-liste-sheet thead { display: table-header-group; }
         .fin-annee-liste-sheet tr { break-inside: avoid; page-break-inside: avoid; }
         .fin-annee-liste-sheet .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:9.5pt; padding:2px; border:1px solid #94a3b8; background:#fff; }
+        .fin-annee-liste-sheet .print-page-footer { margin-top: auto; }
         @media print {
+          .proposition-pages { overflow: visible !important; }
           .fin-annee-liste-sheet {
-            padding: 6mm !important;
+            padding: 3mm !important;
+            min-height: 200mm !important;
+            aspect-ratio: auto !important;
             border: 2px solid #1e293b !important;
             outline: 1px solid #1e293b !important;
             outline-offset: -4px !important;
+            margin: 0 !important;
           }
-          .fin-annee-liste-sheet table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; font-size: 9.5pt !important; }
+          .fin-annee-liste-sheet table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; font-size: 8pt !important; }
           .fin-annee-liste-sheet th,
-          .fin-annee-liste-sheet td { padding: 3px 4px !important; font-size: 9.5pt !important; line-height: 1.15 !important; }
-          .fin-annee-liste-sheet th.vertical-header { padding: 4px 2px !important; white-space: nowrap !important; }
+          .fin-annee-liste-sheet td { padding: 6px 8px !important; font-size: 8pt !important; line-height: 1 !important; }
+          .fin-annee-liste-sheet th.vertical-header { height: 85px !important; white-space: nowrap !important; }
+          .fin-annee-liste-sheet .table-wrap { overflow: visible !important; }
           .fin-annee-liste-sheet thead { display: table-header-group !important; }
           .fin-annee-liste-sheet tr { break-inside: avoid !important; page-break-inside: avoid !important; }
           .fin-annee-liste-sheet .no-print { display:none !important; }
@@ -1923,36 +1946,37 @@ export function setupTitulaire(container, state, render, supabase) {
       ${pages.map((chunk, pageIndex) => `
         ${pageIndex > 0 ? pageBreakMarkerHTML(pageIndex + 1, totalPages) : ''}
         <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet paginated-page-card">
-      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:12px">
+      ${pageIndex === 0 ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:12px">
         <div style="font-size:11px;line-height:1.45;font-weight:700;text-align:left">
-          <div>CIRCONSCRIPTION D'ÉDUCATION DE BASE DE : BAGRÉ</div>
+          <div>DREPPNF : CENTRE-EST</div>
+          <div>DPEPPNF : BOULGOU</div>
+          <div>CEB : BAGRÉ</div>
+        </div>
+        <div style="text-align:right;font-size:11px;line-height:1.45;font-weight:700">
           <div>ÉCOLE : ${esc(currentPropSchoolName || '—')}</div>
+          <div>ANNÉE SCOLAIRE : ${esc(cls?.year || state.activeSchoolYear || '—')}</div>
           <div>CLASSE : ${esc(classLabel(cls))}</div>
         </div>
-        <div style="text-align:center;font-size:16px;font-weight:800;text-transform:uppercase;align-self:center;white-space:nowrap">PROPOSITIONS DE FIN D'ANNÉE</div>
-        <div style="text-align:right;font-size:11px;line-height:1.45;font-weight:700">
-          <div>ANNÉE SCOLAIRE : ${esc(cls?.year || state.activeSchoolYear || '—')}</div>
-        </div>
       </div>
-      <div style="margin-top:12px; margin-bottom:12px; text-align:center; font-size:16px; font-weight:800; text-transform:uppercase; margin-bottom:8px">
+      <div style="margin:0 0 8px;text-align:center;font-size:16px;font-weight:800;text-transform:uppercase">
         PROPOSITIONS DE FIN D'ANNÉE
-      </div>
-      <div class="table-wrap" style="overflow-x:auto">
+      </div>` : ''}
+      <div class="table-wrap">
       <table>
         <colgroup>
           <col style="width:4%">
-          <col style="width:29%">
+          <col style="width:33%">
           <col style="width:4%">
           <col style="width:4%">
           <col style="width:5%">
-          <col style="width:6%">
-          <col style="width:5%">
-          <col style="width:5%">
-          <col style="width:5%">
-          <col style="width:6%">
           <col style="width:4%">
-          <col style="width:13%">
-          <col style="width:10%">
+          <col style="width:4%">
+          <col style="width:4%">
+          <col style="width:4%">
+          <col style="width:5%">
+          <col style="width:4%">
+          <col style="width:16%">
+          <col style="width:9%">
         </colgroup>
         <thead>
           <tr>
@@ -1991,8 +2015,11 @@ export function setupTitulaire(container, state, render, supabase) {
             const t2Style = 'color:#6d28d9;background:#f5f3ff;font-weight:700;';
             const t3Style = 'color:#b45309;background:#fffbeb;font-weight:700;';
             const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
+            const studentNumber = pageIndex === 0
+              ? i + 1
+              : firstPageRows + (pageIndex - 1) * continuationPageRows + i + 1;
             return `<tr style="${genderTextStyle}">
-              <td style="text-align:center;${genderBoldStyle}">${pageIndex * rowsPerPage + i + 1}</td>
+              <td style="text-align:center;${genderBoldStyle}">${studentNumber}</td>
               <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
               <td style="text-align:center;${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
               <td style="text-align:center;${genderTextStyle}">${esc(ageLabel)}</td>
@@ -2012,6 +2039,11 @@ export function setupTitulaire(container, state, render, supabase) {
         </tbody>
       </table>
       </div>
+      ${pageIndex === totalPages - 1
+        ? `<div style="display:flex;justify-content:flex-end;margin-top:auto;padding-top:16px">
+            ${signatureBlockHTML('Le titulaire de la classe', [actualProfile], state.profile?.full_name || '')}
+          </div>`
+        : ''}
       ${pageFooterHTML(pageIndex + 1, totalPages)}
       </div>
       `).join('')}
@@ -2114,7 +2146,6 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       <div class="card">
         <div class="no-print" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
-          <h3 style="margin:0;flex:1">Propositions de fin d'année — ${esc(classLabel(cls))}</h3>
           <button class="btn ${finAnneeTab==='liste'?'':'secondary'}" data-action="fin-annee-tab" data-tab="liste">📋 Feuille 1 — Liste nominative</button>
           <button class="btn ${finAnneeTab==='stats'?'':'secondary'}" data-action="fin-annee-tab" data-tab="stats">📊 Feuille 2 — Tableau Statistique</button>
           <button class="btn secondary" data-action="open-redoubler-modal">🔄 Redoubler un élève</button>
@@ -4904,7 +4935,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'csv-annual-bulletins') exportAnnualBulletinsCSV();
     else if (action === 'preview-prop') {
       syncFinAnneeRowsFromUI();
-      if (currentClass) openPreview({ title: "Propositions de fin d'année", html: propSheetsHTML(currentPropRows, currentClass, false), onPrint: () => window.print(), onCSV: exportPropCSV });
+      if (currentClass) openPreview({ title: 'Aperçu de la liste nominative', html: propSheetsHTML(currentPropRows, currentClass, false), onPrint: () => window.print(), onCSV: exportPropCSV });
     }
     else if (action === 'csv-prop') exportPropCSV();
     else if (action === 'preview-synth') {
