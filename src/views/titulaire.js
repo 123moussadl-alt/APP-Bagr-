@@ -66,6 +66,14 @@ import {
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
+import {
+  NO_PENDING_GRADES_MESSAGE,
+  applyDirtyGradeState,
+  collectDirtyGradeGroups,
+  gradeSnapshotKey,
+  gradeValueToken,
+  updateSaveNotesBadge
+} from '../utils/gradeDirty.js';
 
 installNumberInputGuards();
 
@@ -169,6 +177,12 @@ export function setupTitulaire(container, state, render, supabase) {
   let notesCols = null;
   /** Verrou anti double-clic pendant un enregistrement groupé de notes. */
   let isSaving = false;
+  /**
+   * Valeurs déjà enregistrées dans Supabase, indexées par
+   * `${student_id}_${subject_id}_${trimestre}`. Sert à n'envoyer que les
+   * notes réellement nouvelles ou modifiées.
+   */
+  let savedGradesSnapshot = new Map();
   let currentAnnualRows = [];
   let currentAnnualBulletinRows = [];
   let currentAnnualBulletinClass = null;
@@ -819,14 +833,45 @@ export function setupTitulaire(container, state, render, supabase) {
     recomputeAverages();
   }
 
+  function rebuildNotesSnapshot(allNotes, eleveKey, matKey, noteKey) {
+    const next = new Map();
+    (allNotes || []).forEach(note => {
+      const studentId = note[eleveKey];
+      const subjectId = note[matKey];
+      if (studentId == null || subjectId == null) return;
+      const noteTerm = parseInt(note.trimestre, 10) || 1;
+      next.set(gradeSnapshotKey(studentId, subjectId, noteTerm), gradeValueToken(note[noteKey]));
+    });
+    savedGradesSnapshot = next;
+  }
+
+  function refreshNotesDirtyState() {
+    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const dirty = collectDirtyGradeGroups({
+      root: viewContainer,
+      selector: '.grade-input',
+      scope: term,
+      snapshot: savedGradesSnapshot
+    });
+    applyDirtyGradeState({ root: viewContainer, selector: '.grade-input', scope: term, dirty });
+    updateSaveNotesBadge(viewContainer.querySelector('#saveNotesBtn'), dirty.length);
+    return dirty;
+  }
+
   async function loadGradesIntoInputs(students, subjects, term) {
     const inputs = viewContainer.querySelectorAll('.grade-input');
     inputs.forEach(i => {
       i.value = '';
       i.style.border = '';
       delete i.dataset.gradeRejected;
+      delete i.dataset.dirty;
     });
-    if (!currentClass || !students.length || !subjects.length) { recomputeAverages(); return; }
+    if (!currentClass || !students.length || !subjects.length) {
+      savedGradesSnapshot = new Map();
+      recomputeAverages();
+      refreshNotesDirtyState();
+      return;
+    }
     // Toutes les notes de la classe sont en cache : changer de trimestre ou
     // de matière ne déclenche aucune requête réseau.
     const allNotes = await cachedRows(cacheKeys.notes(currentClass.id), () => supabase
@@ -836,6 +881,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const eleveKey = sample.eleve_id !== undefined ? 'eleve_id' : (sample.student_id !== undefined ? 'student_id' : 'eleve_id');
     const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
     const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
+    rebuildNotesSnapshot(allNotes, eleveKey, matKey, noteKey);
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => { map[`${n[eleveKey]}:${n[matKey]}`] = n; });
@@ -879,6 +925,7 @@ export function setupTitulaire(container, state, render, supabase) {
       }
     });
     recomputeAverages();
+    refreshNotesDirtyState();
   }
 
   function normalizeSearchText(value) {
@@ -988,46 +1035,86 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function saveAllNotes() {
     if (isSaving) return;
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
+    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
     if (!validateGradeInputs(viewContainer.querySelectorAll('.grade-input'))) return;
-    const seen = new Set();
+    const dirty = refreshNotesDirtyState();
+    const saveBtn = viewContainer.querySelector('#saveNotesBtn');
+
+    // Aucun changement depuis le dernier enregistrement : aucune requête.
+    if (!dirty.length) {
+      gradeToast(NO_PENDING_GRADES_MESSAGE);
+      return;
+    }
+
     const entries = [];
-    for (const inp of viewContainer.querySelectorAll('.grade-input')) {
-      const key = `${inp.dataset.student}:${inp.dataset.subject}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (inp.dataset.lockedByOther === '1') continue;
-      const raw = inp.value;
-      if (raw === '' || raw == null) continue;
-      const sub = currentSubjects.find(s => s.id === inp.dataset.subject);
+    for (const item of dirty) {
+      if (item.value === '') continue; // une case vidée ne supprime jamais de note
+      const sub = currentSubjects.find(s => String(s.id) === String(item.subjectId));
       entries.push({
-        eleveId: inp.dataset.student,
-        matiereId: inp.dataset.subject,
-        note: parseFloat(raw),
+        eleveId: item.studentId,
+        matiereId: item.subjectId,
+        note: parseFloat(item.value),
         bareme: sub ? sub.max : null,
-        subjectName: sub ? sub.name : (inp.dataset.subjectName || 'Matière')
+        subjectName: sub ? sub.name : (item.input.dataset.subjectName || 'Matière')
       });
     }
-    const saveBtn = viewContainer.querySelector('#saveNotesBtn');
-    if (!entries.length) { gradeToast('Aucune note à enregistrer.'); return; }
+
+    // Seules des cases vidées ont changé : rien à envoyer, on remet à jour le
+    // suivi local sans toucher à la base (les notes existantes sont conservées).
+    if (!entries.length) {
+      dirty.forEach(item => savedGradesSnapshot.set(item.key, ''));
+      refreshNotesDirtyState();
+      gradeToast(NO_PENDING_GRADES_MESSAGE);
+      return;
+    }
+
     isSaving = true;
     try {
-      // Un seul upsert groupé pour toutes les notes modifiées de la classe.
+      // Un seul upsert groupé, uniquement avec les notes modifiées.
       const result = await withFeedback(saveBtn, 'Enregistrement…', () => saveNotesBatch(entries, {
         classeId: currentClass ? currentClass.id : null,
         trimestre: term
       }));
       const ok = (result && result.saved) || 0;
       const fail = entries.length - ok;
+
+      // Le snapshot ne doit avancer que pour les lignes réellement enregistrées.
+      const savedRows = (result && result.savedRows) || [];
+      if (fail === 0) {
+        entries.forEach(entry => {
+          savedGradesSnapshot.set(
+            gradeSnapshotKey(entry.eleveId, entry.matiereId, term),
+            gradeValueToken(entry.note)
+          );
+        });
+        dirty.forEach(item => {
+          if (item.value === '') savedGradesSnapshot.set(item.key, '');
+        });
+      } else {
+        // Repli ligne par ligne (schéma inconnu) : `savedRows` contient les
+        // entrées réellement réussies. L'upsert groupé n'en renvoie aucune.
+        savedRows.forEach(row => {
+          const eleveId = row.eleveId != null ? row.eleveId : (row.eleve_id != null ? row.eleve_id : row.student_id);
+          const matiereId = row.matiereId != null ? row.matiereId : (row.matiere_id != null ? row.matiere_id : row.subject_id);
+          const note = row.note != null ? row.note : row.valeur;
+          if (eleveId != null && matiereId != null) {
+            savedGradesSnapshot.set(gradeSnapshotKey(eleveId, matiereId, term), gradeValueToken(note));
+          }
+        });
+      }
+
       if (fail > 0 && result && result.error) {
         gradeErrorBanner(result.error);
         alert(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s).\nErreur Supabase : ' + (result.error.message || '') + (result.error.details ? ('\n' + result.error.details) : ''));
       } else {
         try { invalidateTable('notes'); } catch (e) { /* ignore */ }
       }
-      gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
+      if (fail === 0) gradeToast(`✅ ${ok} note(s) enregistrée(s), 0 échec`);
+      else gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
+      refreshNotesDirtyState();
     } finally {
       isSaving = false;
+      refreshNotesDirtyState();
     }
   }
 
@@ -3289,15 +3376,32 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     });
   }
 
+  function refreshEvalDirtyState() {
+    const term = evalTerm || 1;
+    const dirty = collectDirtyGradeGroups({
+      root: viewContainer,
+      selector: '.eval-grade-input',
+      scope: term,
+      snapshot: savedGradesSnapshot
+    });
+    applyDirtyGradeState({ root: viewContainer, selector: '.eval-grade-input', scope: term, dirty });
+    updateSaveNotesBadge(viewContainer.querySelector('#evalSaveNotesBtn'), dirty.length);
+    return dirty;
+  }
+
   async function loadEvalGrades() {
     const inputs = viewContainer.querySelectorAll('.eval-grade-input');
     inputs.forEach(i => {
       i.value = '';
       i.style.border = '';
       delete i.dataset.gradeRejected;
+      delete i.dataset.dirty;
     });
     recomputeEvalAverages();
-    if (!evalClass || !evalSubjectId || !inputs.length) return;
+    if (!evalClass || !evalSubjectId || !inputs.length) {
+      refreshEvalDirtyState();
+      return;
+    }
     const term = evalTerm || 1;
     const { data: notes } = await supabase
       .from('notes')
@@ -3319,6 +3423,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const row = map[String(input.dataset.student)];
       const v = row ? row[noteCol] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
+      savedGradesSnapshot.set(
+        gradeSnapshotKey(input.dataset.student, input.dataset.subject, term),
+        gradeValueToken(v)
+      );
       const authorId = row && row.recorded_by;
       const hasGrade = v !== undefined && v !== null && v !== '';
       const locked = !!(hasGrade && authorId && String(authorId) !== currentUserId);
@@ -3354,6 +3462,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       }
     });
     recomputeEvalAverages();
+    refreshEvalDirtyState();
   }
 
   async function onEvalClassChange(classId) {
@@ -3391,51 +3500,71 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!evalClass || !evalSubjectId) { alert('Sélectionnez une classe et une matière.'); return; }
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
-    const rows = Array.from(viewContainer.querySelectorAll('#evalGradeTable [data-eval-row]'));
-    const gradeInputs = rows.map(row => row.querySelector('.eval-grade-input')).filter(Boolean);
+    const gradeInputs = viewContainer.querySelectorAll('#evalGradeTable .eval-grade-input');
     if (!validateGradeInputs(gradeInputs)) return;
     const btn = viewContainer.querySelector('#evalSaveNotesBtn');
+    const dirty = refreshEvalDirtyState();
+
+    if (!dirty.length) {
+      gradeToast(NO_PENDING_GRADES_MESSAGE);
+      return;
+    }
+
     const entries = [];
-    for (const row of rows) {
-      const inp = row.querySelector('.eval-grade-input');
-      if (!inp) continue;
-      if (inp.dataset.lockedByOther === '1') continue;
-      const raw = inp.value;
-      if (raw === '' || raw == null) continue;
+    for (const item of dirty) {
+      if (item.value === '') continue; // une case vidée ne supprime jamais de note
       entries.push({
-        eleveId: inp.dataset.student,
-        matiereId: evalSubjectId,
-        note: parseFloat(raw),
+        eleveId: item.studentId,
+        matiereId: item.subjectId || evalSubjectId,
+        note: parseFloat(item.value),
         bareme: sub ? sub.max : null,
         subjectName: sub ? sub.name : 'Matière'
       });
     }
+
+    if (!entries.length) {
+      dirty.forEach(item => savedGradesSnapshot.set(item.key, ''));
+      refreshEvalDirtyState();
+      gradeToast(NO_PENDING_GRADES_MESSAGE);
+      return;
+    }
+
     if (btn) { btn.disabled = true; btn.textContent = 'Enregistrement…'; }
     isSaving = true;
     try {
-      if (!entries.length) { gradeToast('Aucune note à enregistrer.'); return; }
-      // Un seul upsert groupé pour toutes les notes de la matière.
+      // Un seul upsert groupé, uniquement avec les notes modifiées.
       const result = await saveNotesBatch(entries, { classeId: evalClass.id, trimestre: term });
       const ok = result ? result.saved : 0;
       const fail = entries.length - ok;
+      const savedRows = (result && result.savedRows) || [];
+      if (fail === 0) {
+        entries.forEach(entry => {
+          savedGradesSnapshot.set(
+            gradeSnapshotKey(entry.eleveId, entry.matiereId || evalSubjectId, term),
+            gradeValueToken(entry.note)
+          );
+        });
+        dirty.forEach(item => {
+          if (item.value === '') savedGradesSnapshot.set(item.key, '');
+        });
+      } else {
+        savedRows.forEach(row => {
+          const eleveId = row.eleveId != null ? row.eleveId : (row.eleve_id != null ? row.eleve_id : row.student_id);
+          const matiereId = row.matiereId != null ? row.matiereId : (row.matiere_id != null ? row.matiere_id : row.subject_id);
+          const note = row.note != null ? row.note : row.valeur;
+          if (eleveId != null && matiereId != null) {
+            savedGradesSnapshot.set(gradeSnapshotKey(eleveId, matiereId, term), gradeValueToken(note));
+          }
+        });
+      }
       if (fail > 0 && result && result.error) gradeErrorBanner(result.error);
-      gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
+      if (fail === 0) gradeToast(`✅ ${ok} note(s) enregistrée(s), 0 échec`);
+      else gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '💾 Enregistrer les notes'; }
+      if (btn) btn.disabled = false;
       isSaving = false;
+      refreshEvalDirtyState();
     }
-  }
-
-  async function saveEvalGradeInput(input) {
-    if (input.dataset.lockedByOther === '1' || input.dataset.gradeRejected === '1') return;
-    if (!validateGradeInput(input)) return;
-    if (!evalClass || !evalSubjectId) return;
-    const term = evalTerm || 1;
-    const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
-    const raw = input.value;
-    const res = await saveNoteRow(input.dataset.student, evalSubjectId, term, raw === '' ? null : parseFloat(raw), sub ? sub.max : null, evalClass.id);
-    if (res && !res.ok && res.error) gradeErrorBanner(res.error);
-    recomputeEvalAverages();
   }
 
   async function renderExamBlanc() {
@@ -3560,7 +3689,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
               ${examSubjects.map(subject => `<option value="${esc(subject.id)}"${subject.id === examSubjectId ? ' selected' : ''}>${esc(subject.name)} (/ ${esc(subject.max)})</option>`).join('') || '<option value="">Aucune matière</option>'}
             </select>
           </div>
-          <button type="button" class="btn" data-action="exam-save-notes">💾 Enregistrer les notes</button>
+          <button type="button" class="btn" data-action="exam-save-notes" id="examSaveNotesBtn">💾 Enregistrer les notes</button>
         </div>
 
         <h4 style="margin:16px 0 6px;font-size:15px">✍️ Saisie — <span id="examEntryLabel">${selected ? esc(selected.name) + ' (/ ' + esc(selected.max) + ')' : ''}</span></h4>
@@ -3588,6 +3717,17 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         renderExamBlanc();
       });
     }
+
+    // Snapshot des notes d'examen déjà enregistrées : seules les nouvelles
+    // valeurs ou les valeurs modifiées seront envoyées au prochain clic.
+    (notesRes.data || []).forEach(note => {
+      if (note.eleve_id == null || note.matiere_id == null) return;
+      savedGradesSnapshot.set(
+        gradeSnapshotKey(note.eleve_id, note.matiere_id, examSession.id),
+        gradeValueToken(note.note)
+      );
+    });
+    refreshExamDirtyState();
   }
 
   function currentExamRows() {
@@ -3614,6 +3754,20 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   function examSyntheseHTML(cls) {
     return renderExamSyntheseHTML(examSyntheseContext(cls));
+  }
+
+  function refreshExamDirtyState() {
+    if (!examSession) return [];
+    const scope = examSession.id;
+    const dirty = collectDirtyGradeGroups({
+      root: viewContainer,
+      selector: '.exam-grade-input',
+      scope,
+      snapshot: savedGradesSnapshot
+    });
+    applyDirtyGradeState({ root: viewContainer, selector: '.exam-grade-input', scope, dirty });
+    updateSaveNotesBadge(viewContainer.querySelector('#examSaveNotesBtn'), dirty.length);
+    return dirty;
   }
 
   function recomputeExamAverages() {
@@ -3681,23 +3835,37 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { gradeToast('Aucune note à enregistrer.'); return; }
     if (!validateGradeInputs(inputs) || inputs.some(input => input.dataset.gradeRejected === '1')) return;
+    const dirty = refreshExamDirtyState();
+
+    if (!dirty.length) {
+      gradeToast(NO_PENDING_GRADES_MESSAGE);
+      return;
+    }
+
     const payloadsByKey = new Map();
-    for (const input of inputs) {
-      const raw = input.value;
-      const eleveId = input.dataset.student;
-      const matiereId = input.dataset.subject;
-      if (!eleveId || !matiereId) continue;
-      if (matiereId === examSportSubjectId) continue;
-      payloadsByKey.set(`${eleveId}:${matiereId}`, {
+    for (const item of dirty) {
+      if (!item.studentId || !item.subjectId) continue;
+      if (item.subjectId === examSportSubjectId) continue;
+      if (item.value === '') continue; // une case vidée ne supprime jamais de note
+      payloadsByKey.set(`${item.studentId}:${item.subjectId}`, {
         exam_blanc_id: examSession.id,
-        eleve_id: eleveId,
-        matiere_id: matiereId,
-        note: (raw === '' || raw == null) ? null : parseFloat(raw)
+        eleve_id: item.studentId,
+        matiere_id: item.subjectId,
+        note: parseFloat(item.value)
       });
     }
     const payloads = Array.from(payloadsByKey.values());
-    if (!payloads.length) { gradeToast('Aucune note à enregistrer.'); return; }
-    // Un seul upsert groupé (toutes les notes de la session d'examen).
+
+    if (!payloads.length) {
+      dirty.forEach(item => {
+        if (item.value === '') savedGradesSnapshot.set(item.key, '');
+      });
+      refreshExamDirtyState();
+      gradeToast(NO_PENDING_GRADES_MESSAGE);
+      return;
+    }
+
+    // Un seul upsert groupé, uniquement avec les notes modifiées de l'examen.
     const result = await upsertInChunks(
       supabase,
       'notes_examens_blancs',
@@ -3708,15 +3876,26 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const ok = result.saved || 0;
     const fail = payloads.length - ok;
     (result.savedRows || []).forEach(payload => {
+      savedGradesSnapshot.set(
+        gradeSnapshotKey(payload.eleve_id, payload.matiere_id, examSession.id),
+        gradeValueToken(payload.note)
+      );
       const existing = examNotes.find(n => String(n.eleve_id) === String(payload.eleve_id)
         && String(n.matiere_id) === String(payload.matiere_id));
       if (existing) existing.note = payload.note;
       else examNotes.push({ ...payload, source: 'exam' });
     });
+    if (fail === 0) {
+      dirty.forEach(item => {
+        if (item.value === '') savedGradesSnapshot.set(item.key, '');
+      });
+    }
     if (result.error) gradeErrorBanner(result.error);
-    gradeToast(ok + ' note(s) enregistrée(s)' + (fail ? ', ' + fail + ' échec(s)' : ''));
+    if (fail === 0) gradeToast(`✅ ${ok} note(s) enregistrée(s), 0 échec`);
+    else gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
     // L'UI est déjà à jour : aucun rechargement complet de la vue.
     recomputeExamAverages();
+    refreshExamDirtyState();
   }
 
   async function openExamBlancPreview() {
@@ -4522,18 +4701,6 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     return { ok: false, error: lastErr };
   }
 
-  async function saveGrade(input) {
-    if (input.dataset.lockedByOther === '1' || input.dataset.gradeRejected === '1') return;
-    if (!validateGradeInput(input)) return;
-    const eleveId = input.dataset.student;
-    const matiereId = input.dataset.subject;
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
-    const raw = input.value;
-    const sub = currentSubjects.find(s => s.id === matiereId);
-    const res = await saveNoteRow(eleveId, matiereId, term, raw === '' ? null : parseFloat(raw), sub ? sub.max : null);
-    if (res && !res.ok && res.error) gradeErrorBanner(res.error);
-  }
-
   async function createExamBlanc() {
     const niveau = (viewContainer.querySelector('#examLevel')?.value || 'Niveau École').trim();
     const sessionLabel = (viewContainer.querySelector('#examSessionLabel')?.value || '').trim();
@@ -4796,10 +4963,19 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   viewContainer.addEventListener('input', (e) => {
     const input = e.target;
     if (!input.matches('.grade-input, .eval-grade-input, .exam-grade-input')) return;
-    if (validateGradeInput(input)) return;
-    if (input.classList.contains('grade-input')) recomputeAverages();
-    else if (input.classList.contains('eval-grade-input')) recomputeEvalAverages();
-    else recomputeExamAverages();
+    // Une saisie invalide est vidée : il faut recalculer. Une valeur valide
+    // sera prise en compte au `change`, ce qui évite un recalcul à chaque frappe.
+    const valid = validateGradeInput(input);
+    if (input.classList.contains('grade-input')) {
+      if (!valid) recomputeAverages();
+      refreshNotesDirtyState();
+    } else if (input.classList.contains('eval-grade-input')) {
+      if (!valid) recomputeEvalAverages();
+      refreshEvalDirtyState();
+    } else {
+      if (!valid) recomputeExamAverages();
+      refreshExamDirtyState();
+    }
   });
 
   viewContainer.addEventListener('focusin', (e) => {
@@ -4814,9 +4990,16 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const input = e.target;
     if (input.matches('.grade-input, .eval-grade-input, .exam-grade-input')) {
       if (input.dataset.gradeRejected === '1' || !validateGradeInput(input)) {
-        if (input.classList.contains('grade-input')) recomputeAverages();
-        else if (input.classList.contains('eval-grade-input')) recomputeEvalAverages();
-        else recomputeExamAverages();
+        if (input.classList.contains('grade-input')) {
+          recomputeAverages();
+          refreshNotesDirtyState();
+        } else if (input.classList.contains('eval-grade-input')) {
+          recomputeEvalAverages();
+          refreshEvalDirtyState();
+        } else {
+          recomputeExamAverages();
+          refreshExamDirtyState();
+        }
         return;
       }
     }
@@ -4838,7 +5021,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return;
     }
     if (e.target.classList.contains('eval-grade-input')) {
-      saveEvalGradeInput(e.target);
+      recomputeEvalAverages();
+      refreshEvalDirtyState();
       return;
     }
     if (e.target.id === 'evalClassSelect') {
@@ -4857,6 +5041,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     }
     if (e.target.classList.contains('exam-grade-input')) {
       recomputeExamAverages();
+      refreshExamDirtyState();
       return;
     }
     if (e.target.classList.contains('sport-input')) {
@@ -4869,8 +5054,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       viewContainer.querySelectorAll(`.grade-input[data-student="${studentId}"][data-subject="${subjectId}"]`).forEach(inp => {
         if (inp !== e.target) inp.value = e.target.value;
       });
-      saveGrade(e.target);
       recomputeAverages();
+      refreshNotesDirtyState();
     } else if (e.target.id === 'stuHandicap') {
       const grp = viewContainer.querySelector('#handicapTypeGroup');
       if (grp) grp.style.display = e.target.checked ? 'flex' : 'none';

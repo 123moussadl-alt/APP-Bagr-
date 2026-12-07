@@ -525,6 +525,15 @@ th {
   text-decoration: line-through;
 }
 
+/* Notes saisies ou modifiées mais pas encore enregistrées */
+.grade-input[data-dirty="1"],
+.eval-grade-input[data-dirty="1"],
+.exam-grade-input[data-dirty="1"] {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  box-shadow: inset 0 0 0 1px #f59e0b;
+}
+
 .absent-btn {
   width: 22px;
   height: 23px;
