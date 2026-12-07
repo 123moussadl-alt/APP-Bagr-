@@ -860,6 +860,49 @@ export function setupTitulaire(container, state, render, supabase) {
     return dirty;
   }
 
+  async function isGradeEditorForClass(cls) {
+    if (!cls) return false;
+    const userIds = Array.from(new Set([
+      state.user?.id,
+      actualProfile.id,
+      state.profile?.id
+    ].filter(Boolean).map(String)));
+    if (!userIds.length) return false;
+
+    const assignedTeacherIds = [
+      cls.teacher_id,
+      cls.titulaire_id
+    ].filter(Boolean).map(String);
+    const assignedClassIds = [
+      actualProfile.class_id,
+      actualProfile.classe_id,
+      state.profile?.class_id,
+      state.profile?.classe_id
+    ].filter(Boolean).map(String);
+    if (
+      assignedTeacherIds.some(id => userIds.includes(id))
+      || assignedClassIds.includes(String(cls.id))
+    ) return true;
+
+    const directorSchoolIds = [
+      actualProfile.school_id,
+      actualProfile.ecole_id,
+      state.profile?.school_id,
+      state.profile?.ecole_id
+    ].filter(Boolean).map(String);
+    const classSchoolId = String(cls.school_id || cls.ecole_id || '');
+    if (
+      (actualProfile.role === 'directeur' || state.profile?.role === 'directeur')
+      && classSchoolId
+      && directorSchoolIds.includes(classSchoolId)
+    ) return true;
+
+    const { data: links, error } = await supabase.from('class_teachers')
+      .select('teacher_id').eq('class_id', cls.id);
+    if (error) throw error;
+    return (links || []).some(link => userIds.includes(String(link.teacher_id || '')));
+  }
+
   async function loadGradesIntoInputs(students, subjects, term) {
     const inputs = viewContainer.querySelectorAll('.grade-input');
     inputs.forEach(i => {
@@ -884,7 +927,6 @@ export function setupTitulaire(container, state, render, supabase) {
     const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
     const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
     rebuildNotesSnapshot(allNotes, eleveKey, matKey, noteKey);
-    const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => { map[`${n[eleveKey]}:${n[matKey]}`] = n; });
     inputs.forEach(input => {
@@ -892,39 +934,17 @@ export function setupTitulaire(container, state, render, supabase) {
       const n = map[key];
       const v = n ? n[noteKey] : null;
       input.value = (v !== undefined && v !== null) ? v : '';
-      const authorId = n && n.recorded_by;
-      const hasGrade = v !== undefined && v !== null && v !== '';
-      const locked = !!(hasGrade && authorId && String(authorId) !== currentUserId);
       const cell = input.parentElement;
       const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
       if (oldIndicator) oldIndicator.remove();
-      if (locked) {
-        input.readOnly = true;
-        input.disabled = true;
-        input.title = 'Déjà évalué par un autre agent — lecture seule';
-        input.style.backgroundColor = '#f1f5f9';
-        input.style.color = '#475569';
-        input.style.cursor = 'not-allowed';
-        input.dataset.lockedByOther = '1';
-        if (cell) {
-          const indicator = document.createElement('span');
-          indicator.className = 'grade-lock-indicator';
-          indicator.textContent = '🔒';
-          indicator.title = input.title;
-          indicator.setAttribute('aria-label', indicator.title);
-          indicator.style.cssText = 'margin-left:4px;font-size:12px;opacity:.7;vertical-align:middle';
-          input.insertAdjacentElement('afterend', indicator);
-        }
-      } else {
-        input.readOnly = false;
-        input.disabled = false;
-        input.removeAttribute('title');
-        input.style.backgroundColor = '';
-        const student = students.find(item => String(item.id) === String(input.dataset.student));
-        input.style.color = student && isFemaleStudent(student) ? '#dc2626' : '';
-        input.style.cursor = '';
-        delete input.dataset.lockedByOther;
-      }
+      input.readOnly = false;
+      input.disabled = false;
+      input.removeAttribute('title');
+      input.style.backgroundColor = '';
+      const student = students.find(item => String(item.id) === String(input.dataset.student));
+      input.style.color = student && isFemaleStudent(student) ? '#dc2626' : '';
+      input.style.cursor = '';
+      delete input.dataset.lockedByOther;
     });
     recomputeAverages();
     refreshNotesDirtyState();
@@ -3473,6 +3493,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       .eq('classe_id', evalClass.id)
       .eq('trimestre', term);
     const subjectKey = String(evalSubjectId);
+    const assignedEditor = await isGradeEditorForClass(evalClass);
     const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => {
@@ -3493,7 +3514,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       );
       const authorId = row && row.recorded_by;
       const hasGrade = v !== undefined && v !== null && v !== '';
-      const locked = !!(hasGrade && authorId && String(authorId) !== currentUserId);
+      const locked = !assignedEditor && !!(hasGrade && authorId && String(authorId) !== currentUserId);
       const cell = input.parentElement;
       const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
       if (oldIndicator) oldIndicator.remove();
