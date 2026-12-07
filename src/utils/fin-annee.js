@@ -9,7 +9,7 @@ import { esc, formatClassName } from './format.js';
 import { sortStudents } from './students.js';
 import { getStudentAnnual, rankSuffix } from './stats.js';
 import { downloadXLSX } from './export.js';
-import { signaturePeopleHTML, signatureStackHTML } from './signature.js';
+import { signatureImageHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
 import { cacheKey, cacheKeys, getCached, setCached, swrQuery } from './fastCache.js';
 
 export const FIN_ANNEE_DECISIONS = [
@@ -356,7 +356,16 @@ export function renderFinAnneeClosingSheetHTML({
       <div class="fin-annee-signature-title">${esc(title)}</div>
       <div class="fin-annee-signature-content">${content || ''}</div>
     </div>`;
-  const teacherSignatures = signaturePeopleHTML(teachers);
+  const teacherSignatures = `<div class="fin-annee-teacher-signers">${teachers.map(person => {
+    const name = typeof person === 'string'
+      ? person
+      : (person && (person.full_name || person.nom_complet || person.name)) || '';
+    if (!name) return '';
+    const signature = typeof person === 'object' && person
+      ? signatureImageHTML(signatureUrlForProfile(person), `Signature de ${name}`, 'display:block;margin:0;max-width:34mm;max-height:8mm;width:auto;height:auto;object-fit:contain;')
+      : '';
+    return `<div class="fin-annee-teacher-signature-row"><span>${esc(name)}</span>${signature}</div>`;
+  }).join('')}</div>`;
   const directorSignature = signatureStackHTML({
     name: directorName,
     signatureUrl: directorSignatureUrl,
@@ -384,13 +393,16 @@ export function renderFinAnneeClosingSheetHTML({
       .fin-annee-signature { min-height:34mm; text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; }
       .fin-annee-signature-title { min-height:1.2em; font-weight:700; margin-bottom:4px; }
       .fin-annee-signature-content { min-height:30mm; display:flex; align-items:flex-end; justify-content:center; width:100%; }
-      .fin-annee-signature-content .digital-signature-people { display:flex;justify-content:center;gap:4px;flex-wrap:wrap; }
-      .fin-annee-signature-content .blue-circular-stamp { width:26mm !important;height:26mm !important;min-width:26mm !important;min-height:26mm !important; }
+      .fin-annee-teacher-signers { display:flex;flex-direction:column;gap:2mm;width:100%;align-self:flex-start;text-align:left; }
+      .fin-annee-teacher-signature-row { display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;font-size:9px;line-height:1.2; }
+      .fin-annee-teacher-signature-row > span { flex:1; }
+      .fin-annee-signature-content .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
       @media print {
         .fin-annee-closing-sheet { min-height:200mm !important; break-inside:avoid !important; page-break-inside:avoid !important; }
         .fin-annee-closing-sheet[style*="page-break-before"] { break-before:page !important; page-break-before:always !important; }
         .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { padding:3px 2px !important; }
         .fin-annee-closing-sheet input { border:0 !important; background:transparent !important; appearance:none; }
+        .fin-annee-closing-sheet .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
       }
     </style>
     <div style="text-align:right;font-size:8px;line-height:1.2;max-width:100%;margin-bottom:8px">

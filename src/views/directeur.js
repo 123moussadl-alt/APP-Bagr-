@@ -9,6 +9,7 @@ import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../ut
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
+import { createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
@@ -95,6 +96,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
+          <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
         </nav>
         <div class="role-footer">
@@ -177,6 +179,14 @@ export function setupDirecteur(container, state, render, supabase) {
   let dirVisaDirecteurByMonth = {};
   let dirVisaEncadreurByMonth = {};
   let dirVisaDirectorStamps = {};
+  let dirEvalClassId = '';
+  let dirEvalTerm = 1;
+  let dirEvalSubjectId = '';
+  let dirEvalClass = null;
+  let dirEvalSubjects = [];
+  let dirEvalStudents = [];
+  let dirEvalNotes = [];
+  let dirEvalTeacherNames = [];
 
   function wireDirectorExamGradeValidation(target, subjects) {
     const inputs = target.querySelectorAll('.exam-grade-input');
@@ -261,6 +271,7 @@ export function setupDirecteur(container, state, render, supabase) {
         registre: "Registre d'appel",
         'examens-blancs': 'Examens Blancs',
         agents: 'Présence des agents',
+        evaluer: 'Évaluer une classe',
         bulletins: 'Bulletins'
       };
       if (pageTitle) pageTitle.textContent = titles[activeView] || 'Mon école';
@@ -274,6 +285,22 @@ export function setupDirecteur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-action="dir-eval-save"]')) {
+      await saveDirEvalGrades();
+      return;
+    }
+    if (e.target.closest('[data-action="dir-eval-cahier"]')) {
+      await openDirEvalCahier(false);
+      return;
+    }
+    if (e.target.closest('[data-action="dir-eval-cahier-excel"]')) {
+      await openDirEvalCahier(true);
+      return;
+    }
+    if (e.target.closest('[data-action="dir-eval-bulletins"]')) {
+      await openDirEvalBulletins();
+      return;
+    }
     const addStudentBtn = e.target.closest('[data-action="add-student"]');
     if (addStudentBtn) {
       e.preventDefault();
@@ -528,7 +555,21 @@ export function setupDirecteur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('change', async (e) => {
-    if (e.target.id === 'schoolTerm') {
+    if (e.target.id === 'dirEvalClass') {
+      dirEvalClassId = e.target.value;
+      dirEvalTerm = 1;
+      try {
+        await loadDirEvaluationClass(dirEvalClassId);
+      } catch (error) {
+        window.alert(`Impossible de charger la classe : ${error.message || error}`);
+      }
+    } else if (e.target.id === 'dirEvalSubject') {
+      dirEvalSubjectId = e.target.value;
+      await renderDirEvaluationPanel();
+    } else if (e.target.id === 'dirEvalTerm') {
+      dirEvalTerm = parseInt(e.target.value, 10) || 1;
+      await renderDirEvaluationPanel();
+    } else if (e.target.id === 'schoolTerm') {
       schoolTerm = parseInt(e.target.value, 10) || 1;
       renderSchoolTermSynthesis();
     } else if (e.target.id === 'schoolTermClass') {
@@ -557,6 +598,12 @@ export function setupDirecteur(container, state, render, supabase) {
     }
   });
   viewContainer.addEventListener('input', (e) => {
+    if (e.target.matches('.dir-eval-grade')) {
+      const max = Number(e.target.dataset.maxScale) || 10;
+      const average = e.target.closest('tr')?.querySelector('.dir-eval-average');
+      if (average) average.textContent = e.target.value === '' ? '—' : (Number(e.target.value) / max * 10).toFixed(2);
+      return;
+    }
     if (e.target.matches('.fiche-heure, .fiche-jour')) {
       const id = String(e.target.dataset.agentId);
       const key = e.target.classList.contains('fiche-heure') ? 'heure' : 'jour';
@@ -1392,7 +1439,7 @@ export function setupDirecteur(container, state, render, supabase) {
     if (!viewContainer) return;
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
-      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'bulletins'].includes(view)) {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
         await ensureSchoolId();
       }
       switch (view) {
@@ -1406,6 +1453,7 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'registre': return await renderDirRegistre();
         case 'examens-blancs': return await renderDirExamensBlancs();
         case 'agents': return await renderAgentAttendance();
+        case 'evaluer': return await renderDirEvaluation();
         case 'bulletins': return await renderBulletinsDir();
         default: return await renderEcole();
       }
@@ -1832,6 +1880,327 @@ export function setupDirecteur(container, state, render, supabase) {
     downloadCSV('arre_t_' + String(dirCurrentFiche.monthName || 'mois').toLowerCase() + '_' + String(dirCurrentFiche.className || 'classe').replace(/\s+/g, '_') + '.csv', rows);
   }
 
+  async function renderDirEvaluation() {
+    const classes = await getClasses();
+    const previousClassId = dirEvalClassId;
+    const teacherNamesByClass = await fetchClassTeacherNames(supabase, classes);
+    if (!classes.some(cls => String(cls.id) === String(dirEvalClassId))) {
+      dirEvalClassId = '';
+      dirEvalClass = null;
+    }
+    viewContainer.innerHTML = `
+      <div class="card">
+        <h3 style="margin-top:0">Évaluer une classe</h3>
+        <div class="form-group" style="max-width:440px">
+          <label for="dirEvalClass">Classe à évaluer</label>
+          <select id="dirEvalClass">
+            <option value="">-- Choisir une classe --</option>
+            ${classes.map(cls => {
+              const names = teacherNamesByClass[String(cls.id)] || [];
+              const label = `${formatClassName(cls)}${names.length ? ` — ${names.join(', ')}` : ''}`;
+              return `<option value="${esc(cls.id)}" ${String(cls.id) === String(previousClassId) ? 'selected' : ''}>${esc(label)}</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <div id="dirEvalPanel"></div>
+      </div>`;
+    if (dirEvalClassId) await loadDirEvaluationClass(dirEvalClassId);
+  }
+
+  async function loadDirEvaluationClass(classId) {
+    dirEvalClassId = classId || '';
+    if (!dirEvalClassId) {
+      dirEvalClass = null;
+      dirEvalSubjects = [];
+      dirEvalStudents = [];
+      dirEvalNotes = [];
+      dirEvalTeacherNames = [];
+      const panel = viewContainer.querySelector('#dirEvalPanel');
+      if (panel) panel.innerHTML = '<p style="color:#64748b">Sélectionnez une classe.</p>';
+      return;
+    }
+    const classes = await getClasses();
+    dirEvalClass = classes.find(cls => String(cls.id) === String(dirEvalClassId)) || null;
+    if (!dirEvalClass) throw new Error('Classe introuvable dans cette école.');
+    const [matieres, students, notes, namesByClass] = await Promise.all([
+      getMatieres(dirEvalClassId),
+      getStudents(dirEvalClassId),
+      supabase.from('notes').select('*').eq('classe_id', dirEvalClassId),
+      fetchClassTeacherNames(supabase, [dirEvalClass])
+    ]);
+    if (notes.error) throw notes.error;
+    dirEvalSubjects = (matieres || []).map(subject => ({
+      id: subject.id, name: subject.nom, max: subject.bareme, coef: subject.coefficient != null ? subject.coefficient : 1
+    }));
+    if (!dirEvalSubjects.length) {
+      dirEvalSubjects = (dirEvalClass.subjects || []).map(subject => ({
+        id: subject.id, name: subject.name, max: subject.max, coef: subject.coef || 1
+      }));
+    }
+    dirEvalStudents = sortStudents(students || []);
+    dirEvalNotes = notes.data || [];
+    dirEvalTeacherNames = namesByClass[String(dirEvalClassId)] || [];
+    if (!dirEvalSubjects.some(subject => String(subject.id) === String(dirEvalSubjectId))) {
+      dirEvalSubjectId = dirEvalSubjects[0] ? String(dirEvalSubjects[0].id) : '';
+    }
+    await renderDirEvaluationPanel();
+  }
+
+  function dirEvalPendingUpdates() {
+    return Array.from(viewContainer.querySelectorAll('.dir-eval-grade'))
+      .filter(input => input.value !== '')
+      .map(input => ({ studentId: input.dataset.student, subjectId: input.dataset.subject, value: input.value }));
+  }
+
+  function dirEvalNoteFor(studentId, subjectId) {
+    return dirEvalNotes.find(note =>
+      String(note.eleve_id ?? note.student_id) === String(studentId)
+      && String(note.matiere_id ?? note.subject_id) === String(subjectId)
+      && parseInt(note.trimestre ?? note.term, 10) === dirEvalTerm
+    ) || null;
+  }
+
+  async function renderDirEvaluationPanel() {
+    const panel = viewContainer.querySelector('#dirEvalPanel');
+    if (!panel) return;
+    if (!dirEvalClass) {
+      panel.innerHTML = '<p style="color:#64748b">Sélectionnez une classe.</p>';
+      return;
+    }
+    const subject = dirEvalSubjects.find(item => String(item.id) === String(dirEvalSubjectId)) || null;
+    const max = Number(subject?.max) === 20 ? 20 : 10;
+    panel.innerHTML = `
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+        <div class="form-group" style="margin:0;min-width:220px">
+          <label for="dirEvalSubject">Matière</label>
+          <select id="dirEvalSubject">
+            ${dirEvalSubjects.map(item => `<option value="${esc(item.id)}" ${String(item.id) === String(dirEvalSubjectId) ? 'selected' : ''}>${esc(item.name)} (/${esc(item.max)})</option>`).join('') || '<option value="">Aucune matière</option>'}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;min-width:160px">
+          <label for="dirEvalTerm">Trimestre</label>
+          <select id="dirEvalTerm">
+            <option value="1" ${dirEvalTerm === 1 ? 'selected' : ''}>Trimestre 1 (T1)</option>
+            <option value="2" ${dirEvalTerm === 2 ? 'selected' : ''}>Trimestre 2 (T2)</option>
+            <option value="3" ${dirEvalTerm === 3 ? 'selected' : ''}>Trimestre 3 (T3)</option>
+          </select>
+        </div>
+        <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
+      </div>
+      <form id="dirEvalSubjectForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+        <div class="form-group" style="margin:0;min-width:180px">
+          <label for="dirEvalSubjectName">Ajouter une matière</label>
+          <input id="dirEvalSubjectName" type="text" required placeholder="Nom de la matière">
+        </div>
+        <div class="form-group" style="margin:0;width:105px">
+          <label for="dirEvalSubjectMax">Barème</label>
+          <input id="dirEvalSubjectMax" type="number" min="1" step="0.5" value="10" required>
+        </div>
+        <div class="form-group" style="margin:0;width:105px">
+          <label for="dirEvalSubjectCoef">Coefficient</label>
+          <input id="dirEvalSubjectCoef" type="number" min="0.5" step="0.5" value="1">
+        </div>
+        <button type="submit" class="btn secondary">＋ Ajouter matière</button>
+      </form>
+      <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button type="button" class="btn secondary" data-action="dir-eval-cahier">📒 Cahier de notes</button>
+        <button type="button" class="btn secondary" data-action="dir-eval-cahier-excel">📥 Cahier Excel</button>
+        <button type="button" class="btn secondary" data-action="dir-eval-bulletins">📄 Bulletins trimestriels — Imprimer / PDF</button>
+      </div>
+      <div class="table-wrap" style="margin-top:12px">
+        <table>
+          <thead><tr><th>N°</th><th>Élève</th><th>Sexe</th><th>${subject ? esc(subject.name) : 'Note'}</th><th>Note /${max}</th></tr></thead>
+          <tbody>${dirEvalStudents.map((student, index) => {
+            const existing = subject ? dirEvalNoteFor(student.id, subject.id) : null;
+            const value = existing ? (existing.note ?? existing.valeur ?? existing.score ?? '') : '';
+            const female = String(student.gender || student.sexe || '').toUpperCase().startsWith('F');
+            return `<tr>
+              <td>${index + 1}</td>
+              <td><strong style="${female ? 'color:#dc2626' : ''}">${esc(student.full_name || student.nom || '')}</strong></td>
+              <td>${female ? 'F' : 'M'}</td>
+              <td><input class="dir-eval-grade" type="number" inputmode="decimal" step="0.01" min="0" max="${max}" data-max-scale="${max}" data-student="${esc(student.id)}" data-subject="${subject ? esc(subject.id) : ''}" value="${esc(value)}"${female ? ' style="color:#dc2626;font-weight:600"' : ''}></td>
+              <td class="dir-eval-average">${value === '' ? '—' : (Number(value) / max * 10).toFixed(2)}</td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}</tbody>
+        </table>
+      </div>`;
+    panel.querySelector('#dirEvalSubjectForm')?.addEventListener('submit', addDirEvalSubject);
+  }
+
+  async function addDirEvalSubject(event) {
+    event.preventDefault();
+    if (!dirEvalClass) return;
+    const name = (viewContainer.querySelector('#dirEvalSubjectName')?.value || '').trim();
+    const max = Number(viewContainer.querySelector('#dirEvalSubjectMax')?.value) || 10;
+    const coefficient = Number(viewContainer.querySelector('#dirEvalSubjectCoef')?.value) || 1;
+    if (!name) return;
+    const { data, error } = await supabase.from('matieres').insert({
+      class_id: dirEvalClass.id,
+      ecole_id: dirEvalClass.school_id || null,
+      nom: name,
+      bareme: max,
+      coefficient
+    }).select('*').single();
+    if (error) {
+      window.alert(`Impossible d'ajouter la matière : ${error.message}`);
+      return;
+    }
+    invalidateTable('matieres');
+    dirEvalSubjects.push({ id: data.id, name: data.nom, max: data.bareme, coef: data.coefficient ?? 1 });
+    dirEvalSubjectId = String(data.id);
+    await renderDirEvaluationPanel();
+  }
+
+  async function saveDirEvalGrades() {
+    if (!dirEvalClass || !dirEvalSubjectId) return;
+    const inputs = Array.from(viewContainer.querySelectorAll('.dir-eval-grade'));
+    const invalid = inputs.find(input => input.value !== '' && (!Number.isFinite(Number(input.value)) || Number(input.value) < 0 || Number(input.value) > Number(input.dataset.maxScale)));
+    if (invalid) {
+      window.alert(`La note doit être comprise entre 0 et ${invalid.dataset.maxScale}.`);
+      invalid.focus();
+      return;
+    }
+    const entries = inputs.filter(input => input.value !== '').map(input => ({
+      studentId: input.dataset.student,
+      subjectId: input.dataset.subject,
+      value: Number(input.value),
+      existing: dirEvalNoteFor(input.dataset.student, input.dataset.subject)
+    })).filter(entry => {
+      const oldValue = entry.existing?.note ?? entry.existing?.valeur ?? entry.existing?.score;
+      return oldValue == null || String(oldValue) !== String(entry.value);
+    });
+    if (!entries.length) {
+      showToast('Aucune note modifiée à enregistrer.');
+      return;
+    }
+    const sample = dirEvalNotes[0] || {};
+    const studentKey = sample.student_id !== undefined && sample.eleve_id === undefined ? 'student_id' : 'eleve_id';
+    const subjectKey = sample.subject_id !== undefined && sample.matiere_id === undefined ? 'subject_id' : 'matiere_id';
+    const noteKey = sample.valeur !== undefined && sample.note === undefined ? 'valeur' : 'note';
+    const makeNoteId = () => {
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+      } catch (_) {}
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+        const random = (Math.random() * 16) | 0;
+        const value = char === 'x' ? random : ((random & 0x3) | 0x8);
+        return value.toString(16);
+      });
+    };
+    try {
+      for (const entry of entries) {
+        let result;
+        if (entry.existing?.id) {
+          const existingNoteKey = entry.existing.note !== undefined ? 'note' : (entry.existing.valeur !== undefined ? 'valeur' : noteKey);
+          result = await supabase.from('notes').update({ [existingNoteKey]: entry.value }).eq('id', entry.existing.id);
+        } else {
+          const payload = {
+            id: makeNoteId(),
+            classe_id: dirEvalClass.id,
+            trimestre: dirEvalTerm,
+            [studentKey]: entry.studentId,
+            [subjectKey]: entry.subjectId,
+            [noteKey]: entry.value
+          };
+          if (sample.class_id !== undefined && sample.classe_id === undefined) {
+            payload.class_id = dirEvalClass.id;
+            delete payload.classe_id;
+          }
+          if (sample.student_id !== undefined && sample.eleve_id !== undefined) payload.student_id = entry.studentId;
+          if (sample.subject_id !== undefined && sample.matiere_id !== undefined) payload.subject_id = entry.subjectId;
+          if (sample.recorded_by !== undefined && state.user?.id) payload.recorded_by = state.user.id;
+          if (sample.teacher_id !== undefined && state.user?.id) payload.teacher_id = state.user.id;
+          if (sample.created_by !== undefined && state.user?.id) payload.created_by = state.user.id;
+          if (sample.updated_at !== undefined) payload.updated_at = new Date().toISOString();
+          result = await supabase.from('notes').insert(payload);
+        }
+        if (result.error) throw result.error;
+      }
+    } catch (error) {
+      await loadDirEvaluationClass(dirEvalClassId);
+      window.alert(`Échec de l'enregistrement des notes : ${error.message || error}`);
+      return;
+    }
+    invalidateTable('notes');
+    await loadDirEvaluationClass(dirEvalClassId);
+    showToast(`${entries.length} note(s) enregistrée(s).`);
+  }
+
+  async function openDirEvalCahier(exportExcel = false) {
+    if (!dirEvalClass) return;
+    const notes = overlayGradeValues(dirEvalNotes, dirEvalPendingUpdates(), dirEvalTerm, dirEvalClass.id);
+    const doc = createCahierNotesDocument({
+      cls: dirEvalClass,
+      term: dirEvalTerm,
+      schoolYear: dirEvalClass.year || state.activeSchoolYear || '',
+      schoolName: (state.schools || []).find(school => String(school.id) === String(dirEvalClass.school_id))?.name || stampSchoolName,
+      subjects: dirEvalSubjects,
+      students: dirEvalStudents,
+      notes,
+      teacherLabel: dirEvalTeacherNames.join(' / ') || '—'
+    });
+    if (!exportExcel) {
+      openPreview({
+        title: `Cahier des notes — ${formatClassName(dirEvalClass)} — ${doc.termLabel}`,
+        html: renderCahierNotesHTML(doc),
+        onPrint: printPage
+      });
+      return;
+    }
+    const rows = [
+      ['École', doc.schoolName, '', 'Classe', formatClassName(doc.cls)],
+      ['Trimestre', doc.termLabel, '', 'Titulaire(s)', doc.teacherLabel],
+      [],
+      ['N°', 'Nom et Prénom(s)', 'Sexe', ...doc.subjects.map(subject => `${subject.name} (/${subject.max})`), 'Total', 'Moyenne /10', 'Rang']
+    ];
+    doc.rows.forEach(row => rows.push([
+      row.index, row.s.full_name || '', row.isGirl ? 'F' : 'M',
+      ...row.values.map(value => value.raw == null ? '' : value.raw),
+      row.abandon ? 0 : (row.sumPoints == null ? '' : row.sumPoints),
+      row.abandon ? 0 : (row.moyenne == null ? '' : row.moyenne),
+      row.abandon ? 'A' : (doc.ranks.get(String(row.s.id)) || '')
+    ]));
+    downloadXLSX(`cahier_notes_${formatClassName(dirEvalClass)}_T${dirEvalTerm}.xlsx`.replace(/\s+/g, '_'), [{ name: 'Cahier des notes', rows }]);
+  }
+
+  async function openDirEvalBulletins() {
+    if (!dirEvalClass) return;
+    const school = (state.schools || []).find(item => String(item.id) === String(dirEvalClass.school_id));
+    let directorContext, classTeacherProfiles;
+    try {
+      [directorContext, classTeacherProfiles] = await Promise.all([
+        directorStampContext(supabase, { schoolId: dirEvalClass.school_id || '', schoolName: school?.name || stampSchoolName }),
+        fetchClassTeacherProfiles(supabase, dirEvalClass.id, dirEvalClass)
+      ]);
+    } catch (error) {
+      window.alert(`Impossible de préparer les bulletins : ${error.message || error}`);
+      return;
+    }
+    if (classTeacherProfiles.error) {
+      window.alert(`Impossible de charger les titulaires : ${classTeacherProfiles.error.message || classTeacherProfiles.error}`);
+      return;
+    }
+    const teacherSigners = (classTeacherProfiles.data || []).map(link => link.profiles).filter(Boolean);
+    const notes = overlayGradeValues(dirEvalNotes, dirEvalPendingUpdates(), dirEvalTerm, dirEvalClass.id);
+    openPreview({
+      title: `Bulletins trimestriels — ${formatClassName(dirEvalClass)} — T${dirEvalTerm}`,
+      html: renderBulletinsHTML({
+        students: dirEvalStudents,
+        subjects: dirEvalSubjects,
+        notes,
+        term: dirEvalTerm,
+        className: formatClassName(dirEvalClass),
+        schoolName: school?.name || stampSchoolName,
+        teacherName: dirEvalTeacherNames.join(', '),
+        teacherSigners,
+        directorName: directorContext.profile?.full_name || '',
+        directorSignatureUrl: directorContext.signatureUrl || '',
+        directorStampHTML: directorContext.stampHTML || ''
+      }),
+      onPrint: printPage
+    });
+  }
+
   async function renderBulletinsDir() {
     const sel = viewContainer.querySelector('#dirBulletinClass');
     const prevClass = sel ? sel.value : '';
@@ -1898,13 +2267,18 @@ export function setupDirecteur(container, state, render, supabase) {
             ? supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single()
             : Promise.resolve({ data: null })
         ]);
+        const directorContext = await directorStampContext(supabase, {
+          schoolId: cls.school_id || '',
+          schoolName: schoolRes.data?.name || ''
+        });
         return {
           cls,
           students: students || [],
           matieres: matieres || [],
           notes: notesRes.data || [],
           school: schoolRes.data || null,
-          titulaire: titulaireRes.data || null
+          titulaire: titulaireRes.data || null,
+          directorContext
         };
       } catch (error) {
         return getCached(key) || { cls: null };
@@ -1927,7 +2301,10 @@ export function setupDirecteur(container, state, render, supabase) {
         className: formatClassName(cls),
         schoolName: (data.school && data.school.name) || '',
         teacherName: (titulaire && titulaire.full_name) || '',
-        teacherSigners: titulaire ? [titulaire] : []
+        teacherSigners: titulaire ? [titulaire] : [],
+        directorName: data.directorContext?.profile?.full_name || '',
+        directorSignatureUrl: data.directorContext?.signatureUrl || '',
+        directorStampHTML: data.directorContext?.stampHTML || ''
       });
     });
   }
@@ -2204,7 +2581,7 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
             #schoolTermSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
-            #schoolTermSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
+            #schoolTermSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:118px !important; height:118px !important; min-width:118px !important; min-height:118px !important; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child table,
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table,
             #schoolTermSheet .synthese-sheet .synthese-pai-panel,

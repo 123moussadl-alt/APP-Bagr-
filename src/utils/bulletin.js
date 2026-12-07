@@ -84,6 +84,7 @@ const TRIMESTER_BULLETIN_STYLE = `
     border: 1.5px solid #000;
     font-size: 9.5pt;
   }
+  .bulletin-sheet .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
   .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
     border-right: 2px dashed #94a3b8;
   }
@@ -115,7 +116,10 @@ const TRIMESTER_BULLETIN_STYLE = `
   }
 </style>`;
 
-export function renderBulletinsHTML({ students, subjects, notes, term, className, schoolName, teacherName, teacherSigners }) {
+export function renderBulletinsHTML({
+  students, subjects, notes, term, className, schoolName, teacherName, teacherSigners,
+  directorName = '', directorSignatureUrl = '', directorStampHTML = ''
+}) {
   const teacherSignatures = (Array.isArray(teacherSigners) ? teacherSigners : [])
     .map(person => signatureImageHTML(
       signatureUrlForProfile(person),
@@ -124,6 +128,11 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
     ))
     .filter(Boolean)
     .join('');
+  const directorSignature = signatureImageHTML(
+    directorSignatureUrl,
+    'Signature du Directeur',
+    'display:block;margin:2px auto;max-height:30px;width:auto;height:auto;object-fit:contain;'
+  );
   const stats = sortStudents(students).filter(s => s.status !== 'A').map(s => {
     let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
     const rows = subjects.map(sub => {
@@ -217,6 +226,14 @@ export function renderBulletinsHTML({ students, subjects, notes, term, className
             <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Le Maître</div>
             <div style="min-height:38px;display:flex;align-items:center;justify-content:center">${teacherSignatures}</div>
           </div>
+          <div style="text-align:center;flex:1;min-width:0">
+            <div style="border-top:1px solid #333;padding-top:4px;margin:0 12px">Le Directeur</div>
+            <div style="min-height:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative">
+              ${directorStampHTML || ''}
+              ${directorSignature}
+              <strong style="font-size:9px">${esc(directorName)}</strong>
+            </div>
+          </div>
           <div style="text-align:center;flex:1">
             <div style="border-top:1px solid #333;padding-top:4px;margin:0 24px">Les Parents</div>
             <div style="min-height:38px"></div>
@@ -267,7 +284,10 @@ function decisionMarkup(row) {
   return '<span style="color:#16a34a;font-weight:800">Passe en classe supérieure</span>';
 }
 
-export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teacherName, teacherSigners, studentId, schoolYear, directorSignatureUrl, directorName = '' }) {
+export function renderBulletinsAnnuelsHTML({
+  rows, className, schoolName, teacherName, teacherSigners, studentId, schoolYear,
+  directorSignatureUrl, directorName = '', directorStampHTML = ''
+}) {
   const list = rows || [];
   const ranks = {
     t1: rankRows(list, 't1'),
@@ -294,11 +314,13 @@ export function renderBulletinsAnnuelsHTML({ rows, className, schoolName, teache
     const exclu = !!row.abandon || decision === 'Abandon (A)';
     const redouble = !exclu && decision === 'Redouble';
     const passe = !exclu && !redouble;
-    // Aucun cachet numérique : le directeur apposera son cachet et sa
-    // signature à l'encre sur le document imprimé.
     const directorSignature = `
       <div style="font-weight:800;text-decoration:underline">Le Directeur</div>
-      <div style="min-height:20px;margin-top:14px;font-weight:700">${esc(directorName || '')}</div>`;
+      <div style="min-height:118px;margin-top:4px;display:flex;flex-direction:column;align-items:center;justify-content:center">
+        ${directorStampHTML || ''}
+        ${signatureImageHTML(directorSignatureUrl, 'Signature du Directeur', 'display:block;margin:2px auto;max-height:30px;width:auto;height:auto;object-fit:contain;')}
+        <strong style="font-size:9px">${esc(directorName || '')}</strong>
+      </div>`;
     return `<div class="bulletin-sheet bulletin-annuel-sheet" style="font-family:Arial,sans-serif;width:100%;max-width:100%;margin:0 auto 18px;background:#fff;color:#111;padding:8px 10px;box-sizing:border-box;font-size:10pt;line-height:1.45;border:1.5px solid #000">
       <div class="bulletin-header" style="border-bottom:1px solid #111;padding-bottom:5px;margin-bottom:6px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.2;font-size:10pt">

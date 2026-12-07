@@ -668,12 +668,27 @@ export function setupChefCEB(container, state, render, supabase) {
       schoolId: schoolFilter,
       schoolName
     });
+    const teacherSchoolIds = schoolFilter === '__all__'
+      ? targetSchools.map(school => school.id).filter(Boolean)
+      : (schoolFilter ? [schoolFilter] : []);
+    let teacherSigners = [];
+    if (teacherSchoolIds.length) {
+      let teacherResult = await supabase.from('profiles').select('id,full_name,signature_url,role')
+        .in('school_id', teacherSchoolIds).eq('role', 'titulaire').order('full_name');
+      if (teacherResult.error) {
+        teacherResult = await supabase.from('profiles').select('id,full_name,signature_url,role')
+          .in('ecole_id', teacherSchoolIds).eq('role', 'titulaire').order('full_name');
+      }
+      if (teacherResult.error) throw teacherResult.error;
+      teacherSigners = teacherResult.data || [];
+    }
     wrap.innerHTML = renderFinAnneeClosingSheetHTML({
       stats, schoolName, className: schoolFilter === '__all__' ? 'Toutes les classes' : 'Toutes les classes de l\'école',
       schoolYear: state.activeSchoolYear || '',
       directorName: directorContext.profile?.full_name || '',
       directorStampHTML: directorContext.stampHTML || '',
       directorSignatureUrl: directorContext.signatureUrl || '',
+      teacherSigners,
       chefName: actualProfile?.full_name || '',
       chefStampHTML: chefStamp, chefSignatureUrl: signatureUrlForProfile(actualProfile),
       editable: true, idPrefix: 'chefFinAnnee'

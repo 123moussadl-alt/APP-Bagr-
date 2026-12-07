@@ -406,7 +406,7 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .digital-signature-person { font-size:6.5pt !important; }
       .synthese-sheet .digital-signature-ink { min-height:8px !important; height:auto !important; margin:0 auto !important; }
       .synthese-sheet .digital-signature-people { gap:2px !important; }
-      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
+      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:118px !important; height:118px !important; min-width:118px !important; min-height:118px !important; }
       .synthese-sheet .synthese-average-distribution { padding:2px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-distribution td { padding:1px !important; font-size:6.5pt !important; }
       .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:6.5pt !important; }
@@ -779,7 +779,7 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .synthese-signatures > div:last-child > div > div:first-child { min-height: 5mm; padding-top: 1mm !important; border-top: 1px solid #333 !important; }
     .synthese-director-signature { min-height: 8mm !important; font-size: 11.5pt !important; }
     .synthese-director-signature img { max-height: 8mm !important; }
-    .director-stamp-inline .blue-circular-stamp { width: 12mm !important; height: 12mm !important; min-width: 12mm !important; min-height: 12mm !important; }
+    .director-stamp-inline .blue-circular-stamp { width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; }
     .digital-signature-person { font-size: 11.5pt !important; }
     .digital-signature-ink { min-height: 8mm !important; }
     .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }

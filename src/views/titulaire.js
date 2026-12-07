@@ -6,6 +6,7 @@
 import { esc, formatNumber, formatPct, defaultSubjects, formatClassName } from '../utils/format.js';
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
+import { createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML as renderSharedCahierNotesHTML } from '../utils/cahier-notes.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
@@ -190,6 +191,8 @@ export function setupTitulaire(container, state, render, supabase) {
   let currentAnnualBulletinSigners = [];
   let currentAnnualBulletinSchool = '';
   let currentAnnualBulletinDirector = '';
+  let currentAnnualBulletinDirectorSignatureUrl = '';
+  let currentAnnualBulletinDirectorStamp = '';
   let currentPropRows = [];
   let currentPropSchoolName = '';
   let currentPropClosingHTML = '';
@@ -1145,149 +1148,47 @@ export function setupTitulaire(container, state, render, supabase) {
     return term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
   }
 
-  async function buildCahierNotesDocument() {
-    const cls = currentClass || await getMyClass();
+  async function buildCahierNotesDocument(options = {}) {
+    const cls = options.cls || currentClass || await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return null; }
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
-    const termLabel = term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
+    const term = Number(options.term)
+      || (options.cls ? evalTerm : parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10))
+      || 1;
     const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '2026-2027';
-    const subjects = (currentSubjects && currentSubjects.length)
-      ? currentSubjects
-      : await getSubjectsForClass(cls);
-    let students = (currentStudents && currentStudents.length)
-      ? currentStudents
-      : await cachedRows(cacheKeys.students(cls.id), () => supabase.from('students').select('*').eq('class_id', cls.id), refreshActiveView);
+    const isEvaluationClass = options.cls && evalClass && String(options.cls.id) === String(evalClass.id);
+    const subjects = options.subjects || (isEvaluationClass
+      ? evalSubjects
+      : (currentSubjects && currentSubjects.length ? currentSubjects : await getSubjectsForClass(cls)));
+    let students = options.students || (isEvaluationClass
+      ? evalStudents
+      : (currentStudents && currentStudents.length
+        ? currentStudents
+        : await cachedRows(cacheKeys.students(cls.id), () => supabase.from('students').select('*').eq('class_id', cls.id), refreshActiveView)));
     students = sortStudents([...(students || [])]);
-    const allNotes = await cachedRows(cacheKeys.notes(cls.id), () => supabase.from('notes').select('*').eq('classe_id', cls.id));
-    const termNotes = (allNotes || []).filter(n => parseInt(n.trimestre, 10) === term);
-    const sample = termNotes[0] || {};
-    const eleveKey = sample.eleve_id !== undefined ? 'eleve_id' : (sample.student_id !== undefined ? 'student_id' : 'eleve_id');
-    const matKey = sample.matiere_id !== undefined ? 'matiere_id' : (sample.subject_id !== undefined ? 'subject_id' : 'matiere_id');
-    const noteKey = sample.note !== undefined ? 'note' : (sample.valeur !== undefined ? 'valeur' : 'note');
-    const notesMap = {};
-    termNotes.forEach(n => { notesMap[`${n[eleveKey]}:${n[matKey]}`] = n[noteKey]; });
-
+    let allNotes = options.notes || await cachedRows(cacheKeys.notes(cls.id), () => supabase.from('notes').select('*').eq('classe_id', cls.id));
+    if (options.pendingUpdates) allNotes = overlayGradeValues(allNotes, options.pendingUpdates, term, cls.id);
     const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }));
     const coTeachers = (links || []).map(l => l.profiles?.full_name).filter(Boolean);
-    if (!coTeachers.length && state.profile?.full_name) coTeachers.push(state.profile.full_name);
+    if (!coTeachers.length && cls.titulaire_id) {
+      const { data: titular } = await supabase.from('profiles').select('id,full_name')
+        .eq('id', cls.titulaire_id).maybeSingle();
+      if (titular?.full_name) coTeachers.push(titular.full_name);
+    }
+    if (!coTeachers.length && !options.cls && state.profile?.full_name) coTeachers.push(state.profile.full_name);
     const teacherLabel = coTeachers.length ? coTeachers.join(' / ') : '—';
-    const schoolName = cls.school_name || state.profile?.ecole_nom || state.profile?.schoolName || (state.schools || []).find(s => String(s.id) === String(cls.school_id))?.name || '—';
-
-    const rows = students.map((s, i) => {
-      let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
-      const values = subjects.map(sub => {
-        const raw = notesMap[`${s.id}:${sub.id}`];
-        const num = raw == null || raw === '' ? null : Number(raw);
-        if (Number.isFinite(num)) {
-          const max = Number(sub.max) || 10;
-          const coef = Number(sub.coef) || 1;
-          sumPoints += num;
-          sumPN += (num / max) * coef;
-          sumCoef += coef;
-          count++;
-          return { raw: num, max };
-        }
-        return { raw: null, max: Number(sub.max) || 10 };
-      });
-      const moyenne = (count > 0 && sumCoef > 0) ? (sumPN / sumCoef * 10) : null;
-      return { s, index: i + 1, values, sumPoints: count ? sumPoints : null, moyenne, isGirl: s.gender === 'F', abandon: s.status === 'A' };
+    const schoolName = cls.school_name || state.profile?.ecole_nom || state.profile?.schoolName
+      || (state.schools || []).find(s => String(s.id) === String(cls.school_id))?.name || '—';
+    return createCahierNotesDocument({
+      cls, term, schoolYear, schoolName, subjects, students, notes: allNotes, teacherLabel
     });
-
-    const graded = rows.filter(r => r.moyenne != null && !r.abandon).sort((a, b) => b.moyenne - a.moyenne);
-    const moyCount = {};
-    graded.forEach(r => { const k = r.moyenne.toFixed(4); moyCount[k] = (moyCount[k] || 0) + 1; });
-    let lastMoy = null, lastRank = 0;
-    const rankMap = new Map();
-    graded.forEach((r, i) => {
-      const k = r.moyenne.toFixed(4);
-      if (lastMoy === null || k !== lastMoy) { lastRank = i + 1; lastMoy = k; }
-      const tie = (moyCount[k] || 0) > 1;
-      const suffix = lastRank === 1 ? (r.isGirl ? 'ère' : 'er') : 'e';
-      rankMap.set(String(r.s.id), `${lastRank}${suffix}${tie ? ' ex' : ''}`);
-    });
-
-    return { cls, term, termLabel, schoolYear, schoolName, subjects, rows, teacherLabel, coTeachers };
   }
 
   function renderCahierNotesHTML(doc) {
-    const headers = doc.subjects.map(sub => `<th style="border:1px solid #334155;padding:4px 3px;text-align:center;font-size:10px;background:#f8fafc">${esc(sub.name)}<br><span style="font-weight:400;color:#64748b">/${esc(sub.max)}</span></th>`).join('');
-    const body = doc.rows.map(r => {
-      const nameStyle = r.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
-      const cells = r.values.map(v => {
-        const text = v.raw == null ? '' : formatNumber(v.raw);
-        return `<td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;${r.isGirl ? 'color:#dc2626' : ''}">${esc(text)}</td>`;
-      }).join('');
-      const total = r.abandon ? '0.00' : (r.sumPoints == null ? '' : formatNumber(r.sumPoints));
-      const moyenne = r.abandon ? '0.00' : (r.moyenne == null ? '' : r.moyenne.toFixed(2));
-      const rang = r.abandon ? 'A' : (rankMapGet(doc, r) || '');
-      return `<tr>
-        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px">${r.index}</td>
-        <td style="border:1px solid #cbd5e1;padding:3px 4px;font-size:11px;${nameStyle}">${esc(r.s.full_name || studentFullName(r.s))}${r.abandon ? ' <span style="color:#64748b">(A)</span>' : ''}</td>
-        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;${r.isGirl ? 'color:#dc2626;font-weight:700' : ''}">${r.isGirl ? 'F' : 'M'}</td>
-        ${cells}
-        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;font-weight:700;color:#16a34a;background:#f0fdf4">${esc(total)}</td>
-        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;font-weight:700;color:#16a34a;background:#f0fdf4">${esc(moyenne)}</td>
-        <td style="border:1px solid #cbd5e1;padding:3px 4px;text-align:center;font-size:11px;font-weight:700;color:#16a34a;background:#f0fdf4">${esc(rang)}</td>
-      </tr>`;
-    }).join('');
-
-    function rankMapGet(doc, r) {
-      // precomputed via closure below by recreating from doc rows
-      const graded = doc.rows.filter(x => x.moyenne != null && !x.abandon).sort((a,b) => b.moyenne - a.moyenne);
-      const moyCount = {}; graded.forEach(x => { const k = x.moyenne.toFixed(4); moyCount[k] = (moyCount[k]||0)+1; });
-      let lm=null, lr=0; const map = new Map();
-      graded.forEach((x,i)=>{ const k=x.moyenne.toFixed(4); if(lm===null||k!==lm){lr=i+1;lm=k;} const tie=(moyCount[k]||0)>1; const suf=lr===1?(x.isGirl?'ère':'er'):'e'; map.set(String(x.s.id), `${lr}${suf}${tie?' ex':''}`); });
-      return map.get(String(r.s.id));
-    }
-
-    return `<div class="preview-doc-sheet cahier-notes-sheet" style="font-family:Arial,sans-serif;color:#0f172a;background:#fff;padding:14px">
-      <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;font-size:12px;margin-bottom:8px">
-        <div style="line-height:1.6">
-          <div><strong>École :</strong> ${esc(doc.schoolName)}</div>
-          <div><strong>Classe :</strong> ${esc(formatClassName(doc.cls))}</div>
-          <div><strong>Trimestre :</strong> ${esc(doc.termLabel)}</div>
-          <div><strong>Année scolaire :</strong> ${esc(doc.schoolYear)}</div>
-        </div>
-        <div style="text-align:right;line-height:1.6">
-          <div style="font-weight:700;font-size:13px;color:#0f3d23">CEB de Bagré</div>
-          <div><strong>Titulaire(s) :</strong> ${esc(doc.teacherLabel)}</div>
-        </div>
-      </div>
-      <div style="text-align:center;margin:10px 0 12px">
-        <div style="font-size:20px;font-weight:800;letter-spacing:.5px;text-decoration:underline">CAHIER DES NOTES</div>
-      </div>
-      <div style="overflow:auto">
-        <table style="width:100%;border-collapse:collapse;min-width:720px">
-          <thead>
-            <tr>
-              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f8fafc;width:34px">N°</th>
-              <th style="border:1px solid #334155;padding:4px;text-align:left;font-size:10px;background:#f8fafc;min-width:170px">Nom et Prénom(s)</th>
-              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f8fafc;width:36px">Sexe</th>
-              ${headers}
-              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f0fdf4;color:#16a34a">Total</th>
-              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f0fdf4;color:#16a34a">Moyenne /10</th>
-              <th style="border:1px solid #334155;padding:4px;text-align:center;font-size:10px;background:#f0fdf4;color:#16a34a">Rang</th>
-            </tr>
-          </thead>
-          <tbody>${body || `<tr><td colspan="${doc.subjects.length + 6}" style="border:1px solid #cbd5e1;padding:10px;text-align:center">Aucun élève</td></tr>`}</tbody>
-        </table>
-      </div>
-      <div style="display:flex;justify-content:space-between;gap:20px;margin-top:28px;font-size:12px">
-        <div style="text-align:center;min-width:180px">
-          <div style="font-weight:700;text-decoration:underline">Visa du Directeur</div>
-          <div style="height:54px"></div>
-        </div>
-        <div style="text-align:center;min-width:220px">
-          <div style="font-weight:700;text-decoration:underline">Titulaire(s) de la classe</div>
-          <div style="margin-top:6px">${esc(doc.teacherLabel)}</div>
-          <div style="height:42px"></div>
-        </div>
-      </div>
-    </div>`;
+    return renderSharedCahierNotesHTML(doc);
   }
 
-  async function exportCahierNotesXLSX() {
-    const doc = await buildCahierNotesDocument();
+  async function exportCahierNotesXLSX(docOverride) {
+    const doc = docOverride || await buildCahierNotesDocument();
     if (!doc) return;
     const rows = [];
     rows.push(['CEB de Bagré']);
@@ -1296,10 +1197,6 @@ export function setupTitulaire(container, state, render, supabase) {
     rows.push(['Année scolaire', doc.schoolYear]);
     rows.push([]);
     rows.push(['N°', 'Nom et Prénom(s)', 'Sexe', ...doc.subjects.map(s => `${s.name} (/${s.max})`), 'Total', 'Moyenne /10', 'Rang']);
-    const graded = doc.rows.filter(x => x.moyenne != null && !x.abandon).sort((a,b)=>b.moyenne-a.moyenne);
-    const moyCount = {}; graded.forEach(x => { const k=x.moyenne.toFixed(4); moyCount[k]=(moyCount[k]||0)+1; });
-    let lm=null, lr=0; const rankMap = new Map();
-    graded.forEach((x,i)=>{ const k=x.moyenne.toFixed(4); if(lm===null||k!==lm){lr=i+1;lm=k;} const tie=(moyCount[k]||0)>1; const suf=lr===1?(x.isGirl?'ère':'er'):'e'; rankMap.set(String(x.s.id),`${lr}${suf}${tie?' ex':''}`); });
     doc.rows.forEach(r => {
       rows.push([
         r.index,
@@ -1308,7 +1205,7 @@ export function setupTitulaire(container, state, render, supabase) {
         ...r.values.map(v => v.raw == null ? '' : Number(v.raw.toFixed(2))),
         r.abandon ? 0 : (r.sumPoints == null ? '' : Number(r.sumPoints.toFixed(2))),
         r.abandon ? 0 : (r.moyenne == null ? '' : Number(r.moyenne.toFixed(2))),
-        r.abandon ? 'A' : (rankMap.get(String(r.s.id)) || '')
+        r.abandon ? 'A' : (doc.ranks.get(String(r.s.id)) || '')
       ]);
     });
     downloadXLSX(`cahier_notes_${formatClassName(doc.cls)}_${doc.termLabel}.xlsx`.replace(/\s+/g, '_'), [{ name: 'Cahier des notes', rows }]);
@@ -1592,6 +1489,10 @@ export function setupTitulaire(container, state, render, supabase) {
         : Promise.resolve(null),
       fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }))
     ]);
+    const directorContext = await directorStampContext(supabase, {
+      schoolId: cls.school_id || '',
+      schoolName: (school && school.name) || ''
+    });
     const list = sortStudents(students || []);
     const allNotes = notes || [];
     const schoolName = (school && school.name) || '';
@@ -1625,7 +1526,12 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn" data-action="print-bulletins" style="margin-bottom:2px">🖨️ Imprimer / PDF (tous)</button>
         </div>
       </div>
-      <div id="bulletinSheets">${renderBulletinsHTML({ students: list, subjects, notes: allNotes, term, className: classLabel(cls), schoolName, teacherName, teacherSigners })}</div>
+      <div id="bulletinSheets">${renderBulletinsHTML({
+        students: list, subjects, notes: allNotes, term, className: classLabel(cls), schoolName, teacherName, teacherSigners,
+        directorName: directorContext.profile?.full_name || '',
+        directorSignatureUrl: directorContext.signatureUrl || '',
+        directorStampHTML: directorContext.stampHTML || ''
+      })}</div>
     `;
     const sel = viewContainer.querySelector('#bulletinTerm');
     if (sel) sel.addEventListener('change', () => renderBulletins());
@@ -1648,25 +1554,18 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     currentAnnualBulletinSchool = schoolName;
 
-    // Nom réel du directeur de l'école (jamais celui du titulaire de classe).
-    let directorName = '';
-    if (cls.school_id) {
-      try {
-        const { data: director } = await supabase.from('profiles')
-          .select('full_name')
-          .eq('role', 'directeur')
-          .eq('school_id', cls.school_id)
-          .order('full_name')
-          .limit(1)
-          .maybeSingle();
-        directorName = (director && director.full_name) || '';
-      } catch (e) { /* ignore */ }
-    }
+    const annualDirectorContext = await directorStampContext(supabase, {
+      schoolId: cls.school_id || '',
+      schoolName
+    });
+    let directorName = annualDirectorContext.profile?.full_name || '';
     if (!directorName) {
       const rp = state.realProfile || state.profile || {};
       if (rp.role === 'directeur' && rp.full_name) directorName = rp.full_name;
     }
     currentAnnualBulletinDirector = directorName;
+    currentAnnualBulletinDirectorSignatureUrl = annualDirectorContext.signatureUrl || '';
+    currentAnnualBulletinDirectorStamp = annualDirectorContext.stampHTML || '';
 
     let teacherNames = [];
     let teacherSigners = [];
@@ -1724,7 +1623,9 @@ export function setupTitulaire(container, state, render, supabase) {
           teacherName: currentAnnualBulletinTeacher,
           teacherSigners: currentAnnualBulletinSigners,
           studentId,
-          directorName: currentAnnualBulletinDirector
+          directorName: currentAnnualBulletinDirector,
+          directorSignatureUrl: currentAnnualBulletinDirectorSignatureUrl,
+          directorStampHTML: currentAnnualBulletinDirectorStamp
         }) || '<p style="color:#64748b">Aucun élève à afficher.</p>';
         sheet.innerHTML = `<div class="bulletins-annuels-grid">${html}</div>`;
       }
@@ -1762,7 +1663,9 @@ export function setupTitulaire(container, state, render, supabase) {
       schoolYear: state.activeSchoolYear || '',
       teacherName: currentAnnualBulletinTeacher,
       teacherSigners: currentAnnualBulletinSigners,
-      directorName: currentAnnualBulletinDirector
+      directorName: currentAnnualBulletinDirector,
+      directorSignatureUrl: currentAnnualBulletinDirectorSignatureUrl,
+      directorStampHTML: currentAnnualBulletinDirectorStamp
     })}</div>`;
     try {
       await exportPDF(sheet, 'bulletins_annuels.pdf', { orientation: 'landscape', format: 'a4', margin: 6 });
@@ -2160,9 +2063,27 @@ export function setupTitulaire(container, state, render, supabase) {
     currentAnnualRows = await loadAnnualData(cls);
     finAnneeState = loadFinAnneeState(cls.id);
     currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState, { nextClass: finAnneeNextClass(cls) });
-    const teacherResult = await fetchClassTeacherProfiles(supabase, cls.id, cls);
+    const [teacherResult, schoolTeachersResult] = await Promise.all([
+      fetchClassTeacherProfiles(supabase, cls.id, cls),
+      cls.school_id
+        ? supabase.from('profiles').select('id,full_name,signature_url,role')
+          .eq('school_id', cls.school_id).eq('role', 'titulaire').order('full_name')
+        : Promise.resolve({ data: [], error: null })
+    ]);
     if (teacherResult.error) throw teacherResult.error;
+    let schoolTeachers = schoolTeachersResult.data || [];
+    if (schoolTeachersResult.error && cls.school_id) {
+      const fallback = await supabase.from('profiles').select('id,full_name,signature_url,role')
+        .eq('ecole_id', cls.school_id).eq('role', 'titulaire').order('full_name');
+      if (fallback.error) throw fallback.error;
+      schoolTeachers = fallback.data || [];
+    }
+    const signerMap = new Map((schoolTeachers || []).filter(person => person?.id).map(person => [String(person.id), person]));
     let teacherSigners = (teacherResult.data || []).map(link => link.profiles).filter(Boolean);
+    teacherSigners.forEach(person => {
+      if (person.id) signerMap.set(String(person.id), { ...signerMap.get(String(person.id)), ...person });
+    });
+    teacherSigners = Array.from(signerMap.values());
     if (!teacherSigners.length && cls.titulaire_id) {
       const { data: teacher, error } = await supabase.from('profiles')
         .select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle();
@@ -2452,7 +2373,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .digital-signature-ink { min-height:8mm !important; }
             #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp,
             #syntheseSheet .synthese-sheet .synthese-teacher-signature img { max-height:8mm !important; }
-            #syntheseSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
+            #syntheseSheet .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:118px !important; height:118px !important; min-width:118px !important; min-height:118px !important; }
             #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > div:first-child table,
             #syntheseSheet .synthese-sheet .synthese-overview > div:first-child > table,
             #syntheseSheet .synthese-sheet .synthese-pai-panel,
@@ -3406,6 +3327,26 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             </select>
           </div>
         </div>
+        <form id="evalSubjectForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+          <div class="form-group" style="margin:0;min-width:180px">
+            <label for="evalSubjectName">Ajouter une matière</label>
+            <input id="evalSubjectName" type="text" required placeholder="Nom de la matière">
+          </div>
+          <div class="form-group" style="margin:0;width:105px">
+            <label for="evalSubjectMax">Barème</label>
+            <input id="evalSubjectMax" type="number" min="1" step="0.5" value="10" required>
+          </div>
+          <div class="form-group" style="margin:0;width:105px">
+            <label for="evalSubjectCoef">Coefficient</label>
+            <input id="evalSubjectCoef" type="number" min="0.5" step="0.5" value="1">
+          </div>
+          <button type="submit" class="btn secondary">＋ Ajouter matière</button>
+        </form>
+        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button type="button" class="btn secondary" data-action="eval-cahier-preview">📒 Cahier de notes</button>
+          <button type="button" class="btn secondary" data-action="eval-cahier-excel">📥 Cahier Excel</button>
+          <button type="button" class="btn secondary" data-action="eval-bulletins-preview">📄 Bulletins trimestriels — Imprimer / PDF</button>
+        </div>
         <div class="table-wrap" style="margin-top:12px">
           <table id="evalGradeTable">
             <thead>
@@ -3433,6 +3374,109 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       </div>
     `;
     await loadEvalGrades();
+    viewContainer.querySelector('#evalSubjectForm')?.addEventListener('submit', addEvalSubject);
+  }
+
+  function evalPendingUpdates() {
+    return Array.from(viewContainer.querySelectorAll('.eval-grade-input'))
+      .filter(input => input.value !== '')
+      .map(input => ({
+        studentId: input.dataset.student,
+        subjectId: input.dataset.subject,
+        value: input.value
+      }));
+  }
+
+  async function openEvalCahier(exportExcel = false) {
+    if (!evalClass) return;
+    const doc = await buildCahierNotesDocument({
+      cls: evalClass,
+      term: evalTerm,
+      subjects: evalSubjects,
+      students: evalStudents,
+      pendingUpdates: evalPendingUpdates()
+    });
+    if (!doc) return;
+    if (exportExcel) {
+      exportCahierNotesXLSX(doc);
+      return;
+    }
+    openPreview({
+      title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
+      html: renderCahierNotesHTML(doc),
+      onPrint: () => window.print()
+    });
+  }
+
+  async function openEvalBulletins() {
+    if (!evalClass) return;
+    let notes, schoolResult, teacherResult, directorContext;
+    try {
+      [notes, schoolResult, teacherResult, directorContext] = await Promise.all([
+        cachedRows(cacheKeys.notes(evalClass.id), () => supabase.from('notes').select('*').eq('classe_id', evalClass.id), refreshActiveView),
+        evalClass.school_id
+          ? supabase.from('schools').select('name').eq('id', evalClass.school_id).maybeSingle()
+          : Promise.resolve({ data: null }),
+        fetchClassTeacherProfiles(supabase, evalClass.id, evalClass),
+        directorStampContext(supabase, {
+          schoolId: evalClass.school_id || '',
+          schoolName: (state.schools || []).find(school => String(school.id) === String(evalClass.school_id))?.name || ''
+        })
+      ]);
+    } catch (error) {
+      alert(`Impossible de préparer les bulletins : ${error.message || error}`);
+      return;
+    }
+    const allNotes = overlayGradeValues(notes || [], evalPendingUpdates(), evalTerm, evalClass.id);
+    const teacherSigners = (teacherResult.data || []).map(link => link.profiles).filter(Boolean);
+    const schoolName = schoolResult.data?.name || evalSchoolLabel || '';
+    const html = renderBulletinsHTML({
+      students: evalStudents,
+      subjects: evalSubjects,
+      notes: allNotes,
+      term: evalTerm,
+      className: formatClassName(evalClass),
+      schoolName,
+      teacherName: teacherSigners.map(person => person.full_name).filter(Boolean).join(', '),
+      teacherSigners,
+      directorName: directorContext.profile?.full_name || '',
+      directorSignatureUrl: directorContext.signatureUrl || '',
+      directorStampHTML: directorContext.stampHTML || ''
+    });
+    openPreview({
+      title: `Bulletins trimestriels — ${formatClassName(evalClass)} — T${evalTerm}`,
+      html,
+      onPrint: () => window.print()
+    });
+  }
+
+  async function addEvalSubject(event) {
+    event.preventDefault();
+    if (!evalClass) return;
+    const name = (viewContainer.querySelector('#evalSubjectName')?.value || '').trim();
+    const max = Number(viewContainer.querySelector('#evalSubjectMax')?.value) || 10;
+    const coefficient = Number(viewContainer.querySelector('#evalSubjectCoef')?.value) || 1;
+    if (!name) return;
+    const { data, error } = await supabase.from('matieres').insert({
+      class_id: evalClass.id,
+      ecole_id: evalClass.school_id || null,
+      nom: name,
+      bareme: max,
+      coefficient
+    }).select('*').single();
+    if (error) {
+      alert(`Impossible d'ajouter la matière : ${error.message}`);
+      return;
+    }
+    invalidateTable('matieres');
+    evalSubjects = [...evalSubjects, {
+      id: data.id,
+      name: data.nom,
+      max: data.bareme,
+      coef: data.coefficient != null ? data.coefficient : 1
+    }];
+    evalSubjectId = data.id;
+    await renderEvalPanel();
   }
 
   function recomputeEvalAverages() {
@@ -3482,8 +3526,6 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       .eq('classe_id', evalClass.id)
       .eq('trimestre', term);
     const subjectKey = String(evalSubjectId);
-    const assignedEditor = await isGradeEditorForClass(evalClass);
-    const currentUserId = state.user && state.user.id ? String(state.user.id) : null;
     const map = {};
     (notes || []).forEach(n => {
       const matKey = n.matiere_id !== undefined ? n.matiere_id : n.subject_id;
@@ -3501,39 +3543,14 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         gradeSnapshotKey(input.dataset.student, input.dataset.subject, term),
         gradeValueToken(v)
       );
-      const authorId = row && row.recorded_by;
-      const hasGrade = v !== undefined && v !== null && v !== '';
-      const locked = !assignedEditor && !!(hasGrade && authorId && String(authorId) !== currentUserId);
-      const cell = input.parentElement;
-      const oldIndicator = cell && cell.querySelector('.grade-lock-indicator');
-      if (oldIndicator) oldIndicator.remove();
-      if (locked) {
-        input.readOnly = true;
-        input.disabled = true;
-        input.title = 'Déjà évalué par un autre agent — lecture seule';
-        input.style.backgroundColor = '#f1f5f9';
-        input.style.color = '#475569';
-        input.style.cursor = 'not-allowed';
-        input.dataset.lockedByOther = '1';
-        if (cell) {
-          const indicator = document.createElement('span');
-          indicator.className = 'grade-lock-indicator';
-          indicator.textContent = '🔒';
-          indicator.title = input.title;
-          indicator.setAttribute('aria-label', input.title);
-          indicator.style.cssText = 'margin-left:4px;font-size:12px;opacity:.7;vertical-align:middle';
-          input.insertAdjacentElement('afterend', indicator);
-        }
-      } else {
-        input.readOnly = false;
-        input.disabled = false;
-        input.removeAttribute('title');
-        input.style.backgroundColor = '';
-        const student = evalStudents.find(item => String(item.id) === String(input.dataset.student));
-        input.style.color = student && isFemaleStudent(student) ? '#dc2626' : '';
-        input.style.cursor = '';
-        delete input.dataset.lockedByOther;
-      }
+      input.readOnly = false;
+      input.disabled = false;
+      input.removeAttribute('title');
+      input.style.backgroundColor = '';
+      const student = evalStudents.find(item => String(item.id) === String(input.dataset.student));
+      input.style.color = student && isFemaleStudent(student) ? '#dc2626' : '';
+      input.style.cursor = '';
+      delete input.dataset.lockedByOther;
     });
     recomputeEvalAverages();
     refreshEvalDirtyState();
@@ -5023,6 +5040,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     }
     else if (action === 'cancel-student') renderSubView('eleves');
     else if (action === 'eval-save-notes') saveEvalNotes();
+    else if (action === 'eval-cahier-preview') openEvalCahier(false);
+    else if (action === 'eval-cahier-excel') openEvalCahier(true);
+    else if (action === 'eval-bulletins-preview') openEvalBulletins();
     else if (action === 'create-exam') createExamBlanc();
     else if (action === 'exam-tab') { examSportTab = btn.dataset.tab || 'notes'; renderExamBlanc(); }
     else if (action === 'exam-save-notes') saveExamNotes();
