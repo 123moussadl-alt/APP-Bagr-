@@ -6,7 +6,7 @@ import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
-import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
 import { loadPaiRecord } from '../utils/pai.js';
@@ -37,7 +37,7 @@ const OFFICE_ROLES = ['encadreur', 'chef_personnel', 'chef-personnel', 'statisti
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📊 Fiches Synthèses</button><button class="nav-item" data-view="synoptique">📊 Tableau Synoptique de l'École</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Tableau Stat. Fin d'Année</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiches Synthèses</h1><p id="pageSubtitle">Filtrées par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="synoptique">📊 Tableau Synoptique de l'École</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Tableau Stat. Fin d'Année</button><button class="nav-item" data-view="presence">📋 Présence des agents (Fiches A &amp; B)</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
@@ -53,7 +53,7 @@ export function setupChefCEB(container, state, render, supabase) {
   let currentFiche = null, currentRegister = null, currentDirectors = [];
   let finAnneeStats = null; let finAnneeOverrides = {};
   const headings = {
-    fiches: ['Fiches Synthèses', 'Filtrées par École, Classe et Trimestre — lecture seule'],
+    fiches: ['Fiche Synthèse', 'Filtrée par École, Classe et Trimestre — lecture seule'],
     synoptique: ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées par sous-cycle — lecture seule'],
     registres: ["Registre d'appel journalier & Fiche d'arrêt mensuel", 'Filtrés par École, Classe et Mois'],
     agents: ['Liste de tous les agents de la CEB', 'Répertoire complet des agents et enseignants enregistrés'],
@@ -99,10 +99,10 @@ export function setupChefCEB(container, state, render, supabase) {
     });
     return rows;
   }
-  function selectionControls({ term = false, month = false } = {}) {
-    return `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="form-group" style="margin:0;min-width:250px"><label for="chefSchool">École</label><select id="chefSchool">${schools.map(s => `<option value="${esc(s.id)}"${String(s.id) === String(selectedSchoolId) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="margin:0;min-width:220px"><label for="chefClass">Classe <small>(Unique, A, B, C)</small></label><select id="chefClass"><option value="">—</option></select></div>${term ? `<div class="form-group" style="margin:0;min-width:175px"><label for="chefTerm">Trimestre</label><select id="chefTerm"><option value="1"${selectedTerm === 1 ? ' selected' : ''}>Trimestre 1</option><option value="2"${selectedTerm === 2 ? ' selected' : ''}>Trimestre 2</option><option value="3"${selectedTerm === 3 ? ' selected' : ''}>Trimestre 3</option></select></div>` : ''}${month ? `<div class="form-group" style="margin:0;min-width:175px"><label for="chefMonth">Mois</label><select id="chefMonth">${REGISTER_MONTHS.map(m => `<option value="${esc(m)}"${m === selectedMonth ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>` : ''}</div></div>`;
+  function selectionControls({ term = false, month = false, schoolOptions = schools } = {}) {
+    return `<div class="card no-print"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><div class="form-group" style="margin:0;min-width:250px"><label for="chefSchool">École</label><select id="chefSchool">${schoolOptions.map(s => `<option value="${esc(s.id)}"${String(s.id) === String(selectedSchoolId) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="margin:0;min-width:220px"><label for="chefClass">Classe</label><select id="chefClass"><option value="">—</option></select></div>${term ? `<div class="form-group" style="margin:0;min-width:175px"><label for="chefTerm">Trimestre</label><select id="chefTerm"><option value="1"${selectedTerm === 1 ? ' selected' : ''}>Trimestre 1</option><option value="2"${selectedTerm === 2 ? ' selected' : ''}>Trimestre 2</option><option value="3"${selectedTerm === 3 ? ' selected' : ''}>Trimestre 3</option></select></div>` : ''}${month ? `<div class="form-group" style="margin:0;min-width:175px"><label for="chefMonth">Mois</label><select id="chefMonth">${REGISTER_MONTHS.map(m => `<option value="${esc(m)}"${m === selectedMonth ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>` : ''}</div></div>`;
   }
-  function fillClasses(rows) { const select = viewContainer.querySelector('#chefClass'); if (select) select.innerHTML = rows.length ? rows.map(cls => `<option value="${esc(cls.id)}"${String(cls.id) === String(selectedClassId) ? ' selected' : ''}>${esc(formatClassName(cls))}</option>`).join('') : '<option value="">Aucune classe enregistrée</option>'; }
+  function fillClasses(rows, teacherNamesByClass = null) { const select = viewContainer.querySelector('#chefClass'); if (select) select.innerHTML = rows.length ? rows.map(cls => { const teachers = teacherNamesByClass ? teacherNamesByClass[String(cls.id)] || [] : []; const label = teacherNamesByClass ? [formatClassName(cls), teachers.length ? teachers.join(', ') : 'Enseignant non assigné'].join(' — ') : formatClassName(cls); return `<option value="${esc(cls.id)}"${String(cls.id) === String(selectedClassId) ? ' selected' : ''}>${esc(label)}</option>`; }).join('') : '<option value="">Aucune classe enregistrée</option>'; }
 
   async function renderChefSynoptique() {
     try {
@@ -181,15 +181,30 @@ export function setupChefCEB(container, state, render, supabase) {
   }
 
   async function renderFiches() {
-    try { await loadSchools(); const classes = await loadClasses(); viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}</style>${selectionControls({ term: true })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`; fillClasses(classes); await renderBilan(); } catch (error) { viewContainer.innerHTML = errorCard(error); }
+    try {
+      await loadSchools();
+      const currentCeb = String(actualProfile.ceb || 'CEB de Bagré').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
+      const schoolOptions = schools.filter(school => {
+        if (school.isFallback) return false;
+        const schoolCeb = String(school.ceb || '').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
+        return !schoolCeb || schoolCeb === currentCeb;
+      });
+      if (!schoolOptions.length) { viewContainer.innerHTML = '<div class="empty">Aucune école disponible dans la CEB.</div>'; return; }
+      if (!schoolOptions.some(school => String(school.id) === String(selectedSchoolId))) selectedSchoolId = schoolOptions[0].id;
+      const classes = await loadClasses();
+      const teacherNamesByClass = await fetchClassTeacherNames(supabase, classes);
+      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}</style>${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
+      fillClasses(classes, teacherNamesByClass);
+      await renderFicheSynthese();
+    } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger la Fiche Synthèse'); }
   }
-  async function renderBilan() {
+  async function renderFicheSynthese() {
     const target = viewContainer.querySelector('#chefFicheSheet'); if (!target) return;
-    if (!selectedClassId) { target.innerHTML = '<p style="color:#64748b">Sélectionnez une classe pour afficher le BILAN trimestriel.</p>'; return; }
+    if (!selectedClassId) { target.innerHTML = '<p style="color:#64748b">Sélectionnez une classe pour afficher la Fiche Synthèse.</p>'; return; }
     const scope = { classId: selectedClassId, schoolId: selectedSchoolId, term: selectedTerm, year: state.activeSchoolYear };
     const stillCurrent = () => selectedClassId === scope.classId && selectedSchoolId === scope.schoolId
       && selectedTerm === scope.term && state.activeSchoolYear === scope.year;
-    const key = cacheKey('bilan_ceb', {
+    const key = cacheKey('synthese', {
       class_id: scope.classId, school_id: scope.schoolId,
       trimestre: scope.term, annee: scope.year
     });
@@ -233,7 +248,7 @@ export function setupChefCEB(container, state, render, supabase) {
         effectifs, attendanceRate
       };
     };
-    const applyBilan = (data, meta) => {
+    const applyFicheSynthese = (data, meta) => {
       if (!data || !stillCurrent() || !target.isConnected) return;
       // Un rafraîchissement en fond ne doit pas écraser une saisie en cours.
       if (!meta && viewContainer.querySelector('input:focus')) return;
@@ -257,8 +272,8 @@ export function setupChefCEB(container, state, render, supabase) {
         }
       });
     };
-    try { await swrQuery(key, loader, applyBilan); }
-    catch (error) { if (stillCurrent()) target.innerHTML = errorCard(error, 'charger le BILAN trimestriel'); }
+    try { await swrQuery(key, loader, applyFicheSynthese); }
+    catch (error) { if (stillCurrent()) target.innerHTML = errorCard(error, 'charger la Fiche Synthèse'); }
   }
 
   function exportFicheExcel() {
@@ -663,14 +678,14 @@ export function setupChefCEB(container, state, render, supabase) {
 
   async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'fiches') return renderFiches(); if (view === 'synoptique') return renderChefSynoptique(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); if (view === 'fin-annee') return renderFinAnnee(); return renderPresence(); }
   navItems.forEach(item => item.addEventListener('click', () => { navItems.forEach(node => node.classList.remove('active')); item.classList.add('active'); renderSubView(item.dataset.view); }));
-  viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; fillClasses(await loadClasses()); if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderBilan(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderBilan(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'presenceDate') { presenceDate = event.target.value || presenceDate; await loadPresence(); } else if (event.target.id === 'presenceMonth') { presenceMonth = event.target.value; await loadPresence(); } else if (event.target.id === 'finSchool') { selectedSchoolId = event.target.value; finAnneeOverrides = {}; await renderFinAnneeSheet(); } else if (event.target.closest && event.target.closest('#chefFinAnneeStatsSheet')) { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
+  viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; const classes = await loadClasses(); const teacherNames = activeView === 'fiches' ? await fetchClassTeacherNames(supabase, classes) : null; fillClasses(classes, teacherNames); if (activeView === 'fiches') await renderFicheSynthese(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderFicheSynthese(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderFicheSynthese(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'presenceDate') { presenceDate = event.target.value || presenceDate; await loadPresence(); } else if (event.target.id === 'presenceMonth') { presenceMonth = event.target.value; await loadPresence(); } else if (event.target.id === 'finSchool') { selectedSchoolId = event.target.value; finAnneeOverrides = {}; await renderFinAnneeSheet(); } else if (event.target.closest && event.target.closest('#chefFinAnneeStatsSheet')) { finAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#chefFinAnneeStatsSheet')); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
   viewContainer.addEventListener('input', event => { if (event.target.id === 'staffSearch') { staffSearch = event.target.value; renderAgentTable(); } });
   viewContainer.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
     if (!button) return;
     try {
       const action = button.dataset.action;
-      if (action === 'fiche-print') openBilanTrimestrielPrintWindow(viewContainer.querySelector('#chefFicheSheet'), `BILAN Trimestriel T${selectedTerm}`);
+      if (action === 'fiche-print') openBilanTrimestrielPrintWindow(viewContainer.querySelector('#chefFicheSheet'), `Fiche Synthèse Trimestrielle T${selectedTerm}`);
       else if (action === 'fiche-excel') exportFicheExcel();
       else if (action === 'register-mode') { registerMode = button.dataset.mode === 'monthly' ? 'monthly' : 'daily'; await renderRegistres(); }
       else if (action === 'register-print') printSheet('#chefRegisterSheet', registerMode === 'daily' ? "Registre d'appel journalier" : "Fiche d'arrêt mensuel");

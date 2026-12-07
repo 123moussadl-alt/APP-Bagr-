@@ -7,7 +7,7 @@ import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
-import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
@@ -16,7 +16,7 @@ import {
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, formatVisaStampDate, computeFicheArretMensuel, renderFicheArretMensuelHTML, schoolMonths, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
-import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext } from '../utils/stamp.js';
 import { loadPaiRecord, normalizePaiDiscipline } from '../utils/pai.js';
@@ -124,14 +124,14 @@ export function setupEncadreur(container, state, render, supabase) {
     if (e.target.closest('[data-action="fs-synth-pdf"]') || e.target.closest('[data-action="fs-synth-print"]')) {
       openBilanTrimestrielPrintWindow(
         viewContainer.querySelector('#fsSheet'),
-        `BILAN Trimestriel T${viewContainer.querySelector('#fsTerm')?.value || '1'}`
+        `Fiche Synthèse Trimestrielle T${viewContainer.querySelector('#fsTerm')?.value || '1'}`
       );
       return;
     }
     if (e.target.closest('[data-action="enc-school-synth-pdf"]') || e.target.closest('[data-action="enc-school-synth-print"]')) {
       openBilanTrimestrielPrintWindow(
         viewContainer.querySelector('#encSynthSheet'),
-        `BILAN Trimestriel T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}`
+        `Fiche Synthèse Trimestrielle T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}`
       );
       return;
     }
@@ -139,8 +139,8 @@ export function setupEncadreur(container, state, render, supabase) {
       previewCurrentEncQuarterly();
       return;
     }
-    if (e.target.closest('[data-action="csv-quarterly-synth"]')) {
-      exportCurrentEncQuarterlyCSV();
+    if (e.target.closest('[data-action="fiche-excel"]')) {
+      exportCurrentEncQuarterlyExcel();
       return;
     }
     if (e.target.closest('[data-action="enc-reg-summary-preview"]')) {
@@ -211,7 +211,7 @@ export function setupEncadreur(container, state, render, supabase) {
         ecoles: ['Mes écoles suivies', 'Consultation lecture seule'],
         registre: ["Registre d'appel", 'Appel journalier et arrêt mensuel'],
         'examens-blancs': ['Examens Blancs', 'Saisie et résultats'],
-        'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Bilan pédagogique par classe'],
+        'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Résultats de la classe par trimestre'],
         'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées'],
         synthese: ['Synthèse Examens Blancs', 'Résultats consolidés']
       };
@@ -701,12 +701,12 @@ export function setupEncadreur(container, state, render, supabase) {
     openPreview({
       title: 'Fiche Synthèse Trimestrielle — T' + term,
       html: previewSheet.innerHTML,
-      onPrint: () => openBilanTrimestrielPrintWindow(sheet, `BILAN Trimestriel T${term}`),
-      onCSV: exportCurrentEncQuarterlyCSV
+      onPrint: () => openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${term}`),
+      onCSV: exportCurrentEncQuarterlyExcel
     });
   }
 
-  function exportCurrentEncQuarterlyCSV() {
+  function exportCurrentEncQuarterlyExcel() {
     if (!currentEncQuarterly) {
       alert('Ouvrez une fiche synthèse trimestrielle avant l’export Excel.');
       return;
@@ -757,7 +757,9 @@ export function setupEncadreur(container, state, render, supabase) {
       ['Difficultés', pai && pai.difficultes || ''],
       ['Suggestions', pai && pai.suggestions || '']
     ];
-    downloadCSV('fiche_synthese_T' + term + '.csv', rows);
+    downloadXLSX('fiche_synthese_T' + term + '.xlsx', [
+      { name: 'Fiche synthese', rows }
+    ]);
   }
 
   async function renderEncFicheSynthese() {
@@ -778,13 +780,14 @@ export function setupEncadreur(container, state, render, supabase) {
       } catch (error) {
         return getCached(key) || [];
       }
-    }, (data, meta) => {
+    }, async (data, meta) => {
       if (activeEncView !== 'fiche-synthese') return;
       const classes = data || [];
       const selectedSchool = schools.some(s => String(s.id) === String(previousSchool)) ? previousSchool : '';
       const schoolClasses = selectedSchool
         ? classes.filter(c => String(c.school_id) === String(selectedSchool))
         : [];
+      const teacherNamesByClass = await fetchClassTeacherNames(supabase, schoolClasses);
       selectedClass = schoolClasses.some(c => String(c.id) === String(previousClass)) ? previousClass : '';
       viewContainer.innerHTML = `
         <div class="card">
@@ -802,7 +805,11 @@ export function setupEncadreur(container, state, render, supabase) {
               <label>Classe</label>
               <select id="fsClass"${selectedSchool ? '' : ' disabled'}>
                 <option value="">-- Choisir une classe --</option>
-                ${schoolClasses.map(c => `<option value="${esc(c.id)}" ${selectedClass === c.id ? 'selected' : ''}>${esc(formatClassName(c))}</option>`).join('')}
+                ${schoolClasses.map(c => {
+                  const teachers = teacherNamesByClass[String(c.id)] || [];
+                  const label = [formatClassName(c), teachers.length ? teachers.join(', ') : 'Enseignant non assigné'].join(' — ');
+                  return `<option value="${esc(c.id)}" ${selectedClass === c.id ? 'selected' : ''}>${esc(label)}</option>`;
+                }).join('')}
               </select>
             </div>
             <div class="form-group" style="margin:0;min-width:150px">
@@ -814,7 +821,7 @@ export function setupEncadreur(container, state, render, supabase) {
               </select>
             </div>
             <button class="btn" data-action="preview-quarterly-synth" style="margin-bottom:2px">👁 Aperçu</button>
-            <button class="btn" data-action="csv-quarterly-synth" style="margin-bottom:2px">📥 Exporter en Excel</button>
+            <button class="btn" data-action="fiche-excel" style="margin-bottom:2px">📥 Exporter en Excel</button>
             <button class="btn" data-action="fs-synth-pdf" style="margin-bottom:2px">📄 Exporter en PDF</button>
             <button class="btn secondary" data-action="fs-synth-word" style="margin-bottom:2px">📝 Exporter en Word (.doc)</button>
             <button class="btn secondary" data-action="fs-synth-print" style="margin-bottom:2px">🖨️ Imprimer</button>
@@ -1075,7 +1082,7 @@ export function setupEncadreur(container, state, render, supabase) {
               </select>
             </div>
             <button class="btn" data-action="preview-quarterly-synth" style="margin-bottom:2px">👁 Aperçu</button>
-            <button class="btn" data-action="csv-quarterly-synth" style="margin-bottom:2px">📥 Exporter en Excel</button>
+            <button class="btn" data-action="fiche-excel" style="margin-bottom:2px">📥 Exporter en Excel</button>
             <button class="btn" data-action="enc-school-synth-pdf" style="margin-bottom:2px">📄 Exporter en PDF</button>
             <button class="btn secondary" data-action="enc-school-synth-word" style="margin-bottom:2px">📝 Exporter en Word (.doc)</button>
             <button class="btn secondary" data-action="enc-school-synth-print" style="margin-bottom:2px">🖨️ Imprimer</button>

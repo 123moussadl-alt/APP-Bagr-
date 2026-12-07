@@ -75,6 +75,32 @@ export async function fetchClassTeacherProfiles(supabase, classId, classInfo = {
   return { data, error: null };
 }
 
+export async function fetchClassTeacherNames(supabase, classes) {
+  const entries = await Promise.all((classes || []).map(async cls => {
+    const result = await fetchClassTeacherProfiles(supabase, cls.id, cls);
+    if (result.error) throw result.error;
+    const assignedResult = await supabase.from('profiles').select(TEACHER_PROFILE_COLUMNS)
+      .or(`class_id.eq.${cls.id},classe_id.eq.${cls.id}`);
+    if (assignedResult.error) throw assignedResult.error;
+    const schoolId = String(cls.school_id || cls.ecole_id || '');
+    const profilesById = new Map();
+    [...(result.data || []).map(link => link.profiles), ...(assignedResult.data || [])]
+      .filter(person => person && person.full_name)
+      .filter(person => !schoolId || (!person.school_id && !person.ecole_id) || String(person.school_id || person.ecole_id) === schoolId)
+      .forEach(person => profilesById.set(String(person.id || person.full_name), person));
+    let profiles = Array.from(profilesById.values());
+    const titularId = cls.titulaire_id || cls.teacher_id;
+    if (!profiles.length && titularId) {
+      const teacherResult = await supabase.from('profiles').select('id,full_name')
+        .eq('id', titularId).maybeSingle();
+      if (teacherResult.error) throw teacherResult.error;
+      if (teacherResult.data) profiles = [teacherResult.data];
+    }
+    return [String(cls.id), Array.from(new Set(profiles.map(person => String(person.full_name || '').trim()).filter(Boolean)))];
+  }));
+  return Object.fromEntries(entries);
+}
+
 export const CONSEIL_CLASS_LABELS = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
 
 /** Normalise une classe vers CP1…CM2, quelle que soit la colonne utilisée. */

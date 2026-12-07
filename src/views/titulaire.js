@@ -2510,7 +2510,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
     const printBilan = () => openBilanTrimestrielPrintWindow(
       viewContainer.querySelector('#syntheseSheet'),
-      `BILAN Trimestriel T${term}`
+      `Fiche Synthèse Trimestrielle T${term}`
     );
     viewContainer.querySelector('[data-action="synth-pdf"]')?.addEventListener('click', printBilan);
     viewContainer.querySelector('[data-action="synth-print"]')?.addEventListener('click', printBilan);

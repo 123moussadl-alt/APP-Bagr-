@@ -7,18 +7,18 @@ import { esc, formatClassName, formatPct, normalizeNotes } from '../utils/format
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
-import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
-import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
+import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { fetchDirectorProfile, stampHTMLForProfile } from '../utils/stamp.js';
 import {
-  computeSubjectRows, renderSyntheseHTML, renderBilanTrimestrielHTML, computeBilanNumbers,
-  renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
+  computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
+  renderEffectifsToolbarHTML, wireEffectifsInputs
 } from '../utils/synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
@@ -50,10 +50,6 @@ import {
   renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
   exportTableauSynoptiqueXLSX, computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
-import {
-  buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
-  loadFinAnneeState, renderFinAnneeClosingSheetHTML, readStatsOverridesFromDOM, applyStatsOverrides
-} from '../utils/fin-annee.js';
 import {
   agentMonths, computeAgentMonthlyRows, formatISODate, getAgentEmployment, getAgentFunction, getAgentNameParts,
   getCurrentSchoolYearStart, getSchoolMonthPeriod, isWeekday, mergeAgentAttendanceRecords,
@@ -94,7 +90,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item active" data-view="ecole">🏫 Mon école</button>
           <button class="nav-item" data-view="classes">📚 Toutes les classes</button>
           <button class="nav-item" data-view="effectifs">👥 Effectifs centralisés</button>
-          <button class="nav-item" data-view="bilans">📈 Bilans & Synthèses</button>
+          <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">🎓 Examens Blancs</button>
@@ -168,18 +164,7 @@ export function setupDirecteur(container, state, render, supabase) {
     { format: 'a4' }
   );
   let activeView = 'ecole';
-  let bilansRows = [];
-  let bilanClassesData = [];
-  let selectedBilanClassId = 'all';
-  let selectedBilanTerm = 1;
-  let bilanSchoolName = '';
-  let bilanLoadErrors = [];
-  let bilanTab = 'trimestriel';
-  let bilanFinAnneeRows = [];
-  let bilanFinAnneeStats = null;
-  let bilanFinAnneeOverrides = {};
   let schoolTermClassId = '';
-  let schoolTermMode = 'school';
   let schoolTerm = 1;
   let schoolTermExport = null;
   let dirExamTab = 'notes';
@@ -244,18 +229,7 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   function exportCurrent() {
-    if (activeView === 'bilans' && bilanTab === 'fin-annee' && bilanFinAnneeStats) {
-      exportFinAnneeStatsXLSX({
-        stats: applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides),
-        schoolName: bilanSchoolName,
-        className: selectedBilanClassId === 'all' ? 'Toute l\'école' : (bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)) ? formatClassName(bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)).cls) : ''),
-        schoolYear: state.activeSchoolYear || '',
-        filename: `tableau_statistique_fin_annee_directeur.xlsx`
-      });
-      return;
-    }
-    if (activeView === 'bilans' && bilansRows.length) exportBilansCSV();
-    else if (activeView === 'school-synthese') exportSchoolTermCSV();
+    if (activeView === 'fiche-synthese' || activeView === 'school-synthese') exportSchoolTermCSV();
     else if (activeView === 'agents' && agentAttendanceTab === 'monthly') exportAgentMonthlyCSV();
     else if (activeView === 'agents' && agentAttendanceTab === 'accounts') return;
     else if (activeView === 'agents') exportAgentDailyCSV();
@@ -282,7 +256,7 @@ export function setupDirecteur(container, state, render, supabase) {
         ecole: 'Mon école',
         classes: 'Toutes les classes',
         effectifs: 'Effectifs centralisés',
-        bilans: 'Bilans & Synthèses',
+        'fiche-synthese': 'Fiche Synthèse',
         'school-synthese': "Tableau Synoptique de l'École",
         registre: "Registre d'appel",
         'examens-blancs': 'Examens Blancs',
@@ -319,10 +293,10 @@ export function setupDirecteur(container, state, render, supabase) {
     if (e.target.closest('[data-action="school-term-preview"]')) {
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       if (sheet) openPreview({
-        title: 'Synthèse Trimestrielle de l’École',
+        title: activeView === 'fiche-synthese' ? 'Fiche Synthèse Trimestrielle' : 'Tableau Synoptique de l’École',
         html: sheet.innerHTML,
-        onPrint: schoolTermMode === 'class'
-          ? () => openBilanTrimestrielPrintWindow(sheet, `BILAN Trimestriel T${schoolTerm}`)
+        onPrint: activeView === 'fiche-synthese'
+          ? () => openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${schoolTerm}`)
           : printPage,
         onCSV: exportSchoolTermCSV
       });
@@ -331,55 +305,12 @@ export function setupDirecteur(container, state, render, supabase) {
     if (e.target.closest('[data-action="school-term-print"]')) {
       openBilanTrimestrielPrintWindow(
         viewContainer.querySelector('#schoolTermSheet'),
-        `BILAN Trimestriel T${schoolTerm}`
+        `Fiche Synthèse Trimestrielle T${schoolTerm}`
       );
       return;
     }
     if (e.target.closest('[data-action="school-term-excel"]')) {
       exportSchoolTermCSV();
-      return;
-    }
-    if (e.target.closest('[data-action="bilan-tab"]')) {
-      bilanTab = e.target.closest('[data-action="bilan-tab"]').dataset.tab || 'trimestriel';
-      renderBilans();
-      return;
-    }
-    if (e.target.closest('[data-action="bilan-preview"]')) {
-      if (bilanTab === 'fin-annee') {
-        bilanFinAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#dirFinAnneeStatsSheet'));
-        const sheet = viewContainer.querySelector('#dirFinAnneeReport');
-        if (sheet) openPreview({
-          title: "Tableau Statistique de Fin d'Année",
-          html: sheet.innerHTML,
-          onPrint: printPage,
-          onCSV: () => exportFinAnneeStatsXLSX({ stats: applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides), schoolName: bilanSchoolName, className: selectedBilanClassId === 'all' ? "Toute l'école" : '', schoolYear: state.activeSchoolYear || '' })
-        });
-      } else {
-        const report = viewContainer.querySelector('#bilansReport');
-        if (report) openPreview({
-          title: 'Bilan et Synthèse des Trimestres',
-          html: report.outerHTML,
-          onPrint: selectedBilanClassId !== 'all'
-            ? () => openBilanTrimestrielPrintWindow(report, `BILAN Trimestriel T${selectedBilanTerm}`)
-            : printPage,
-          onCSV: exportBilansCSV
-        });
-      }
-      return;
-    }
-    if (e.target.closest('[data-action="bilan-excel"]')) {
-      if (bilanTab === 'fin-annee') {
-        bilanFinAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#dirFinAnneeStatsSheet'));
-        exportFinAnneeStatsXLSX({
-          stats: applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides),
-          schoolName: bilanSchoolName,
-          className: selectedBilanClassId === 'all' ? "Toute l'école" : (bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)) ? formatClassName(bilanClassesData.find(c => String(c.cls.id) === String(selectedBilanClassId)).cls) : ''),
-          schoolYear: state.activeSchoolYear || '',
-          filename: 'tableau_statistique_fin_annee_directeur.xlsx'
-        });
-      } else {
-        exportBilansCSV();
-      }
       return;
     }
     const examTab = e.target.closest('[data-action="dir-exam-tab"]');
@@ -597,19 +528,8 @@ export function setupDirecteur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('change', async (e) => {
-    if (e.target.id === 'bilanClass') {
-      selectedBilanClassId = e.target.value;
-      renderBilans();
-    } else if (e.target.id === 'bilanTerm') {
-      selectedBilanTerm = parseInt(e.target.value, 10) || 1;
-      renderBilans();
-    } else if (e.target.closest && e.target.closest('#dirFinAnneeStatsSheet')) {
-      bilanFinAnneeOverrides = readStatsOverridesFromDOM(viewContainer.querySelector('#dirFinAnneeStatsSheet'));
-    } else if (e.target.id === 'schoolTerm') {
+    if (e.target.id === 'schoolTerm') {
       schoolTerm = parseInt(e.target.value, 10) || 1;
-      renderSchoolTermSynthesis();
-    } else if (e.target.id === 'schoolTermMode') {
-      schoolTermMode = e.target.value;
       renderSchoolTermSynthesis();
     } else if (e.target.id === 'schoolTermClass') {
       schoolTermClassId = e.target.value;
@@ -1472,15 +1392,17 @@ export function setupDirecteur(container, state, render, supabase) {
     if (!viewContainer) return;
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
-      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'bilans', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'bulletins'].includes(view)) {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'bulletins'].includes(view)) {
         await ensureSchoolId();
       }
       switch (view) {
         case 'ecole': return await renderEcole();
         case 'classes': return await renderClasses();
         case 'effectifs': return await renderEffectifs();
-        case 'bilans': return await renderBilans();
-        case 'school-synthese': return await renderSchoolTermSynthesis();
+        case 'fiche-synthese':
+          return await renderSchoolTermSynthesis();
+        case 'school-synthese':
+          return await renderSchoolTermSynthesis();
         case 'registre': return await renderDirRegistre();
         case 'examens-blancs': return await renderDirExamensBlancs();
         case 'agents': return await renderAgentAttendance();
@@ -2016,438 +1938,13 @@ export function setupDirecteur(container, state, render, supabase) {
     downloadCSV('effectifs_cebe.csv', rows);
   }
 
-  function exportBilansCSV() {
-    const rows = [[
-      'Classe', 'Trimestre', 'Indicateur',
-      'Garçons - Nbre', 'Garçons - %',
-      'Filles - Nbre', 'Filles - %',
-      'Total - Nbre', 'Total - %'
-    ]];
-    bilansRows.forEach(bilan => {
-      rows.push([
-        bilan.clsName, bilan.termLabel, 'Effectif de la classe',
-        bilan.enrollment.boys, '', bilan.enrollment.girls, '', bilan.enrollment.total, ''
-      ]);
-      rows.push([
-        bilan.clsName, bilan.termLabel, 'Élèves ayant eu la moyenne (≥ 5/10)',
-        bilan.classPass.boys.passed, bilan.classPass.boys.rate,
-        bilan.classPass.girls.passed, bilan.classPass.girls.rate,
-        bilan.classPass.total.passed, bilan.classPass.total.rate
-      ]);
-      bilan.subjectRows.forEach(subject => rows.push([
-        bilan.clsName, bilan.termLabel, subject.name,
-        subject.bPass, subject.pctG, subject.gPass, subject.pctF, subject.tPass, subject.pctT
-      ]));
-    });
-    downloadCSV('bilans_cebe.csv', rows);
-  }
-
-  async function loadBilanFinAnneeStats() {
-    const entries = selectedBilanClassId === 'all'
-      ? bilanClassesData
-      : bilanClassesData.filter(item => String(item.cls.id) === String(selectedBilanClassId));
-    const statsList = await Promise.all(entries.map(async item => {
-      const annual = await getStudentAnnual(supabase, item.cls, item.students).catch(() => []);
-      const st = loadFinAnneeState(item.cls.id);
-      return computeFinAnneeStats(buildFinAnneeRows(annual || [], st));
-    }));
-    bilanFinAnneeStats = aggregateFinAnneeStats(statsList);
-  }
-
-  async function renderBilans() {
-    const sid = schoolId();
-    await swrQuery(cacheKey('synthese', {
-      sheet: 'dir_bilans', school_id: sid, school_year: state.activeSchoolYear || ''
-    }), async () => {
-      const classes = await getClasses();
-      const loadClass = async cls => {
-        try {
-          const [studentsResult, subjectsResult, notesResult] = await Promise.all([
-            supabase.from('students').select('*').eq('class_id', cls.id),
-            supabase.from('matieres').select('*').eq('class_id', cls.id),
-            supabase.from('notes').select('*').eq('classe_id', cls.id)
-          ]);
-          const errors = [studentsResult, subjectsResult, notesResult]
-            .filter(result => result.error)
-            .map(result => `${formatClassName(cls)} : ${result.error.message}`);
-          let subjects = (cls.subjects || []).map(subject => ({
-            id: subject.id,
-            name: String(subject.name || subject.nom || '').trim(),
-            max: subject.max,
-            coef: subject.coef || 1
-          }));
-          if (subjectsResult.data && subjectsResult.data.length) {
-            subjects = subjectsResult.data.map(subject => ({
-              id: subject.id,
-              name: String(subject.nom || subject.name || '').trim(),
-              max: subject.bareme,
-              coef: subject.coefficient != null ? subject.coefficient : 1
-            }));
-          }
-          const students = sortStudents(studentsResult.data || []);
-          const notes = normalizeNotes(notesResult.data || []);
-          const effectifs = await Promise.all([1, 2, 3].map(term =>
-            loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(students, notes, term))
-          ));
-          return {
-            cls, students, subjects, notes, errors,
-            effectifsByTerm: { 1: effectifs[0], 2: effectifs[1], 3: effectifs[2] }
-          };
-        } catch (error) {
-          return { cls, students: [], subjects: [], notes: [], errors: [`${formatClassName(cls)} : ${error.message || error}`], effectifsByTerm: {} };
-        }
-      };
-      const [schoolResult, ...classesData] = await Promise.all([
-        sid ? supabase.from('schools').select('name').eq('id', sid).maybeSingle() : Promise.resolve({ data: null, error: null }),
-        ...classes.map(loadClass)
-      ]);
-      return {
-        classes,
-        schoolName: (schoolResult.data && schoolResult.data.name) || '',
-        schoolError: schoolResult.error ? schoolResult.error.message : '',
-        classesData
-      };
-    }, async (data, meta) => {
-      if (activeView !== 'bilans') return;
-      bilanClassesData = data.classesData || [];
-      bilanLoadErrors = data.schoolError ? [data.schoolError] : [];
-      bilanClassesData.forEach(item => { bilanLoadErrors.push(...(item.errors || [])); });
-      bilanSchoolName = data.schoolName || '';
-      const classes = data.classes || [];
-      if (!bilanClassesData.some(item => String(item.cls.id) === String(selectedBilanClassId))) {
-        selectedBilanClassId = 'all';
-      }
-      const selectedBilanEntry = selectedBilanClassId === 'all' ? null
-        : bilanClassesData.find(item => String(item.cls.id) === String(selectedBilanClassId));
-      const classLabelFin = selectedBilanClassId === 'all' ? "Toute l'?cole" : (selectedBilanEntry ? formatClassName(selectedBilanEntry.cls) : '');
-      viewContainer.innerHTML = `
-        <div class="card">
-          <h3>Bilans &amp; Synth?ses</h3>
-          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-            <button class="btn ${bilanTab==='trimestriel'?'':'secondary'}" data-action="bilan-tab" data-tab="trimestriel">?? Bilan trimestriel</button>
-            <button class="btn ${bilanTab==='fin-annee'?'':'secondary'}" data-action="bilan-tab" data-tab="fin-annee">?? Tableau Statistique de Fin d'Ann?e</button>
-          </div>
-          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-            <div class="form-group" style="margin:0;min-width:220px">
-              <label for="bilanClass">Classe</label>
-              <select id="bilanClass">
-                <option value="all" ${selectedBilanClassId === 'all' ? 'selected' : ''}>Toutes les classes de l'?cole</option>
-                ${classes.map(cls => `<option value="${esc(cls.id)}" ${String(selectedBilanClassId) === String(cls.id) ? 'selected' : ''}>${esc(formatClassName(cls))}</option>`).join('')}
-              </select>
-            </div>
-            <div class="form-group" id="bilanTermGroup" style="margin:0;min-width:200px;${bilanTab==='fin-annee'?'display:none':''}">
-              <label for="bilanTerm">Trimestre</label>
-              <select id="bilanTerm">
-                <option value="1" ${selectedBilanTerm === 1 ? 'selected' : ''}>1er Trimestre</option>
-                <option value="2" ${selectedBilanTerm === 2 ? 'selected' : ''}>2e Trimestre</option>
-                <option value="3" ${selectedBilanTerm === 3 ? 'selected' : ''}>3e Trimestre</option>
-              </select>
-            </div>
-            <button type="button" class="btn" data-action="bilan-preview">?? Aper?u</button>
-            <button type="button" class="btn" id="bilanExportPdf">??? Imprimer / PDF</button>
-            <button type="button" class="btn secondary" data-action="bilan-excel">?? Exporter Excel</button>
-          </div>
-          <div id="bilanTrimEffectifs">${bilanTab!=='fin-annee' && selectedBilanEntry ? renderEffectifsToolbarHTML({ effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm], term: selectedBilanTerm }) : ''}</div>
-        </div>
-        <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px;${bilanTab==='fin-annee'?'display:none':''}"></div>
-        <div id="dirFinAnneeReport" style="margin-top:16px;${bilanTab==='fin-annee'?'':'display:none'}"></div>
-      `;
-      if (bilanTab === 'trimestriel' && selectedBilanEntry) {
-        viewContainer.querySelector('#bilanExportPdf')?.addEventListener('click', () =>
-          openBilanTrimestrielPrintWindow(
-            viewContainer.querySelector('#bilansReport'),
-            `BILAN Trimestriel T${selectedBilanTerm}`
-          )
-        );
-      } else {
-        wirePDFExportButton(
-          viewContainer.querySelector('#bilanExportPdf'),
-          () => bilanTab === 'fin-annee' ? viewContainer.querySelector('#dirFinAnneeStatsSheet') : viewContainer.querySelector('#bilansReport'),
-          () => bilanTab === 'fin-annee' ? `Tableau_statistique_fin_annee_directeur.pdf` : `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
-          { orientation: 'landscape', format: 'a4', margin: 10 }
-        );
-      }
-      if (bilanTab === 'fin-annee') {
-        await loadBilanFinAnneeStats();
-        renderBilanFinAnnee(classLabelFin);
-      } else {
-        await renderBilanCards();
-        if (selectedBilanEntry) {
-          const getSubjectRows = () => {
-            const numbers = computeBilanNumbers({
-              students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
-              notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: {}
-            });
-            return numbers && numbers.subjectRows ? numbers.subjectRows : [];
-          };
-          wireEffectifsInputs({
-            container: viewContainer,
-            classId: selectedBilanEntry.cls.id,
-            term: selectedBilanTerm,
-            effectifs: selectedBilanEntry.effectifsByTerm[selectedBilanTerm],
-            supabase,
-            getNumbers: values => computeBilanNumbers({
-              students: selectedBilanEntry.students, subjects: selectedBilanEntry.subjects,
-              notes: selectedBilanEntry.notes, term: selectedBilanTerm, effectifs: values
-            }),
-            onSaved: () => renderBilanCards(),
-            getSubjectRows
-          });
-        }
-      }
-    });
-  }
-
-  function renderBilanFinAnnee(classLabelFin) {
-    const wrap = viewContainer.querySelector('#dirFinAnneeReport');
-    if (!wrap) return;
-    const stats = applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides);
-    wrap.innerHTML = renderFinAnneeClosingSheetHTML({
-      stats,
-      schoolName: bilanSchoolName || state.profile?.ecole_nom || '',
-      className: classLabelFin || "Toute l'?cole",
-      schoolYear: state.activeSchoolYear || '',
-      directorName: actualProfile?.full_name || '',
-      teacherName: '',
-      directorStampHTML: directorStampSVG,
-      directorSignatureUrl: signatureUrlForProfile(actualProfile),
-      editable: true,
-      idPrefix: 'dirFinAnnee'
-    });
-  }
-
-  function calculateClassPassSummary(students, subjects, notes, term, effectifs) {
-    const counts = {
-      boys: { passed: 0, evaluated: 0 },
-      girls: { passed: 0, evaluated: 0 },
-      total: { passed: 0, evaluated: 0 }
-    };
-    const normalizedNotes = normalizeNotes(notes);
-    (students || []).filter(student => student.status !== 'A').forEach(student => {
-      let weightedTotal = 0;
-      let totalCoefficient = 0;
-      let evaluatedSubjects = 0;
-      (subjects || []).forEach(subject => {
-        const note = normalizedNotes.find(row =>
-          row.eleve_id === student.id &&
-          row.matiere_id === subject.id &&
-          row.trimestre === term
-        );
-        if (!note || note.note == null || note.note === '') return;
-        const value = parseFloat(note.note);
-        if (!Number.isFinite(value)) return;
-        const max = parseFloat(subject.max) || 10;
-        const coefficient = parseFloat(subject.coef) || 1;
-        weightedTotal += (value / max) * coefficient;
-        totalCoefficient += coefficient;
-        evaluatedSubjects++;
-      });
-      if (!evaluatedSubjects || !totalCoefficient) return;
-      const average = weightedTotal / totalCoefficient * 10;
-      const groups = ['total'];
-      if (student.gender === 'M') groups.push('boys');
-      else if (student.gender === 'F') groups.push('girls');
-      groups.forEach(group => {
-        counts[group].evaluated++;
-        if (average >= 5) counts[group].passed++;
-      });
-    });
-    const eff = effectifs ? {
-      boys: effectifs.composeGarcons,
-      girls: effectifs.composeFilles,
-      total: effectifs.composeGarcons + effectifs.composeFilles
-    } : null;
-    Object.keys(counts).forEach(group => {
-      const denominator = eff ? eff[group] : counts[group].evaluated;
-      counts[group].denominator = denominator;
-      counts[group].rate = denominator
-        ? (counts[group].passed / denominator) * 100
-        : null;
-    });
-    return counts;
-  }
-
-  async function renderBilanCards() {
-    const report = viewContainer.querySelector('#bilansReport');
-    if (!report) return;
-    const term = selectedBilanTerm;
-    const termLabel = term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
-    const selectedClasses = selectedBilanClassId === 'all'
-      ? bilanClassesData
-      : bilanClassesData.filter(item => String(item.cls.id) === String(selectedBilanClassId));
-    bilansRows = selectedClasses.map(item => {
-      const effectifs = (item.effectifsByTerm && item.effectifsByTerm[term])
-        || computeEffectifDefaults(item.students, item.notes, term);
-      return {
-        clsName: formatClassName(item.cls),
-        termLabel,
-        effectifs,
-        enrollment: {
-          boys: effectifs.debutGarcons,
-          girls: effectifs.debutFilles,
-          total: effectifs.debutGarcons + effectifs.debutFilles
-        },
-        classPass: calculateClassPassSummary(item.students, item.subjects, item.notes, term, effectifs),
-        subjectRows: computeSubjectRows(item.students, item.subjects, item.notes, term, effectifs)
-          .filter(row => row.tComp > 0)
-      };
-    });
-    const selectedEntry = selectedBilanClassId === 'all' ? null
-      : selectedClasses.find(item => String(item.cls.id) === String(selectedBilanClassId));
-    if (selectedEntry) {
-      if (selectedEntry.errors && selectedEntry.errors.length) {
-        report.innerHTML = `<p role="alert" style="color:#b91c1c">${selectedEntry.errors.map(error => esc(error)).join('<br>')}</p>`;
-        return;
-      }
-      const cls = selectedEntry.cls;
-      const classId = cls.id;
-      const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '';
-      const requestedClassId = selectedBilanClassId;
-      report.innerHTML = '<p style="color:#64748b">Chargement de la fiche synthèse…</p>';
-      try {
-        const [teachersResult, conseilByClass, pai, visaResult, directorProfile, attendanceRate] = await Promise.all([
-          fetchClassTeacherProfiles(supabase, classId, cls),
-          fetchSchoolConseilByClass(supabase, cls.school_id || schoolId()),
-          loadPaiRecord(supabase, classId, term, { schoolId: cls.school_id || schoolId(), schoolYear }),
-          supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId),
-          fetchDirectorProfile(supabase, { schoolId: cls.school_id || schoolId() }),
-          fetchBilanAttendanceRate(supabase, {
-            classId, schoolId: cls.school_id || schoolId(), schoolYear, cls, students: selectedEntry.students
-          }).catch(() => null)
-        ]);
-        if (teachersResult.error) throw teachersResult.error;
-        if (visaResult.error) throw visaResult.error;
-        let teacherSigners = (teachersResult.data || []).map(link => link.profiles)
-          .filter(person => person && person.full_name);
-        if (!teacherSigners.length && cls.titulaire_id) {
-          const teacherResult = await supabase.from('profiles')
-            .select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle();
-          if (teacherResult.error) throw teacherResult.error;
-          if (teacherResult.data) teacherSigners = [teacherResult.data];
-        }
-        const visaDirecteur = (visaResult.data || [])
-          .map(config => config.visa_directeur).find(Boolean) || '';
-        const effectifs = (selectedEntry.effectifsByTerm && selectedEntry.effectifsByTerm[term])
-          || await loadEffectifs(supabase, classId, term, computeEffectifDefaults(selectedEntry.students, selectedEntry.notes, term));
-        if (activeView !== 'bilans' || selectedBilanClassId !== requestedClassId || selectedBilanTerm !== term || !report.isConnected) return;
-        const director = directorProfile
-          || (actualProfile.role === 'directeur' ? actualProfile : null);
-        const directorStamp = director
-          ? stampHTMLForProfile({ ...director, role: 'directeur' }, bilanSchoolName)
-          : directorStampSVG;
-        report.innerHTML = `
-          <div class="fiche-synthese-preview">
-            <div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({
-              schoolName: bilanSchoolName, cls, students: selectedEntry.students,
-              subjects: selectedEntry.subjects, notes: selectedEntry.notes, term, pai,
-              teacherNames: teacherSigners.map(person => person.full_name), teacherSigners,
-              conseilByClass, visaDirecteur,
-              visaDirecteurSignatureUrl: director ? signatureUrlForProfile(director) : '',
-              directorStampSVG: directorStamp,
-              directorName: director?.full_name || '',
-              effectifs, editable: false, activeSchoolYear: schoolYear,
-              attendanceRate
-            })}</div>
-          </div>
-          <style>${BILAN_FIXED_SHEET_CSS}</style>
-        `;
-        centerBilanClassHeading(report.querySelector('#syntheseSheet'));
-      } catch (error) {
-        if (activeView === 'bilans' && selectedBilanClassId === requestedClassId && selectedBilanTerm === term) {
-          report.innerHTML = `<p role="alert" style="color:#b91c1c">Impossible de charger la fiche synthèse : ${esc(error.message || error)}</p>`;
-        }
-      }
-      return;
-    }
-    const formatRate = value => value == null ? '—' : formatPct(value);
-    const passMetric = group => `${group.passed} <span style="font-weight:400">(${formatRate(group.rate)})</span>`;
-    const groups = [
-      { key: 'boys', label: 'Garçons', color: '#111827' },
-      { key: 'girls', label: 'Filles', color: '#dc2626' },
-      { key: 'total', label: 'Total', color: '#16a34a' }
-    ];
-    const errorBlock = bilanLoadErrors.length
-      ? `<p role="status" style="color:#b91c1c">${bilanLoadErrors.map(error => esc(error)).join('<br>')}</p>`
-      : '';
-    report.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #111827;padding-bottom:10px;margin-bottom:16px">
-        <div style="font-size:14px;line-height:1.5">
-          <strong>CEB de Bagré</strong><br>
-          <strong>École : ${esc(bilanSchoolName)}</strong><br>
-          <strong>${esc(termLabel)}</strong>
-        </div>
-        <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center">
-          <strong>Burkina Faso</strong>
-          <em>La Patrie ou la Mort, nous vaincrons</em>
-        </div>
-      </div>
-      <h2 style="text-align:center;margin:0 0 16px;font-size:20px">BILAN ET SYNTHÈSE DES TRIMESTRES</h2>
-      ${errorBlock}
-      ${bilansRows.map(bilan => {
-        const classPassRow = group => passMetric(bilan.classPass[group]);
-        return `
-          <section style="margin:0 0 22px;padding:14px;border:1px solid #cbd5e1;border-radius:8px;break-inside:avoid">
-            <h3 style="margin:0 0 12px;color:#111827">Classe : ${esc(bilan.clsName)} — ${esc(termLabel)}</h3>
-            <div style="font-weight:700;margin-bottom:6px">Effectif de la classe &amp; réussite globale</div>
-            <div class="table-wrap">
-              <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
-                <thead><tr>
-                  <th style="border:1px solid #cbd5e1;padding:8px;text-align:left">Indicateur</th>
-                  ${groups.map(group => `<th style="border:1px solid #cbd5e1;padding:8px;color:${group.color}">${group.label}</th>`).join('')}
-                </tr></thead>
-                <tbody>
-                  <tr>
-                    <th style="border:1px solid #cbd5e1;padding:8px;text-align:left">Effectif de la classe</th>
-                    ${groups.map(group => `<td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:${group.color};font-weight:700">${bilan.enrollment[group.key]}</td>`).join('')}
-                  </tr>
-                  <tr>
-                    <th style="border:1px solid #cbd5e1;padding:8px;text-align:left">Élèves ayant eu la moyenne (≥ 5/10) — nbre et taux</th>
-                    ${groups.map(group => `<td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:${group.color};font-weight:700">${classPassRow(group.key)}</td>`).join('')}
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div style="font-weight:700;margin-bottom:6px">Taux de réussite par discipline</div>
-            <div class="table-wrap">
-              <table style="width:100%;border-collapse:collapse">
-                <thead>
-                  <tr>
-                    <th rowspan="2" style="border:1px solid #cbd5e1;padding:8px;text-align:left;vertical-align:middle">Discipline</th>
-                    ${groups.map(group => `<th colspan="2" style="border:1px solid #cbd5e1;padding:8px;color:${group.color}">${group.label} ayant la moyenne</th>`).join('')}
-                  </tr>
-                  <tr>${groups.map(group => `<th style="border:1px solid #cbd5e1;padding:6px;color:${group.color}">Nbre</th><th style="border:1px solid #cbd5e1;padding:6px;color:${group.color}">%</th>`).join('')}</tr>
-                </thead>
-                <tbody>
-                  ${bilan.subjectRows.map(subject => `
-                    <tr>
-                      <td style="border:1px solid #cbd5e1;padding:8px">${esc(subject.name || '—')}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center">${subject.bPass}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center">${formatPct(subject.pctG)}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#dc2626">${subject.gPass}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#dc2626">${formatPct(subject.pctF)}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#16a34a;font-weight:700">${subject.tPass}</td>
-                      <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#16a34a;font-weight:700">${formatPct(subject.pctT)}</td>
-                    </tr>
-                  `).join('') || '<tr><td colspan="7" style="border:1px solid #cbd5e1;padding:10px;text-align:center">Aucune discipline évaluée pour ce trimestre.</td></tr>'}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        `;
-      }).join('') || '<p>Aucune classe dans votre école.</p>'}
-      <div style="display:flex;justify-content:flex-end;margin-top:24px">
-        ${signatureBlockHTML('Le Directeur / La Directrice', directorSigners, actualProfile.full_name || '', directorStampSVG)}
-      </div>
-    `;
-  }
-
   async function renderSchoolTermSynthesis() {
     const sid = schoolId();
     if (!sid) {
       viewContainer.innerHTML = '<div class="empty">Aucune école assignée.</div>';
       return;
     }
-    const mode = schoolTermMode;
+    const mode = activeView === 'fiche-synthese' ? 'class' : 'school';
     const term = schoolTerm;
     const requestedClassId = schoolTermClassId;
     const key = cacheKey('synthese', {
@@ -2529,8 +2026,8 @@ export function setupDirecteur(container, state, render, supabase) {
       } catch (error) {
         return getCached(key) || { error: `Impossible de charger les données de l'école : ${error.message || error}` };
       }
-    }, (data, meta) => {
-      if (activeView !== 'school-synthese') return;
+    }, async (data, meta) => {
+      if (activeView !== 'school-synthese' && activeView !== 'fiche-synthese') return;
       if (data.error) {
         schoolTermExport = null;
         viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">${esc(data.error)}</div>`;
@@ -2538,6 +2035,9 @@ export function setupDirecteur(container, state, render, supabase) {
       }
       const { school, classesData, details } = data;
       const existingClassesData = filterExistingClasses(classesData);
+      const teacherNamesByClass = mode === 'class'
+        ? await fetchClassTeacherNames(supabase, existingClassesData.map(item => item.cls))
+        : {};
       if (!existingClassesData.some(item => String(item.cls.id) === String(data.selectedClassId))) {
         data.selectedClassId = existingClassesData.length ? existingClassesData[0].cls.id : '';
       }
@@ -2595,7 +2095,7 @@ const synScopeKey = 'dir';
           directorName: directorProfile?.full_name || '',
           effectifs: classEffectifs,
           editable: false,
-          activeSchoolYear: classData.cls.year || classData.cls.annee_scolaire || state.activeSchoolYear,
+          activeSchoolYear: state.activeSchoolYear || '',
           attendanceRate: details.attendanceRate
         });
       } else if (details && details.error) {
@@ -2613,10 +2113,20 @@ const synScopeKey = 'dir';
       viewContainer.innerHTML = `
         <div class="card">
           <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-            <div class="form-group" style="margin:0;min-width:190px">
+            ${mode === 'school' ? `<div class="form-group" style="margin:0;min-width:190px">
               <label>École</label>
               <input type="text" value="${esc(school.name)}" readonly>
-            </div>
+            </div>` : ''}
+            ${mode === 'class' ? `<div class="form-group" style="margin:0;min-width:190px">
+              <label for="schoolTermClass">Classe</label>
+              <select id="schoolTermClass">
+                ${existingClassesData.map(item => {
+                  const teachers = teacherNamesByClass[String(item.cls.id)] || [];
+                  const label = [formatClassName(item.cls), teachers.length ? teachers.join(', ') : 'Enseignant non assigné'].join(' — ');
+                  return `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(label)}</option>`;
+                }).join('') || '<option value="">Aucune classe ouverte</option>'}
+              </select>
+            </div>` : ''}
             <div class="form-group" style="margin:0;min-width:170px">
               <label for="schoolTerm">Trimestre</label>
               <select id="schoolTerm">
@@ -2625,19 +2135,6 @@ const synScopeKey = 'dir';
                 <option value="3" ${term === 3 ? 'selected' : ''}>3e Trimestre</option>
               </select>
             </div>
-            <div class="form-group" style="margin:0;min-width:220px">
-              <label for="schoolTermMode">Document</label>
-              <select id="schoolTermMode">
-                <option value="school" ${mode === 'school' ? 'selected' : ''}>Tableau Synoptique (Toute l'école)</option>
-                <option value="class" ${mode === 'class' ? 'selected' : ''}>Fiche Bilan d'une classe</option>
-              </select>
-            </div>
-            ${mode === 'class' ? `<div class="form-group" style="margin:0;min-width:190px">
-              <label for="schoolTermClass">Classe</label>
-              <select id="schoolTermClass">
-                ${existingClassesData.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(schoolTermClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('') || '<option value="">Aucune classe ouverte</option>'}
-              </select>
-            </div>` : ''}
             ${mode === 'school' ? `
               <button type="button" class="btn" id="dirSynPreviewBtn">👁 Aperçu</button>
               <button type="button" class="btn" id="schoolTermPdf">📄 Exporter PDF A4</button>
@@ -2645,10 +2142,8 @@ const synScopeKey = 'dir';
               <button type="button" class="btn secondary" id="dirSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
             ` : `
               <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
-              <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
-              <button type="button" class="btn secondary" id="schoolTermWord">📝 Exporter en Word (.doc)</button>
-              <button type="button" class="btn secondary" data-action="school-term-print">🖨️ Imprimer</button>
-              <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
+              <button type="button" class="btn" id="schoolTermPdf">📄 Imprimer / PDF</button>
+              <button type="button" class="btn secondary" data-action="school-term-excel">📊 Exporter Excel</button>
             `}
           </div>
           ${mode === 'school' ? renderDisciplinesFilterBar(loadSelectedDisciplines(synScopeKey), evaluatedSubjectNormIds) : ''}
@@ -2788,7 +2283,7 @@ const synScopeKey = 'dir';
       } else {
         if (mode === 'class') {
           viewContainer.querySelector('#schoolTermPdf')?.addEventListener('click', () => {
-            openBilanTrimestrielPrintWindow(sheet, `BILAN Trimestriel T${term}`);
+            openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${term}`);
           });
         } else {
           wirePDFExportButton(
@@ -2798,13 +2293,6 @@ const synScopeKey = 'dir';
             { orientation, format: 'a4', margin }
           );
         }
-        wireWordExportButton(
-          viewContainer.querySelector('#schoolTermWord'),
-          sheet,
-          `synthese_ecole_${term}_directeur.doc`,
-          'Synthèse Trimestrielle de l’École',
-          { orientation }
-        );
       }
       if (mode === 'class' && classEffectifs && classData) {
         const getSubjectRows = () => {
@@ -2824,7 +2312,7 @@ const synScopeKey = 'dir';
             students: classData.students, subjects: classData.subjects,
             notes: classData.notes, term, effectifs: values
           }),
-          onSaved: () => renderBilanCards(),
+          onSaved: () => renderSchoolTermSynthesis(),
           getSubjectRows
         });
       }
@@ -2849,6 +2337,8 @@ const synScopeKey = 'dir';
     const classData = schoolTermExport.classData;
     if (!classData) return;
     const effectifs = schoolTermExport.effectifs;
+    const subjectRows = computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm, effectifs)
+      .filter(subject => subject.tComp > 0);
     const rows = [
       ['École', schoolTermExport.school.name],
       ['Classe', formatClassName(classData.cls)],
@@ -2856,15 +2346,15 @@ const synScopeKey = 'dir';
       ['Effectif début année (G/F/Total)', effectifs ? effectifs.debutGarcons : '', effectifs ? effectifs.debutFilles : '', effectifs ? effectifs.debutGarcons + effectifs.debutFilles : ''],
       ['Effectif composé (G/F/Total)', effectifs ? effectifs.composeGarcons : '', effectifs ? effectifs.composeFilles : '', effectifs ? effectifs.composeGarcons + effectifs.composeFilles : ''],
       [],
-      ['Discipline', 'Garçons ayant la moyenne', 'Garçons (%)', 'Filles ayant la moyenne', 'Filles (%)', 'Total ayant la moyenne', 'Total (%)']
+      ['Discipline', 'Garçons ≥ 5', 'Garçons < 5', 'Garçons (%)', 'Filles ≥ 5', 'Filles < 5', 'Filles (%)', 'Total ≥ 5', 'Total < 5', 'Total (%)']
     ];
-    computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm, effectifs)
-      .filter(subject => subject.tComp > 0)
-      .forEach(subject => rows.push([
-        subject.name, subject.bPass, formatPct(subject.pctG), subject.gPass, formatPct(subject.pctF),
-        subject.tPass, formatPct(subject.pctT)
-      ]));
-    downloadCSV(`fiche_synthese_${schoolTermClassId}_T${schoolTerm}.csv`, rows);
+    subjectRows.forEach(subject => rows.push([
+      subject.name, subject.bPass, subject.bFail, formatPct(subject.pctG), subject.gPass, subject.gFail,
+      formatPct(subject.pctF), subject.tPass, subject.tFail, formatPct(subject.pctT)
+    ]));
+    downloadXLSX(`fiche_synthese_${schoolTermClassId}_T${schoolTerm}.xlsx`, [
+      { name: 'Fiche synthese', rows }
+    ]);
   }
 
   async function renderEcole() {
