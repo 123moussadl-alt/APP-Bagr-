@@ -9,7 +9,7 @@ import { esc, formatClassName } from './format.js';
 import { sortStudents } from './students.js';
 import { getStudentAnnual, rankSuffix } from './stats.js';
 import { downloadXLSX } from './export.js';
-import { signaturePeopleHTML } from './signature.js';
+import { signaturePeopleHTML, signatureStackHTML } from './signature.js';
 import { cacheKey, cacheKeys, getCached, setCached, swrQuery } from './fastCache.js';
 
 export const FIN_ANNEE_DECISIONS = [
@@ -20,6 +20,7 @@ function normDecision(value, nextClass = '') {
   const raw = String(value || '').trim().toLowerCase();
   if (!raw) return nextClass ? (String(nextClass).toUpperCase() === '6E' ? 'Admis au CEPD' : 'Passe') : 'Passe';
   if (raw.includes('redoubl')) return 'Redouble';
+  if (raw.includes('exclu')) return 'Exclus';
   if (raw.includes('abandon') || raw === 'a') return 'Abandon';
   if (raw.includes('transf')) return 'Transféré';
   if (raw.includes('déc') || raw.includes('dece') || raw.includes('decede')) return 'Décédé';
@@ -176,10 +177,12 @@ export function buildFinAnneeRows(annualRows, state, options = {}) {
   return (annualRows || []).map(row => {
     const id = String(row.s.id);
     const decision = getStudentDecision(state, row, nextClass);
+    const decisionExplicit = Object.prototype.hasOwnProperty.call(state.decisions || {}, id)
+      && !!state.decisions[id];
     const edf = getStudentFlag(state, id, 'edf') || isEDF(row.s);
     const handicap = getStudentFlag(state, id, 'handicap') || isHandicap(row.s);
     const ccebDecision = String((state.ccebDecisions || {})[id] || '');
-    return { ...row, decision, ccebDecision, edf, handicap };
+    return { ...row, decision, decisionExplicit, ccebDecision, edf, handicap };
   }).sort((a, b) => {
     if (a.abandon && !b.abandon) return 1;
     if (!a.abandon && b.abandon) return -1;
@@ -206,13 +209,16 @@ export function computeFinAnneeStats(rows) {
   };
   const makeBlock = (label, list) => {
     const debut = gftCounts(list, () => true);
-    const finList = list.filter(r => !['Décédé', 'Transféré', 'Abandon'].includes(normDecision(r.decision)));
+    const finList = list.filter(r => !['Décédé', 'Transféré', 'Abandon', 'Exclus'].includes(normDecision(r.decision)));
     const fin = gftCounts(list, r => finList.includes(r));
     return {
       label, debut, fin,
       promus: gftCounts(list, isPromu),
       redoublants: gftCounts(list, byDecision('Redouble')),
+      exclus: gftCounts(list, byDecision('Exclus')),
       abandons: gftCounts(list, byDecision('Abandon')),
+      abandonsDeclares: gftCounts(list, r => normDecision(r.decision) === 'Abandon' && r.decisionExplicit),
+      abandonsNonDeclares: gftCounts(list, r => normDecision(r.decision) === 'Abandon' && !r.decisionExplicit),
       transferts: gftCounts(list, byDecision('Transféré')),
       deces: gftCounts(list, byDecision('Décédé'))
     };
@@ -232,7 +238,10 @@ export function aggregateFinAnneeStats(statsList) {
     fin: sumGFT(blocks.map(b=>b?.fin)),
     promus: sumGFT(blocks.map(b=>b?.promus)),
     redoublants: sumGFT(blocks.map(b=>b?.redoublants)),
+    exclus: sumGFT(blocks.map(b=>b?.exclus)),
     abandons: sumGFT(blocks.map(b=>b?.abandons)),
+    abandonsDeclares: sumGFT(blocks.map(b=>b?.abandonsDeclares)),
+    abandonsNonDeclares: sumGFT(blocks.map(b=>b?.abandonsNonDeclares)),
     transferts: sumGFT(blocks.map(b=>b?.transferts)),
     deces: sumGFT(blocks.map(b=>b?.deces))
   });
@@ -250,7 +259,7 @@ export function applyStatsOverrides(stats, overrides) {
   const out = JSON.parse(JSON.stringify(stats));
   ['classe','handicap','edf','total'].forEach(block => {
     const b = overrides[block]; if (!b) return;
-    ['debut','fin','promus','redoublants','abandons','transferts','deces'].forEach(field => {
+    ['debut','fin','promus','redoublants','exclus','abandons','abandonsDeclares','abandonsNonDeclares','transferts','deces'].forEach(field => {
       const f = b[field]; if (!f) return;
       ['g','f','t'].forEach(k => { if (f[k] !== undefined && f[k] !== null && f[k] !== '') out[block][field][k] = Number(f[k]) || 0; });
     });
@@ -292,6 +301,123 @@ function blockRows(block, isGrand = false) {
   </tr>`;
 }
 
+export function renderFinAnneeClosingSheetHTML({
+  rows, stats: statsIn, schoolName = '', className = '', schoolYear = '',
+  directorName = '', teacherName = '', directorStampHTML = '',
+  directorSignatureUrl = '', teacherSignatureUrl = '',
+  chefName = '', chefStampHTML = '', chefSignatureUrl = '',
+  teacherSigners = [], editable = false, idPrefix = 'finstats',
+  titleScope = '', pageBreakBefore = false
+}) {
+  const stats = statsIn || computeFinAnneeStats(rows || []);
+  const rowsByGroup = [
+    { key: 'classe', label: 'Tous les élèves' },
+    { key: 'handicap', label: 'Les élèves handicapés uniquement' },
+    { key: 'edf', label: 'Les élèves EDI' }
+  ];
+  const indicators = [
+    ['debut', "Effectif en début d'année"],
+    ['fin', "Effectif en fin d'année"],
+    ['promus', 'Promus'],
+    ['redoublants', 'Redoublants'],
+    ['exclus', 'Exclus'],
+    ['deces', 'Décès'],
+    ['transferts', 'Transferts'],
+    ['abandonsDeclares', 'Abandons déclarés'],
+    ['abandonsNonDeclares', 'Abandons non déclarés']
+  ];
+  const padCount = value => String(Math.max(0, Number(value) || 0)).padStart(2, '0');
+  const cell = (blockKey, field, count, key, color) => editable
+    ? `<td><input type="text" inputmode="numeric" pattern="[0-9]*" data-finstats-block="${esc(blockKey)}" data-finstats-field="${esc(field)}" data-finstats-gft="${key}" value="${padCount(count)}" style="width:100%;box-sizing:border-box;text-align:center;border:1px solid #cbd5e1;padding:2px;color:${color};font-weight:700"></td>`
+    : `<td style="color:${color};font-weight:700">${padCount(count)}</td>`;
+  const groupCells = (blockKey, field, counts, edi = false) => {
+    const order = edi ? [['g', '#0f172a'], ['f', '#dc2626'], ['t', '#16a34a']]
+      : [['f', '#dc2626'], ['g', '#0f172a'], ['t', '#16a34a']];
+    return order.map(([key, color]) => cell(blockKey, field, counts?.[key], key, color)).join('');
+  };
+  const body = indicators.map(([field, label]) => `
+    <tr>
+      <th scope="row">${esc(label)}</th>
+      ${rowsByGroup.map(group => groupCells(group.key, field, stats[group.key][field])).join('')}
+      ${groupCells('edf', field, stats.edf[field], true)}
+      <td class="closing-observation"></td>
+    </tr>`).join('');
+  const groups = rowsByGroup.map(group => `
+    <th colspan="3" style="border:1px solid #334155;background:#e2e8f0">${group.label}</th>`).join('')
+    + '<th colspan="3" style="border:1px solid #334155;background:#e2e8f0">Les élèves EDI</th>';
+  const subHeaders = rowsByGroup.map(() => `
+    <th style="color:#dc2626">Filles</th><th>Garçons</th><th style="color:#16a34a">Total</th>`).join('')
+    + '<th>Garçons</th><th style="color:#dc2626">Filles</th><th style="color:#16a34a">Total</th>';
+  const teachers = teacherSigners.length ? teacherSigners : (teacherName
+    ? [{ full_name: teacherName, signature_url: teacherSignatureUrl }]
+    : []);
+  const signBlock = (title, content) => `
+    <div class="fin-annee-signature">
+      <div class="fin-annee-signature-title">${esc(title)}</div>
+      <div class="fin-annee-signature-content">${content || ''}</div>
+    </div>`;
+  const teacherSignatures = signaturePeopleHTML(teachers);
+  const directorSignature = signatureStackHTML({
+    name: directorName,
+    signatureUrl: directorSignatureUrl,
+    stamp: directorStampHTML,
+    style: 'min-height:30mm;justify-content:flex-end;'
+  });
+  const chefSignature = signatureStackHTML({
+    name: chefName,
+    signatureUrl: chefSignatureUrl,
+    stamp: chefStampHTML,
+    style: 'min-height:30mm;justify-content:flex-end;'
+  });
+  return `
+  <div class="fin-annee-stats-sheet fin-annee-closing-sheet landscape-sheet" id="${esc(idPrefix)}Sheet" style="${pageBreakBefore ? 'page-break-before:always;break-before:page;' : ''}background:#fff;color:#0f172a;padding:6mm;font-size:10px">
+    <style>
+      @page finAnneeStats { size: A4 landscape; margin: 5mm; }
+      .fin-annee-stats-sheet { page: finAnneeStats; }
+      .fin-annee-closing-sheet { width:100%; min-height:200mm; box-sizing:border-box; display:flex; flex-direction:column; background:#fff; }
+      .fin-annee-closing-sheet table { width:100%; border-collapse:collapse; table-layout:fixed; }
+      .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { border:1px solid #334155; padding:4px 3px; word-break:break-word; text-align:center; }
+      .fin-annee-closing-sheet thead th { font-size:9px; }
+      .fin-annee-closing-sheet tbody th { width:20%; text-align:left; font-weight:600; }
+      .fin-annee-closing-sheet .closing-observation { width:10%; }
+      .fin-annee-signatures { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-top:auto; padding-top:14px; align-items:end; }
+      .fin-annee-signature { min-height:34mm; text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; }
+      .fin-annee-signature-title { min-height:1.2em; font-weight:700; margin-bottom:4px; }
+      .fin-annee-signature-content { min-height:30mm; display:flex; align-items:flex-end; justify-content:center; width:100%; }
+      .fin-annee-signature-content .digital-signature-people { display:flex;justify-content:center;gap:4px;flex-wrap:wrap; }
+      .fin-annee-signature-content .blue-circular-stamp { width:26mm !important;height:26mm !important;min-width:26mm !important;min-height:26mm !important; }
+      @media print {
+        .fin-annee-closing-sheet { min-height:200mm !important; break-inside:avoid !important; page-break-inside:avoid !important; }
+        .fin-annee-closing-sheet[style*="page-break-before"] { break-before:page !important; page-break-before:always !important; }
+        .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { padding:3px 2px !important; }
+        .fin-annee-closing-sheet input { border:0 !important; background:transparent !important; appearance:none; }
+      }
+    </style>
+    <div style="text-align:right;font-size:8px;line-height:1.2;max-width:100%;margin-bottom:8px">
+      DM : Déficience Motrice ; DA : Déficience Auditive ; DV : Déficience Visuelle ; TL : Trouble de Langage ; DI : Déficience Intellectuelle ; Al : Albinos ; P : Poly handicap ; N : Nanisme, petite taille ; E : Épilepsie ; D : Drépanocytose ; A : Autres
+    </div>
+    <div style="text-align:center;font-size:18px;font-weight:900;letter-spacing:.3px;margin:0 0 10px">TABLEAU RÉCAPITULATIF</div>
+    <div class="table-wrap" style="overflow:visible">
+      <table>
+        <thead>
+          <tr>
+            <th rowspan="2" style="text-align:left">Rubriques</th>
+            ${groups}
+            <th rowspan="2">Observations</th>
+          </tr>
+          <tr style="background:#f8fafc">${subHeaders}</tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+    <div class="fin-annee-signatures">
+      ${signBlock('Le conseil des enseignants', teacherSignatures)}
+      ${signBlock("Le Directeur d'école", directorSignature)}
+      ${signBlock('Le Chef de la Circonscription', chefSignature)}
+    </div>
+  </div>`;
+}
+
 export function renderFinAnneeStatsHTML({
   rows, stats: statsIn, schoolName = '', className = '', schoolYear = '',
   directorName = '', teacherName = '', directorStampHTML = '',
@@ -299,7 +425,7 @@ export function renderFinAnneeStatsHTML({
   editable = false, idPrefix = 'finstats', titleScope = ''
 }) {
   const stats = statsIn || computeFinAnneeStats(rows || []);
-  const group = (label) => `<th colspan="3" style="border:1px solid #334155;padding:6px;text-align:center;background:#e2e8f0;font-size:11px">${esc(label)}</th>`;
+  const group = label => `<th colspan="3" style="border:1px solid #334155;padding:6px;text-align:center;background:#e2e8f0;font-size:11px">${esc(label)}</th>`;
   const gftHead = () => `<th style="border:1px solid #334155;padding:4px;text-align:center;color:#0f172a;font-size:10px">G</th><th style="border:1px solid #334155;padding:4px;text-align:center;color:#dc2626;font-size:10px">F</th><th style="border:1px solid #334155;padding:4px;text-align:center;color:#16a34a;font-size:10px">T</th>`;
   const inputCell = (blockKey, field, key, value, color) => {
     if (!editable) return cellGFT(value, color, false);
@@ -309,14 +435,14 @@ export function renderFinAnneeStatsHTML({
     const rowStyle = isGrand ? 'background:#ecfeff;font-weight:800;' : 'font-weight:700;background:#f8fafc;';
     const labelStyle = `border:1px solid #334155;padding:6px;text-align:left;${isGrand ? 'font-weight:900;' : 'font-weight:800;'}`;
     const gft = (field, obj) => editable
-      ? `${inputCell(blockKey,field,'g',obj.g,'#0f172a')}${inputCell(blockKey,field,'f',obj.f,'#dc2626')}${inputCell(blockKey,field,'t',obj.t,'#16a34a')}`
-      : `${cellGFT(obj.g,'#0f172a',isGrand)}${cellGFT(obj.f,'#dc2626',isGrand)}${cellGFT(obj.t,'#16a34a',true)}`;
+      ? `${inputCell(blockKey, field, 'g', obj.g, '#0f172a')}${inputCell(blockKey, field, 'f', obj.f, '#dc2626')}${inputCell(blockKey, field, 't', obj.t, '#16a34a')}`
+      : `${cellGFT(obj.g, '#0f172a', isGrand)}${cellGFT(obj.f, '#dc2626', isGrand)}${cellGFT(obj.t, '#16a34a', true)}`;
     return `<tr style="${rowStyle}">
       <td style="${labelStyle}">${esc(block.label)}</td>
-      ${gft('debut',block.debut)}${gft('fin',block.fin)}${gft('promus',block.promus)}${gft('redoublants',block.redoublants)}${gft('abandons',block.abandons)}${gft('transferts',block.transferts)}${gft('deces',block.deces)}
+      ${gft('debut', block.debut)}${gft('fin', block.fin)}${gft('promus', block.promus)}${gft('redoublants', block.redoublants)}${gft('abandons', block.abandons)}${gft('transferts', block.transferts)}${gft('deces', block.deces)}
     </tr>`;
   };
-  const body = `${blockLine('classe',stats.classe)}${blockLine('handicap',stats.handicap)}${blockLine('edf',stats.edf)}${blockLine('total',stats.total,true)}`;
+  const body = `${blockLine('classe', stats.classe)}${blockLine('handicap', stats.handicap)}${blockLine('edf', stats.edf)}${blockLine('total', stats.total, true)}`;
   const signBlock = (title, name, url) => `
     <div style="flex:1;text-align:center">
       <div style="font-weight:700;margin-bottom:6px">${esc(title)}</div>

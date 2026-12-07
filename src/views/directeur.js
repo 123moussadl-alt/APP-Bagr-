@@ -52,7 +52,7 @@ import {
 } from '../utils/tableau-synoptique.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
-  loadFinAnneeState, renderFinAnneeStatsHTML, readStatsOverridesFromDOM, applyStatsOverrides
+  loadFinAnneeState, renderFinAnneeClosingSheetHTML, readStatsOverridesFromDOM, applyStatsOverrides
 } from '../utils/fin-annee.js';
 import {
   agentMonths, computeAgentMonthlyRows, formatISODate, getAgentEmployment, getAgentFunction, getAgentNameParts,
@@ -2189,13 +2189,14 @@ export function setupDirecteur(container, state, render, supabase) {
     const wrap = viewContainer.querySelector('#dirFinAnneeReport');
     if (!wrap) return;
     const stats = applyStatsOverrides(bilanFinAnneeStats, bilanFinAnneeOverrides);
-    wrap.innerHTML = renderFinAnneeStatsHTML({
+    wrap.innerHTML = renderFinAnneeClosingSheetHTML({
       stats,
       schoolName: bilanSchoolName || state.profile?.ecole_nom || '',
       className: classLabelFin || "Toute l'?cole",
       schoolYear: state.activeSchoolYear || '',
       directorName: actualProfile?.full_name || '',
       teacherName: '',
+      directorStampHTML: directorStampSVG,
       directorSignatureUrl: signatureUrlForProfile(actualProfile),
       editable: true,
       idPrefix: 'dirFinAnnee'

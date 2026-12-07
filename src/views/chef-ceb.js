@@ -7,7 +7,7 @@ import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } 
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
-import { loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
+import { directorStampContext, loadStampMetadata, stampHTMLForProfile } from '../utils/stamp.js';
 import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import {
@@ -16,7 +16,7 @@ import {
 } from '../utils/synthese.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, aggregateFinAnneeStats, exportFinAnneeStatsXLSX,
-  loadFinAnneeState, renderFinAnneeStatsHTML, readStatsOverridesFromDOM, applyStatsOverrides
+  loadFinAnneeState, renderFinAnneeClosingSheetHTML, readStatsOverridesFromDOM, applyStatsOverrides
 } from '../utils/fin-annee.js';
 import { getStudentAnnual } from '../utils/stats.js';
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
@@ -642,10 +642,18 @@ export function setupChefCEB(container, state, render, supabase) {
     finAnneeStats = aggregateFinAnneeStats(classResults.flat());
     const stats = applyStatsOverrides(finAnneeStats, finAnneeOverrides);
     const schoolName = schoolFilter === '__all__' ? 'Toute la CEB de Bagré' : (targetSchools[0]?.name || '');
-    wrap.innerHTML = renderFinAnneeStatsHTML({
+    const directorContext = schoolFilter === '__all__' ? {} : await directorStampContext(supabase, {
+      schoolId: schoolFilter,
+      schoolName
+    });
+    wrap.innerHTML = renderFinAnneeClosingSheetHTML({
       stats, schoolName, className: schoolFilter === '__all__' ? 'Toutes les classes' : 'Toutes les classes de l\'école',
-      schoolYear: state.activeSchoolYear || '', directorName: actualProfile?.full_name || '',
-      teacherName: '', directorSignatureUrl: signatureUrlForProfile(actualProfile),
+      schoolYear: state.activeSchoolYear || '',
+      directorName: directorContext.profile?.full_name || '',
+      directorStampHTML: directorContext.stampHTML || '',
+      directorSignatureUrl: directorContext.signatureUrl || '',
+      chefName: actualProfile?.full_name || '',
+      chefStampHTML: chefStamp, chefSignatureUrl: signatureUrlForProfile(actualProfile),
       editable: true, idPrefix: 'chefFinAnnee'
     });
   }

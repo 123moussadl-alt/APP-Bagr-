@@ -9,7 +9,7 @@ import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows 
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
-  loadFinAnneeState, renderFinAnneeStatsHTML, saveFinAnneeState, setStudentDecision, setStudentCCEBDecision, setStudentFlag,
+  loadFinAnneeState, renderFinAnneeClosingSheetHTML, saveFinAnneeState, setStudentDecision, setStudentCCEBDecision, setStudentFlag,
   computeStudentScolarite, getHandicapCode
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
@@ -192,6 +192,8 @@ export function setupTitulaire(container, state, render, supabase) {
   let currentAnnualBulletinDirector = '';
   let currentPropRows = [];
   let currentPropSchoolName = '';
+  let currentPropClosingHTML = '';
+  let currentPropClosingContext = {};
   let finAnneeTab = 'liste';
   let finAnneeState = { decisions: {}, flags: {} };
   let currentSynthese = null;
@@ -1839,6 +1841,19 @@ export function setupTitulaire(container, state, render, supabase) {
     return age >= 0 ? String(age) : '';
   }
 
+  function renderPropClosingHTML(pageBreakBefore = true) {
+    if (!currentClass) {
+      currentPropClosingHTML = '';
+      return '';
+    }
+    currentPropClosingHTML = renderFinAnneeClosingSheetHTML({
+      rows: currentPropRows,
+      ...currentPropClosingContext,
+      pageBreakBefore
+    });
+    return currentPropClosingHTML;
+  }
+
   function propSheetsHTML(rows, cls, editable = false) {
     const list = rows || [];
     const nextClass = finAnneeNextClass(cls);
@@ -2039,15 +2054,11 @@ export function setupTitulaire(container, state, render, supabase) {
         </tbody>
       </table>
       </div>
-      ${pageIndex === totalPages - 1
-        ? `<div style="display:flex;justify-content:flex-end;margin-top:auto;padding-top:16px">
-            ${signatureBlockHTML('Le titulaire de la classe', [actualProfile], state.profile?.full_name || '')}
-          </div>`
-        : ''}
       ${pageFooterHTML(pageIndex + 1, totalPages)}
       </div>
       `).join('')}
-      </div>`;
+      </div>
+      ${currentPropClosingHTML}`;
   }
 
   async function loadAnnualData(cls) {
@@ -2129,20 +2140,42 @@ export function setupTitulaire(container, state, render, supabase) {
     currentAnnualRows = await loadAnnualData(cls);
     finAnneeState = loadFinAnneeState(cls.id);
     currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState, { nextClass: finAnneeNextClass(cls) });
-    const teacherSigners = [actualProfile].filter(Boolean);
-    const statsHTML = renderFinAnneeStatsHTML({
-      rows: currentPropRows,
+    const teacherResult = await fetchClassTeacherProfiles(supabase, cls.id, cls);
+    if (teacherResult.error) throw teacherResult.error;
+    let teacherSigners = (teacherResult.data || []).map(link => link.profiles).filter(Boolean);
+    if (!teacherSigners.length && cls.titulaire_id) {
+      const { data: teacher, error } = await supabase.from('profiles')
+        .select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle();
+      if (error) throw error;
+      if (teacher) teacherSigners = [teacher];
+    }
+    if (!teacherSigners.length && actualProfile.full_name && (
+      actualProfile.role === 'titulaire'
+      || String(actualProfile.class_id || actualProfile.classe_id || '') === String(cls.id)
+    )) teacherSigners = [actualProfile];
+    const directorContext = await directorStampContext(supabase, {
+      schoolId: cls.school_id || '',
+      schoolName: currentPropSchoolName
+    });
+    const directorProfile = directorContext.profile || (actualProfile.role === 'directeur' ? actualProfile : null);
+    currentPropClosingContext = {
       schoolName: currentPropSchoolName || state.profile?.ecole_nom || '',
       className: classLabel(cls),
       schoolYear: cls.year || state.activeSchoolYear || '',
-      directorName: '',
-      teacherName: (state.profile && state.profile.full_name) || '',
-      directorStampHTML: '',
-      directorSignatureUrl: '',
-      teacherSignatureUrl: signatureUrlForProfile(actualProfile),
+      directorName: directorProfile?.full_name || '',
+      directorStampHTML: directorContext.stampHTML || (directorProfile ? stampHTMLForProfile(directorProfile, currentPropSchoolName) : ''),
+      directorSignatureUrl: directorContext.signatureUrl || (directorProfile ? signatureUrlForProfile(directorProfile) : ''),
+      teacherSigners,
       editable: false,
-      idPrefix: 'titFinAnnee'
+      idPrefix: 'titClosing'
+    };
+    const statsHTML = renderFinAnneeClosingSheetHTML({
+      rows: currentPropRows,
+      ...currentPropClosingContext,
+      idPrefix: 'titFinAnnee',
+      pageBreakBefore: false
     });
+    renderPropClosingHTML(true);
     viewContainer.innerHTML = `
       <div class="card">
         <div class="no-print" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
@@ -4935,6 +4968,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'csv-annual-bulletins') exportAnnualBulletinsCSV();
     else if (action === 'preview-prop') {
       syncFinAnneeRowsFromUI();
+      renderPropClosingHTML(true);
       if (currentClass) openPreview({ title: 'Aperçu de la liste nominative', html: propSheetsHTML(currentPropRows, currentClass, false), onPrint: () => window.print(), onCSV: exportPropCSV });
     }
     else if (action === 'csv-prop') exportPropCSV();
@@ -5038,16 +5072,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       syncFinAnneeRowsFromUI();
       const statsWrap = viewContainer.querySelector('#finAnneeStatsSheetWrap');
       if (statsWrap && currentClass) {
-        statsWrap.innerHTML = renderFinAnneeStatsHTML({
+        statsWrap.innerHTML = renderFinAnneeClosingSheetHTML({
           rows: currentPropRows,
-          schoolName: currentPropSchoolName || state.profile?.ecole_nom || '',
-          className: classLabel(currentClass),
-          schoolYear: currentClass.year || state.activeSchoolYear || '',
-          teacherName: (state.profile && state.profile.full_name) || '',
-          teacherSignatureUrl: signatureUrlForProfile(actualProfile),
-          editable: false,
-          idPrefix: 'titFinAnnee'
+          ...currentPropClosingContext,
+          idPrefix: 'titFinAnnee',
+          pageBreakBefore: false
         });
+        renderPropClosingHTML(true);
       }
       return;
     }
