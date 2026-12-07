@@ -9,6 +9,7 @@ import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js'
 import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
+import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
   renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary
 } from '../utils/synthese.js';
@@ -120,6 +121,20 @@ export function setupEncadreur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-action="fs-synth-pdf"]') || e.target.closest('[data-action="fs-synth-print"]')) {
+      openBilanTrimestrielPrintWindow(
+        viewContainer.querySelector('#fsSheet'),
+        `BILAN Trimestriel T${viewContainer.querySelector('#fsTerm')?.value || '1'}`
+      );
+      return;
+    }
+    if (e.target.closest('[data-action="enc-school-synth-pdf"]') || e.target.closest('[data-action="enc-school-synth-print"]')) {
+      openBilanTrimestrielPrintWindow(
+        viewContainer.querySelector('#encSynthSheet'),
+        `BILAN Trimestriel T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}`
+      );
+      return;
+    }
     if (e.target.closest('[data-action="preview-quarterly-synth"]')) {
       previewCurrentEncQuarterly();
       return;
@@ -660,11 +675,11 @@ export function setupEncadreur(container, state, render, supabase) {
     }));
   }
 
-  async function loadPaiForEncadreur(classId, term, schoolId) {
+  async function loadPaiForEncadreur(classId, term, schoolId, schoolYear = state.activeSchoolYear || '') {
     try {
       return await loadPaiRecord(supabase, classId, term, {
         schoolId,
-        schoolYear: state.activeSchoolYear || ''
+        schoolYear
       });
     } catch (error) {
       console.error('Impossible de charger le PAI pour l’Encadreur.', error);
@@ -686,7 +701,7 @@ export function setupEncadreur(container, state, render, supabase) {
     openPreview({
       title: 'Fiche Synthèse Trimestrielle — T' + term,
       html: previewSheet.innerHTML,
-      onPrint: printPage,
+      onPrint: () => openBilanTrimestrielPrintWindow(sheet, `BILAN Trimestriel T${term}`),
       onCSV: exportCurrentEncQuarterlyCSV
     });
   }
@@ -717,14 +732,17 @@ export function setupEncadreur(container, state, render, supabase) {
       ['Classe', formatClassName(cls)],
       ['Effectif inscrit — Garçons / Filles / Total', boys, girls, list.length],
       [],
-      ['Matière', 'G ayant la moyenne', '% G', 'F ayant la moyenne', '% F', 'Total ayant la moyenne', '% Total'],
+      ['Matière', 'G ≥ 5', 'G < 5', '% G', 'F ≥ 5', 'F < 5', '% F', 'Total ≥ 5', 'Total < 5', '% Total'],
       ...subjectRows.map(row => [
         row.name,
-        row.bPass + '/' + row.bComp,
+        row.bPass,
+        row.bFail,
         formatPct(row.pctG),
-        row.gPass + '/' + row.gComp,
+        row.gPass,
+        row.gFail,
         formatPct(row.pctF),
-        row.tPass + '/' + row.tComp,
+        row.tPass,
+        row.tFail,
         formatPct(row.pctT)
       ]),
       [],
@@ -763,11 +781,14 @@ export function setupEncadreur(container, state, render, supabase) {
     }, (data, meta) => {
       if (activeEncView !== 'fiche-synthese') return;
       const classes = data || [];
-      const selectedSchool = schools.some(s => s.id === previousSchool) ? previousSchool : '';
-      const schoolClasses = classes.filter(c => !selectedSchool || c.school_id === selectedSchool);
-      selectedClass = schoolClasses.some(c => c.id === previousClass) ? previousClass : '';
+      const selectedSchool = schools.some(s => String(s.id) === String(previousSchool)) ? previousSchool : '';
+      const schoolClasses = selectedSchool
+        ? classes.filter(c => String(c.school_id) === String(selectedSchool))
+        : [];
+      selectedClass = schoolClasses.some(c => String(c.id) === String(previousClass)) ? previousClass : '';
       viewContainer.innerHTML = `
         <div class="card">
+          <style>${BILAN_FIXED_SHEET_CSS}</style>
           <h3>Fiche Synthèse Trimestrielle</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">
@@ -779,14 +800,14 @@ export function setupEncadreur(container, state, render, supabase) {
             </div>
             <div class="form-group" style="margin:0;min-width:220px">
               <label>Classe</label>
-              <select id="fsClass">
+              <select id="fsClass"${selectedSchool ? '' : ' disabled'}>
                 <option value="">-- Choisir une classe --</option>
                 ${schoolClasses.map(c => `<option value="${esc(c.id)}" ${selectedClass === c.id ? 'selected' : ''}>${esc(formatClassName(c))}</option>`).join('')}
               </select>
             </div>
             <div class="form-group" style="margin:0;min-width:150px">
               <label>Trimestre</label>
-              <select id="fsTerm">
+              <select id="fsTerm"${selectedClass ? '' : ' disabled'}>
                 <option value="1" ${previousTerm === '1' ? 'selected' : ''}>1er Trimestre</option>
                 <option value="2" ${previousTerm === '2' ? 'selected' : ''}>2e Trimestre</option>
                 <option value="3" ${previousTerm === '3' ? 'selected' : ''}>3e Trimestre</option>
@@ -796,7 +817,7 @@ export function setupEncadreur(container, state, render, supabase) {
             <button class="btn" data-action="csv-quarterly-synth" style="margin-bottom:2px">📥 Exporter en Excel</button>
             <button class="btn" data-action="fs-synth-pdf" style="margin-bottom:2px">📄 Exporter en PDF</button>
             <button class="btn secondary" data-action="fs-synth-word" style="margin-bottom:2px">📝 Exporter en Word (.doc)</button>
-            <button class="btn secondary" onclick="window.print()" style="margin-bottom:2px">🖨️ Imprimer</button>
+            <button class="btn secondary" data-action="fs-synth-print" style="margin-bottom:2px">🖨️ Imprimer</button>
           </div>
         </div>
         <div class="card" style="margin-top:16px">
@@ -806,20 +827,17 @@ export function setupEncadreur(container, state, render, supabase) {
       const fsClass = viewContainer.querySelector('#fsClass');
       const fsTerm = viewContainer.querySelector('#fsTerm');
       if (fsSchool) fsSchool.addEventListener('change', renderEncFicheSynthese);
-      if (fsClass) fsClass.addEventListener('change', renderFsSheet);
+      if (fsClass) fsClass.addEventListener('change', () => {
+        if (fsTerm) fsTerm.disabled = !fsClass.value;
+        renderFsSheet();
+      });
       if (fsTerm) fsTerm.addEventListener('change', renderFsSheet);
-      wirePDFExportButton(
-        viewContainer.querySelector('[data-action="fs-synth-pdf"]'),
-        () => viewContainer.querySelector('#fsSheet'),
-        () => `fiche_synthese_T${viewContainer.querySelector('#fsTerm')?.value || '1'}.pdf`,
-        { orientation: 'landscape', format: 'a4', margin: 7 }
-      );
       wireWordExportButton(
         viewContainer.querySelector('[data-action="fs-synth-word"]'),
         () => viewContainer.querySelector('#fsSheet'),
         () => `fiche_synthese_T${viewContainer.querySelector('#fsTerm')?.value || '1'}.doc`,
         'Fiche Synthèse Trimestrielle',
-        { orientation: 'landscape' }
+        { orientation: 'portrait' }
       );
     });
     if (selectedClass) await renderFsSheet();
@@ -831,7 +849,9 @@ export function setupEncadreur(container, state, render, supabase) {
     const sheetEl = viewContainer.querySelector('#fsSheet');
     if (!sheetEl) return;
     if (!classId) { currentEncQuarterly = null; currentEncQuarterlySheetId = null; sheetEl.innerHTML = '<p style="color:#64748b">Sélectionnez une classe.</p>'; return; }
-    const key = cacheKey('synthese', { sheet: 'enc_fs', classId, term });
+    const key = cacheKey('synthese', {
+      sheet: 'enc_fs', classId, term, schoolYear: state.activeSchoolYear || ''
+    });
     await swrQuery(key, async () => {
       try {
         const { data: cls } = await supabase.from('classes').select('*').eq('id', classId).single();
@@ -844,7 +864,7 @@ export function setupEncadreur(container, state, render, supabase) {
           cls.school_id ? supabase.from('schools').select('name').eq('id', cls.school_id).single() : Promise.resolve({ data: null }),
           fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
           fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
-          Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id)),
+          Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id, cls.year || cls.annee_scolaire || state.activeSchoolYear || '')),
           supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
         ]);
         const students = sortStudents(studentsRes.data || []);
@@ -866,7 +886,8 @@ export function setupEncadreur(container, state, render, supabase) {
           loadEffectifs(supabase, classId, term, computeEffectifDefaults(students, notes, term)),
           directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName }).catch(() => ({})),
           fetchBilanAttendanceRate(supabase, {
-            classId, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students
+            classId, schoolId: cls.school_id,
+            schoolYear: cls.year || cls.annee_scolaire || state.activeSchoolYear, cls, students
           }).then(rate => ({ rate })).catch(() => ({ rate: null }))
         ]);
         return {
@@ -914,14 +935,15 @@ export function setupEncadreur(container, state, render, supabase) {
         cls, schoolName, students, subjects, notes, term: termValue, pai: data.pai, effectifs: data.effectifs
       };
       currentEncQuarterlySheetId = 'fsSheet';
-      target.innerHTML = renderBilanTrimestrielHTML({
+      target.innerHTML = `<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({
         schoolName, cls, students, subjects, notes, term: termValue, pai: data.pai,
         teacherNames: teacherSigners.map(person => person.full_name), teacherSigners,
         conseilByClass: data.conseilByClass || {}, visaDirecteur, visaDirecteurSignatureUrl,
         directorStampSVG: directorCtx.stampHTML, directorName: directorCtx.profile ? directorCtx.profile.full_name : '',
         effectifs: data.effectifs, editable: false, activeSchoolYear: state.activeSchoolYear,
         attendanceRate: data.attendanceRate
-      });
+      })}</div></div>`;
+      centerBilanClassHeading(target);
     });
   }
 
@@ -1034,6 +1056,7 @@ export function setupEncadreur(container, state, render, supabase) {
         </div>
 
         <div class="card" style="margin-top:16px">
+          <style>${BILAN_FIXED_SHEET_CSS}</style>
           <h3>Fiche Synthèse Trimestrielle — ${esc(school.name)}</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">
@@ -1055,7 +1078,7 @@ export function setupEncadreur(container, state, render, supabase) {
             <button class="btn" data-action="csv-quarterly-synth" style="margin-bottom:2px">📥 Exporter en Excel</button>
             <button class="btn" data-action="enc-school-synth-pdf" style="margin-bottom:2px">📄 Exporter en PDF</button>
             <button class="btn secondary" data-action="enc-school-synth-word" style="margin-bottom:2px">📝 Exporter en Word (.doc)</button>
-            <button class="btn secondary" onclick="window.print()" style="margin-bottom:2px">🖨️ Imprimer</button>
+            <button class="btn secondary" data-action="enc-school-synth-print" style="margin-bottom:2px">🖨️ Imprimer</button>
           </div>
           <div id="encSynthSheet" style="margin-top:12px">
             <p style="color:#64748b">Sélectionnez une classe pour afficher la fiche de synthèse.</p>
@@ -1064,18 +1087,12 @@ export function setupEncadreur(container, state, render, supabase) {
 
         </div>
       `;
-      wirePDFExportButton(
-        viewContainer.querySelector('[data-action="enc-school-synth-pdf"]'),
-        () => viewContainer.querySelector('#encSynthSheet'),
-        () => `fiche_synthese_${selectedSchoolId || 'ecole'}_T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}.pdf`,
-        { orientation: 'landscape', format: 'a4', margin: 7 }
-      );
       wireWordExportButton(
         viewContainer.querySelector('[data-action="enc-school-synth-word"]'),
         () => viewContainer.querySelector('#encSynthSheet'),
         () => `fiche_synthese_${selectedSchoolId || 'ecole'}_T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}.doc`,
         'Fiche Synthèse Trimestrielle',
-        { orientation: 'landscape' }
+        { orientation: 'portrait' }
       );
     });
   }
@@ -1178,7 +1195,9 @@ export function setupEncadreur(container, state, render, supabase) {
     const sheetEl = viewContainer.querySelector('#encSynthSheet');
     if (!sheetEl) return;
     if (!classId) { currentEncQuarterly = null; currentEncQuarterlySheetId = null; sheetEl.innerHTML = '<p style="color:#64748b">Sélectionnez une classe.</p>'; return; }
-    const key = cacheKey('synthese', { sheet: 'enc_synthese', classId, term });
+    const key = cacheKey('synthese', {
+      sheet: 'enc_synthese', classId, term, schoolYear: state.activeSchoolYear || ''
+    });
     await swrQuery(key, async () => {
       try {
         const { data: cls } = await supabase.from('classes').select('*').eq('id', classId).single();
@@ -1190,7 +1209,7 @@ export function setupEncadreur(container, state, render, supabase) {
           cls.school_id ? supabase.from('schools').select('name').eq('id', cls.school_id).single() : Promise.resolve({ data: null }),
           fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
           fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
-          Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id)),
+          Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id, cls.year || cls.annee_scolaire || state.activeSchoolYear || '')),
           supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
         ]);
         const students = sortStudents(studentsRes.data || []);
@@ -1211,7 +1230,8 @@ export function setupEncadreur(container, state, render, supabase) {
           loadEffectifs(supabase, classId, term, computeEffectifDefaults(students, notes, term)),
           directorStampContext(supabase, { schoolId: cls.school_id, name: visaDirecteur, schoolName }).catch(() => ({})),
           fetchBilanAttendanceRate(supabase, {
-            classId, schoolId: cls.school_id, schoolYear: state.activeSchoolYear, cls, students
+            classId, schoolId: cls.school_id,
+            schoolYear: cls.year || cls.annee_scolaire || state.activeSchoolYear, cls, students
           }).then(rate => ({ rate })).catch(() => ({ rate: null }))
         ]);
         return {
@@ -1260,14 +1280,15 @@ export function setupEncadreur(container, state, render, supabase) {
         cls, schoolName, students, subjects, notes, term: termValue, pai: data.pai, effectifs: data.effectifs
       };
       currentEncQuarterlySheetId = 'encSynthSheet';
-      target.innerHTML = renderBilanTrimestrielHTML({
+      target.innerHTML = `<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({
         schoolName, cls, students, subjects, notes, term: termValue, pai: data.pai,
         teacherNames: teacherSigners.map(person => person.full_name), teacherSigners,
         conseilByClass: data.conseilByClass || {}, visaDirecteur, visaDirecteurSignatureUrl,
         directorStampSVG: directorCtx.stampHTML, directorName: directorCtx.profile ? directorCtx.profile.full_name : '',
         effectifs: data.effectifs, editable: false, activeSchoolYear: state.activeSchoolYear,
         attendanceRate: data.attendanceRate
-      });
+      })}</div></div>`;
+      centerBilanClassHeading(target);
     });
   }
 

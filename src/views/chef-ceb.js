@@ -3,6 +3,7 @@ import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents, studentFullName } from '../utils/students.js';
 import { downloadXLSX, printPage } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
+import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
@@ -180,7 +181,7 @@ export function setupChefCEB(container, state, render, supabase) {
   }
 
   async function renderFiches() {
-    try { await loadSchools(); const classes = await loadClasses(); viewContainer.innerHTML = `${selectionControls({ term: true })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`; fillClasses(classes); await renderBilan(); } catch (error) { viewContainer.innerHTML = errorCard(error); }
+    try { await loadSchools(); const classes = await loadClasses(); viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}</style>${selectionControls({ term: true })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`; fillClasses(classes); await renderBilan(); } catch (error) { viewContainer.innerHTML = errorCard(error); }
   }
   async function renderBilan() {
     const target = viewContainer.querySelector('#chefFicheSheet'); if (!target) return;
@@ -198,6 +199,7 @@ export function setupChefCEB(container, state, render, supabase) {
       ]);
       const queryError = classR.error || studentsR.error || subjectsR.error || notesR.error || directorR.error || configsR.error; if (queryError) throw queryError;
       const cls = classR.data;
+      const schoolYear = cls.year || cls.annee_scolaire || scope.year || '';
       const students = sortStudents(studentsR.data || []);
       const notes = notesR.data || [];
       const director = directorR.data;
@@ -207,13 +209,13 @@ export function setupChefCEB(container, state, render, supabase) {
         fetchSchoolConseilByClass(supabase, cls.school_id || scope.schoolId).catch(() => ({})),
         loadPaiRecord(supabase, scope.classId, scope.term, {
           schoolId: cls.school_id || scope.schoolId,
-          schoolYear: scope.year || ''
+          schoolYear
         }),
         director ? loadStampMetadata(supabase, director.id).catch(() => ({})) : Promise.resolve({}),
         loadEffectifs(supabase, scope.classId, scope.term, computeEffectifDefaults(students, notes, scope.term)),
         fetchBilanAttendanceRate(supabase, {
           classId: scope.classId, schoolId: cls.school_id || scope.schoolId,
-          schoolYear: scope.year, cls, students
+          schoolYear, cls, students
         }).catch(() => null)
       ]);
       if (linksR.error) throw linksR.error;
@@ -240,7 +242,8 @@ export function setupChefCEB(container, state, render, supabase) {
         ? stampHTMLForProfile({ ...director, ...directorMetadata, role: 'directeur' }, schoolName)
         : '';
       currentFiche = { schoolName, cls, students, subjects, notes, term, pai, teachers, effectifs };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director ? signatureUrlForProfile(director) : '', directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}`;
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: director ? signatureUrlForProfile(director) : '', directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;
+      centerBilanClassHeading(target);
       wireEffectifsInputs({
         container: target,
         classId: scope.classId,
@@ -267,12 +270,12 @@ export function setupChefCEB(container, state, render, supabase) {
       ['École', schoolName],
       ['Classe', className],
       ['Trimestre', `T${term}`],
-      ['Année scolaire', state.activeSchoolYear || ''],
+      ['Année scolaire', cls.year || cls.annee_scolaire || state.activeSchoolYear || ''],
       ['Enseignant(s)', teachers.map(p => p.full_name).filter(Boolean).join(', ') || '—'],
       [],
-      ['Matière', 'Barème', 'Composants G', 'Réussis G', 'Composants F', 'Réussis F', 'Total composé', 'Total réussis', '% G', '% F', '% T'],
+      ['Matière', 'Barème', 'Composants G', 'G ≥ 5', 'G < 5', 'Composants F', 'F ≥ 5', 'F < 5', 'Total composé', 'Total ≥ 5', 'Total < 5', '% G', '% F', '% T'],
       ...subjectRows.map(row => [
-        row.name, row.max, row.bComp, row.bPass, row.gComp, row.gPass, row.tComp, row.tPass,
+        row.name, row.max, row.bComp, row.bPass, row.bFail, row.gComp, row.gPass, row.gFail, row.tComp, row.tPass, row.tFail,
         formatPct(row.pctG), formatPct(row.pctF), formatPct(row.pctT)
       ])
     ];
@@ -667,7 +670,7 @@ export function setupChefCEB(container, state, render, supabase) {
     if (!button) return;
     try {
       const action = button.dataset.action;
-      if (action === 'fiche-print') printSheet('#chefFicheSheet', 'BILAN Trimestriel');
+      if (action === 'fiche-print') openBilanTrimestrielPrintWindow(viewContainer.querySelector('#chefFicheSheet'), `BILAN Trimestriel T${selectedTerm}`);
       else if (action === 'fiche-excel') exportFicheExcel();
       else if (action === 'register-mode') { registerMode = button.dataset.mode === 'monthly' ? 'monthly' : 'daily'; await renderRegistres(); }
       else if (action === 'register-print') printSheet('#chefRegisterSheet', registerMode === 'daily' ? "Registre d'appel journalier" : "Fiche d'arrêt mensuel");

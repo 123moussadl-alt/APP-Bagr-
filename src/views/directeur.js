@@ -11,7 +11,7 @@ import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExpo
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
-import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
+import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
@@ -359,7 +359,9 @@ export function setupDirecteur(container, state, render, supabase) {
         if (report) openPreview({
           title: 'Bilan et Synthèse des Trimestres',
           html: report.outerHTML,
-          onPrint: printPage,
+          onPrint: selectedBilanClassId !== 'all'
+            ? () => openBilanTrimestrielPrintWindow(report, `BILAN Trimestriel T${selectedBilanTerm}`)
+            : printPage,
           onCSV: exportBilansCSV
         });
       }
@@ -2054,7 +2056,9 @@ export function setupDirecteur(container, state, render, supabase) {
 
   async function renderBilans() {
     const sid = schoolId();
-    await swrQuery(cacheKey('synthese', { sheet: 'dir_bilans', school_id: sid }), async () => {
+    await swrQuery(cacheKey('synthese', {
+      sheet: 'dir_bilans', school_id: sid, school_year: state.activeSchoolYear || ''
+    }), async () => {
       const classes = await getClasses();
       const loadClass = async cls => {
         try {
@@ -2148,17 +2152,26 @@ export function setupDirecteur(container, state, render, supabase) {
         <div id="bilansReport" class="landscape-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827;padding:18px;${bilanTab==='fin-annee'?'display:none':''}"></div>
         <div id="dirFinAnneeReport" style="margin-top:16px;${bilanTab==='fin-annee'?'':'display:none'}"></div>
       `;
-      wirePDFExportButton(
-        viewContainer.querySelector('#bilanExportPdf'),
-        () => bilanTab === 'fin-annee' ? viewContainer.querySelector('#dirFinAnneeStatsSheet') : viewContainer.querySelector('#bilansReport'),
-        () => bilanTab === 'fin-annee' ? `Tableau_statistique_fin_annee_directeur.pdf` : `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
-        { orientation: 'landscape', format: 'a4', margin: 10 }
-      );
+      if (bilanTab === 'trimestriel' && selectedBilanEntry) {
+        viewContainer.querySelector('#bilanExportPdf')?.addEventListener('click', () =>
+          openBilanTrimestrielPrintWindow(
+            viewContainer.querySelector('#bilansReport'),
+            `BILAN Trimestriel T${selectedBilanTerm}`
+          )
+        );
+      } else {
+        wirePDFExportButton(
+          viewContainer.querySelector('#bilanExportPdf'),
+          () => bilanTab === 'fin-annee' ? viewContainer.querySelector('#dirFinAnneeStatsSheet') : viewContainer.querySelector('#bilansReport'),
+          () => bilanTab === 'fin-annee' ? `Tableau_statistique_fin_annee_directeur.pdf` : `Bilan_trimestriel_${selectedBilanTerm}_directeur.pdf`,
+          { orientation: 'landscape', format: 'a4', margin: 10 }
+        );
+      }
       if (bilanTab === 'fin-annee') {
         await loadBilanFinAnneeStats();
         renderBilanFinAnnee(classLabelFin);
       } else {
-        renderBilanCards();
+        await renderBilanCards();
         if (selectedBilanEntry) {
           const getSubjectRows = () => {
             const numbers = computeBilanNumbers({
@@ -2254,7 +2267,7 @@ export function setupDirecteur(container, state, render, supabase) {
     return counts;
   }
 
-  function renderBilanCards() {
+  async function renderBilanCards() {
     const report = viewContainer.querySelector('#bilansReport');
     if (!report) return;
     const term = selectedBilanTerm;
@@ -2279,6 +2292,73 @@ export function setupDirecteur(container, state, render, supabase) {
           .filter(row => row.tComp > 0)
       };
     });
+    const selectedEntry = selectedBilanClassId === 'all' ? null
+      : selectedClasses.find(item => String(item.cls.id) === String(selectedBilanClassId));
+    if (selectedEntry) {
+      if (selectedEntry.errors && selectedEntry.errors.length) {
+        report.innerHTML = `<p role="alert" style="color:#b91c1c">${selectedEntry.errors.map(error => esc(error)).join('<br>')}</p>`;
+        return;
+      }
+      const cls = selectedEntry.cls;
+      const classId = cls.id;
+      const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '';
+      const requestedClassId = selectedBilanClassId;
+      report.innerHTML = '<p style="color:#64748b">Chargement de la fiche synthèse…</p>';
+      try {
+        const [teachersResult, conseilByClass, pai, visaResult, directorProfile, attendanceRate] = await Promise.all([
+          fetchClassTeacherProfiles(supabase, classId, cls),
+          fetchSchoolConseilByClass(supabase, cls.school_id || schoolId()),
+          loadPaiRecord(supabase, classId, term, { schoolId: cls.school_id || schoolId(), schoolYear }),
+          supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId),
+          fetchDirectorProfile(supabase, { schoolId: cls.school_id || schoolId() }),
+          fetchBilanAttendanceRate(supabase, {
+            classId, schoolId: cls.school_id || schoolId(), schoolYear, cls, students: selectedEntry.students
+          }).catch(() => null)
+        ]);
+        if (teachersResult.error) throw teachersResult.error;
+        if (visaResult.error) throw visaResult.error;
+        let teacherSigners = (teachersResult.data || []).map(link => link.profiles)
+          .filter(person => person && person.full_name);
+        if (!teacherSigners.length && cls.titulaire_id) {
+          const teacherResult = await supabase.from('profiles')
+            .select('id,full_name,signature_url').eq('id', cls.titulaire_id).maybeSingle();
+          if (teacherResult.error) throw teacherResult.error;
+          if (teacherResult.data) teacherSigners = [teacherResult.data];
+        }
+        const visaDirecteur = (visaResult.data || [])
+          .map(config => config.visa_directeur).find(Boolean) || '';
+        const effectifs = (selectedEntry.effectifsByTerm && selectedEntry.effectifsByTerm[term])
+          || await loadEffectifs(supabase, classId, term, computeEffectifDefaults(selectedEntry.students, selectedEntry.notes, term));
+        if (activeView !== 'bilans' || selectedBilanClassId !== requestedClassId || selectedBilanTerm !== term || !report.isConnected) return;
+        const director = directorProfile
+          || (actualProfile.role === 'directeur' ? actualProfile : null);
+        const directorStamp = director
+          ? stampHTMLForProfile({ ...director, role: 'directeur' }, bilanSchoolName)
+          : directorStampSVG;
+        report.innerHTML = `
+          <div class="fiche-synthese-preview">
+            <div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({
+              schoolName: bilanSchoolName, cls, students: selectedEntry.students,
+              subjects: selectedEntry.subjects, notes: selectedEntry.notes, term, pai,
+              teacherNames: teacherSigners.map(person => person.full_name), teacherSigners,
+              conseilByClass, visaDirecteur,
+              visaDirecteurSignatureUrl: director ? signatureUrlForProfile(director) : '',
+              directorStampSVG: directorStamp,
+              directorName: director?.full_name || '',
+              effectifs, editable: false, activeSchoolYear: schoolYear,
+              attendanceRate
+            })}</div>
+          </div>
+          <style>${BILAN_FIXED_SHEET_CSS}</style>
+        `;
+        centerBilanClassHeading(report.querySelector('#syntheseSheet'));
+      } catch (error) {
+        if (activeView === 'bilans' && selectedBilanClassId === requestedClassId && selectedBilanTerm === term) {
+          report.innerHTML = `<p role="alert" style="color:#b91c1c">Impossible de charger la fiche synthèse : ${esc(error.message || error)}</p>`;
+        }
+      }
+      return;
+    }
     const formatRate = value => value == null ? '—' : formatPct(value);
     const passMetric = group => `${group.passed} <span style="font-weight:400">(${formatRate(group.rate)})</span>`;
     const groups = [
@@ -2393,7 +2473,7 @@ export function setupDirecteur(container, state, render, supabase) {
             fetchSchoolConseilByClass(supabase, classData.cls.school_id || school.id).catch(() => ({})),
             loadPaiRecord(supabase, classId, term, {
               schoolId: classData.cls.school_id || school.id,
-              schoolYear: state.activeSchoolYear || ''
+              schoolYear: classData.cls.year || classData.cls.annee_scolaire || state.activeSchoolYear || ''
             }).then(pai => ({ pai })).catch(error => ({ error })),
             supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId),
             fetchDirectorProfile(supabase, { schoolId: classData.cls.school_id || school.id })
@@ -2414,7 +2494,8 @@ export function setupDirecteur(container, state, render, supabase) {
             loadEffectifs(supabase, classId, term, computeEffectifDefaults(classData.students, classData.notes, term)),
             fetchBilanAttendanceRate(supabase, {
               classId, schoolId: classData.cls.school_id || school.id,
-              schoolYear: state.activeSchoolYear, cls: classData.cls, students: classData.students
+              schoolYear: classData.cls.year || classData.cls.annee_scolaire || state.activeSchoolYear,
+              cls: classData.cls, students: classData.students
             }).then(rate => ({ rate })).catch(() => ({ rate: null }))
           ]);
           return {
@@ -2508,10 +2589,13 @@ const synScopeKey = 'dir';
           conseilByClass: details.conseilByClass || {},
           visaDirecteur: details.visaDirecteur,
           visaDirecteurSignatureUrl: signatureUrlForProfile(directorProfile),
+          directorStampSVG: directorProfile
+            ? stampHTMLForProfile({ ...directorProfile, role: 'directeur' }, school.name)
+            : directorStampSVG,
           directorName: directorProfile?.full_name || '',
           effectifs: classEffectifs,
           editable: false,
-          activeSchoolYear: state.activeSchoolYear,
+          activeSchoolYear: classData.cls.year || classData.cls.annee_scolaire || state.activeSchoolYear,
           attendanceRate: details.attendanceRate
         });
       } else if (details && details.error) {
@@ -2667,22 +2751,13 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td:first-child { width:70% !important; }
             #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td:last-child { width:30% !important; text-align:right !important; }
             #schoolTermSheet .synthese-sheet .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { border:0 !important; border-bottom:1px dotted #475569 !important; }
-            #schoolTermSheet .synthese-sheet .director-stamp-inline,
-            #schoolTermSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { display:none !important; }
             #schoolTermSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
             ${BILAN_FIXED_SHEET_CSS}
           </style>` : ''}</div>
         ${mode === 'class' ? '</div>' : ''}
       `;
       if (mode === 'class') {
-        const syntheseHeader = viewContainer.querySelector('#schoolTermSheet .synthese-header');
-        const classHeading = syntheseHeader && syntheseHeader.children[0]
-          ? syntheseHeader.children[0].querySelector('strong:last-of-type')
-          : null;
-        if (classHeading && syntheseHeader.children[1]) {
-          classHeading.classList.add('synthese-class-heading');
-          syntheseHeader.children[1].append(classHeading);
-        }
+        centerBilanClassHeading(viewContainer.querySelector('#schoolTermSheet'));
       }
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       const orientation = 'portrait';

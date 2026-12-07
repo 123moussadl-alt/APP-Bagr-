@@ -15,7 +15,7 @@ import {
 import { openPreview } from '../utils/preview.js';
 import { pageBreakMarkerHTML, pageFooterHTML } from '../utils/pagination.js';
 import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
-import { BILAN_FIXED_SHEET_CSS, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
+import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
   renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
   computeBilanNumbers, renderEffectifsToolbarHTML, wireEffectifsInputs, applyPaiToSheet
@@ -2237,10 +2237,10 @@ export function setupTitulaire(container, state, render, supabase) {
     downloadCSV('propositions_fin_annee.csv', rows);
   }
 
-  async function loadPai(classId, term, schoolId) {
+  async function loadPai(classId, term, schoolId, schoolYear = state.activeSchoolYear || '') {
     return await loadPaiRecord(supabase, classId, term, {
       schoolId,
-      schoolYear: state.activeSchoolYear || ''
+      schoolYear
     });
   }
 
@@ -2361,7 +2361,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     // Ces quatre chargements sont indépendants : une seule attente réseau.
     const [effectifs, pai, directorCtx, attendanceRate] = await Promise.all([
       loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(list, allNotes, term)),
-      loadPai(cls.id, term, cls.school_id).catch(error => {
+      loadPai(cls.id, term, cls.school_id, cls.year || cls.annee_scolaire || state.activeSchoolYear || '').catch(error => {
         console.error('Impossible de charger le PAI depuis Supabase.', error);
         alert('Impossible de charger les données du PAI : ' + (error && error.message ? error.message : String(error)));
         return null;
@@ -2499,8 +2499,6 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td:first-child { width:70% !important; }
             #syntheseSheet .synthese-sheet .synthese-average-layout > section:last-child td:last-child { width:30% !important; text-align:right !important; }
             #syntheseSheet .synthese-sheet .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { border:0 !important; border-bottom:1px dotted #475569 !important; }
-            #syntheseSheet .synthese-sheet .director-stamp-inline,
-            #syntheseSheet .synthese-sheet .synthese-director-signature .digital-signature-stamp { display:none !important; }
             #syntheseSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
             ${BILAN_FIXED_SHEET_CSS}
           </style>
@@ -2508,14 +2506,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         </div>
       </div>`;
 
-    const syntheseHeader = viewContainer.querySelector('#syntheseSheet .synthese-header');
-    const classHeading = syntheseHeader && syntheseHeader.children[0]
-      ? syntheseHeader.children[0].querySelector('strong:last-of-type')
-      : null;
-    if (classHeading && syntheseHeader.children[1]) {
-      classHeading.classList.add('synthese-class-heading');
-      syntheseHeader.children[1].append(classHeading);
-    }
+    centerBilanClassHeading(viewContainer.querySelector('#syntheseSheet'));
 
     const printBilan = () => openBilanTrimestrielPrintWindow(
       viewContainer.querySelector('#syntheseSheet'),
@@ -2764,9 +2755,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     rows.push(['Ayant la moyenne (G/F/Total)', numbers.ayantBoys, numbers.ayantGirls, numbers.ayantTotal]);
     rows.push(['% ayant la moyenne (G/F/Total)', formatPct(numbers.pctAyantGarcons), formatPct(numbers.pctAyantFilles), formatPct(numbers.pctAyantTotal)]);
     rows.push([]);
-    rows.push(['Matière', 'G ayant la moyenne', '% G', 'F ayant la moyenne', '% F', 'Total ayant la moyenne', '% Total']);
+    rows.push(['Matière', 'G ≥ 5', 'G < 5', '% G', 'F ≥ 5', 'F < 5', '% F', 'Total ≥ 5', 'Total < 5', '% Total']);
     numbers.subjectRows.forEach(r => {
-      rows.push([r.name, r.bPass + '/' + r.bComp, formatPct(r.pctG), r.gPass + '/' + r.gComp, formatPct(r.pctF), r.tPass + '/' + r.tComp, formatPct(r.pctT)]);
+      rows.push([r.name, r.bPass, r.bFail, formatPct(r.pctG), r.gPass, r.gFail, formatPct(r.pctF), r.tPass, r.tFail, formatPct(r.pctT)]);
     });
     const averageSummary = computeClassAverageSummary(list, subjects, allNotes, term);
     rows.push([]);

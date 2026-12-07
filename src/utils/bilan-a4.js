@@ -208,10 +208,6 @@ export const BILAN_FIXED_SHEET_CSS = `
   #schoolTermSheet .synthese-director-signature strong {
     font-size: 11pt !important;
   }
-  #syntheseSheet .director-stamp-inline,
-  #schoolTermSheet .director-stamp-inline {
-    display: none !important;
-  }
   @media print {
     html, body {
       width: 210mm !important;
@@ -246,6 +242,20 @@ export const BILAN_FIXED_SHEET_CSS = `
   }
 `;
 
+export function centerBilanClassHeading(sheetElement) {
+  const sheet = sheetElement && sheetElement.matches('.synthese-sheet')
+    ? sheetElement
+    : sheetElement && sheetElement.querySelector('.synthese-sheet');
+  const header = sheet && sheet.querySelector('.synthese-header');
+  const classHeading = header && header.children[0]
+    ? header.children[0].querySelector('strong:last-of-type')
+    : null;
+  if (classHeading && header.children[1]) {
+    classHeading.classList.add('synthese-class-heading');
+    header.children[1].append(classHeading);
+  }
+}
+
 export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Trimestriel') {
   const sheet = sheetElement && sheetElement.classList.contains('fiche-synthese-a4')
     ? sheetElement
@@ -278,6 +288,7 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
         <div class="fiche-synthese-preview">
           <div id="${esc(sheet.id)}" class="${esc(sheet.className)}">${sheet.innerHTML}</div>
         </div>
+        <style>${BILAN_FIXED_SHEET_CSS}</style>
       </body>
     </html>`);
   printDoc.close();

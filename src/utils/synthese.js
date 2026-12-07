@@ -136,6 +136,7 @@ export function computeSubjectRows(students, subjects, notes, term, _effectifs) 
     const row = {
       name: sub.name, max: parseFloat(sub.max) || 10,
       bComp, bPass, gComp, gPass, tComp, tPass,
+      bFail: bComp - bPass, gFail: gComp - gPass, tFail: tComp - tPass,
       pctG: pctOf(bPass, bComp || composed.boys),
       pctF: pctOf(gPass, gComp || composed.girls),
       pctT: pctOf(tPass, tComp || composed.total)
@@ -275,7 +276,7 @@ export function latestClosedMonthAttendanceRate(registres, term) {
 export function renderBilanTrimestrielHTML({
   schoolName, cls, students, subjects, notes, term, pai,
   teacherNames, teacherSigners, visaDirecteur, visaDirecteurSignatureUrl,
-  directorName = '',
+  directorName = '', directorStampSVG = '',
   effectifs, editable, activeSchoolYear, conseilByClass, attendanceRate: attendanceRateProp, registres
 }) {
   const numbers = computeBilanNumbers({ students, subjects, notes, term, effectifs });
@@ -284,7 +285,7 @@ export function renderBilanTrimestrielHTML({
     ayantBoys, ayantGirls, ayantTotal,
     pctAyantGarcons, pctAyantFilles, pctAyantTotal
   } = numbers;
-  const year = activeSchoolYear || '';
+  const year = cls?.year || cls?.annee_scolaire || activeSchoolYear || '';
   const className = formatClassName(cls || {});
   const termLabel = term === 1 ? '1' : (term === 2 ? '2' : '3');
   // Nom exact issu du profil du directeur (aucun libellé « Le Directeur » répété).
@@ -402,7 +403,7 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .digital-signature-person { font-size:6.5pt !important; }
       .synthese-sheet .digital-signature-ink { min-height:8px !important; height:auto !important; margin:0 auto !important; }
       .synthese-sheet .digital-signature-people { gap:2px !important; }
-      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:28px !important; height:28px !important; min-width:28px !important; min-height:28px !important; }
+      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:12mm !important; height:12mm !important; min-width:12mm !important; min-height:12mm !important; }
       .synthese-sheet .synthese-average-distribution { padding:2px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-distribution td { padding:1px !important; font-size:6.5pt !important; }
       .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:6.5pt !important; }
@@ -481,16 +482,19 @@ export function renderBilanTrimestrielHTML({
             <thead>
               <tr style="background:#f1f5f9">
                 <th rowspan="2" style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">Matière</th>
-                <th colspan="2" style="border:1px solid #000;padding:5px">Garçons</th>
-                <th colspan="2" style="border:1px solid #000;padding:5px;color:#dc2626">Filles</th>
-                <th colspan="2" style="border:1px solid #000;padding:5px;color:#16a34a">Total</th>
+                <th colspan="3" style="border:1px solid #000;padding:5px">Garçons</th>
+                <th colspan="3" style="border:1px solid #000;padding:5px;color:#dc2626">Filles</th>
+                <th colspan="3" style="border:1px solid #000;padding:5px;color:#16a34a">Total</th>
               </tr>
               <tr style="background:#f1f5f9">
-                <th style="border:1px solid #000;padding:4px">Nbre</th>
+                <th style="border:1px solid #000;padding:4px">≥ 5</th>
+                <th style="border:1px solid #000;padding:4px">&lt; 5</th>
                 <th style="border:1px solid #000;padding:4px">%</th>
-                <th style="border:1px solid #000;padding:4px">Nbre</th>
+                <th style="border:1px solid #000;padding:4px">≥ 5</th>
+                <th style="border:1px solid #000;padding:4px">&lt; 5</th>
                 <th style="border:1px solid #000;padding:4px">%</th>
-                <th style="border:1px solid #000;padding:4px">Nbre</th>
+                <th style="border:1px solid #000;padding:4px">≥ 5</th>
+                <th style="border:1px solid #000;padding:4px">&lt; 5</th>
                 <th style="border:1px solid #000;padding:4px">%</th>
               </tr>
             </thead>
@@ -499,13 +503,16 @@ export function renderBilanTrimestrielHTML({
                 <tr>
                   <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(r.name)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center">${r.bPass}</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center">${r.bFail}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${formatPct(r.pctG)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gPass}</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gFail}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${formatPct(r.pctF)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${r.tPass}</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${r.tFail}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong data-eff-subject="${index}" data-eff-gender="T">${formatPct(r.pctT)}</strong></td>
                 </tr>
-              `).join('') || '<tr><td colspan="7" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
+              `).join('') || '<tr><td colspan="10" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -592,6 +599,7 @@ export function renderBilanTrimestrielHTML({
             <div style="border-top:1px solid #333;padding-top:4px">
               <div style="font-weight:700;text-decoration:underline;margin-bottom:2px">Le / La Directeur / Directrice de l'école</div>
               <div class="synthese-director-signature" style="display:inline-flex;align-items:center;gap:8px;justify-content:center;width:100%">
+                ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
                 ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
                 ${directorFullName ? `<strong>${esc(directorFullName)}</strong>` : ''}
               </div>
