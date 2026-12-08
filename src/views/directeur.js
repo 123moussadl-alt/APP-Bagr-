@@ -59,7 +59,17 @@ import {
 } from '../utils/agents.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount } from '../utils/account-status.js';
-import { NO_PENDING_GRADES_MESSAGE, gradeValueToken } from '../utils/gradeDirty.js';
+import {
+  GRADE_DRAFT_RESTORED_MESSAGE,
+  NO_PENDING_GRADES_MESSAGE,
+  applyGradeDraftToInputs,
+  gradeDraftKey,
+  gradeSnapshotKey,
+  gradeValueToken,
+  readGradeDraft,
+  setUnsavedGradesGuard,
+  writeGradeDraft
+} from '../utils/gradeDirty.js';
 import { upsertInChunks } from '../utils/supabaseBatch.js';
 
 installNumberInputGuards();
@@ -557,6 +567,12 @@ export function setupDirecteur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('change', async (e) => {
+    if (e.target.matches('.dir-eval-grade')) {
+      recomputeDirEvalAverages();
+      persistDirEvalDraftFromInput(e.target);
+      refreshDirEvalDirtyState();
+      return;
+    }
     if (e.target.id === 'dirEvalClass') {
       dirEvalClassId = e.target.value;
       dirEvalTerm = 1;
@@ -601,9 +617,9 @@ export function setupDirecteur(container, state, render, supabase) {
   });
   viewContainer.addEventListener('input', (e) => {
     if (e.target.matches('.dir-eval-grade')) {
-      const max = Number(e.target.dataset.maxScale) || 10;
-      const average = e.target.closest('tr')?.querySelector('.dir-eval-average');
-      if (average) average.textContent = e.target.value === '' ? '—' : (Number(e.target.value) / max * 10).toFixed(2);
+      recomputeDirEvalAverages();
+      persistDirEvalDraftFromInput(e.target);
+      refreshDirEvalDirtyState();
       return;
     }
     if (e.target.matches('.fiche-heure, .fiche-jour')) {
@@ -1439,6 +1455,9 @@ export function setupDirecteur(container, state, render, supabase) {
 
   async function renderSubView(view) {
     if (!viewContainer) return;
+    // Les notes en cours sont conservées dans le brouillon local : on relâche
+    // le garde-fou de rechargement en quittant la saisie des notes.
+    if (view !== 'evaluer') setUnsavedGradesGuard({ active: false });
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
       if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
@@ -1962,11 +1981,100 @@ export function setupDirecteur(container, state, render, supabase) {
     ) || null;
   }
 
+  function dirEvalSavedValue(studentId, subjectId) {
+    const note = dirEvalNoteFor(studentId, subjectId);
+    return note ? gradeValueToken(note.note ?? note.valeur ?? note.score) : '';
+  }
+
+  function dirEvalDraftKey() {
+    const cls = dirEvalClass || {};
+    const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '';
+    return gradeDraftKey(cls.id, dirEvalTerm, schoolYear);
+  }
+
+  function dirEvalSnapshot() {
+    const snapshot = new Map();
+    (dirEvalNotes || []).forEach(note => {
+      const studentId = note.eleve_id ?? note.student_id;
+      const subjectId = note.matiere_id ?? note.subject_id;
+      if (studentId == null || subjectId == null) return;
+      const term = parseInt(note.trimestre ?? note.term, 10) || 1;
+      snapshot.set(
+        gradeSnapshotKey(studentId, subjectId, term),
+        gradeValueToken(note.note ?? note.valeur ?? note.score)
+      );
+    });
+    return snapshot;
+  }
+
+  function recomputeDirEvalAverages() {
+    viewContainer.querySelectorAll('.dir-eval-grade').forEach(input => {
+      const max = Number(input.dataset.maxScale) || 10;
+      const average = input.closest('tr')?.querySelector('.dir-eval-average');
+      if (average) average.textContent = input.value === '' ? '—' : (Number(input.value) / max * 10).toFixed(2);
+    });
+  }
+
+  function refreshDirEvalDirtyState() {
+    const snapshot = dirEvalSnapshot();
+    let dirty = 0;
+    viewContainer.querySelectorAll('.dir-eval-grade').forEach(input => {
+      const key = gradeSnapshotKey(input.dataset.student, input.dataset.subject, dirEvalTerm);
+      const previous = snapshot.has(key) ? snapshot.get(key) : '';
+      const token = gradeValueToken(input.value);
+      // Une case vidée ne supprime jamais une note : elle n'est pas comptée
+      // comme une modification à enregistrer.
+      if (token !== '' && token !== previous) dirty += 1;
+    });
+    setUnsavedGradesGuard({ active: dirty > 0 });
+    return dirty;
+  }
+
+  /** Retire du brouillon uniquement les notes réellement enregistrées. */
+  function pruneDirEvalDraft(entries) {
+    const draftKey = dirEvalDraftKey();
+    const draft = readGradeDraft(draftKey);
+    entries.forEach(entry => {
+      delete draft[gradeSnapshotKey(entry.studentId, entry.subjectId, dirEvalTerm)];
+    });
+    writeGradeDraft(draftKey, draft);
+    showDirEvalDraftBanner(0);
+  }
+
+  function showDirEvalDraftBanner(count) {
+    const banner = viewContainer.querySelector('#dirEvalDraftBanner');
+    if (!banner) return;
+    if (count > 0) {
+      banner.textContent = GRADE_DRAFT_RESTORED_MESSAGE(count);
+      banner.style.display = 'block';
+    } else {
+      banner.textContent = '';
+      banner.style.display = 'none';
+    }
+  }
+
+  /**
+   * Persiste immédiatement la note saisie dans localStorage (aucune requête).
+   * Clé : draft_grades_<classe>_<trimestre>_<année scolaire>.
+   */
+  function persistDirEvalDraftFromInput(input) {
+    if (!dirEvalClass || !input || !input.dataset.student || !input.dataset.subject) return;
+    const draftKey = dirEvalDraftKey();
+    const draft = readGradeDraft(draftKey);
+    const snapshotKey = gradeSnapshotKey(input.dataset.student, input.dataset.subject, dirEvalTerm);
+    const next = gradeValueToken(input.value);
+    const previous = dirEvalSavedValue(input.dataset.student, input.dataset.subject);
+    if (next !== '' && next !== previous) draft[snapshotKey] = next;
+    else delete draft[snapshotKey];
+    writeGradeDraft(draftKey, draft);
+  }
+
   async function renderDirEvaluationPanel() {
     const panel = viewContainer.querySelector('#dirEvalPanel');
     if (!panel) return;
     if (!dirEvalClass) {
       panel.innerHTML = '<p style="color:#64748b">Sélectionnez une classe.</p>';
+      setUnsavedGradesGuard({ active: false });
       return;
     }
     const subject = dirEvalSubjects.find(item => String(item.id) === String(dirEvalSubjectId)) || null;
@@ -2012,6 +2120,7 @@ export function setupDirecteur(container, state, render, supabase) {
         <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
         <span style="color:#64748b;font-size:12px">Seules les notes nouvelles ou modifiées sont envoyées.</span>
       </div>
+      <div id="dirEvalDraftBanner" class="no-print" style="display:none;margin:8px 0 0;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
       <div class="table-wrap" style="margin-top:12px">
         <table>
           <thead><tr><th>N°</th><th>Élève</th><th>Sexe</th><th>${subject ? esc(subject.name) : 'Note'}</th><th>Note /${max}</th></tr></thead>
@@ -2030,6 +2139,17 @@ export function setupDirecteur(container, state, render, supabase) {
         </table>
       </div>`;
     panel.querySelector('#dirEvalSubjectForm')?.addEventListener('submit', addDirEvalSubject);
+    // Restaure les notes saisies mais non enregistrées avant un rechargement.
+    const restored = applyGradeDraftToInputs({
+      root: panel,
+      selector: '.dir-eval-grade',
+      scope: dirEvalTerm,
+      snapshot: dirEvalSnapshot(),
+      draft: readGradeDraft(dirEvalDraftKey())
+    });
+    showDirEvalDraftBanner(restored);
+    if (restored > 0) recomputeDirEvalAverages();
+    refreshDirEvalDirtyState();
   }
 
   async function addDirEvalSubject(event) {
@@ -2145,6 +2265,9 @@ export function setupDirecteur(container, state, render, supabase) {
       }
     }
     invalidateTable('notes');
+    // Les notes de cette matière sont enregistrées : on les retire du brouillon
+    // local (les autres matières non enregistrées restent protégées).
+    pruneDirEvalDraft(entries);
     await loadDirEvaluationClass(dirEvalClassId);
     showToast(`✅ ${entries.length} note(s) enregistrée(s), 0 échec`);
   }

@@ -68,12 +68,19 @@ import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/p
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 import {
+  GRADE_DRAFT_RESTORED_MESSAGE,
   NO_PENDING_GRADES_MESSAGE,
   applyDirtyGradeState,
+  applyGradeDraftToInputs,
+  clearGradeDraft,
   collectDirtyGradeGroups,
+  gradeDraftKey,
   gradeSnapshotKey,
   gradeValueToken,
-  updateSaveNotesBadge
+  readGradeDraft,
+  setUnsavedGradesGuard,
+  updateSaveNotesBadge,
+  writeGradeDraft
 } from '../utils/gradeDirty.js';
 
 installNumberInputGuards();
@@ -384,6 +391,9 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function renderSubView(view) {
     if (!viewContainer) return;
+    // En quittant le cahier de notes, les saisies sont déjà conservées dans le
+    // brouillon local : on relâche le garde-fou de rechargement.
+    if (view !== 'notes') setUnsavedGradesGuard({ active: false });
     switch (view) {
       case 'maclasse': return renderMaClasse();
       case 'eleves': return renderEleves();
@@ -759,6 +769,7 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <button class="btn" data-action="save-all-notes" id="saveNotesBtn" style="margin:0;white-space:nowrap">💾 Enregistrer les notes</button>
         </div>
+        <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
         <div class="table-wrap">
           <table id="gradeEntryTable">
             <thead>
@@ -862,7 +873,43 @@ export function setupTitulaire(container, state, render, supabase) {
     });
     applyDirtyGradeState({ root: viewContainer, selector: '.grade-input', scope: term, dirty });
     updateSaveNotesBadge(viewContainer.querySelector('#saveNotesBtn'), dirty.length);
+    setUnsavedGradesGuard({ active: dirty.length > 0 });
     return dirty;
+  }
+
+  function notesDraftKeyFor(term) {
+    const cls = currentClass || {};
+    const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '';
+    return gradeDraftKey(cls.id, term, schoolYear);
+  }
+
+  function showNotesDraftBanner(count) {
+    const banner = viewContainer.querySelector('#notesDraftBanner');
+    if (!banner) return;
+    if (count > 0) {
+      banner.textContent = GRADE_DRAFT_RESTORED_MESSAGE(count);
+      banner.style.display = 'block';
+    } else {
+      banner.textContent = '';
+      banner.style.display = 'none';
+    }
+  }
+
+  /**
+   * Enregistre immédiatement dans localStorage la note saisie (aucune requête
+   * réseau). Le brouillon est indexé par classe + trimestre + année scolaire.
+   */
+  function persistNotesDraftFromInput(input) {
+    if (!currentClass || !input || !input.dataset.student || !input.dataset.subject) return;
+    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const draftKey = notesDraftKeyFor(term);
+    const draft = readGradeDraft(draftKey);
+    const snapshotKey = gradeSnapshotKey(input.dataset.student, input.dataset.subject, term);
+    const next = gradeValueToken(input.value);
+    const previous = gradeValueToken(savedGradesSnapshot.get(snapshotKey) ?? '');
+    if (next !== '' && next !== previous) draft[snapshotKey] = next;
+    else delete draft[snapshotKey];
+    writeGradeDraft(draftKey, draft);
   }
 
   async function isGradeEditorForClass(cls) {
@@ -918,6 +965,7 @@ export function setupTitulaire(container, state, render, supabase) {
     });
     if (!currentClass || !students.length || !subjects.length) {
       savedGradesSnapshot = new Map();
+      showNotesDraftBanner(0);
       recomputeAverages();
       refreshNotesDirtyState();
       return;
@@ -951,6 +999,17 @@ export function setupTitulaire(container, state, render, supabase) {
       input.style.cursor = '';
       delete input.dataset.lockedByOther;
     });
+    // Restaure les notes saisies mais non enregistrées lors d'un rechargement.
+    // Le brouillon local est fusionné après les notes Supabase, sans écraser
+    // une note déjà enregistrée par la même valeur.
+    const restored = applyGradeDraftToInputs({
+      root: viewContainer,
+      selector: '.grade-input',
+      scope: parseInt(term, 10) || 1,
+      snapshot: savedGradesSnapshot,
+      draft: readGradeDraft(notesDraftKeyFor(parseInt(term, 10) || 1))
+    });
+    showNotesDraftBanner(restored);
     recomputeAverages();
     refreshNotesDirtyState();
   }
@@ -1090,6 +1149,8 @@ export function setupTitulaire(container, state, render, supabase) {
     // suivi local sans toucher à la base (les notes existantes sont conservées).
     if (!entries.length) {
       dirty.forEach(item => savedGradesSnapshot.set(item.key, ''));
+      clearGradeDraft(notesDraftKeyFor(term));
+      showNotesDraftBanner(0);
       refreshNotesDirtyState();
       gradeToast(NO_PENDING_GRADES_MESSAGE);
       return;
@@ -1117,6 +1178,9 @@ export function setupTitulaire(container, state, render, supabase) {
         dirty.forEach(item => {
           if (item.value === '') savedGradesSnapshot.set(item.key, '');
         });
+        // Tout est enregistré : le brouillon local n'a plus de raison d'être.
+        clearGradeDraft(notesDraftKeyFor(term));
+        showNotesDraftBanner(0);
       } else {
         // Repli ligne par ligne (schéma inconnu) : `savedRows` contient les
         // entrées réellement réussies. L'upsert groupé n'en renvoie aucune.
@@ -5159,6 +5223,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const valid = validateGradeInput(input);
     if (input.classList.contains('grade-input')) {
       if (!valid) recomputeAverages();
+      persistNotesDraftFromInput(input);
       refreshNotesDirtyState();
     } else if (input.classList.contains('eval-grade-input')) {
       if (!valid) recomputeEvalAverages();
@@ -5183,6 +5248,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (input.dataset.gradeRejected === '1' || !validateGradeInput(input)) {
         if (input.classList.contains('grade-input')) {
           recomputeAverages();
+          persistNotesDraftFromInput(input);
           refreshNotesDirtyState();
         } else if (input.classList.contains('eval-grade-input')) {
           recomputeEvalAverages();
@@ -5243,6 +5309,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         if (inp !== e.target) inp.value = e.target.value;
       });
       recomputeAverages();
+      persistNotesDraftFromInput(e.target);
       refreshNotesDirtyState();
     } else if (e.target.id === 'stuHandicap') {
       const grp = viewContainer.querySelector('#handicapTypeGroup');

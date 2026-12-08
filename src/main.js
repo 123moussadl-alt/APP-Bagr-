@@ -2465,8 +2465,8 @@ if (typeof window !== 'undefined') {
       if (!hadController) { hadController = true; return; }
       const active = document.activeElement;
       const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
-      if (typing) {
-        showToast('Mise à jour disponible — rechargez la page pour l’appliquer.');
+      if (typing || window.__educHasUnsavedGrades === true) {
+        showToast('Mise à jour disponible - rechargez la page pour l’appliquer après l’enregistrement des notes.');
         return;
       }
       window.location.reload();

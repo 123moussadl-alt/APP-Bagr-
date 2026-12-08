@@ -9,9 +9,17 @@ export const NO_PENDING_GRADES_MESSAGE =
 
 export const SAVE_NOTES_LABEL = '💾 Enregistrer les notes';
 
+export const GRADE_DRAFT_RESTORED_MESSAGE = (count) =>
+  `💾 Brouillon local restauré (${count} note(s) récupérée(s) automatiquement). Cliquez sur Enregistrer les notes pour valider.`;
+
 /** Clé stable : élève + matière + trimestre (ou portée équivalente). */
 export function gradeSnapshotKey(studentId, subjectId, scope) {
   return `${String(studentId)}_${String(subjectId)}_${String(scope == null ? '' : scope)}`;
+}
+
+/** Clé du brouillon local : classe + trimestre + année scolaire. */
+export function gradeDraftKey(classId, scope, schoolYear = '') {
+  return `draft_grades_${classId || 'classe'}_${scope || '0'}_${schoolYear || ''}`;
 }
 
 /**
@@ -31,6 +39,85 @@ export function snapshotValue(snapshot, key) {
   return snapshot && typeof snapshot.has === 'function' && snapshot.has(key)
     ? snapshot.get(key)
     : '';
+}
+
+/** Lit le brouillon local et ne garde que les valeurs non vides. */
+export function readGradeDraft(draftKey) {
+  if (!draftKey || typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(draftKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const values = parsed && typeof parsed === 'object'
+      ? (parsed.values && typeof parsed.values === 'object' ? parsed.values : parsed)
+      : {};
+    return Object.entries(values).reduce((acc, [key, value]) => {
+      const token = gradeValueToken(value);
+      if (token !== '') acc[key] = token;
+      return acc;
+    }, {});
+  } catch (error) {
+    return {};
+  }
+}
+
+/** Écrit le brouillon local ; supprime la clé s'il n'y a plus rien à garder. */
+export function writeGradeDraft(draftKey, values) {
+  if (!draftKey || typeof localStorage === 'undefined') return;
+  try {
+    const entries = Object.entries(values || {}).filter(([, value]) => gradeValueToken(value) !== '');
+    if (!entries.length) {
+      localStorage.removeItem(draftKey);
+      return;
+    }
+    localStorage.setItem(draftKey, JSON.stringify({
+      saved_at: new Date().toISOString(),
+      values: Object.fromEntries(entries.map(([key, value]) => [key, gradeValueToken(value)]))
+    }));
+  } catch (error) {
+    console.warn('Impossible de sauvegarder le brouillon local des notes.', error);
+  }
+}
+
+export function clearGradeDraft(draftKey) {
+  if (!draftKey || typeof localStorage === 'undefined') return;
+  try { localStorage.removeItem(draftKey); } catch (error) { /* stockage indisponible */ }
+}
+
+/** Valeurs du brouillon correspondant aux champs actuellement modifiés. */
+export function buildGradeDraftValues({ root, selector, scope, snapshot }) {
+  if (!root) return {};
+  const values = {};
+  root.querySelectorAll(selector).forEach(input => {
+    const studentId = input.dataset.student;
+    const subjectId = input.dataset.subject;
+    if (!studentId || !subjectId) return;
+    const key = gradeSnapshotKey(studentId, subjectId, scope);
+    const next = gradeValueToken(input.value);
+    const previous = snapshotValue(snapshot, key);
+    if (next !== previous) values[key] = next;
+  });
+  return values;
+}
+
+/**
+ * Fusionne le brouillon local dans les champs, après chargement de Supabase.
+ * Ne remplace jamais une note enregistrée par une valeur identique.
+ * Retourne le nombre de notes réellement restaurées.
+ */
+export function applyGradeDraftToInputs({ root, selector, scope, snapshot, draft }) {
+  if (!root || !draft || !Object.keys(draft).length) return 0;
+  const restoredKeys = new Set();
+  root.querySelectorAll(selector).forEach(input => {
+    const key = gradeSnapshotKey(input.dataset.student, input.dataset.subject, scope);
+    if (!Object.prototype.hasOwnProperty.call(draft, key)) return;
+    const next = gradeValueToken(draft[key]);
+    const previous = snapshotValue(snapshot, key);
+    if (next === previous) return;
+    input.value = next;
+    restoredKeys.add(key);
+  });
+  return restoredKeys.size;
 }
 
 /**
@@ -91,4 +178,30 @@ export function updateSaveNotesBadge(button, count, baseLabel = SAVE_NOTES_LABEL
   button.textContent = safeCount > 0
     ? `${baseLabel} (${safeCount} modifiée${safeCount > 1 ? 's' : ''})`
     : baseLabel;
+}
+
+/**
+ * Active un garde-fou de rechargement tant que des notes ne sont pas
+ * enregistrées. `window.__educHasUnsavedGrades` est aussi consulté par le
+ * service worker pour ne jamais recharger la page pendant une saisie.
+ */
+export function setUnsavedGradesGuard({ active, message }) {
+  if (typeof window === 'undefined') return;
+  window.__educHasUnsavedGrades = !!active;
+  if (active) {
+    if (window.__educBeforeUnloadGuard) return;
+    const handler = event => {
+      if (!window.__educHasUnsavedGrades) return;
+      const text = message || 'Des notes non enregistrées sont présentes. Quitter la page risque de les perdre.';
+      event.preventDefault();
+      event.returnValue = text;
+      return text;
+    };
+    window.__educBeforeUnloadGuard = handler;
+    window.addEventListener('beforeunload', handler);
+  } else {
+    const handler = window.__educBeforeUnloadGuard;
+    if (handler) window.removeEventListener('beforeunload', handler);
+    window.__educBeforeUnloadGuard = null;
+  }
 }
