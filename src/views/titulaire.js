@@ -1780,29 +1780,85 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   // ── Redoubler un élève : sélection inline dans la liste des propositions ──
+  function redoublantsStorageKey(classId, schoolYear) {
+    return `redoublants_${classId || 'classe'}_${schoolYear || ''}`;
+  }
+
+  function readRedoublerIds(classId, schoolYear) {
+    try {
+      const raw = localStorage.getItem(redoublantsStorageKey(classId, schoolYear));
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeRedoublerIds(classId, schoolYear, ids) {
+    try {
+      localStorage.setItem(redoublantsStorageKey(classId, schoolYear), JSON.stringify(ids || []));
+    } catch (error) {
+      console.warn('Sauvegarde locale des redoublants impossible.', error);
+    }
+  }
+
+  function propositionToolbarHTML() {
+    return `
+      ${redoublerMode ? `
+        <button class="btn" data-action="validate-redoubler" style="background:#16a34a;border-color:#16a34a">✅ Valider la décision du conseil</button>
+        <button class="btn secondary" data-action="cancel-redoubler">Annuler</button>
+        <span style="color:#475569;font-weight:600">Cochez les élèves qui redoublent, puis validez.</span>
+      ` : `
+        <button class="btn" data-action="toggle-redoubler">🔁 Redoubler un élève</button>
+        <button class="btn" data-action="preview-prop">📄 Exporter en PDF</button>
+        <button class="btn secondary" data-action="csv-prop">📥 Excel/CSV</button>
+      `}
+      ${conseilStatusMessage ? `<span id="conseilDecisionStatus" role="status" aria-live="polite" style="color:#16a34a;font-weight:700">${esc(conseilStatusMessage)}</span>` : ''}`;
+  }
+
+  function refreshPropositionArea() {
+    const panel = viewContainer.querySelector('#finAnneeListePanel');
+    if (!panel || !currentClass) {
+      renderProposition();
+      return;
+    }
+    const toolbar = panel.querySelector('#propToolbar');
+    if (toolbar) toolbar.innerHTML = propositionToolbarHTML();
+    const sheet = panel.querySelector('#propSheet');
+    if (sheet) sheet.innerHTML = propSheetsHTML(currentPropRows, currentClass, true);
+  }
+
   function startRedoublerMode() {
     redoublerMode = true;
     conseilStatusMessage = '';
-    renderProposition();
+    syncFinAnneeRowsFromUI();
+    refreshPropositionArea();
   }
 
   function cancelRedoublerMode() {
     redoublerMode = false;
     conseilStatusMessage = '';
-    renderProposition();
+    syncFinAnneeRowsFromUI();
+    refreshPropositionArea();
   }
 
   async function validateRedoublerDecision() {
     if (!currentClass || !currentPropRows.length) return;
     syncFinAnneeRowsFromUI();
     const decisions = {};
+    const checkedIds = [];
     viewContainer.querySelectorAll('.prop-redoubler-check').forEach(box => {
       const studentId = box.dataset.redoublerId;
-      if (studentId) decisions[studentId] = box.checked ? 'Redouble' : 'Passe';
+      if (!studentId) return;
+      decisions[String(studentId)] = box.checked ? 'Redouble' : 'Passe';
+      if (box.checked) checkedIds.push(String(studentId));
     });
     if (!Object.keys(decisions).length) {
       currentPropRows.forEach(row => {
-        decisions[String(row.s.id)] = /redoubl/i.test(row.decision) ? 'Redouble' : 'Passe';
+        const isRepeating = /redoubl/i.test(row.decision);
+        decisions[String(row.s.id)] = isRepeating ? 'Redouble' : 'Passe';
+        if (isRepeating) checkedIds.push(String(row.s.id));
       });
     }
     const nextClass = finAnneeNextClass(currentClass);
@@ -1811,6 +1867,9 @@ export function setupTitulaire(container, state, render, supabase) {
     });
     saveFinAnneeState(currentClass.id, finAnneeState);
     const schoolYear = currentClass.year || state.activeSchoolYear || '';
+    // Clé locale dédiée : la liste des redoublants reste disponible même hors ligne.
+    writeRedoublerIds(currentClass.id, schoolYear, checkedIds);
+    // Supabase reste optionnel : toute absence de table/colonne est absorbée par le helper.
     await saveCouncilDecisions(supabase, { classId: currentClass.id, schoolYear, decisions });
     finAnneeState = {
       ...finAnneeState,
@@ -1818,7 +1877,7 @@ export function setupTitulaire(container, state, render, supabase) {
     };
     currentPropRows = buildFinAnneeRows(currentAnnualRows || [], finAnneeState, { nextClass });
     redoublerMode = false;
-    conseilStatusMessage = `✅ Décision du conseil enregistrée (${Object.keys(decisions).length} élève(s)).`;
+    conseilStatusMessage = `✅ Décision du conseil enregistrée : ${checkedIds.length} redoublant(s), ${Object.keys(decisions).length - checkedIds.length} passant(s).`;
     await renderProposition();
     setTimeout(() => {
       conseilStatusMessage = '';
@@ -1839,6 +1898,13 @@ export function setupTitulaire(container, state, render, supabase) {
     const yearLabel = cls?.year || state.activeSchoolYear || '—';
     const cebLabel = currentPropCebName || state.profile?.ceb || 'BAGRÉ';
 
+    const decisionStyle = decision => {
+      const value = String(decision || '');
+      if (/redoubl/i.test(value)) return 'color:#dc2626;font-weight:700;';
+      if (/passe|promu|admis/i.test(value)) return 'color:#15803d;font-weight:700;';
+      return 'color:#0f172a;font-weight:700;';
+    };
+
     const renderRow = (r, globalIndex) => {
       const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
       const genderColor = r.isGirl ? '#dc2626' : '#0f172a';
@@ -1857,22 +1923,22 @@ export function setupTitulaire(container, state, render, supabase) {
       const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
       const checked = /redoubl/i.test(decision) ? ' checked' : '';
       const numberCell = showChecks
-        ? `<label class="prop-redoubler-cell"><input type="checkbox" class="prop-redoubler-check no-print" data-redoubler-id="${esc(r.s.id)}"${checked}><span class="prop-row-number">${globalIndex + 1}</span></label>`
+        ? `<label class="prop-redoubler-cell"><input type="checkbox" class="prop-redoubler-check no-print" data-redoubler-id="${esc(r.s.id)}"${checked} aria-label="Redoubler ${esc(r.s.full_name || '')}"><span class="prop-row-number">${globalIndex + 1}</span></label>`
         : `${globalIndex + 1}`;
       return `<tr style="${genderTextStyle}">
-        <td style="text-align:center;${genderBoldStyle}">${numberCell}</td>
+        <td class="prop-num-cell" style="${genderBoldStyle}">${numberCell}</td>
         <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
-        <td style="text-align:center;${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
-        <td style="text-align:center;${genderTextStyle}">${esc(ageLabel)}</td>
-        <td style="text-align:center;${genderTextStyle}">${scolarite > 0 ? String(scolarite).padStart(2, '0') : '—'}</td>
-        <td style="text-align:center;${handicapStyle}">${esc(handicapType)}</td>
-        <td style="text-align:center;${t1Style}">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
-        <td style="text-align:center;${t2Style}">${r.t2 != null ? Number(r.t2).toFixed(2) : '—'}</td>
-        <td style="text-align:center;${t3Style}">${r.t3 != null ? Number(r.t3).toFixed(2) : '—'}</td>
-        <td style="text-align:center;${annualStyle}">${annualTxt}</td>
-        <td style="text-align:center;${genderBoldStyle}">${esc(rg)}</td>
-        <td class="conseil-cell" style="text-align:center;${genderTextStyle}"><span style="${genderBoldStyle}">${esc(decision)}</span></td>
-        <td class="conseil-cell" style="text-align:center;${genderTextStyle}">${editable
+        <td class="prop-center-cell" style="${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
+        <td class="prop-center-cell" style="${genderTextStyle}">${esc(ageLabel)}</td>
+        <td class="prop-center-cell" style="${genderTextStyle}">${scolarite > 0 ? String(scolarite).padStart(2, '0') : '—'}</td>
+        <td class="prop-center-cell" style="${handicapStyle}">${esc(handicapType)}</td>
+        <td class="prop-center-cell" style="${t1Style}">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
+        <td class="prop-center-cell" style="${t2Style}">${r.t2 != null ? Number(r.t2).toFixed(2) : '—'}</td>
+        <td class="prop-center-cell" style="${t3Style}">${r.t3 != null ? Number(r.t3).toFixed(2) : '—'}</td>
+        <td class="prop-center-cell" style="${annualStyle}">${annualTxt}</td>
+        <td class="prop-center-cell" style="${genderBoldStyle}">${esc(rg)}</td>
+        <td class="prop-decision-cell" style="${decisionStyle(decision)}">${esc(decision)}</td>
+        <td class="prop-cceb-cell" style="${genderTextStyle}">${editable
           ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="" style="color:${genderColor}">`
           : esc(r.ccebDecision || '')}</td>
       </tr>`;
@@ -1881,38 +1947,29 @@ export function setupTitulaire(container, state, render, supabase) {
     const tableHTML = (chunk, startIndex) => `
       <table class="prop-list-table">
         <colgroup>
-          <col style="width:4%">
-          <col style="width:33%">
-          <col style="width:4%">
-          <col style="width:4%">
-          <col style="width:5%">
-          <col style="width:4%">
-          <col style="width:4%">
-          <col style="width:4%">
-          <col style="width:4%">
-          <col style="width:5%">
-          <col style="width:4%">
-          <col style="width:16%">
-          <col style="width:9%">
+          <col class="col-num">
+          <col class="col-name">
+          <col class="col-narrow"><col class="col-narrow"><col class="col-narrow"><col class="col-narrow">
+          <col class="col-narrow"><col class="col-narrow"><col class="col-narrow">
+          <col class="col-narrow"><col class="col-narrow">
+          <col class="col-decision">
+          <col class="col-cceb">
         </colgroup>
         <thead>
           <tr>
-            <th rowspan="2">N°</th>
-            <th rowspan="2">Nom et Prénom(s)</th>
-            <th rowspan="2" class="vertical-header">Sexe</th>
-            <th rowspan="2" class="vertical-header">Âge</th>
-            <th rowspan="2" class="vertical-header">Scolarité</th>
-            <th rowspan="2" class="vertical-header">Handicap</th>
-            <th colspan="3">Moyenne</th>
-            <th rowspan="2" class="vertical-header" style="color:#15803d;background:#f0fdf4">Moy. Gén.</th>
-            <th rowspan="2" class="vertical-header">Rang</th>
-            <th rowspan="2">Proposition du conseil</th>
-            <th rowspan="2">Décision du CCEB</th>
-          </tr>
-          <tr>
-            <th class="vertical-header" style="color:#1d4ed8;background:#eff6ff">Moy. T1</th>
-            <th class="vertical-header" style="color:#6d28d9;background:#f5f3ff">Moy. T2</th>
-            <th class="vertical-header" style="color:#b45309;background:#fffbeb">Moy. T3</th>
+            <th class="prop-num-cell">N°</th>
+            <th class="prop-name-head">Nom et Prénom(s)</th>
+            <th class="vertical-header">Sexe</th>
+            <th class="vertical-header">Âge</th>
+            <th class="vertical-header">Scolarité</th>
+            <th class="vertical-header">Handicap</th>
+            <th class="vertical-header">Moy. T1</th>
+            <th class="vertical-header">Moy. T2</th>
+            <th class="vertical-header">Moy. T3</th>
+            <th class="vertical-header">Moy. Gén.</th>
+            <th class="vertical-header">Rang</th>
+            <th class="prop-decision-head">Proposition</th>
+            <th class="prop-cceb-head">Décision du CCEB</th>
           </tr>
         </thead>
         <tbody>
@@ -1942,16 +1999,27 @@ export function setupTitulaire(container, state, render, supabase) {
         .prop-list-header-left { text-align:left; }
         .prop-list-header-right { text-align:right; white-space:nowrap; }
         .prop-list-title { margin:0 0 8px; text-align:center; font-size:16px; font-weight:800; text-transform:uppercase; }
-        .prop-list-table { width:100%; max-width:100%; border-collapse:collapse; table-layout:fixed; font-size:10pt; }
-        .prop-list-table th, .prop-list-table td { border:1px solid #000; padding:6px 8px; font-size:9pt; line-height:1.05; overflow:hidden; overflow-wrap:anywhere; word-wrap:break-word; white-space:normal; vertical-align:middle; }
-        .prop-list-table th { background:#f1f5f9; font-weight:700; }
-        .prop-list-table th.vertical-header { writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; text-align:center; vertical-align:middle; height:85px; }
-        .prop-list-table td.nom-cell { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.05; }
-        .prop-list-table thead { display:table-header-group; }
-        .prop-list-table tr { break-inside:avoid; page-break-inside:avoid; }
-        .prop-list-table .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:9.5pt; padding:2px; border:1px solid #94a3b8; background:#fff; }
-        .prop-redoubler-cell { display:inline-flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap; }
-        .prop-redoubler-cell input { width:14px; height:14px; margin:0; accent-color:#dc2626; }
+        .prop-list-table { width:100%; border-collapse:collapse; background:#fff; table-layout:fixed; font-size:9.5pt; }
+        .prop-list-table .col-num { width:38px; }
+        .prop-list-table .col-name { width:auto; min-width:190px; }
+        .prop-list-table .col-narrow { width:42px; }
+        .prop-list-table .col-decision { width:110px; min-width:95px; }
+        .prop-list-table .col-cceb { width:105px; }
+        .prop-list-table th, .prop-list-table td { border:1px solid #000; padding:5px 6px; font-size:9pt; line-height:1.15; vertical-align:middle; overflow-wrap:break-word; word-wrap:break-word; }
+        .prop-list-table th { background:#f1f5f9; font-weight:700; white-space:normal; }
+        .prop-list-table .vertical-header { width:42px; min-width:38px; max-width:46px; height:82px; padding:4px 2px; writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; text-align:center; vertical-align:middle; }
+        .prop-list-table .prop-num-cell { width:38px; text-align:center; padding-left:2px; padding-right:2px; }
+        .prop-list-table .prop-name-head { text-align:left; white-space:nowrap; }
+        .prop-list-table td.nom-cell { min-width:190px; text-align:left; padding:5px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .prop-list-table .prop-center-cell { text-align:center; }
+        .prop-list-table .prop-decision-head,
+        .prop-list-table .prop-decision-cell { min-width:95px; text-align:center; font-weight:700; }
+        .prop-list-table .prop-cceb-head,
+        .prop-list-table .prop-cceb-cell { text-align:center; }
+        .prop-list-table .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:9pt; padding:2px; border:1px solid #94a3b8; background:#fff; }
+        .prop-redoubler-cell { display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; }
+        .prop-redoubler-cell input { width:13px; height:13px; margin:0; accent-color:#dc2626; }
+        .prop-row-number { font-weight:700; }
         @media screen {
           .prop-continued-wrap .prop-list-table thead { display:none; }
           .prop-continued-wrap { margin-top:-1px; }
@@ -1960,8 +2028,8 @@ export function setupTitulaire(container, state, render, supabase) {
           .proposition-pages { overflow:visible !important; }
           .fin-annee-liste-sheet { padding:3mm !important; border:2px solid #1e293b !important; outline:1px solid #1e293b !important; outline-offset:-4px !important; margin:0 !important; }
           .prop-list-table { font-size:8pt !important; }
-          .prop-list-table th, .prop-list-table td { padding:6px 8px !important; font-size:8pt !important; line-height:1 !important; }
-          .prop-list-table th.vertical-header { height:85px !important; white-space:nowrap !important; }
+          .prop-list-table th, .prop-list-table td { padding:4px 3px !important; font-size:8pt !important; line-height:1.05 !important; }
+          .prop-list-table .vertical-header { height:82px !important; padding:3px 2px !important; white-space:nowrap !important; }
           .prop-list-table thead { display:table-header-group !important; }
           .prop-list-table tr { break-inside:avoid !important; page-break-inside:avoid !important; }
           .prop-continued-wrap { break-before:page !important; page-break-before:always !important; margin-top:0 !important; }
@@ -1974,8 +2042,8 @@ export function setupTitulaire(container, state, render, supabase) {
       <div class="proposition-pages">
         <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet">
           ${headerHTML}
-          <div class="table-wrap prop-table-wrap" style="overflow:visible">${tableHTML(firstChunk, 0)}</div>
-          ${continuationChunk.length ? `<div class="table-wrap prop-table-wrap prop-continued-wrap" style="overflow:visible">${tableHTML(continuationChunk, firstPageRows)}</div>` : ''}
+          <div class="prop-table-wrap">${tableHTML(firstChunk, 0)}</div>
+          ${continuationChunk.length ? `<div class="prop-table-wrap prop-continued-wrap">${tableHTML(continuationChunk, firstPageRows)}</div>` : ''}
         </div>
         ${currentPropClosingHTML}
       </div>`;
@@ -2070,6 +2138,20 @@ export function setupTitulaire(container, state, render, supabase) {
         decisions: { ...finAnneeState.decisions, ...councilDecisions }
       };
     }
+    // Les identifiants validés par le conseil sont aussi conservés sous la clé dédiée.
+    const storedRedoublerIds = readRedoublerIds(cls.id, schoolYear);
+    if (storedRedoublerIds) {
+      const storedSet = new Set(storedRedoublerIds);
+      (currentAnnualRows || []).forEach(row => {
+        const studentId = String(row.s.id);
+        if (storedSet.has(studentId)) {
+          setStudentDecision(finAnneeState, studentId, 'Redouble', finAnneeNextClass(cls));
+        } else if (/redoubl/i.test(String((finAnneeState.decisions || {})[studentId] || ''))) {
+          // La clé dédiée fait foi : un élève décoché redevient passant.
+          setStudentDecision(finAnneeState, studentId, 'Passe', finAnneeNextClass(cls));
+        }
+      });
+    }
     currentPropRows = buildFinAnneeRows(currentAnnualRows, finAnneeState, { nextClass: finAnneeNextClass(cls) });
     const [teacherResult, schoolTeachersResult] = await Promise.all([
       fetchClassTeacherProfiles(supabase, cls.id, cls),
@@ -2152,17 +2234,7 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn ${finAnneeTab==='stats'?'':'secondary'}" data-action="fin-annee-tab" data-tab="stats">📊 Feuille 2 — Tableau Statistique</button>
         </div>
         <div id="finAnneeListePanel" style="margin-top:12px;${finAnneeTab==='liste'?'':'display:none'}">
-          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-            ${redoublerMode ? `
-              <button class="btn" data-action="validate-redoubler" style="background:#16a34a;border-color:#16a34a">✅ Valider la décision du conseil</button>
-              <button class="btn secondary" data-action="cancel-redoubler">Annuler</button>
-            ` : `
-              <button class="btn" data-action="toggle-redoubler">🔁 Redoubler un élève</button>
-              <button class="btn" data-action="preview-prop">📄 Exporter en PDF</button>
-              <button class="btn secondary" data-action="csv-prop">📥 Excel/CSV</button>
-            `}
-            ${conseilStatusMessage ? `<span id="conseilDecisionStatus" role="status" aria-live="polite" style="color:#16a34a;font-weight:700">${esc(conseilStatusMessage)}</span>` : ''}
-          </div>
+          <div id="propToolbar" class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">${propositionToolbarHTML()}</div>
           <div id="propSheet" class="landscape-sheet">${propSheetsHTML(currentPropRows, cls, true)}</div>
         </div>
         <div id="finAnneeStatsPanel" style="margin-top:12px;${finAnneeTab==='stats'?'':'display:none'}">
