@@ -59,6 +59,8 @@ import {
 } from '../utils/agents.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount } from '../utils/account-status.js';
+import { NO_PENDING_GRADES_MESSAGE, gradeValueToken } from '../utils/gradeDirty.js';
+import { upsertInChunks } from '../utils/supabaseBatch.js';
 
 installNumberInputGuards();
 
@@ -1985,7 +1987,6 @@ export function setupDirecteur(container, state, render, supabase) {
             <option value="3" ${dirEvalTerm === 3 ? 'selected' : ''}>Trimestre 3 (T3)</option>
           </select>
         </div>
-        <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
       </div>
       <form id="dirEvalSubjectForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
         <div class="form-group" style="margin:0;min-width:180px">
@@ -2006,6 +2007,10 @@ export function setupDirecteur(container, state, render, supabase) {
         <button type="button" class="btn secondary" data-action="dir-eval-cahier">📒 Cahier de notes</button>
         <button type="button" class="btn secondary" data-action="dir-eval-cahier-excel">📥 Cahier Excel</button>
         <button type="button" class="btn secondary" data-action="dir-eval-bulletins">📄 Bulletins trimestriels — Imprimer / PDF</button>
+      </div>
+      <div class="no-print sticky-grade-toolbar" style="position:sticky;top:8px;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 2px 8px rgba(15,23,42,.08)">
+        <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
+        <span style="color:#64748b;font-size:12px">Seules les notes nouvelles ou modifiées sont envoyées.</span>
       </div>
       <div class="table-wrap" style="margin-top:12px">
         <table>
@@ -2067,10 +2072,11 @@ export function setupDirecteur(container, state, render, supabase) {
       existing: dirEvalNoteFor(input.dataset.student, input.dataset.subject)
     })).filter(entry => {
       const oldValue = entry.existing?.note ?? entry.existing?.valeur ?? entry.existing?.score;
-      return oldValue == null || String(oldValue) !== String(entry.value);
+      if (oldValue == null) return true;
+      return gradeValueToken(oldValue) !== gradeValueToken(entry.value);
     });
     if (!entries.length) {
-      showToast('Aucune note modifiée à enregistrer.');
+      showToast(NO_PENDING_GRADES_MESSAGE);
       return;
     }
     const sample = dirEvalNotes[0] || {};
@@ -2087,43 +2093,60 @@ export function setupDirecteur(container, state, render, supabase) {
         return value.toString(16);
       });
     };
-    try {
-      for (const entry of entries) {
-        let result;
-        if (entry.existing?.id) {
-          const existingNoteKey = entry.existing.note !== undefined ? 'note' : (entry.existing.valeur !== undefined ? 'valeur' : noteKey);
-          result = await supabase.from('notes').update({ [existingNoteKey]: entry.value }).eq('id', entry.existing.id);
-        } else {
-          const payload = {
-            id: makeNoteId(),
-            classe_id: dirEvalClass.id,
-            trimestre: dirEvalTerm,
-            [studentKey]: entry.studentId,
-            [subjectKey]: entry.subjectId,
-            [noteKey]: entry.value
-          };
-          if (sample.class_id !== undefined && sample.classe_id === undefined) {
-            payload.class_id = dirEvalClass.id;
-            delete payload.classe_id;
-          }
-          if (sample.student_id !== undefined && sample.eleve_id !== undefined) payload.student_id = entry.studentId;
-          if (sample.subject_id !== undefined && sample.matiere_id !== undefined) payload.subject_id = entry.subjectId;
-          if (sample.recorded_by !== undefined && state.user?.id) payload.recorded_by = state.user.id;
-          if (sample.teacher_id !== undefined && state.user?.id) payload.teacher_id = state.user.id;
-          if (sample.created_by !== undefined && state.user?.id) payload.created_by = state.user.id;
-          if (sample.updated_at !== undefined) payload.updated_at = new Date().toISOString();
-          result = await supabase.from('notes').insert(payload);
-        }
-        if (result.error) throw result.error;
+    const makePayload = entry => {
+      const entryNoteKey = entry.existing
+        ? (entry.existing.note !== undefined ? 'note' : (entry.existing.valeur !== undefined ? 'valeur' : noteKey))
+        : noteKey;
+      const payload = {
+        id: entry.existing?.id || makeNoteId(),
+        classe_id: dirEvalClass.id,
+        trimestre: dirEvalTerm,
+        [studentKey]: entry.studentId,
+        [subjectKey]: entry.subjectId,
+        [entryNoteKey]: entry.value
+      };
+      if (sample.class_id !== undefined && sample.classe_id === undefined) {
+        payload.class_id = dirEvalClass.id;
+        delete payload.classe_id;
       }
-    } catch (error) {
-      await loadDirEvaluationClass(dirEvalClassId);
-      window.alert(`Échec de l'enregistrement des notes : ${error.message || error}`);
-      return;
+      if (sample.student_id !== undefined && sample.eleve_id !== undefined) payload.student_id = entry.studentId;
+      if (sample.subject_id !== undefined && sample.matiere_id !== undefined) payload.subject_id = entry.subjectId;
+      if (sample.recorded_by !== undefined && state.user?.id) payload.recorded_by = state.user.id;
+      if (sample.teacher_id !== undefined && state.user?.id) payload.teacher_id = state.user.id;
+      if (sample.created_by !== undefined && state.user?.id) payload.created_by = state.user.id;
+      if (sample.updated_at !== undefined) payload.updated_at = new Date().toISOString();
+      return payload;
+    };
+    try {
+      // Un seul upsert groupé, uniquement avec les notes nouvelles ou modifiées.
+      const rows = entries.map(makePayload);
+      const result = await upsertInChunks(supabase, 'notes', rows, 'id', {
+        chunkSize: Math.max(rows.length, 1)
+      });
+      if (!result.ok) throw result.error || new Error('Enregistrement impossible.');
+    } catch (batchError) {
+      // Repli ligne par ligne si le schéma de la table diffère (base ancienne).
+      try {
+        for (const entry of entries) {
+          const payload = makePayload(entry);
+          let result;
+          if (entry.existing?.id) {
+            const existingNoteKey = entry.existing.note !== undefined ? 'note' : (entry.existing.valeur !== undefined ? 'valeur' : noteKey);
+            result = await supabase.from('notes').update({ [existingNoteKey]: entry.value }).eq('id', entry.existing.id);
+          } else {
+            result = await supabase.from('notes').insert(payload);
+          }
+          if (result.error) throw result.error;
+        }
+      } catch (error) {
+        await loadDirEvaluationClass(dirEvalClassId);
+        window.alert(`Échec de l'enregistrement des notes : ${error.message || error}`);
+        return;
+      }
     }
     invalidateTable('notes');
     await loadDirEvaluationClass(dirEvalClassId);
-    showToast(`${entries.length} note(s) enregistrée(s).`);
+    showToast(`✅ ${entries.length} note(s) enregistrée(s), 0 échec`);
   }
 
   async function openDirEvalCahier(exportExcel = false) {

@@ -70,6 +70,82 @@ function storageKey(classId) {
   return `educ_ceb_fin_annee_${classId || 'classe'}`;
 }
 
+/** Clé locale de secours : une décision de conseil par classe et par année. */
+export function councilStorageKey(classId, schoolYear) {
+  return `educ_ceb_conseil_${classId || 'classe'}_${schoolYear || 'annee'}`;
+}
+
+export function readCouncilDecisions(classId, schoolYear) {
+  try {
+    const raw = localStorage.getItem(councilStorageKey(classId, schoolYear));
+    const parsed = raw ? JSON.parse(raw) : null;
+    const decisions = parsed && typeof parsed.decisions === 'object' && parsed.decisions
+      ? parsed.decisions
+      : {};
+    return decisions;
+  } catch (error) {
+    console.warn('Lecture locale des décisions du conseil impossible.', error);
+    return {};
+  }
+}
+
+export function writeCouncilDecisions(classId, schoolYear, decisions) {
+  try {
+    localStorage.setItem(councilStorageKey(classId, schoolYear), JSON.stringify({
+      decisions: decisions || {},
+      saved_at: new Date().toISOString()
+    }));
+    return true;
+  } catch (error) {
+    console.warn('Sauvegarde locale des décisions du conseil impossible.', error);
+    return false;
+  }
+}
+
+/** La table Supabase est optionnelle : en cas d'absence, le localStorage prend le relais. */
+let councilRemoteUnavailable = false;
+
+export async function loadCouncilDecisions(supabase, classId, schoolYear) {
+  const local = readCouncilDecisions(classId, schoolYear);
+  if (!supabase || !classId || councilRemoteUnavailable) return local;
+  try {
+    const { data, error } = await supabase
+      .from('fin_annee_decisions')
+      .select('decisions')
+      .eq('class_id', classId)
+      .eq('school_year', schoolYear || '')
+      .maybeSingle();
+    if (error) throw error;
+    const remote = data && data.decisions && typeof data.decisions === 'object'
+      ? data.decisions
+      : {};
+    return { ...local, ...remote };
+  } catch (error) {
+    councilRemoteUnavailable = true;
+    console.warn('Table Supabase des décisions du conseil indisponible ; sauvegarde locale utilisée.', error);
+    return local;
+  }
+}
+
+export async function saveCouncilDecisions(supabase, { classId, schoolYear = '', decisions = {} } = {}) {
+  writeCouncilDecisions(classId, schoolYear, decisions);
+  if (!supabase || !classId || councilRemoteUnavailable) return false;
+  try {
+    const { error } = await supabase.from('fin_annee_decisions').upsert({
+      class_id: classId,
+      school_year: schoolYear || '',
+      decisions,
+      updated_at: new Date().toISOString()
+    }, { onConflict: 'class_id,school_year' });
+    if (error) throw error;
+    return true;
+  } catch (error) {
+    councilRemoteUnavailable = true;
+    console.warn('Synchronisation Supabase des décisions du conseil impossible ; sauvegarde locale conservée.', error);
+    return false;
+  }
+}
+
 export function loadFinAnneeState(classId) {
   try {
     const raw = localStorage.getItem(storageKey(classId));
@@ -387,22 +463,22 @@ export function renderFinAnneeClosingSheetHTML({
       .fin-annee-closing-sheet table { width:100%; border-collapse:collapse; table-layout:fixed; }
       .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { border:1px solid #334155; padding:4px 3px; word-break:break-word; text-align:center; }
       .fin-annee-closing-sheet thead th { font-size:9px; }
-      .fin-annee-closing-sheet tbody th { width:20%; text-align:left; font-weight:600; }
+      .fin-annee-closing-sheet tbody th { width:210px; min-width:210px; text-align:left; font-weight:600; }
       .fin-annee-closing-sheet .closing-observation { width:10%; }
-      .fin-annee-signatures { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-top:auto; padding-top:14px; align-items:end; }
-      .fin-annee-signature { min-height:34mm; text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; }
+      .fin-annee-signatures { display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; margin-top:20px; padding-top:8px; align-items:start; }
+      .fin-annee-signature { min-height:32mm; text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:flex-start; }
       .fin-annee-signature-title { min-height:1.2em; font-weight:700; margin-bottom:4px; }
-      .fin-annee-signature-content { min-height:30mm; display:flex; align-items:flex-end; justify-content:center; width:100%; }
+      .fin-annee-signature-content { min-height:28mm; display:flex; align-items:flex-end; justify-content:center; width:100%; }
       .fin-annee-teacher-signers { display:flex;flex-direction:column;gap:2mm;width:100%;align-self:flex-start;text-align:left; }
       .fin-annee-teacher-signature-row { display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;font-size:9px;line-height:1.2; }
       .fin-annee-teacher-signature-row > span { flex:1; }
-      .fin-annee-signature-content .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
+      .fin-annee-signature-content .blue-circular-stamp { width:130px !important;height:130px !important;min-width:130px !important;min-height:130px !important; }
       @media print {
         .fin-annee-closing-sheet { min-height:200mm !important; break-inside:avoid !important; page-break-inside:avoid !important; }
         .fin-annee-closing-sheet[style*="page-break-before"] { break-before:page !important; page-break-before:always !important; }
         .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { padding:3px 2px !important; }
         .fin-annee-closing-sheet input { border:0 !important; background:transparent !important; appearance:none; }
-        .fin-annee-closing-sheet .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
+        .fin-annee-closing-sheet .blue-circular-stamp { width:130px !important;height:130px !important;min-width:130px !important;min-height:130px !important; }
       }
     </style>
     <div style="text-align:right;font-size:8px;line-height:1.2;max-width:100%;margin-bottom:8px">
@@ -413,7 +489,7 @@ export function renderFinAnneeClosingSheetHTML({
       <table>
         <thead>
           <tr>
-            <th rowspan="2" style="text-align:left">Rubriques</th>
+            <th rowspan="2" style="text-align:left;width:210px;min-width:210px">Rubriques</th>
             ${groups}
             <th rowspan="2">Observations</th>
           </tr>
@@ -425,7 +501,7 @@ export function renderFinAnneeClosingSheetHTML({
     <div class="fin-annee-signatures">
       ${signBlock('Le conseil des enseignants', teacherSignatures)}
       ${signBlock("Le Directeur d'école", directorSignature)}
-      ${signBlock('Le Chef de la Circonscription', chefSignature)}
+      ${signBlock("Le Chef de la Circonscription / L'Encadreur délégué", chefSignature)}
     </div>
   </div>`;
 }
