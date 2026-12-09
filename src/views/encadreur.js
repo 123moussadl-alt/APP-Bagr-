@@ -7,7 +7,7 @@ import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
-import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { downloadCSV, downloadXLSX, exportPDF, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
@@ -22,12 +22,26 @@ import { directorStampContext } from '../utils/stamp.js';
 import { loadPaiRecord, normalizePaiDiscipline } from '../utils/pai.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import {
+  EXAM_NUMBERS,
+  EXAM_SCOPE_OPTIONS,
   computeExamRows,
+  examBilanTitle,
   examLevelLabel,
+  examNumberFromExam,
+  examNumberLabel,
+  examScopeTitle,
   examSessionLabel,
+  examSyntheseCSVRows,
   renderExamEntryTable,
   renderExamSyntheseHTML
 } from '../utils/examens-blancs.js';
+import {
+  computeSportRows,
+  loadSportRecords,
+  normalizeExamSubjects,
+  sportExamNotes,
+  sportSubjectFor
+} from '../utils/examens-blancs-sport.js';
 import {
   computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
   renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
@@ -342,12 +356,27 @@ export function setupEncadreur(container, state, render, supabase) {
                 ${cm2Classes.map(cls => `<option value="${esc(cls.id)}">${esc(schoolName(cls.school_id) + ' — ' + formatClassName(cls))}</option>`).join('')}
               </select>
             </div>
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label for="encExamNumber">Numéro de l'examen blanc</label>
+              <select id="encExamNumber">
+                ${EXAM_NUMBERS.map(num => `<option value="${num}">${esc(examNumberLabel(num))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:210px">
+              <label for="encExamLevel">Niveau</label>
+              <select id="encExamLevel">
+                ${EXAM_SCOPE_OPTIONS.map(option => `<option value="${esc(option.value)}">${esc(option.label)}</option>`).join('')}
+              </select>
+            </div>
           </div>
         </div>
         <div id="encExamArea" style="margin-top:16px"></div>
       `;
       const select = viewContainer.querySelector('#encExamClass');
-      if (select) select.addEventListener('change', () => renderEncExamSheet(select.value, schools, schoolName));
+      const rerenderEncExam = () => { const value = select?.value; if (value) renderEncExamSheet(value, schools, schoolName); };
+      if (select) select.addEventListener('change', rerenderEncExam);
+      viewContainer.querySelector('#encExamNumber')?.addEventListener('change', rerenderEncExam);
+      viewContainer.querySelector('#encExamLevel')?.addEventListener('change', rerenderEncExam);
     });
     const select = viewContainer.querySelector('#encExamClass');
     const firstClassId = select ? select.value : '';
@@ -364,7 +393,9 @@ export function setupEncadreur(container, state, render, supabase) {
     const area = viewContainer.querySelector('#encExamArea');
     if (!area) return;
     if (!classId) { area.innerHTML = ''; return; }
-    const key = cacheKey('notes_examens_blancs', { sheet: 'enc_exam', classId });
+    const selectedExamNumber = parseInt(viewContainer.querySelector('#encExamNumber')?.value || '1', 10) || 1;
+    const selectedScope = examLevelLabel(viewContainer.querySelector('#encExamLevel')?.value || 'Niveau École');
+    const key = cacheKey('notes_examens_blancs', { sheet: 'enc_exam', classId, n: selectedExamNumber, scope: selectedScope });
     await swrQuery(key, async () => {
       try {
         const { data: examRows } = await supabase
@@ -372,13 +403,17 @@ export function setupEncadreur(container, state, render, supabase) {
           .select('*')
           .eq('class_id', classId)
           .order('created_at', { ascending: false })
-          .limit(1);
-        const exam = (examRows || [])[0];
+          .limit(20);
+        const allExams = examRows || [];
+        const exam = allExams.find(row => examNumberFromExam(row) === selectedExamNumber && examLevelLabel(row.niveau) === selectedScope)
+          || allExams.find(row => examNumberFromExam(row) === selectedExamNumber)
+          || allExams[0] || null;
         if (!exam) return { exam: null };
-        const [students, subjects, notesRes, classesRes] = await Promise.all([
+        const [students, subjects, notesRes, sportRecords, classesRes] = await Promise.all([
           getStudents(classId),
           getMatieres(classId),
           supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id),
+          loadSportRecords(supabase, exam.id).catch(() => []),
           supabase.from('classes').select('id,name,level,school_id').eq('id', classId).limit(1)
         ]);
         return {
@@ -386,6 +421,7 @@ export function setupEncadreur(container, state, render, supabase) {
           students: students || [],
           subjects: subjects || [],
           notes: notesRes.data || [],
+          sportRecords: sportRecords || [],
           classe: (classesRes.data || [])[0] || {}
         };
       } catch (error) {
@@ -400,9 +436,16 @@ export function setupEncadreur(container, state, render, supabase) {
         return;
       }
       const exam = data.exam;
-      const subjects = data.subjects || [];
-      const rows = computeExamRows(sortStudents(data.students || []), subjects, data.notes || []);
-      const tables = renderExamEntryTable(rows, subjects, subjects[0] || null);
+      const students = sortStudents(data.students || []);
+      const subjects = normalizeExamSubjects(data.subjects || []);
+      const sportSubject = sportSubjectFor(subjects);
+      const sportRows = computeSportRows(students, data.sportRecords || []);
+      const examNotes = [
+        ...(data.notes || []),
+        ...sportExamNotes(sportRows, sportSubject ? sportSubject.id : null)
+      ];
+      const rows = computeExamRows(students, subjects, examNotes);
+      const tables = renderExamEntryTable(rows, subjects, subjects[0] || null, { autoSubjectIds: sportSubject ? [sportSubject.id] : [] });
       const classe = data.classe || {};
       const context = {
         rows,
@@ -410,38 +453,70 @@ export function setupEncadreur(container, state, render, supabase) {
         classeLabel: formatClassName(classe) + (classe.school_id ? ' — ' + schoolName(classe.school_id) : ''),
         niveau: exam.niveau,
         sessionLabel: examSessionLabel(exam),
+        examNumber: examNumberFromExam(exam),
         schoolName: classe.school_id ? schoolName(classe.school_id) : 'CEB de Bagré',
+        activeSchoolYear: state.activeSchoolYear || classe.year || '',
         titulaireName: classe.titulaire_nom || '',
         titulaireSignature: '',
         directeurName: '',
         directeurSignature: '',
+        directorStampSVG: '',
         encadreurName: state.profile ? state.profile.full_name : '',
         encadreurSignature: state.profile ? (state.profile.signature_url || '') : ''
       };
       target.innerHTML = `
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-            <h3 style="margin:0">Examen blanc — ${esc(formatClassName(classe))} — ${esc(examLevelLabel(exam.niveau))}</h3>
+            <h3 style="margin:0">${esc(examNumberLabel(examNumberFromExam(exam)))} — ${esc(formatClassName(classe))} (${esc(examLevelLabel(exam.niveau))})</h3>
             <div class="top-actions">
-              <button type="button" class="btn" data-action="enc-exam-preview">👁 Aperçu</button>
-              <button type="button" class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
+              <button type="button" class="btn secondary" data-action="enc-exam-preview">📊 Fiche Synthèse</button>
+              <button type="button" class="btn secondary" data-action="enc-exam-export-pdf">🖨️ Exporter en PDF</button>
+              <button type="button" class="btn secondary" data-action="enc-exam-export-xlsx">📥 Exporter Excel</button>
             </div>
           </div>
-          <h4 style="margin:16px 0 6px;font-size:15px">📊 Tableau récapitulatif des notes</h4>
+          <h4 style="margin:16px 0 6px;font-size:15px">📋 Tableau récapitulatif des notes</h4>
           <div class="table-wrap">
             <table>${tables.overviewHead}<tbody>${tables.overviewBody}</tbody></table>
           </div>
-          <div class="table-wrap" style="margin-top:16px">
+          <div class="table-wrap" style="margin-top:16px" id="encExamSyntheseHost">
             ${renderExamSyntheseHTML(context)}
           </div>
         </div>
       `;
+      const buildEncExamContext = async () => {
+        const directorCtx = classe.school_id
+          ? await directorStampContext(supabase, { schoolId: classe.school_id, schoolName: schoolName(classe.school_id) || 'CEB de Bagré' }).catch(() => ({ profile: null, signatureUrl: '', stampHTML: '' }))
+          : { profile: null, signatureUrl: '', stampHTML: '' };
+        return {
+          ...context,
+          examNumber: examNumberFromExam(exam),
+          directeurName: directorCtx.profile?.full_name || '',
+          directeurSignature: directorCtx.signatureUrl || '',
+          directorStampSVG: directorCtx.stampHTML || '',
+          teacherSigners: context.titulaireName ? [{ name: context.titulaireName, signature_url: context.titulaireSignature || '' }] : []
+        };
+      };
       const previewBtn = target.querySelector('[data-action="enc-exam-preview"]');
-      if (previewBtn) {
-        previewBtn.addEventListener('click', () => {
-          openPreview({ title: 'Fiche Synthèse — Examen Blanc', html: renderExamSyntheseHTML(context), onPrint: () => window.print() });
-        });
-      }
+      if (previewBtn) previewBtn.addEventListener('click', async () => {
+        const ctx = await buildEncExamContext();
+        const html = renderExamSyntheseHTML(ctx);
+        const host = target.querySelector('#encExamSyntheseHost');
+        if (host) host.innerHTML = html;
+        openPreview({ title: examBilanTitle(examNumberFromExam(exam), exam.niveau), html, onPrint: () => window.print() });
+      });
+      target.querySelector('[data-action="enc-exam-export-pdf"]')?.addEventListener('click', async () => {
+        const ctx = await buildEncExamContext();
+        const html = renderExamSyntheseHTML(ctx);
+        const host = target.querySelector('#encExamSyntheseHost');
+        if (host) host.innerHTML = html;
+        const el = document.createElement('div');
+        el.innerHTML = html;
+        await exportPDF(el.firstElementChild || el, `fiche_synthese_examen_blanc_${examNumberFromExam(exam)}.pdf`, { orientation: 'landscape' });
+      });
+      target.querySelector('[data-action="enc-exam-export-xlsx"]')?.addEventListener('click', async () => {
+        const ctx = await buildEncExamContext();
+        downloadXLSX(`fiche_synthese_examen_blanc_${examNumberFromExam(exam)}.xlsx`, [{ name: 'Fiche Synthèse', rows: examSyntheseCSVRows(ctx) }]);
+      });
     });
   }
 

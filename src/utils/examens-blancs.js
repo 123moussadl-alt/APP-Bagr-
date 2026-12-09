@@ -6,22 +6,55 @@
 
 import { esc, formatPct } from './format.js';
 import { sortStudents } from './students.js';
-import { signatureStackHTML, signatureUrlForProfile } from './signature.js';
+import { signatureImageHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
 
 export const EXAM_LEVELS = ['Niveau École', 'Niveau CEB', 'Niveau Provincial'];
+export const EXAM_SCOPE_OPTIONS = [
+  { value: 'Niveau École', label: 'Niveau École', title: "NIVEAU ÉCOLE" },
+  { value: 'Niveau CEB', label: 'Niveau CEB', title: 'NIVEAU CEB' },
+  { value: 'Niveau Provincial', label: 'Niveau Provincial', title: 'NIVEAU PROVINCIAL' }
+];
+export const EXAM_NUMBERS = [1, 2, 3, 4, 5];
 
 export const EXAM_GIRL_STYLE = 'color:#dc2626;font-weight:600;';
-export const EXAM_TOTAL_STYLE = 'color:#15803d;background-color:#f0fdf4;font-weight:700;';
-export const EXAM_MOYENNE_STYLE = 'color:#1d4ed8;background-color:#eff6ff;font-weight:700;';
-export const EXAM_RANG_STYLE = 'color:#7e22ce;background-color:#faf5ff;font-weight:700;';
+export const EXAM_TOTAL_STYLE = 'color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;';
+export const EXAM_MOYENNE_STYLE = 'color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;';
+export const EXAM_RANG_STYLE = 'color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;';
 
 export function examLevelLabel(niveau) {
   return EXAM_LEVELS.includes(niveau) ? niveau : (niveau || 'Niveau École');
 }
 
+export function examScopeTitle(niveau) {
+  const found = EXAM_SCOPE_OPTIONS.find(option => option.value === examLevelLabel(niveau));
+  return found ? found.title : String(niveau || 'NIVEAU ÉCOLE').toUpperCase();
+}
+
+export function examNumberFromExam(exam) {
+  const raw = String((exam && (exam.session_label || exam.name)) || '');
+  const match = raw.match(/(?:N[°ºo]|examen\s*blanc\s*n[°ºo]?\s*)(\d+)/i) || raw.match(/(\d+)/);
+  const num = match ? parseInt(match[1], 10) : NaN;
+  return Number.isFinite(num) && num > 0 ? num : 1;
+}
+
+export function examNumberLabel(num) {
+  const n = Number(num) || 1;
+  return `Examen Blanc N° ${n}`;
+}
+
 export function examSessionLabel(exam) {
   if (!exam) return '';
-  return exam.session_label || exam.name || '';
+  const raw = String(exam.session_label || exam.name || '').trim();
+  if (!raw) return examNumberLabel(examNumberFromExam(exam));
+  const num = examNumberFromExam({ session_label: raw, name: raw });
+  if (/examen\s*blanc/i.test(raw)) return raw;
+  if (/^\d+$/.test(raw)) return examNumberLabel(num);
+  return raw;
+}
+
+export function examBilanTitle(examOrNumber, niveau) {
+  const number = typeof examOrNumber === 'object' ? examNumberFromExam(examOrNumber) : examOrNumber;
+  return `BILAN DE L'EXAMEN BLANC N° ${Number(number) || 1} — ${examScopeTitle(niveau)}`;
 }
 
 export function splitStudentName(fullName) {
@@ -175,9 +208,9 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
         <th>Élève</th>
         <th>Sexe</th>
         ${subjects.map(item => `<th>${esc(item.name)} <span style="font-weight:400;color:#64748b">(/${esc(item.max)})</span></th>`).join('')}
-        <th style="color:#15803d;background-color:#f0fdf4">Total</th>
-        <th style="color:#1d4ed8;background-color:#eff6ff">Moyenne /10</th>
-        <th style="color:#7e22ce;background-color:#faf5ff">Rang</th>
+        <th style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Total</th>
+        <th style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Moyenne /10</th>
+        <th style="color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Rang</th>
       </tr>
     </thead>`;
   const overviewBody = rows.map((row, index) => {
@@ -204,189 +237,217 @@ export function renderExamSyntheseHTML(context) {
     classeLabel,
     niveau,
     sessionLabel,
+    examNumber,
     schoolName,
     activeSchoolYear,
     titulaireName,
     titulaireSignature,
-    directeurName,
-    directeurSignature
+    directorName,
+    directorSignature,
+    directorStampSVG = '',
+    teacherSigners = []
   } = context;
   const stats = computeExamStats(rows, subjects);
-
-  // Determine session number 1/2/3 from sessionLabel or examSession
-  const sessionNum = (() => {
-    if (!sessionLabel) return '';
-    const m = sessionLabel.match(/(\d)/);
-    return m ? m[1] : '';
-  })();
+  const number = examNumber || examNumberFromExam({ session_label: sessionLabel, name: sessionLabel });
+  const scopeTitle = examScopeTitle(niveau);
+  const title = examBilanTitle(number, niveau);
   const niveauLabel = examLevelLabel(niveau);
 
-  // Compose official 7-column subject success rate table
-  // Columns: Matière | G Nbre | G % | F Nbre | F % | Total Nbre | Total %
   const subjectRows = stats.bySubject.map(item => {
-    const gPct = item.boysTotal ? formatPct((item.g / item.boysTotal) * 100) : '—';
-    const fPct = item.girlsTotal ? formatPct((item.f / item.girlsTotal) * 100) : '—';
-    const tPct = item.total ? formatPct((item.t / item.total) * 100) : '—';
+    const gFail = Math.max(0, (item.boysTotal || 0) - item.g);
+    const fFail = Math.max(0, (item.girlsTotal || 0) - item.f);
+    const tFail = Math.max(0, (item.total || 0) - item.t);
+    const gPct = item.boysTotal ? formatPct((item.g / item.boysTotal) * 100) : '-';
+    const fPct = item.girlsTotal ? formatPct((item.f / item.girlsTotal) * 100) : '-';
+    const tPct = item.total ? formatPct((item.t / item.total) * 100) : '-';
     return `<tr>
-      <td style="border:1px solid #333;padding:5px 6px">${esc(item.subject.name)}</td>
-      <td style="border:1px solid #333;padding:5px 6px;text-align:center">${item.g}</td>
-      <td style="border:1px solid #333;padding:5px 6px;text-align:center">${gPct}</td>
-      <td style="border:1px solid #333;padding:5px 6px;text-align:center;color:#dc2626">${item.f}</td>
-      <td style="border:1px solid #333;padding:5px 6px;text-align:center;color:#dc2626">${fPct}</td>
-      <td style="border:1px solid #333;padding:5px 6px;text-align:center;color:#16a34a;font-weight:700">${item.t}</td>
-      <td style="border:1px solid #333;padding:5px 6px;text-align:center;color:#16a34a;font-weight:700">${tPct}</td>
+      <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(item.subject.name)}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center">${item.g}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center">${gFail}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center">${gPct}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${item.f}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${fFail}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${fPct}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${item.t}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${tFail}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong>${tPct}</strong></td>
     </tr>`;
-  }).join('') || '<tr><td colspan="7" style="border:1px solid #333;padding:6px;text-align:center">Aucune matière</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>';
 
-  // Boys/Girls/Total with moyenne
   const boysWithMoy = rows.filter(r => r.gender === 'M' && r.moyenne != null && !r.abandon);
   const girlsWithMoy = rows.filter(r => r.gender === 'F' && r.moyenne != null && !r.abandon);
-  const allWithMoy = rows.filter(r => r.moyenne != null && !r.abandon);
   const boysAyantMoy = boysWithMoy.filter(r => r.moyenne >= 5).length;
   const girlsAyantMoy = girlsWithMoy.filter(r => r.moyenne >= 5).length;
   const totalAyantMoy = boysAyantMoy + girlsAyantMoy;
   const boysCompose = rows.filter(r => r.gender === 'M' && !r.abandon).length;
   const girlsCompose = rows.filter(r => r.gender === 'F' && !r.abandon).length;
   const totalCompose = boysCompose + girlsCompose;
-  const boysPct = boysCompose ? formatPct((boysAyantMoy / boysCompose) * 100) : '—';
-  const girlsPct = girlsCompose ? formatPct((girlsAyantMoy / girlsCompose) * 100) : '—';
-  const totalPct = totalCompose ? formatPct((totalAyantMoy / totalCompose) * 100) : '—';
+  const boysPct = boysCompose ? formatPct((boysAyantMoy / boysCompose) * 100) : '-';
+  const girlsPct = girlsCompose ? formatPct((girlsAyantMoy / girlsCompose) * 100) : '-';
+  const totalPct = totalCompose ? formatPct((totalAyantMoy / totalCompose) * 100) : '-';
 
-  const titulaireSign = signatureStackHTML({ label: 'Le Titulaire', name: titulaireName, signatureUrl: signatureUrlForProfile({ signature_url: titulaireSignature }), alt: 'Signature du titulaire' });
-  const directeurSign = signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directeurName, signatureUrl: signatureUrlForProfile({ signature_url: directeurSignature }), alt: 'Signature du directeur' });
+  const signatureTitleStyle = "font-family:Arial,sans-serif!important;font-size:9pt!important;font-weight:700!important;text-decoration:underline!important;line-height:1.2!important";
+  const signatureNameStyle = "font-family:Arial,sans-serif!important;font-size:9pt!important;font-weight:700!important;text-decoration:none!important;line-height:1.2!important";
+  const teacherStr = String(titulaireName || '').trim();
+  const directorFullName = String(directorName || '').trim();
+  const teacherBlock = signatureStackHTML({ label: 'Le / La Maître(sse) chargé(e) du cours', name: teacherStr, signatureUrl: signatureUrlForProfile({ signature_url: titulaireSignature }), alt: 'Signature du titulaire', titleStyle: signatureTitleStyle, nameStyle: signatureNameStyle });
 
   return `
-    <div style="font-family:Arial,sans-serif;color:#111827;padding:10px;box-sizing:border-box">
-      <!-- Official 2-column header -->
-      <table style="border-collapse:collapse;width:100%;margin-bottom:10px">
-        <tbody>
-          <tr>
-            <td style="width:50%;vertical-align:top;padding:4px 8px 4px 0;font-size:10pt;line-height:1.5;text-transform:uppercase">
-              <div>CIRCONSCRIPTION D'EDUCATION DE BASE DE BAGRE</div>
-              <div style="text-align:center">*-*-*-*-*-*</div>
-              <div>ECOLE PRIMAIRE PUBLIQUE DE ${esc(schoolName || '...')}</div>
-              <div>Classe : ${esc(classeLabel || '')}</div>
-            </td>
-            <td style="width:50%;vertical-align:top;text-align:center;padding:4px 0 4px 8px;font-size:10pt;line-height:1.5">
-              <div style="font-weight:800">BURKINA FASO</div>
-              <div>*-*-*-*-*-*</div>
-              <div><em>La Patrie ou la Mort nous Vaincrons</em></div>
-              <div>Année Scolaire : ${esc(activeSchoolYear || '')}</div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <!-- Centered underlined main title -->
-      <div style="text-align:center;margin:10px 0 14px;font-size:14pt;font-weight:800;text-decoration:underline;text-transform:uppercase">
-        FICHE BILAN EXAMEN BLANC${sessionNum ? ' N° ' + esc(sessionNum) : ''}
-      </div>
-      <div style="text-align:center;font-size:10pt;font-weight:700;margin-bottom:14px">
-        Niveau : ${esc(niveauLabel)}
-      </div>
-
-      <!-- Section 1: Effectifs & Réussite Globale -->
-      <table style="border-collapse:collapse;width:100%;margin-bottom:14px;font-size:9.5pt">
-        <thead>
-          <tr style="background:#e2e8f0">
-            <th style="border:1px solid #333;padding:6px;text-align:left">Désignation</th>
-            <th style="border:1px solid #333;padding:6px;text-align:center">Garçons</th>
-            <th style="border:1px solid #333;padding:6px;text-align:center;color:#dc2626">Filles</th>
-            <th style="border:1px solid #333;padding:6px;text-align:center;color:#16a34a">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td style="border:1px solid #333;padding:6px;font-weight:700">Nombre d'élèves ayant composé</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center">${boysCompose}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;color:#dc2626">${girlsCompose}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;color:#16a34a;font-weight:700">${totalCompose}</td>
-          </tr>
-          <tr>
-            <td style="border:1px solid #333;padding:6px;font-weight:700">Nombre d'élèves ayant eu la moyenne</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center">${boysAyantMoy}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;color:#dc2626">${girlsAyantMoy}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;color:#16a34a;font-weight:700">${totalAyantMoy}</td>
-          </tr>
-          <tr>
-            <td style="border:1px solid #333;padding:6px;font-weight:700">Taux de réussite de l'école à l'examen blanc (%)</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center">${boysPct}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;color:#dc2626">${girlsPct}</td>
-            <td style="border:1px solid #333;padding:6px;text-align:center;color:#16a34a;font-weight:700">${totalPct}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <!-- Section 2: Taux de réussite par matière — 7 columns -->
-      <div style="font-weight:700;font-size:10pt;margin-bottom:4px;text-decoration:underline">Taux de réussite par matière</div>
-      <table style="border-collapse:collapse;width:100%;margin-bottom:14px;font-size:9pt">
-        <thead>
-          <tr style="background:#e2e8f0">
-            <th rowspan="2" style="border:1px solid #333;padding:5px 6px;text-align:left">Matière</th>
-            <th colspan="2" style="border:1px solid #333;padding:5px 6px;text-align:center">Garçons</th>
-            <th colspan="2" style="border:1px solid #333;padding:5px 6px;text-align:center;color:#dc2626">Filles</th>
-            <th colspan="2" style="border:1px solid #333;padding:5px 6px;text-align:center;color:#16a34a">Total</th>
-          </tr>
-          <tr style="background:#e2e8f0">
-            <th style="border:1px solid #333;padding:4px;text-align:center">Nbre</th>
-            <th style="border:1px solid #333;padding:4px;text-align:center">%</th>
-            <th style="border:1px solid #333;padding:4px;text-align:center;color:#dc2626">Nbre</th>
-            <th style="border:1px solid #333;padding:4px;text-align:center;color:#dc2626">%</th>
-            <th style="border:1px solid #333;padding:4px;text-align:center;color:#16a34a">Nbre</th>
-            <th style="border:1px solid #333;padding:4px;text-align:center;color:#16a34a">%</th>
-          </tr>
-        </thead>
-        <tbody>${subjectRows}</tbody>
-      </table>
-
-      <!-- Section 3: Difficultés (NO PAI block) -->
-      <div style="font-weight:700;font-size:10pt;margin-bottom:4px;text-decoration:underline">Difficultés rencontrées et suggestions</div>
-      <div style="border:1px solid #333;padding:8px;margin-bottom:16px;min-height:72px;line-height:2">
-        <div style="border-bottom:1px solid #ccc;margin-bottom:8px"></div>
-        <div style="border-bottom:1px solid #ccc;margin-bottom:8px"></div>
-        <div style="border-bottom:1px solid #ccc"></div>
+    <style>
+      .exam-synthese-sheet{box-sizing:border-box;width:100%;max-width:283mm;padding:1mm;font:7pt Arial,sans-serif;line-height:1.05;page-break-inside:avoid;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+      .exam-synthese-sheet table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:6.8pt;}
+      .exam-synthese-sheet th,.exam-synthese-sheet td{white-space:normal!important;overflow-wrap:anywhere!important;line-height:1.05!important;padding:2px 3px!important;}
+      .exam-synthese-sheet .synthese-header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px}
+      .exam-synthese-sheet .synthese-header>div{font-size:11pt;line-height:1.35;flex:1}
+      .exam-synthese-sheet .synthese-title{width:100%;text-align:center;margin:10px 0 12px}
+      .exam-synthese-sheet .synthese-title strong{font-size:15pt;font-weight:800;letter-spacing:.3px;text-decoration:underline}
+      .exam-synthese-sheet .synthese-signatures{margin-top:16px}
+      .exam-synthese-sheet .synthese-teacher-signature{min-height:22px;padding:1px;page-break-inside:avoid;break-inside:avoid;}
+      .exam-synthese-sheet .synthese-director-signature .digital-signature-stamp{max-height:36px!important;}
+      .exam-synthese-sheet .director-stamp-inline .blue-circular-stamp{width:118px!important;height:118px!important;min-width:118px!important;min-height:118px!important;}
+      @media print{@page{size:A4 landscape;margin:7mm;}.exam-synthese-sheet{width:283mm!important;max-width:283mm!important;}}
+    </style>
+    <div class="exam-synthese-sheet synthese-sheet" style="font-family:Arial,sans-serif;color:#111827;padding:10px;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact">
+      <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px">
+        <div style="font-size:11pt;line-height:1.35;text-align:left;flex:1">
+          <strong style="font-size:11pt">CIRCONSCRIPTION D'EDUCATION DE BASE DE BAGRE</strong><br>
+          <span>*-*-*-*-*-*</span><br>
+          <strong>ECOLE PRIMAIRE PUBLIQUE DE ${esc(schoolName || '-')}</strong><br>
+          <strong>Classe : ${esc(classeLabel || '')}</strong>
+        </div>
+        <div style="font-size:11pt;line-height:1.35;flex:1;display:flex;flex-direction:column;align-items:center;text-align:center">
+          <strong style="font-size:11pt">BURKINA FASO</strong>
+          <span>*-*-*-*-*-*</span>
+          <em>La Patrie ou la Mort nous Vaincrons</em>
+          <strong style="color:#1d4ed8">Année Scolaire : ${esc(activeSchoolYear || '')}</strong>
+        </div>
       </div>
 
-      <!-- Bottom signatures -->
-      <table style="border-collapse:collapse;width:100%">
-        <tbody>
-          <tr>
-            <td style="width:50%;border:1px solid #333;padding:10px;text-align:center;vertical-align:top">
-              ${titulaireSign}
-            </td>
-            <td style="width:50%;border:1px solid #333;padding:10px;text-align:center;vertical-align:top">
-              ${directeurSign}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="synthese-title" style="width:100%;text-align:center;margin:10px 0 12px">
+        <strong style="font-size:15pt;font-weight:800;letter-spacing:.3px;text-decoration:underline">${esc(title)}</strong>
+      </div>
+      <div style="text-align:center;font-size:10pt;font-weight:700;margin-bottom:10px">Niveau : ${esc(niveauLabel)}</div>
+
+      <div style="display:grid;grid-template-columns:44% 56%;gap:10px;align-items:start">
+        <div>
+          <table style="width:100%;border-collapse:collapse;border:1px solid #000;margin-bottom:10px">
+            <thead>
+              <tr style="background:#f1f5f9">
+                <th style="border:1px solid #000;padding:4px 6px;text-align:left">Ayant la moyenne</th>
+                <th style="border:1px solid #000;padding:4px 6px">Nombre</th>
+                <th style="border:1px solid #000;padding:4px 6px">Pourcentage (%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${boysAyantMoy}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${boysPct}</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${girlsAyantMoy}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${girlsPct}</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#16a34a">Total</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${totalAyantMoy}</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#16a34a">${totalPct}</td></tr>
+            </tbody>
+          </table>
+          <table style="width:100%;border-collapse:collapse;border:1px solid #000">
+            <tbody>
+              <tr><td style="border:1px solid #000;padding:3px 6px;font-weight:700">Nombre d'élèves ayant composé</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;font-weight:700">${totalCompose}</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px">Garçons</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">${boysCompose}</td></tr>
+              <tr><td style="border:1px solid #000;padding:3px 6px;color:#dc2626">Filles</td><td style="border:1px solid #000;padding:3px 6px;text-align:center;color:#dc2626">${girlsCompose}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <div style="font-weight:800;text-align:center;margin-bottom:6px;font-size:11pt">Pourcentage de réussite par Discipline</div>
+          <table style="width:100%;border-collapse:collapse;border:1px solid #000">
+            <thead>
+              <tr style="background:#f1f5f9">
+                <th rowspan="2" style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">Matière</th>
+                <th colspan="3" style="border:1px solid #000;padding:5px">Garçons</th>
+                <th colspan="3" style="border:1px solid #000;padding:5px;color:#dc2626">Filles</th>
+                <th colspan="3" style="border:1px solid #000;padding:5px;color:#16a34a">Total</th>
+              </tr>
+              <tr style="background:#f1f5f9">
+                <th style="border:1px solid #000;padding:4px">≥ moy</th>
+                <th style="border:1px solid #000;padding:4px">&lt; moy</th>
+                <th style="border:1px solid #000;padding:4px">%</th>
+                <th style="border:1px solid #000;padding:4px;color:#dc2626">≥ moy</th>
+                <th style="border:1px solid #000;padding:4px;color:#dc2626">&lt; moy</th>
+                <th style="border:1px solid #000;padding:4px;color:#dc2626">%</th>
+                <th style="border:1px solid #000;padding:4px;color:#16a34a">≥ moy</th>
+                <th style="border:1px solid #000;padding:4px;color:#16a34a">&lt; moy</th>
+                <th style="border:1px solid #000;padding:4px;color:#16a34a">%</th>
+              </tr>
+            </thead>
+            <tbody>${subjectRows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="synthese-difficulties" style="margin:10px auto;width:80%;text-align:center">
+        <div style="font-size:13pt;font-weight:700;text-decoration:underline;margin-bottom:4px">Difficultés rencontrées et suggestions</div>
+        <div style="border-bottom:1px dotted #333;min-height:22px"></div>
+        <div style="border-bottom:1px dotted #333;min-height:22px"></div>
+      </div>
+
+      <div class="synthese-signatures" style="margin-top:16px">
+        <div style="display:flex;justify-content:space-between;gap:24px">
+          <div class="synthese-teacher-signature" style="flex:1;text-align:center">
+            <div style="border-top:1px solid #333;padding-top:2px">${teacherBlock}</div>
+          </div>
+          <div style="flex:1;text-align:center">
+            <div style="border-top:1px solid #333;padding-top:4px">
+              <div class="digital-signature-title" style="${signatureTitleStyle}">Le Directeur / La Directrice de l'école</div>
+              <div class="synthese-director-signature" style="display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;width:100%">
+                ${directorStampSVG ? `<span class="director-stamp-inline" style="display:inline-flex;align-items:center;justify-content:center;transform:scale(1.15);transform-origin:center top">${directorStampSVG}</span>` : ''}
+                ${signatureImageHTML(directorSignature, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
+                ${directorFullName ? `<span class="digital-signature-name" style="${signatureNameStyle}">${esc(directorFullName)}</span>` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>`;
 }
-
-export function examSyntheseCSVRows(rows, subjects, classeLabel, niveau, sessionLabel) {
+export function examSyntheseCSVRows(context) {
+  const rows = Array.isArray(context) ? context : (context.rows || []);
+  const subjects = Array.isArray(context) ? arguments[1] || [] : (context.subjects || []);
+  const classeLabel = Array.isArray(context) ? (arguments[2] || '') : (context.classeLabel || '');
+  const niveau = Array.isArray(context) ? (arguments[3] || 'Niveau École') : (context.niveau || 'Niveau École');
+  const sessionLabel = Array.isArray(context) ? (arguments[4] || '') : (context.sessionLabel || '');
+  const examNumber = !Array.isArray(context) ? (context.examNumber || examNumberFromExam({ session_label: sessionLabel, name: sessionLabel })) : examNumberFromExam({ session_label: sessionLabel, name: sessionLabel });
+  const schoolName = !Array.isArray(context) ? (context.schoolName || '') : '';
+  const activeSchoolYear = !Array.isArray(context) ? (context.activeSchoolYear || '') : '';
   const stats = computeExamStats(rows, subjects);
+  const boysCompose = rows.filter(r => r.gender === 'M' && !r.abandon).length;
+  const girlsCompose = rows.filter(r => r.gender === 'F' && !r.abandon).length;
+  const totalCompose = boysCompose + girlsCompose;
+  const boysAyantMoy = rows.filter(r => r.gender === 'M' && !r.abandon && r.moyenne != null && r.moyenne >= 5).length;
+  const girlsAyantMoy = rows.filter(r => r.gender === 'F' && !r.abandon && r.moyenne != null && r.moyenne >= 5).length;
+  const totalAyantMoy = boysAyantMoy + girlsAyantMoy;
+  const pct = (p,t)=> t ? ((p/t)*100).toFixed(2).replace('.', ',') : '';
+  const title = examBilanTitle(examNumber, niveau);
   const lines = [
-    ['BURKINA FASO', '', '', '', ''],
-    ['La Patrie ou la Mort, nous Vaincrons', '', '', '', ''],
-    ['CEB de Bagré', '', '', '', ''],
-    [`FICHE SYNTHÈSE — EXAMEN BLANC (${examLevelLabel(niveau)})`, '', '', '', ''],
-    [`Classe : ${classeLabel || ''}${sessionLabel ? ' — ' + sessionLabel : ''}`, '', '', '', ''],
+    ['CIRCONSCRIPTION D\'EDUCATION DE BASE DE BAGRE', '', '', '', '', '', '', '', '', 'BURKINA FASO'],
+    [schoolName ? 'ECOLE PRIMAIRE PUBLIQUE DE ' + schoolName : 'ECOLE PRIMAIRE PUBLIQUE DE ...', '', '', '', '', '', '', '', '', 'Année Scolaire : ' + (activeSchoolYear || '')],
+    ['Classe : ' + (classeLabel || ''), '', '', '', '', '', '', '', '', examScopeTitle(niveau)],
     [],
-    ['Bilan général', 'Garçons', 'Filles', 'Total'],
-    ['Effectif', stats.boys, stats.girls, stats.total],
-    ['Moyenne de la classe', stats.average != null ? stats.average.toFixed(2) : '', '', ''],
-    ['Plus forte moyenne', stats.highest != null ? stats.highest.toFixed(2) : '', '', ''],
-    ['Plus faible moyenne', stats.lowest != null ? stats.lowest.toFixed(2) : '', '', ''],
+    [title],
     [],
-    ['Taux de réussite par discipline', 'Garçons', 'Filles', 'Total'],
-    ...stats.bySubject.map(item => [
-      item.subject.name,
-      `${item.g} (${rate(item.g, item.boysTotal)})`,
-      `${item.f} (${rate(item.f, item.girlsTotal)})`,
-      `${item.t} (${rate(item.t, item.total)})`
-    ]),
+    ['Ayant la moyenne', 'Nombre', 'Pourcentage (%)'],
+    ['Garçons', boysAyantMoy, pct(boysAyantMoy, boysCompose)],
+    ['Filles', girlsAyantMoy, pct(girlsAyantMoy, girlsCompose)],
+    ['Total', totalAyantMoy, pct(totalAyantMoy, totalCompose)],
     [],
-    ['Le(s) Titulaire(s)', 'Le Directeur / La Directrice']
+    ['Nombre d\'élèves ayant composé', totalCompose],
+    ['Garçons', boysCompose],
+    ['Filles', girlsCompose],
+    [],
+    ['Pourcentage de réussite par Discipline', 'Garçons', '', '', 'Filles', '', '', 'Total', '', ''],
+    ['Matière', '>= moy', '< moy', '%', '>= moy', '< moy', '%', '>= moy', '< moy', '%'],
+    ...stats.bySubject.map(item => {
+      const gFail = Math.max(0, (item.boysTotal || 0) - item.g);
+      const fFail = Math.max(0, (item.girlsTotal || 0) - item.f);
+      const tFail = Math.max(0, (item.total || 0) - item.t);
+      return [item.subject.name, item.g, gFail, pct(item.g, item.boysTotal), item.f, fFail, pct(item.f, item.girlsTotal), item.t, tFail, pct(item.t, item.total)];
+    }),
+    [],
+    ['Le / La Maître(sse) chargé(e) du cours', '', '', '', '', '', '', '', 'Le Directeur / La Directrice de l\'école']
   ];
   return lines;
 }

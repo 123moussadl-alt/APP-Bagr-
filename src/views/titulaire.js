@@ -118,7 +118,7 @@ export function renderTitulaire(state, render, supabase) {
           <button class="nav-item" data-view="annuel">📊 Moyenne annuelle</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition fin d'année</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
-          <button class="nav-item" data-view="examblanc" id="navExamBlanc" style="display:none">📊 Examen Blanc CM1/CM2</button>
+          <button class="nav-item" data-view="examblanc" id="navExamBlanc" style="display:none">📝 Noter un examen blanc</button>
           <button class="nav-item" data-view="export">📊 Exports</button>
         </nav>
         <div class="role-footer">
@@ -794,9 +794,9 @@ export function setupTitulaire(container, state, render, supabase) {
                 <th>Élève</th>
                 <th>Sexe</th>
                 ${subjects.map(s => `<th>${esc(s.name)} <span style="font-weight:400;color:#64748b">(/${esc(s.max)})</span></th>`).join('')}
-                <th style="color:#15803d;background-color:#f0fdf4">Total</th>
-                <th style="color:#1d4ed8;background-color:#eff6ff">Moyenne /10</th>
-                <th style="color:#7e22ce;background-color:#faf5ff">Rang</th>
+                <th style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Total</th>
+                <th style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Moyenne /10</th>
+                <th style="color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Rang</th>
               </tr>
             </thead>
             <tbody>
@@ -813,9 +813,9 @@ export function setupTitulaire(container, state, render, supabase) {
                     const maxScale = gradeMaxScale(sub.max);
                     return `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`;
                   }).join('')}
-                  <td class="total-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;${st}">—</td>
-                  <td class="moyenne-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;${st}">—</td>
-                  <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;${st}">—</td>
+                  <td class="total-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
+                  <td class="moyenne-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
+                  <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
                 </tr>`;
               }).join('') || `<tr id="notesSummaryEmptyRow" data-default-text="Aucun élève"><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`}
               ${list.length ? `<tr id="notesSummaryEmptyRow" data-default-text="Aucun élève" style="display:none"><td colspan="${subjects.length + 6}">Aucun élève ne correspond à la recherche.</td></tr>` : ''}
@@ -3826,6 +3826,60 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     }
   }
 
+  function examDraftStorageKey(examId, subjectId) {
+    return 'draft_exam_' + String(examId || '') + '_' + String(subjectId || 'all');
+  }
+  function readExamDraft(examId, subjectId) {
+    try {
+      const raw = localStorage.getItem(examDraftStorageKey(examId, subjectId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.values || typeof parsed.values !== 'object') return null;
+      return parsed;
+    } catch (error) { return null; }
+  }
+  function writeExamDraft(examId, subjectId) {
+    if (!examId || !subjectId) return;
+    const values = {};
+    viewContainer.querySelectorAll('.exam-grade-input').forEach(input => {
+      const studentId = input.dataset.student;
+      const sid = input.dataset.subject;
+      if (!studentId || String(sid) !== String(subjectId)) return;
+      values[String(studentId)] = String(input.value ?? '').trim();
+    });
+    try {
+      localStorage.setItem(examDraftStorageKey(examId, subjectId), JSON.stringify({ examId: String(examId), subjectId: String(subjectId), values, savedAt: new Date().toISOString() }));
+      setUnsavedGradesGuard(true);
+    } catch (error) { console.warn('Sauvegarde locale brouillon examen impossible.', error); }
+  }
+  function clearExamDraft(examId, subjectId) {
+    try { localStorage.removeItem(examDraftStorageKey(examId, subjectId)); } catch (error) {}
+  }
+  function applyExamDraft(examId, subjectId) {
+    const draft = readExamDraft(examId, subjectId);
+    if (!draft) return 0;
+    let restored = 0;
+    viewContainer.querySelectorAll('.exam-grade-input').forEach(input => {
+      const studentId = String(input.dataset.student || '');
+      const sid = String(input.dataset.subject || '');
+      if (sid !== String(subjectId) || !(studentId in draft.values)) return;
+      const val = String(draft.values[studentId] ?? '');
+      if (String(input.value ?? '') !== val) { input.value = val; restored++; }
+    });
+    return restored;
+  }
+  function showExamDraftBanner(restoredCount) {
+    const banner = viewContainer.querySelector('#examDraftBanner');
+    if (!banner) return;
+    if (restoredCount > 0) {
+      banner.style.display = 'block';
+      banner.textContent = '🛟 Brouillon local restauré (' + restoredCount + ' note(s) non enregistrée(s) récupérée(s) pour cette matière).';
+    } else {
+      banner.style.display = 'none';
+      banner.textContent = '';
+    }
+  }
+
   async function renderExamBlanc() {
     const cls = await getMyClass();
     if (!cls) return renderClassSetup();
@@ -3838,26 +3892,38 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return;
     }
     currentClass = cls;
+    const selectedNum = String(examSession?._examNumber || examNumberFromExam(examSession) || 1);
+    const selectedScope = examLevelLabel(examSession?.niveau || 'Niveau École');
 
     viewContainer.innerHTML = `
       <div class="card">
-        <h3 style="margin-top:0">🎓 Examens Blancs — ${esc(formatClassName(cls))}</h3>
+        <h3 style="margin-top:0">📝 Noter un examen blanc - ${esc(formatClassName(cls))}</h3>
+        <p style="margin:0 0 12px;color:#475569;font-size:14px">Sélectionnez l'examen blanc, choisissez une seule matière, puis saisissez les notes des candidats. La sauvegarde met à jour immédiatement le relevé, les rangs et la fiche synthèse.</p>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:220px">
-            <label for="examLevel">Niveau de l'examen blanc</label>
-            <select id="examLevel">
-              ${EXAM_LEVELS.map(level => `<option value="${esc(level)}">${esc(level)}</option>`).join('')}
+          <div class="form-group" style="margin:0;min-width:160px">
+            <label>Classe</label>
+            <select id="examClassSelect" disabled>
+              <option value="${esc(cls.id)}" selected>${esc(formatClassName(cls))}</option>
             </select>
           </div>
-          <div class="form-group" style="margin:0;min-width:200px">
-            <label for="examSessionLabel">Session (optionnel)</label>
-            <input type="text" id="examSessionLabel" placeholder="Ex: Session 1">
+          <div class="form-group" style="margin:0;min-width:180px">
+            <label for="examNumberSelect">Numéro de l'examen blanc</label>
+            <select id="examNumberSelect">
+              ${EXAM_NUMBERS.map(num => `<option value="${num}" ${String(num) === selectedNum ? 'selected' : ''}>Examen Blanc N° ${num}</option>`).join('')}
+              ${!EXAM_NUMBERS.map(String).includes(selectedNum) ? `<option value="${esc(selectedNum)}" selected>Examen Blanc N° ${esc(selectedNum)}</option>` : ''}
+            </select>
           </div>
-          <button type="button" class="btn" data-action="create-exam">➕ Créer / Ouvrir l'examen blanc</button>
+          <div class="form-group" style="margin:0;min-width:220px">
+            <label for="examLevel">Niveau</label>
+            <select id="examLevel">
+              ${EXAM_SCOPE_OPTIONS.map(option => `<option value="${esc(option.value)}" ${option.value === selectedScope ? 'selected' : ''}>${esc(option.label)}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" class="btn" data-action="create-exam">✅ Créer / Ouvrir l'examen blanc</button>
         </div>
       </div>
       <div class="card no-print" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn ${examSportTab === 'notes' ? '' : 'secondary'}" data-action="exam-tab" data-tab="notes">📊 Notes & Résultats</button>
+        <button type="button" class="btn ${examSportTab === 'notes' ? '' : 'secondary'}" data-action="exam-tab" data-tab="notes">📝 Noter un examen blanc</button>
         <button type="button" class="btn ${examSportTab === 'sport' ? '' : 'secondary'}" data-action="exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
       </div>
       <div id="examBlancArea" style="margin-top:16px"></div>
@@ -3868,8 +3934,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       await renderExamBlancSession(area, cls);
     } else {
       area.innerHTML = `<div class="card"><p style="color:#64748b;margin:0">${examSportTab === 'sport'
-        ? "Créez d'abord un examen blanc pour saisir l'épreuve de sport."
-        : 'Sélectionnez le niveau puis cliquez sur « ➕ Créer / Ouvrir l\'examen blanc ».'}</p></div>`;
+        ? "Créez/Ouvrez d'abord un examen blanc pour saisir l'épreuve de sport."
+        : "Choisissez la classe, le numéro de l'examen blanc et le niveau, puis cliquez sur « Créer / Ouvrir l'examen blanc »."}</p></div>`;
     }
   }
 
@@ -3934,24 +4000,31 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     area.innerHTML = `
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-          <h3 style="margin:0">Examen blanc — ${esc(niveauLabel)}${sessionLabel ? ' — ' + esc(sessionLabel) : ''}</h3>
+          <div>
+            <h3 style="margin:0">📝 ${esc(formatClassName(cls))} — ${esc(sessionLabel)} (${esc(niveauLabel)})</h3>
+            <div style="color:#64748b;font-size:13px;margin-top:4px">Choisissez une seule matière, saisissez les notes, puis enregistrez. Le brouillon est conservé automatiquement sur cet appareil.</div>
+          </div>
           <div class="top-actions">
-            <button type="button" class="btn" data-action="exam-synthese-preview">📊 Fiche Synthèse — Examen Blanc</button>
-            <button type="button" class="btn secondary" data-action="exam-synthese-csv">📥 Excel/CSV</button>
+            <button type="button" class="btn secondary" data-action="exam-synthese-preview">📊 Fiche Synthèse</button>
+            <button type="button" class="btn secondary" data-action="exam-synthese-pdf">🖨️ Exporter en PDF</button>
+            <button type="button" class="btn secondary" data-action="exam-synthese-xlsx">📥 Exporter Excel</button>
           </div>
         </div>
 
+        <div id="examDraftBanner" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#ecfeff;border:1px solid #a5f3fc;color:#155e75;font-size:13px"></div>
+
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
-          <div class="form-group" style="margin:0;min-width:240px">
+          <div class="form-group" style="margin:0;min-width:260px">
             <label for="examSubjectSelect">Matière à noter</label>
             <select id="examSubjectSelect">
               ${examSubjects.map(subject => `<option value="${esc(subject.id)}"${subject.id === examSubjectId ? ' selected' : ''}>${esc(subject.name)} (/ ${esc(subject.max)})</option>`).join('') || '<option value="">Aucune matière</option>'}
             </select>
           </div>
           <button type="button" class="btn" data-action="exam-save-notes" id="examSaveNotesBtn">💾 Enregistrer les notes</button>
+          <div id="examSaveStatus" role="status" aria-live="polite" style="font-size:12px;color:#64748b;min-height:18px"></div>
         </div>
 
-        <h4 style="margin:16px 0 6px;font-size:15px">✍️ Saisie — <span id="examEntryLabel">${selected ? esc(selected.name) + ' (/ ' + esc(selected.max) + ')' : ''}</span></h4>
+        <h4 style="margin:16px 0 6px;font-size:15px">📝 Saisie — <span id="examEntryLabel">${selected ? esc(selected.name) + ' (/ ' + esc(selected.max) + ')' : ''}</span></h4>
         <div class="table-wrap">
           <table id="examEntryTable">
             ${tables.head}
@@ -3959,12 +4032,17 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           </table>
         </div>
 
-        <h4 style="margin:22px 0 6px;font-size:15px">📊 Tableau récapitulatif des notes</h4>
+        <h4 style="margin:22px 0 6px;font-size:15px">📋 Tableau récapitulatif des notes (mis à jour automatiquement)</h4>
         <div class="table-wrap">
           <table>
             ${tables.overviewHead}
             <tbody>${tables.overviewBody}</tbody>
           </table>
+        </div>
+
+        <h4 style="margin:22px 0 6px;font-size:15px">📊 Fiche Synthèse — Examen Blanc</h4>
+        <div id="examSyntheseHost" class="table-wrap">
+          ${renderExamSyntheseHTML(examSyntheseContext(cls))}
         </div>
       </div>
     `;
@@ -3972,13 +4050,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const subjectSelect = area.querySelector('#examSubjectSelect');
     if (subjectSelect) {
       subjectSelect.addEventListener('change', () => {
+        if (examSession && examSubjectId) writeExamDraft(examSession.id, examSubjectId);
         examSubjectId = subjectSelect.value || null;
         renderExamBlanc();
       });
     }
 
-    // Snapshot des notes d'examen déjà enregistrées : seules les nouvelles
-    // valeurs ou les valeurs modifiées seront envoyées au prochain clic.
     (notesRes.data || []).forEach(note => {
       if (note.eleve_id == null || note.matiere_id == null) return;
       savedGradesSnapshot.set(
@@ -3986,33 +4063,51 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         gradeValueToken(note.note)
       );
     });
+
+    let restored = 0;
+    if (examSession && selected) {
+      restored = applyExamDraft(examSession.id, selected.id);
+      if (restored > 0) recomputeExamAverages();
+    }
     refreshExamDirtyState();
+    showExamDraftBanner(restored);
   }
 
   function currentExamRows() {
     return computeExamRows(examStudents, examSubjects, examNotes);
   }
 
-  function examSyntheseContext(cls) {
+  async function examDirectorContext(cls) {
+    const school = cls?.school_id ? await directorStampContext(supabase, { schoolId: cls.school_id, name: '', schoolName: state.profile?.ecole_nom || state.profile?.schoolName || 'CEB de Bagré' }) : { profile: null, signatureUrl: '', stampHTML: '' };
+    const fallback = (titularSigners.length ? titularSigners[0] : null) || {};
+    return {
+      directorName: school?.profile?.full_name || fallback.full_name || '',
+      directorSignature: school?.signatureUrl || fallback.signature_url || '',
+      directorStampSVG: school?.stampHTML || ''
+    };
+  }
+
+  async function examSyntheseContext(cls) {
     const rows = currentExamRows();
-    const directeurs = titularSigners.length ? titularSigners : [];
-    const directeurProfile = directeurs[0] || {};
+    const director = await examDirectorContext(cls);
     return {
       rows,
       subjects: examSubjects,
       classeLabel: cls ? formatClassName(cls) : '',
       niveau: examSession ? examSession.niveau : 'Niveau École',
       sessionLabel: examSessionLabel(examSession),
+      examNumber: examSession ? examNumberFromExam(examSession) : 1,
       schoolName: state.profile ? (state.profile.ecole_nom || state.profile.schoolName || 'CEB de Bagré') : 'CEB de Bagré',
+      activeSchoolYear: state.activeSchoolYear || cls?.year || '',
       titulaireName: actualProfile.full_name || '',
-      titulaireSignature: actualProfile.signature_url || '',
-      directeurName: directeurProfile.full_name || '',
-      directeurSignature: directeurProfile.signature_url || ''
+      titulaireSignature: signatureUrlForProfile(actualProfile) || '',
+      teacherSigners: [{ name: actualProfile.full_name || '', signature_url: signatureUrlForProfile(actualProfile) || '' }],
+      ...director
     };
   }
 
-  function examSyntheseHTML(cls) {
-    return renderExamSyntheseHTML(examSyntheseContext(cls));
+  async function examSyntheseHTML(cls) {
+    return renderExamSyntheseHTML(await examSyntheseContext(cls));
   }
 
   function refreshExamDirtyState() {
@@ -4087,7 +4182,27 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (moyenneCell) moyenneCell.textContent = row.abandon ? '0.00' : (row.moyenne != null ? row.moyenne.toFixed(2) : '—');
       if (rangCell) rangCell.textContent = rangLabel(row);
     });
-  }
+
+
+    const syntheseHost = viewContainer.querySelector('#examSyntheseHost');
+    if (syntheseHost && examSession) {
+      syntheseHost.innerHTML = renderExamSyntheseHTML({
+        rows,
+        subjects: examSubjects,
+        classeLabel: currentClass ? formatClassName(currentClass) : '',
+        niveau: examSession.niveau || 'Niveau École',
+        sessionLabel: examSessionLabel(examSession),
+        examNumber: examNumberFromExam(examSession),
+        schoolName: state.profile ? (state.profile.ecole_nom || state.profile.schoolName || 'CEB de Bagré') : 'CEB de Bagré',
+        activeSchoolYear: state.activeSchoolYear || currentClass?.year || '',
+        titulaireName: actualProfile.full_name || '',
+        titulaireSignature: signatureUrlForProfile(actualProfile) || '',
+        teacherSigners: [{ name: actualProfile.full_name || '', signature_url: signatureUrlForProfile(actualProfile) || '' }],
+        directeurName: examSession._directorName || '',
+        directeurSignature: examSession._directorSignature || '',
+        directorStampSVG: examSession._directorStampSVG || ''
+      });
+    }  }
 
   async function saveExamNotes() {
     if (!examSession) return;
@@ -4105,7 +4220,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     for (const item of dirty) {
       if (!item.studentId || !item.subjectId) continue;
       if (item.subjectId === examSportSubjectId) continue;
-      if (item.value === '') continue; // une case vidée ne supprime jamais de note
+      if (item.value === '') continue;
       payloadsByKey.set(`${item.studentId}:${item.subjectId}`, {
         exam_blanc_id: examSession.id,
         eleve_id: item.studentId,
@@ -4116,45 +4231,74 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const payloads = Array.from(payloadsByKey.values());
 
     if (!payloads.length) {
-      dirty.forEach(item => {
-        if (item.value === '') savedGradesSnapshot.set(item.key, '');
-      });
+      dirty.forEach(item => { if (item.value === '') savedGradesSnapshot.set(item.key, ''); });
       refreshExamDirtyState();
       gradeToast(NO_PENDING_GRADES_MESSAGE);
       return;
     }
 
-    // Un seul upsert groupé, uniquement avec les notes modifiées de l'examen.
-    const result = await upsertInChunks(
-      supabase,
-      'notes_examens_blancs',
-      payloads,
-      'exam_blanc_id,eleve_id,matiere_id',
-      { chunkSize: Math.max(payloads.length, 1) }
-    );
-    const ok = result.saved || 0;
-    const fail = payloads.length - ok;
-    (result.savedRows || []).forEach(payload => {
-      savedGradesSnapshot.set(
-        gradeSnapshotKey(payload.eleve_id, payload.matiere_id, examSession.id),
-        gradeValueToken(payload.note)
+    const btn = viewContainer.querySelector('#examSaveNotesBtn');
+    if (btn) btn.disabled = true;
+    isSaving = true;
+    try {
+      const result = await upsertInChunks(
+        supabase,
+        'notes_examens_blancs',
+        payloads,
+        'exam_blanc_id,eleve_id,matiere_id',
+        { chunkSize: Math.max(payloads.length, 1) }
       );
-      const existing = examNotes.find(n => String(n.eleve_id) === String(payload.eleve_id)
-        && String(n.matiere_id) === String(payload.matiere_id));
-      if (existing) existing.note = payload.note;
-      else examNotes.push({ ...payload, source: 'exam' });
-    });
-    if (fail === 0) {
-      dirty.forEach(item => {
-        if (item.value === '') savedGradesSnapshot.set(item.key, '');
+      const ok = result.saved || 0;
+      const fail = payloads.length - ok;
+      (result.savedRows || []).forEach(payload => {
+        savedGradesSnapshot.set(
+          gradeSnapshotKey(payload.eleve_id, payload.matiere_id, examSession.id),
+          gradeValueToken(payload.note)
+        );
+        const existing = examNotes.find(n => String(n.eleve_id) === String(payload.eleve_id)
+          && String(n.matiere_id) === String(payload.matiere_id));
+        if (existing) existing.note = payload.note;
+        else examNotes.push({ ...payload, source: 'exam' });
       });
+      if (fail === 0) {
+        dirty.forEach(item => { if (item.value === '') savedGradesSnapshot.set(item.key, ''); });
+        if (examSubjectId) clearExamDraft(examSession.id, examSubjectId);
+        const dir = await examDirectorContext(currentClass).catch(() => null);
+        if (dir) { examSession._directorName = dir.directorName; examSession._directorSignature = dir.directorSignature; examSession._directorStampSVG = dir.directorStampSVG; }
+      }
+      if (result.error) gradeErrorBanner(result.error);
+      if (fail === 0) gradeToast(`✅ ${ok} note(s) enregistrée(s), 0 échec`);
+      else gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
+      recomputeExamAverages();
+      refreshExamDirtyState();
+      const status = viewContainer.querySelector('#examSaveStatus');
+      if (status) status.textContent = fail === 0 ? 'Dernier enregistrement : ' + new Date().toLocaleTimeString('fr-FR') : '';
+    } finally {
+      if (btn) btn.disabled = false;
+      isSaving = false;
+      refreshExamDirtyState();
     }
-    if (result.error) gradeErrorBanner(result.error);
-    if (fail === 0) gradeToast(`✅ ${ok} note(s) enregistrée(s), 0 échec`);
-    else gradeToast(ok + ' note(s) enregistrée(s), ' + fail + ' échec(s)');
-    // L'UI est déjà à jour : aucun rechargement complet de la vue.
-    recomputeExamAverages();
-    refreshExamDirtyState();
+  }
+
+  async function handleExamSyntheseExport(format) {
+    const cls = currentClass;
+    if (!cls || !examSession) { alert('Créez ou ouvrez un examen blanc.'); return; }
+    const ctx = await examSyntheseContext(cls);
+    const rows = examSyntheseCSVRows(ctx);
+    const num = examNumberFromExam(examSession);
+    if (format === 'xlsx') {
+      downloadXLSX(`fiche_synthese_examen_blanc_${num}.xlsx`, [{ name: 'Fiche Synthèse', rows }]);
+      return;
+    }
+    if (format === 'pdf') {
+      const el = document.createElement('div');
+      el.innerHTML = await examSyntheseHTML(cls);
+      const sheet = el.firstElementChild || el;
+      const { exportPDF } = await import('../utils/export.js');
+      await exportPDF(sheet, `fiche_synthese_examen_blanc_${num}.pdf`, { orientation: 'landscape' });
+      return;
+    }
+    downloadCSV(`fiche_synthese_examen_blanc_${num}.csv`, rows);
   }
 
   async function openExamBlancPreview() {
@@ -4163,22 +4307,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!examSession) { alert('Créez ou ouvrez un examen blanc.'); return; }
     openPreview({
       title: 'Fiche Synthèse — Examen Blanc',
-      html: examSyntheseHTML(cls),
+      html: await examSyntheseHTML(cls),
       onPrint: () => window.print()
     });
   }
 
   function exportExamSyntheseCSV() {
-    const cls = currentClass;
-    if (!cls) { alert('Sélectionnez une classe.'); return; }
-    const rows = examSyntheseCSVRows(
-      currentExamRows(),
-      examSubjects,
-      formatClassName(cls),
-      examSession ? examSession.niveau : 'Niveau École',
-      examSessionLabel(examSession)
-    );
-    downloadCSV('fiche_synthese_examen_blanc.csv', rows);
+    return handleExamSyntheseExport('csv');
   }
 
   async function recomputeSportRow(studentId) {
@@ -4961,8 +5096,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function createExamBlanc() {
-    const niveau = (viewContainer.querySelector('#examLevel')?.value || 'Niveau École').trim();
-    const sessionLabel = (viewContainer.querySelector('#examSessionLabel')?.value || '').trim();
+    const niveau = examLevelLabel((viewContainer.querySelector('#examLevel')?.value || 'Niveau École').trim());
+    const examNumber = parseInt(viewContainer.querySelector('#examNumberSelect')?.value || '1', 10) || 1;
+    const sessionLabel = examNumberLabel(examNumber);
     const cls = await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return; }
     if (!isMockExamEligibleClass(cls.name || cls.level || cls.niveau)) {
@@ -4974,21 +5110,23 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return;
     }
 
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('exam_blancs')
       .select('*')
       .eq('class_id', cls.id)
       .order('created_at', { ascending: false })
-      .limit(1);
-    const found = (existing || [])[0];
+      .limit(20);
+    if (existingError) { alert('Erreur : ' + existingError.message); return; }
+    const found = (existing || []).find(row => examNumberFromExam(row) === examNumber && examLevelLabel(row.niveau) === niveau)
+      || (existing || []).find(row => examNumberFromExam(row) === examNumber);
     if (found) {
-      examSession = found;
-      showToast('Examen blanc ouvert.');
+      examSession = { ...found, _examNumber: examNumber };
+      showToast('Examen blanc ouvert : ' + sessionLabel + ' (' + niveau + ').');
       await renderExamBlanc();
       return;
     }
 
-    const name = sessionLabel || `${niveau}`;
+    const name = sessionLabel;
     const { data: exam, error } = await supabase.from('exam_blancs').insert({
       name,
       class_id: cls.id,
@@ -4996,7 +5134,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       term: 1,
       year: cls.year || state.activeSchoolYear || '2026-2027',
       niveau,
-      session_label: sessionLabel || null,
+      session_label: sessionLabel,
       evaluator_id: state.user ? state.user.id : null,
       status: 'brouillon'
     }).select().single();
@@ -5009,8 +5147,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       composed: false
     }));
     if (rows.length) await supabase.from('exam_blanc_students').insert(rows);
-    examSession = exam;
-    showToast('Examen blanc créé.');
+    examSession = { ...exam, _examNumber: examNumber };
+    showToast('Examen blanc créé : ' + sessionLabel + ' (' + niveau + ').');
     await renderExamBlanc();
   }
 
@@ -5207,6 +5345,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'exam-tab') { examSportTab = btn.dataset.tab || 'notes'; renderExamBlanc(); }
     else if (action === 'exam-save-notes') saveExamNotes();
     else if (action === 'exam-synthese-preview') openExamBlancPreview();
+    else if (action === 'exam-synthese-pdf') handleExamSyntheseExport('pdf');
+    else if (action === 'exam-synthese-xlsx') handleExamSyntheseExport('xlsx');
+    else if (action === 'exam-synthese-pdf') handleExamSyntheseExport('pdf');
+    else if (action === 'exam-synthese-xlsx') handleExamSyntheseExport('xlsx');
     else if (action === 'exam-synthese-csv') exportExamSyntheseCSV();
     else if (action === 'exam-sport-save') saveExamSport();
     else if (action === 'exam-sport-print') openExamSportPreview();
@@ -5218,6 +5360,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   viewContainer.addEventListener('input', (e) => {
     const input = e.target;
     if (!input.matches('.grade-input, .eval-grade-input, .exam-grade-input')) return;
+    if (input.matches('.exam-grade-input') && examSession && examSubjectId) {
+      writeExamDraft(examSession.id, examSubjectId);
+      recomputeExamAverages();
+      refreshExamDirtyState();
+      return;
+    }
     // Une saisie invalide est vidée : il faut recalculer. Une valeur valide
     // sera prise en compte au `change`, ce qui évite un recalcul à chaque frappe.
     const valid = validateGradeInput(input);

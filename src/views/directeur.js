@@ -7,7 +7,7 @@ import { esc, formatClassName, formatPct, normalizeNotes } from '../utils/format
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
-import { downloadCSV, downloadXLSX, printPage, wirePDFExportButton } from '../utils/export.js';
+import { downloadCSV, downloadXLSX, exportPDF, printPage, wirePDFExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
 import { createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -24,9 +24,16 @@ import {
 import { computeEffectifDefaults, loadEffectifs } from '../utils/effectifs.js';
 import { renderFicheA, renderFicheB, regulatoryHoursForDate } from '../utils/presence-officielle.js';
 import {
+  EXAM_SCOPE_OPTIONS,
+  EXAM_NUMBERS,
   computeExamRows,
+  examBilanTitle,
   examLevelLabel,
+  examNumberFromExam,
+  examNumberLabel,
+  examScopeTitle,
   examSessionLabel,
+  examSyntheseCSVRows,
   renderExamEntryTable,
   renderExamSyntheseHTML
 } from '../utils/examens-blancs.js';
@@ -106,7 +113,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
-          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">🎓 Examens Blancs</button>
+          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">📝 Noter un examen blanc</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
@@ -182,6 +189,7 @@ export function setupDirecteur(container, state, render, supabase) {
   let schoolTerm = 1;
   let schoolTermExport = null;
   let dirExamTab = 'notes';
+  let dirExamSubjectId = '';
   let dirExamSportRows = [];
   let dirExamSportContext = {};
   let effectifsRows = [];
@@ -199,6 +207,91 @@ export function setupDirecteur(container, state, render, supabase) {
   let dirEvalStudents = [];
   let dirEvalNotes = [];
   let dirEvalTeacherNames = [];
+
+  function dirExamDraftKey(examId, subjectId) {
+    return 'draft_exam_' + String(examId || '') + '_' + String(subjectId || 'all');
+  }
+  function readDirExamDraft(examId, subjectId) {
+    try {
+      const raw = localStorage.getItem(dirExamDraftKey(examId, subjectId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.values || typeof parsed.values !== 'object') return null;
+      return parsed;
+    } catch (error) { return null; }
+  }
+  function writeDirExamDraft(examId, subjectId) {
+    if (!examId || !subjectId) return;
+    const values = {};
+    viewContainer.querySelectorAll('.exam-grade-input').forEach(input => {
+      if (String(input.dataset.subject) !== String(subjectId)) return;
+      const studentId = input.dataset.student;
+      if (!studentId) return;
+      values[String(studentId)] = String(input.value ?? '').trim();
+    });
+    try {
+      localStorage.setItem(dirExamDraftKey(examId, subjectId), JSON.stringify({
+        examId: String(examId), subjectId: String(subjectId), values, savedAt: new Date().toISOString()
+      }));
+      setUnsavedGradesGuard(true);
+    } catch (error) { console.warn('Sauvegarde locale brouillon examen impossible.', error); }
+  }
+  function clearDirExamDraft(examId, subjectId) {
+    try { localStorage.removeItem(dirExamDraftKey(examId, subjectId)); } catch (error) {}
+  }
+  function applyDirExamDraft(examId, subjectId) {
+    const draft = readDirExamDraft(examId, subjectId);
+    if (!draft) return 0;
+    let restored = 0;
+    viewContainer.querySelectorAll('.exam-grade-input').forEach(input => {
+      if (String(input.dataset.subject) !== String(subjectId)) return;
+      const key = String(input.dataset.student || '');
+      if (!Object.prototype.hasOwnProperty.call(draft.values, key)) return;
+      const next = String(draft.values[key] ?? '').trim();
+      if (String(input.value ?? '').trim() === next) return;
+      input.value = next;
+      restored += 1;
+    });
+    return restored;
+  }
+  async function saveDirExamNotes(exam, classId) {
+    const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
+    if (!inputs.length) { showToast('Aucune note à enregistrer.'); return; }
+    if (inputs.some(input => input.dataset.gradeRejected === '1')) return;
+    const payloads = [];
+    inputs.forEach(input => {
+      if (input.readOnly) return;
+      const studentId = input.dataset.student;
+      const subjectId = input.dataset.subject;
+      if (!studentId || !subjectId) return;
+      const raw = String(input.value ?? '').trim();
+      if (raw === '') return;
+      const saved = String(input.dataset.saved ?? '').trim();
+      if (raw === saved) return;
+      const value = Number(raw.replace(',', '.'));
+      if (!Number.isFinite(value)) return;
+      payloads.push({ exam_blanc_id: exam.id, eleve_id: studentId, matiere_id: subjectId, note: value });
+    });
+    if (!payloads.length) { showToast(NO_PENDING_GRADES_MESSAGE); return; }
+    const button = viewContainer.querySelector('#dirExamSaveNotesBtn');
+    if (button) button.disabled = true;
+    try {
+      const result = await upsertInChunks(supabase, 'notes_examens_blancs', payloads, 'exam_blanc_id,eleve_id,matiere_id', {
+        chunkSize: Math.max(payloads.length, 1)
+      });
+      const ok = result.saved || 0;
+      const fail = payloads.length - ok;
+      if (fail === 0) { clearDirExamDraft(exam.id, dirExamSubjectId); setUnsavedGradesGuard(false); }
+      showToast(fail === 0 ? `✅ ${ok} note(s) enregistrée(s), 0 échec` : `${ok} note(s) enregistrée(s), ${fail} échec(s)`);
+      if (result.error) console.warn('Enregistrement des notes examen blanc incomplet.', result.error);
+      await renderDirExamSheet(classId);
+    } catch (error) {
+      showToast('❌ ' + (error.message || error));
+    } finally {
+      const currentButton = viewContainer.querySelector('#dirExamSaveNotesBtn');
+      if (currentButton) currentButton.disabled = false;
+    }
+  }
 
   function wireDirectorExamGradeValidation(target, subjects) {
     const inputs = target.querySelectorAll('.exam-grade-input');
@@ -1492,25 +1585,41 @@ export function setupDirecteur(container, state, render, supabase) {
       const cmClasses = (data || []).filter(c => isMockExamEligibleClass(c.name || c.level || c.niveau));
       viewContainer.innerHTML = `
         <div class="card">
-          <h3 style="margin-top:0">🎓 Examens Blancs — CM1 / CM2</h3>
+          <h3 style="margin-top:0">📝 Noter un examen blanc — CM1 / CM2</h3>
+          <p style="margin:0 0 12px;color:#475569;font-size:14px">Sélectionnez la classe, le numéro de l'examen blanc et le niveau. Le relevé et la fiche synthèse se mettent à jour après enregistrement des notes.</p>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-            <div class="form-group" style="margin:0;min-width:260px">
+            <div class="form-group" style="margin:0;min-width:220px">
               <label>Classe (CM1 / CM2)</label>
               <select id="dirExamClass">
                 <option value="">-- Choisir une classe --</option>
                 ${cmClasses.map(cls => `<option value="${esc(cls.id)}">${esc(formatClassName(cls))}</option>`).join('')}
               </select>
             </div>
+            <div class="form-group" style="margin:0;min-width:180px">
+              <label for="dirExamNumber">Numéro de l'examen blanc</label>
+              <select id="dirExamNumber">
+                ${EXAM_NUMBERS.map(num => `<option value="${num}">${esc(examNumberLabel(num))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:220px">
+              <label for="dirExamLevel">Niveau</label>
+              <select id="dirExamLevel">
+                ${EXAM_SCOPE_OPTIONS.map(option => `<option value="${esc(option.value)}">${esc(option.label)}</option>`).join('')}
+              </select>
+            </div>
           </div>
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-            <button type="button" class="btn ${dirExamTab === 'notes' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="notes">📊 Notes & Résultats</button>
+            <button type="button" class="btn ${dirExamTab === 'notes' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="notes">📝 Noter un examen blanc</button>
             <button type="button" class="btn ${dirExamTab === 'sport' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
           </div>
         </div>
         <div id="dirExamArea" style="margin-top:16px"></div>
       `;
       const select = viewContainer.querySelector('#dirExamClass');
-      if (select) select.addEventListener('change', () => renderDirExamSheet(select.value));
+      const rerenderDirExam = () => { const c = select?.value; if (c) renderDirExamSheet(c); };
+      if (select) select.addEventListener('change', rerenderDirExam);
+      viewContainer.querySelector('#dirExamNumber')?.addEventListener('change', rerenderDirExam);
+      viewContainer.querySelector('#dirExamLevel')?.addEventListener('change', rerenderDirExam);
     });
     const cmClasses = (classes || []).filter(c => isMockExamEligibleClass(c.name || c.level || c.niveau));
     directorOwnClass = (classes || []).find(c => String(c.id) === String(actualProfile.class_id || actualProfile.classe_id)) || directorOwnClass;
@@ -1534,7 +1643,9 @@ export function setupDirecteur(container, state, render, supabase) {
     dirExamSportContext = {};
     if (!classId) { area.innerHTML = ''; return; }
     const tab = dirExamTab;
-    const key = cacheKey('notes_examens_blancs', { sheet: 'dir_exam', classId, tab });
+    const selectedExamNumber = parseInt(viewContainer.querySelector('#dirExamNumber')?.value || '1', 10) || 1;
+    const selectedScope = examLevelLabel(viewContainer.querySelector('#dirExamLevel')?.value || 'Niveau École');
+    const key = cacheKey('notes_examens_blancs', { sheet: 'dir_exam', classId, tab, n: selectedExamNumber, scope: selectedScope });
     await swrQuery(key, async () => {
       try {
         const { data: examRows } = await supabase
@@ -1542,8 +1653,11 @@ export function setupDirecteur(container, state, render, supabase) {
           .select('*')
           .eq('class_id', classId)
           .order('created_at', { ascending: false })
-          .limit(1);
-        const exam = (examRows || [])[0];
+          .limit(20);
+        const all = examRows || [];
+        const exam = all.find(row => examNumberFromExam(row) === selectedExamNumber && examLevelLabel(row.niveau) === selectedScope)
+          || all.find(row => examNumberFromExam(row) === selectedExamNumber)
+          || all[0] || null;
         if (!exam) return { exam: null };
         // Une seule attente pour les notes,Sport et la classe (déjà en cache).
         const [students, subjects, notesRes, sportRecords, classes] = await Promise.all([
@@ -1576,6 +1690,8 @@ export function setupDirecteur(container, state, render, supabase) {
       const students = sortStudents(data.students || []);
       const subjects = normalizeExamSubjects(data.subjects || []);
       const sportSubject = sportSubjectFor(subjects);
+      const selectedSubject = subjects.find(item => String(item.id) === String(dirExamSubjectId)) || subjects[0] || null;
+      dirExamSubjectId = selectedSubject ? String(selectedSubject.id) : '';
       dirExamSportRows = computeSportRows(students, data.sportRecords || []);
       const classe = (data.classes || []).find(cls => cls.id === classId) || {};
       dirExamSportContext = {
@@ -1610,7 +1726,7 @@ export function setupDirecteur(container, state, render, supabase) {
         return;
       }
 
-      const tables = renderExamEntryTable(rows, subjects, subjects[0] || null, {
+      const tables = renderExamEntryTable(rows, subjects, selectedSubject, {
         autoSubjectIds: sportSubject ? [sportSubject.id] : []
       });
       const context = {
@@ -1619,37 +1735,80 @@ export function setupDirecteur(container, state, render, supabase) {
         classeLabel: formatClassName(classe),
         niveau: exam.niveau,
         sessionLabel: examSessionLabel(exam),
+        examNumber: examNumberFromExam(exam),
         schoolName: state.profile ? (state.profile.ecole_nom || 'CEB de Bagré') : 'CEB de Bagré',
+        activeSchoolYear: state.activeSchoolYear || classe.year || '',
         titulaireName: classe.titulaire_nom || '',
         titulaireSignature: '',
         directeurName: state.profile ? state.profile.full_name : '',
-        directeurSignature: state.profile ? (state.profile.signature_url || '') : ''
+        directeurSignature: state.profile ? (state.profile.signature_url || '') : '',
+        directorStampSVG: ''
       };
       target.innerHTML = `
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-            <h3 style="margin:0">Examen blanc — ${esc(formatClassName(classe))} — ${esc(examLevelLabel(exam.niveau))}</h3>
+            <h3 style="margin:0">${esc(examNumberLabel(examNumberFromExam(exam)))} — ${esc(formatClassName(classe))} (${esc(examLevelLabel(exam.niveau))})</h3>
             <div class="top-actions">
-              <button type="button" class="btn" data-action="dir-exam-preview">👁 Aperçu</button>
-              <button type="button" class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
+              <button type="button" class="btn secondary" data-action="dir-exam-preview">📊 Fiche Synthèse</button>
+              <button type="button" class="btn secondary" data-action="dir-exam-export-pdf">🖨️ Exporter en PDF</button>
+              <button type="button" class="btn secondary" data-action="dir-exam-export-xlsx">📥 Exporter Excel</button>
             </div>
           </div>
-          <h4 style="margin:16px 0 6px;font-size:15px">📊 Tableau récapitulatif des notes</h4>
+          <div id="dirExamDraftBanner" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#ecfeff;border:1px solid #67e8f9;color:#155e75;font-size:13px"></div>
+          <h4 style="margin:16px 0 6px;font-size:15px">📝 Noter un examen blanc</h4>
+          <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:260px">
+              <label for="dirExamSubject">Matière à noter</label>
+              <select id="dirExamSubject">
+                ${subjects.map(subject => `<option value="${esc(subject.id)}"${String(subject.id) === String(dirExamSubjectId) ? ' selected' : ''}>${esc(subject.name)} (/${esc(subject.max)})${subject.autoSport ? ' — calcul auto' : ''}</option>`).join('')}
+              </select>
+            </div>
+            <button type="button" class="btn" id="dirExamSaveNotesBtn" data-action="dir-exam-save-notes">💾 Enregistrer les notes</button>
+            <span id="dirExamSaveStatus" style="color:#64748b;font-size:13px"></span>
+          </div>
+          <div class="table-wrap" style="margin-top:12px">
+            <table>${tables.head}<tbody>${tables.body}</tbody></table>
+          </div>
+          <h4 style="margin:16px 0 6px;font-size:15px">📋 Tableau récapitulatif des notes</h4>
           <div class="table-wrap">
             <table>${tables.overviewHead}<tbody>${tables.overviewBody}</tbody></table>
           </div>
-          <div class="table-wrap" style="margin-top:16px">
+          <div class="table-wrap" style="margin-top:16px" id="dirExamSyntheseHost">
             ${renderExamSyntheseHTML(context)}
           </div>
         </div>
       `;
+      const rowsById = new Map(rows.map(row => [String(row.id), row]));
+      target.querySelectorAll('.exam-grade-input').forEach(input => {
+        const row = rowsById.get(String(input.dataset.student));
+        input.dataset.saved = row && row.values[String(input.dataset.subject)] != null ? String(row.values[String(input.dataset.subject)]) : '';
+      });
+      const restoredDraft = applyDirExamDraft(exam.id, dirExamSubjectId);
       wireDirectorExamGradeValidation(target, subjects);
-      const previewBtn = target.querySelector('[data-action="dir-exam-preview"]');
-      if (previewBtn) {
-        previewBtn.addEventListener('click', () => {
-          openPreview({ title: 'Fiche Synthèse — Examen Blanc', html: renderExamSyntheseHTML(context), onPrint: () => window.print() });
-        });
+      if (restoredDraft > 0) {
+        const banner = target.querySelector('#dirExamDraftBanner');
+        if (banner) {
+          banner.style.display = 'block';
+          banner.textContent = `💾 Brouillon local restauré (${restoredDraft} note(s) récupérée(s) automatiquement). Cliquez sur Enregistrer les notes pour valider.`;
+        }
       }
+      target.querySelector('#dirExamSubject')?.addEventListener('change', event => {
+        dirExamSubjectId = event.target.value;
+        renderDirExamSheet(classId);
+      });
+      target.querySelectorAll('.exam-grade-input').forEach(input => {
+        input.addEventListener('input', () => writeDirExamDraft(exam.id, dirExamSubjectId));
+        input.addEventListener('change', () => writeDirExamDraft(exam.id, dirExamSubjectId));
+      });
+      target.querySelector('[data-action="dir-exam-save-notes"]')?.addEventListener('click', () => saveDirExamNotes(exam, classId));
+      const buildDirExamContext = async () => {
+        const directorCtx = await directorStampContext(supabase, { schoolId: classe.school_id || schoolId(), name: state.profile?.full_name || '', schoolName: state.profile?.ecole_nom || stampSchoolName || 'CEB de Bagré' });
+        return { ...context, examNumber: examNumberFromExam(exam), activeSchoolYear: state.activeSchoolYear || classe.year || '', directeurName: directorCtx.profile?.full_name || state.profile?.full_name || '', directeurSignature: directorCtx.signatureUrl || state.profile?.signature_url || '', directorStampSVG: directorCtx.stampHTML || '', teacherSigners: (context.titulaireName || classe.titulaire_nom) ? [{ name: context.titulaireName || classe.titulaire_nom || '', signature_url: context.titulaireSignature || '' }] : [] };
+      };
+      const previewBtn = target.querySelector('[data-action="dir-exam-preview"]');
+      if (previewBtn) previewBtn.addEventListener('click', async () => { const ctx = await buildDirExamContext(); const html = renderExamSyntheseHTML(ctx); const host=target.querySelector('#dirExamSyntheseHost'); if(host) host.innerHTML=html; openPreview({ title: examBilanTitle(examNumberFromExam(exam), exam.niveau), html, onPrint: () => window.print() }); });
+      target.querySelector('[data-action="dir-exam-export-pdf"]')?.addEventListener('click', async () => { const ctx = await buildDirExamContext(); const html = renderExamSyntheseHTML(ctx); const host=target.querySelector('#dirExamSyntheseHost'); if(host) host.innerHTML=html; const el=document.createElement('div'); el.innerHTML=html; await exportPDF(el.firstElementChild||el, `fiche_synthese_examen_blanc_${examNumberFromExam(exam)}.pdf`, {orientation:'landscape'}); });
+      target.querySelector('[data-action="dir-exam-export-xlsx"]')?.addEventListener('click', async () => { const ctx = await buildDirExamContext(); downloadXLSX(`fiche_synthese_examen_blanc_${examNumberFromExam(exam)}.xlsx`, [{ name: 'Fiche Synthèse', rows: examSyntheseCSVRows(ctx) }]); });
     });
   }
 
