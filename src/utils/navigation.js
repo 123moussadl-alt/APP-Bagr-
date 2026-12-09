@@ -248,10 +248,90 @@ function getRoleLabel(container) {
   return brand ? brand.textContent.trim() : 'Espace';
 }
 
+function mountMobilePrimaryNav(container, sourceItems) {
+  if (!container || !sourceItems?.length) return;
+  const layout = container.querySelector('.role-layout') || container;
+  let bar = layout.querySelector('.mobile-primary-nav');
+  if (!bar) {
+    bar = document.createElement('nav');
+    bar.className = 'mobile-primary-nav';
+    bar.setAttribute('aria-label', 'Navigation principale mobile');
+    bar.setAttribute('role', 'navigation');
+    layout.appendChild(bar);
+  }
+
+  const normalized = (value) => String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const pick = (needles) => sourceItems.find((item) => {
+    const haystack = normalized(`${item.dataset.view || ''} ${item.textContent || ''}`);
+    return needles.some((needle) => haystack.includes(normalized(needle)));
+  });
+
+  const actions = [
+    {
+      key: 'eleves',
+      label: 'Élèves',
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>',
+      item: pick(['eleve', 'élève', 'effectif', 'classe'])
+    },
+    {
+      key: 'notes',
+      label: 'Notes',
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z" /></svg>',
+      item: pick(['notes', 'evaluer', 'évaluer'])
+    },
+    {
+      key: 'registre',
+      label: 'Registre',
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" /></svg>',
+      item: pick(['registre'])
+    },
+    {
+      key: 'synthese',
+      label: 'Synthèse',
+      icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM7 16v-3M12 16V9M17 16V6" /></svg>',
+      item: pick(['synthèse', 'synthese', 'bilan', 'moyenne'])
+    }
+  ].filter((action) => action.item);
+
+  bar.innerHTML = '';
+  actions.forEach((action) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mobile-primary-item';
+    button.dataset.mobileView = action.item.dataset.view || action.key;
+    button.innerHTML = `${action.icon}<span>${action.label}</span>`;
+    button.addEventListener('click', () => {
+      action.item.click();
+      syncMobilePrimaryNav(container);
+    });
+    bar.appendChild(button);
+  });
+  syncMobilePrimaryNav(container);
+}
+
+function syncMobilePrimaryNav(container) {
+  const layout = container?.querySelector('.role-layout') || container;
+  const bar = layout?.querySelector('.mobile-primary-nav');
+  if (!bar) return;
+  const activeView = layout.querySelector('.role-nav .nav-item.active')?.dataset.view;
+  bar.querySelectorAll('[data-mobile-view]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.mobileView === activeView);
+  });
+}
+
 export function enhanceRoleShell(container, options = {}) {
   if (!container) return;
   const layout = container.querySelector('.role-layout') || container;
-  if (layout.dataset.shellEnhanced === 'true') { syncDrawerActive(container); ensureRetourButton(container); return; }
+  if (layout.dataset.shellEnhanced === 'true') {
+    const existingItems = Array.from(container.querySelectorAll('.role-nav .nav-item[data-view]'));
+    mountMobilePrimaryNav(container, existingItems);
+    syncDrawerActive(container);
+    ensureRetourButton(container);
+    return;
+  }
   layout.dataset.shellEnhanced = 'true';
   layout.classList.add('has-app-drawer');
 
@@ -275,6 +355,7 @@ export function enhanceRoleShell(container, options = {}) {
 
   const sourceItems = nav ? Array.from(nav.querySelectorAll('.nav-item[data-view]')) : Array.from(container.querySelectorAll('[data-admin-tab]'));
   const hasNav = sourceItems.length > 0;
+  mountMobilePrimaryNav(container, sourceItems);
 
   // Build drawer from existing nav items (or admin tabs)
   let overlay = container.querySelector('.app-drawer-overlay');
@@ -342,6 +423,7 @@ export function enhanceRoleShell(container, options = {}) {
         if (!item) return;
         const view = item.dataset.view;
         drawerNav.querySelectorAll('.app-drawer-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
+        syncMobilePrimaryNav(container);
         closeDrawer(overlay);
       });
     }
@@ -362,6 +444,7 @@ export function enhanceRoleShell(container, options = {}) {
 function syncDrawerActive(container) {
   const overlay = container.querySelector('.app-drawer-overlay');
   const nav = container.querySelector('.role-nav');
+  syncMobilePrimaryNav(container);
   if (!overlay || !nav) return;
   const activeView = nav.querySelector('.nav-item.active')?.dataset.view;
   const sourceByView = new Map();

@@ -2731,6 +2731,217 @@ body.bg-mint {
   background: #f0fdf4;
   border-color: #86efac;
 }
+
+/* Modernisation légère de la navigation, des onglets et des actions. */
+@media screen {
+  .admin-tabs,
+  [role="tablist"] {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    scroll-snap-type: x proximity;
+  }
+
+  .role-nav .nav-item,
+  .admin-tab,
+  [role="tablist"] > button,
+  [role="tablist"] > .btn,
+  select#bulletinTerm,
+  select[id*="Term" i],
+  select[id*="term" i] {
+    border-radius: 9999px;
+    white-space: nowrap;
+  }
+
+  .role-nav .nav-item,
+  .admin-tab,
+  [role="tablist"] > button,
+  [role="tablist"] > .btn {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+    transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
+  }
+
+  .role-nav .nav-item.active,
+  .admin-tab.active,
+  [role="tab"][aria-selected="true"],
+  [role="tablist"] .active {
+    background: #15803d;
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(21, 128, 61, 0.22);
+  }
+
+  .btn,
+  button.btn,
+  .btn-primary,
+  .btn-danger,
+  .btn-settings,
+  .btn-logout,
+  .whatsapp-btn {
+    min-height: 40px;
+    border-radius: 10px;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+  }
+
+  .btn,
+  .btn-primary {
+    background: #15803d;
+    color: #ffffff;
+    border: 1px solid #15803d;
+    box-shadow: 0 3px 8px rgba(21, 128, 61, 0.16);
+  }
+
+  .btn:hover,
+  .btn-primary:hover {
+    background: #166534;
+    border-color: #166534;
+    box-shadow: 0 6px 14px rgba(21, 128, 61, 0.22);
+    transform: translateY(-1px);
+  }
+
+  .btn:active,
+  .btn-primary:active,
+  .btn-secondary:active,
+  .btn.secondary:active,
+  .btn.danger:active,
+  .btn-settings:active,
+  .btn-logout:active {
+    transform: scale(0.98);
+  }
+
+  .btn.secondary,
+  .btn-secondary,
+  .btn.accent {
+    background: #ffffff;
+    color: #3730a3;
+    border: 1px solid #c7d2fe;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  }
+
+  .btn.secondary:hover,
+  .btn-secondary:hover,
+  .btn.accent:hover {
+    background: #eef2ff;
+    color: #312e81;
+    border-color: #a5b4fc;
+  }
+
+  .btn.danger,
+  .btn-danger {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+    box-shadow: 0 2px 6px rgba(185, 28, 28, 0.06);
+  }
+
+  .btn.danger:hover,
+  .btn-danger:hover {
+    background: #fee2e2;
+    border-color: #fca5a5;
+  }
+
+  .kpi-card,
+  .summary-card,
+  [class*="kpi" i],
+  [class*="effectif" i],
+  [class*="moyenne" i],
+  [class*="presence" i],
+  [class*="taux" i] {
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  }
+
+  .mobile-primary-nav {
+    display: none;
+  }
+}
+
+@media screen and (max-width: 768px) {
+  body {
+    padding-bottom: 84px;
+  }
+
+  .role-main,
+  .content,
+  .dashboard {
+    padding-bottom: 84px;
+  }
+
+  .mobile-primary-nav {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    z-index: 2147483000;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    min-height: 64px;
+    padding: 6px;
+    border: 1px solid rgba(226, 232, 240, 0.96);
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .mobile-primary-nav:empty {
+    display: none;
+  }
+
+  .mobile-primary-item {
+    min-width: 0;
+    min-height: 52px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: #475569;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1;
+    transition: transform 0.12s ease, background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .mobile-primary-item svg {
+    width: 21px;
+    height: 21px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mobile-primary-item.active {
+    background: #15803d;
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(21, 128, 61, 0.24);
+  }
+
+  .mobile-primary-item:active {
+    transform: scale(0.96);
+  }
+
+  .admin-tabs,
+  [role="tablist"] {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .network-status-badge {
+    bottom: 88px !important;
+  }
+}
+
 @media print {
   .network-status-badge { display: none !important; }
 }
