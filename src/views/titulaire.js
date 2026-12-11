@@ -3,7 +3,7 @@
  * Pattern : render (HTML shell) + setup (logique + délégation d'événements)
  */
 
-import { esc, formatNumber, formatPct, defaultSubjects, formatClassName } from '../utils/format.js';
+import { esc, formatNumber, formatPct, formatClassName } from '../utils/format.js';
 import { loadClassNotes } from '../utils/notes.js';
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
@@ -356,7 +356,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) {
       const { data: created, error } = await supabase.from('classes').insert({
         name: level, level: level, school_id: schoolId, titulaire_id: userId,
-        year: state.activeSchoolYear || '2026-2027', subjects: defaultSubjects(level)
+        year: state.activeSchoolYear || '2026-2027', subjects: []
       }).select().single();
       if (error || !created) return null;
       cls = created;
@@ -623,7 +623,7 @@ export function setupTitulaire(container, state, render, supabase) {
     }
 
     const { data: newClass, error } = await supabase.from('classes').insert({
-      name, level, school_id: schoolId, titulaire_id: userId, year: state.activeSchoolYear || '2026-2027', subjects: defaultSubjects(level)
+      name, level, school_id: schoolId, titulaire_id: userId, year: state.activeSchoolYear || '2026-2027', subjects: []
     }).select().single();
     if (error) { alert('Erreur : ' + error.message); return; }
     if (newClass && newClass.id) {
@@ -636,7 +636,7 @@ export function setupTitulaire(container, state, render, supabase) {
       localClass = newClass;
     } else {
       // Mode démo : pas d'id renvoyé par le mock
-      localClass = { id: 'local-' + Date.now(), name, level, school_id: schoolId, titulaire_id: userId, year: state.activeSchoolYear || '2026-2027', subjects: defaultSubjects(level) };
+      localClass = { id: 'local-' + Date.now(), name, level, school_id: schoolId, titulaire_id: userId, year: state.activeSchoolYear || '2026-2027', subjects: [] };
     }
     renderSubView('maclasse');
   }
@@ -1570,25 +1570,19 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function getSubjectsForClass(cls) {
     const mat = await loadMatieres(cls.id);
-    // Matières réellement enregistrées dans Supabase : leur `id` est l'UUID
-    // utilisé comme `subject_id`/`matiere_id` des notes.
-    const fromDb = (mat || [])
+    // Uniquement les matières réellement enregistrées pour cette classe dans
+    // `public.matieres`. Aucune matière par défaut ni `classes.subjects` :
+    // le Cahier de notes, les bulletins et la Fiche Synthèse reflètent
+    // exactement les matières créées par le(s) maître(s) de la classe.
+    return (mat || [])
       .filter(m => m && m.id && !String(m.id).startsWith('temp-'))
-      .map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
-    // Les matières par défaut de la classe (jsonb) ne sont pas encore dans la
-    // table : on les conserve pour ne pas les faire disparaître dès qu'une
-    // nouvelle matière est ajoutée. Elles seront persistées (UUID réel) au
-    // moment d'enregistrer leurs notes.
-    const seen = new Set(fromDb.map(subject => normalizeSubjectName(subject.name)));
-    const fallback = (cls.subjects || [])
-      .filter(subject => subject && subject.name && !seen.has(normalizeSubjectName(subject.name)))
-      .map(subject => ({
-        id: subject.id || subject.name,
-        name: subject.name,
-        max: subject.max,
-        coef: subject.coef || 1
-      }));
-    return [...fromDb, ...fallback];
+      .map(m => ({
+        id: m.id,
+        name: m.nom ?? m.name ?? '',
+        max: m.bareme ?? m.max ?? 10,
+        coef: m.coefficient != null ? m.coefficient : 1
+      }))
+      .filter(subject => subject.name);
   }
 
   /** Normalise un nom de matière pour détecter les doublons entre co-titulaires. */

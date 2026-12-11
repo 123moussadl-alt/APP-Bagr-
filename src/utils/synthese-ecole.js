@@ -26,19 +26,17 @@ export async function loadSchoolTermData(supabase, schoolId) {
     // Même helper que le Cahier de notes et les Bulletins trimestriels.
     const notes = await loadClassNotes(supabase, cls.id, students);
 
-    const subjects = subjectsResult.data && subjectsResult.data.length
-      ? subjectsResult.data.map(subject => ({
+    // Uniquement les matières enregistrées pour la classe dans
+    // `public.matieres` (aucune liste par défaut ni `classes.subjects`).
+    const subjects = (subjectsResult.data || [])
+      .filter(subject => subject && subject.id)
+      .map(subject => ({
         id: subject.id,
-        name: String(subject.nom || subject.name || '').trim(),
-        max: subject.bareme,
+        name: String(subject.nom ?? subject.name ?? '').trim(),
+        max: subject.bareme ?? subject.max ?? 10,
         coef: subject.coefficient != null ? subject.coefficient : 1
       }))
-      : (cls.subjects || []).map(subject => ({
-        id: subject.id,
-        name: String(subject.name || subject.nom || '').trim(),
-        max: subject.max,
-        coef: subject.coef || 1
-      }));
+      .filter(subject => subject.name);
 
     const effectifsByTerm = {};
     for (let term = 1; term <= 3; term++) {

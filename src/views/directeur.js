@@ -2108,14 +2108,17 @@ export function setupDirecteur(container, state, render, supabase) {
       getStudents(dirEvalClassId),
       fetchClassTeacherNames(supabase, [dirEvalClass])
     ]);
-    dirEvalSubjects = (matieres || []).map(subject => ({
-      id: subject.id, name: subject.nom, max: subject.bareme, coef: subject.coefficient != null ? subject.coefficient : 1
-    }));
-    if (!dirEvalSubjects.length) {
-      dirEvalSubjects = (dirEvalClass.subjects || []).map(subject => ({
-        id: subject.id, name: subject.name, max: subject.max, coef: subject.coef || 1
-      }));
-    }
+    // Uniquement les matières de `public.matieres` pour cette classe : aucun
+    // repli sur `classes.subjects` ni sur une liste par défaut.
+    dirEvalSubjects = (matieres || [])
+      .filter(subject => subject && subject.id)
+      .map(subject => ({
+        id: subject.id,
+        name: subject.nom ?? subject.name ?? '',
+        max: subject.bareme ?? subject.max ?? 10,
+        coef: subject.coefficient != null ? subject.coefficient : 1
+      }))
+      .filter(subject => subject.name);
     dirEvalStudents = sortStudents(students || []);
     // Même helper que le Cahier de notes et la Fiche Synthèse.
     dirEvalNotes = await loadClassNotes(supabase, dirEvalClassId, dirEvalStudents);
@@ -2596,8 +2599,16 @@ export function setupDirecteur(container, state, render, supabase) {
       if (!data.cls) { target.innerHTML = ''; return; }
       const cls = data.cls;
       const list = sortStudents(data.students || []);
-      let subjects = (cls.subjects || []).map(s => ({ id: s.id, name: s.name, max: s.max, coef: s.coef || 1 }));
-      if (data.matieres && data.matieres.length) subjects = data.matieres.map(m => ({ id: m.id, name: m.nom, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
+      // Uniquement les matières personnalisées de la classe (`public.matieres`).
+      const subjects = (data.matieres || [])
+        .filter(m => m && m.id)
+        .map(m => ({
+          id: m.id,
+          name: m.nom ?? m.name ?? '',
+          max: m.bareme ?? m.max ?? 10,
+          coef: m.coefficient != null ? m.coefficient : 1
+        }))
+        .filter(subject => subject.name);
       const titulaire = data.titulaire || null;
       target.innerHTML = renderBulletinsHTML({
         students: list,
