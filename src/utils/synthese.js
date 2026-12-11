@@ -413,16 +413,19 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet th, .synthese-sheet td { white-space:normal !important; overflow-wrap:anywhere !important; line-height:1.05 !important; padding:1px 2px !important; }
       .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
       .synthese-sheet > div { margin-top:2px !important; margin-bottom:2px !important; }
-      .synthese-sheet .synthese-header { gap:5px !important; padding-bottom:2px !important; }
-      .synthese-sheet .synthese-header > div { font-size:7pt !important; line-height:1.05 !important; }
-      .synthese-sheet .synthese-header strong { font-size:7pt !important; }
+      #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-header,
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-header { gap:5px !important; padding-bottom:0 !important; }
+      #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-header > div,
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-header > div { font-size:10px !important; line-height:1.4 !important; }
+      #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-header strong,
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-header strong { font-size:10.5px !important; line-height:1.4 !important; }
       #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-title,
-      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-title { margin-top:8px !important; margin-bottom:8px !important; font-size:8pt !important; line-height:1.05 !important; }
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-title { margin-top:10px !important; padding-top:6px !important; margin-bottom:8px !important; font-size:8pt !important; line-height:1.05 !important; }
       .synthese-sheet .synthese-title strong { font-size:8pt !important; }
       .synthese-sheet .synthese-overview { grid-template-columns:43% 55% !important; gap:3px !important; }
       .synthese-sheet .synthese-overview > div > div:first-child { font-size:7pt !important; line-height:1.05 !important; }
       #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child > div:first-child,
-      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:2px !important; margin-top:8px !important; margin-bottom:8px !important; }
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:2px !important; margin-top:10px !important; padding-top:6px !important; margin-bottom:8px !important; }
       .synthese-sheet .synthese-average-layout { gap:3px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-distribution > div:first-child,
       .synthese-sheet .synthese-average-panel > div:first-child { font-size:7pt !important; margin-bottom:1px !important; }
