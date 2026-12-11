@@ -7,6 +7,30 @@
 import { normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 
+/**
+ * Charge les notes d'une classe quel que soit l'alias de colonne utilisé
+ * (`classe_id` ou `class_id`). Une requête sur le mauvais alias renvoyait zéro
+ * ligne : la moyenne annuelle et les bulletins semblaient vides.
+ */
+async function loadClassNotes(supabase, classId) {
+  if (classId == null) return [];
+  const attempts = [
+    query => query.eq('classe_id', classId),
+    query => query.eq('class_id', classId),
+    query => query.or(`classe_id.eq.${classId},class_id.eq.${classId}`)
+  ];
+  let fallback = [];
+  for (const apply of attempts) {
+    try {
+      const { data, error } = await apply(supabase.from('notes').select('*'));
+      if (error) continue;
+      if (data && data.length) return data;
+      fallback = data || fallback;
+    } catch (error) { /* alias suivant */ }
+  }
+  return fallback;
+}
+
 function summarize(avgs) {
   if (!avgs.length) return { avg: null, passRate: 0, high: null, low: null, count: 0 };
   const avg = avgs.reduce((a, b) => a + b, 0) / avgs.length;
@@ -24,17 +48,15 @@ export async function getClassResult(supabase, cls, students) {
   let subjects = (cls.subjects || []).map(s => ({ id: s.id, max: s.max, coef: s.coef || 1 }));
   let notes = [];
   // Les matières et les notes sont indépendantes.
-  const [matieresResult, notesResult] = await Promise.all([
+  const [matieresResult, notesRows] = await Promise.all([
     supabase.from('matieres').select('*').eq('class_id', cls.id).then(result => result, () => null),
-    students.length
-      ? supabase.from('notes').select('*').eq('classe_id', cls.id).then(result => result, () => null)
-      : Promise.resolve(null)
+    students.length ? loadClassNotes(supabase, cls.id) : Promise.resolve([])
   ]);
   const matieres = matieresResult && matieresResult.data;
   if (matieres && matieres.length > 0) {
     subjects = matieres.map(m => ({ id: m.id, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
   }
-  if (notesResult && notesResult.data) notes = normalizeNotes(notesResult.data);
+  notes = normalizeNotes(notesRows);
 
   const terms = {};
   for (const term of [1, 2, 3]) {
@@ -78,15 +100,15 @@ export async function getStudentAnnual(supabase, cls, students) {
   let subjects = (cls.subjects || []).map(s => ({ id: s.id, max: s.max, coef: s.coef || 1 }));
   let notes = [];
   // Les deux requêtes sont indépendantes : une seule attente réseau.
-  const [matieresResult, notesResult] = await Promise.all([
+  const [matieresResult, notesRows] = await Promise.all([
     supabase.from('matieres').select('*').eq('class_id', cls.id).then(result => result, () => null),
-    supabase.from('notes').select('*').eq('classe_id', cls.id).then(result => result, () => null)
+    loadClassNotes(supabase, cls.id)
   ]);
   const matieres = matieresResult && matieresResult.data;
   if (matieres && matieres.length) {
     subjects = matieres.map(m => ({ id: m.id, max: m.bareme, coef: m.coefficient != null ? m.coefficient : 1 }));
   }
-  if (notesResult && notesResult.data) notes = normalizeNotes(notesResult.data);
+  notes = normalizeNotes(notesRows);
 
   const list = sortStudents(students || []);
   const result = list.map(s => {

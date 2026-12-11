@@ -25,7 +25,6 @@ import { mountWelcomeHero } from './utils/welcome.js';
 import {
   DEACTIVATION_MESSAGE,
   DUPLICATE_ACCOUNT_MESSAGE,
-  DUPLICATE_CHECK_UNAVAILABLE_MESSAGE,
   deactivateAccount,
   findDuplicateAccount,
   isAccountDeactivated,
@@ -50,6 +49,38 @@ const viewModules = {
   'admin-principal': () => import('./admin.js'),
   'agent-bureau-ceb': () => import('./views/agent-bureau-ceb.js')
 };
+
+/**
+ * Certaines erreurs signifient simplement que le navigateur garde l'ancien
+ * `index.html` et demande un chunk dont le hash a changé après un déploiement.
+ * `window.location.reload()` récupère alors la nouvelle version.
+ */
+const STALE_CHUNK_RELOAD_KEY = 'educceb_stale_chunk_reload_at';
+const STALE_CHUNK_RELOAD_WINDOW_MS = 60000;
+
+function isStaleAssetError(error) {
+  const message = String((error && (error.message || error)) || '');
+  return /failed to fetch dynamically imported module/i.test(message)
+    || /error loading dynamically imported module/i.test(message)
+    || /importing a module script failed/i.test(message);
+}
+
+function clearStaleAssetReloadFlag() {
+  try { sessionStorage.removeItem(STALE_CHUNK_RELOAD_KEY); } catch (error) { /* stockage indisponible */ }
+}
+
+/** Recharge une seule fois (garde sessionStorage) pour éviter toute boucle. */
+function reloadOnceForStaleAssets(error) {
+  if (!isStaleAssetError(error)) return false;
+  try {
+    const last = Number(sessionStorage.getItem(STALE_CHUNK_RELOAD_KEY) || 0);
+    if (last && (Date.now() - last) < STALE_CHUNK_RELOAD_WINDOW_MS) return false;
+    sessionStorage.setItem(STALE_CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch (storageError) { /* mode privé : on recharge quand même */ }
+  try { clearCacheByPrefix(''); } catch (cacheError) { /* cache non disponible */ }
+  window.location.reload();
+  return true;
+}
 
 const state = {
   user: null,
@@ -568,6 +599,7 @@ function render() {
   if (!loader) return;
 
   loader().then(module => {
+    clearStaleAssetReloadFlag();
     try {
       if (view === 'login' || view === 'admin-login' || view === 'register' || view === 'landing' || view === 'forgot') {
       const isLoginView = view === 'login' || view === 'admin-login';
@@ -661,6 +693,9 @@ function render() {
     }
   }).catch(err => {
     console.error('Erreur de chargement du module de vue « ' + view + ' » :', err);
+    // Ancien hash d'asset après un déploiement : recharge une seule fois avec
+    // la nouvelle version au lieu de laisser l'utilisateur bloqué.
+    if (reloadOnceForStaleAssets(err)) return;
     renderViewFallback(view, err);
   });
 }
@@ -2242,9 +2277,9 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     }
   } catch (duplicateError) {
     if (duplicateError && duplicateError.message === 'duplicate_account') throw duplicateError;
-    console.error('Inscription bloquée : la vérification des doublons est indisponible.', duplicateError);
-    showToast(DUPLICATE_CHECK_UNAVAILABLE_MESSAGE, 9000);
-    throw duplicateError;
+    // Une vérification indisponible (RPC absente, RLS, réseau) ne doit jamais
+    // bloquer un nouvel utilisateur : on poursuit l'inscription.
+    console.warn('Vérification des doublons indisponible ; inscription poursuivie.', duplicateError);
   }
 
   let followedSchoolIds = [];

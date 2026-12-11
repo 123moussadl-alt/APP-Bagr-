@@ -6,7 +6,7 @@
 
 import { esc, formatPct } from './format.js';
 import { sortStudents } from './students.js';
-import { signatureImageHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
+import { signatureImageHTML, signatureUrlForProfile } from './signature.js';
 
 export const EXAM_LEVELS = ['Niveau École', 'Niveau CEB', 'Niveau Provincial'];
 export const EXAM_SCOPE_OPTIONS = [
@@ -254,25 +254,19 @@ export function renderExamSyntheseHTML(context) {
   const niveauLabel = examLevelLabel(niveau);
 
   const subjectRows = stats.bySubject.map(item => {
-    const gFail = Math.max(0, (item.boysTotal || 0) - item.g);
-    const fFail = Math.max(0, (item.girlsTotal || 0) - item.f);
-    const tFail = Math.max(0, (item.total || 0) - item.t);
     const gPct = item.boysTotal ? formatPct((item.g / item.boysTotal) * 100) : '-';
     const fPct = item.girlsTotal ? formatPct((item.f / item.girlsTotal) * 100) : '-';
     const tPct = item.total ? formatPct((item.t / item.total) * 100) : '-';
     return `<tr>
       <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(item.subject.name)}</td>
       <td style="border:1px solid #000;padding:5px;text-align:center">${item.g}</td>
-      <td style="border:1px solid #000;padding:5px;text-align:center">${gFail}</td>
       <td style="border:1px solid #000;padding:5px;text-align:center">${gPct}</td>
       <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${item.f}</td>
-      <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${fFail}</td>
       <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${fPct}</td>
-      <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${item.t}</td>
-      <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${tFail}</td>
-      <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong>${tPct}</strong></td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:700">${item.t}</td>
+      <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:700"><strong>${tPct}</strong></td>
     </tr>`;
-  }).join('') || '<tr><td colspan="10" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>';
+  }).join('') || '<tr><td colspan="7" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>';
 
   const boysWithMoy = rows.filter(r => r.gender === 'M' && r.moyenne != null && !r.abandon);
   const girlsWithMoy = rows.filter(r => r.gender === 'F' && r.moyenne != null && !r.abandon);
@@ -290,22 +284,35 @@ export function renderExamSyntheseHTML(context) {
   const signatureNameStyle = "font-family:Arial,sans-serif!important;font-size:9pt!important;font-weight:700!important;text-decoration:none!important;line-height:1.2!important";
   const teacherStr = String(titulaireName || '').trim();
   const directorFullName = String(directorName || '').trim();
-  const teacherBlock = signatureStackHTML({ label: 'Le / La Maître(sse) chargé(e) du cours', name: teacherStr, signatureUrl: signatureUrlForProfile({ signature_url: titulaireSignature }), alt: 'Signature du titulaire', titleStyle: signatureTitleStyle, nameStyle: signatureNameStyle });
+  const teacherCards = (Array.isArray(teacherSigners) && teacherSigners.length
+    ? teacherSigners
+    : (teacherStr ? [{ name: teacherStr, signature_url: titulaireSignature }] : [])
+  ).map(person => {
+    const name = String((person && (person.full_name || person.name)) || '').trim();
+    const url = (person && person.signature_url) || signatureUrlForProfile(person);
+    return `<div class="synthese-teacher-signature" style="min-width:64px;display:flex;flex-direction:column;align-items:center;text-align:center">
+      ${signatureImageHTML(url, `Signature de ${name || 'enseignant'}`, 'display:block;margin:2px auto;max-height:32px;width:auto;height:auto;object-fit:contain;')}
+      ${name ? `<div class="digital-signature-name" style="${signatureNameStyle}">${esc(name)}</div>` : ''}
+    </div>`;
+  }).join('');
 
   return `
     <style>
       .exam-synthese-sheet{box-sizing:border-box;width:100%;max-width:283mm;padding:1mm;font:7pt Arial,sans-serif;line-height:1.05;page-break-inside:avoid;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
       .exam-synthese-sheet table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:6.8pt;}
       .exam-synthese-sheet th,.exam-synthese-sheet td{white-space:normal!important;overflow-wrap:anywhere!important;line-height:1.05!important;padding:2px 3px!important;}
+      .exam-synthese-sheet .synthese-header{height:55px!important;min-height:55px!important}
+      .exam-synthese-sheet table.synthese-subject-table{font-size:10px;table-layout:fixed;width:100%;}
+      .exam-synthese-sheet table.synthese-subject-table th,.exam-synthese-sheet table.synthese-subject-table td{font-size:10px;padding:2px 3px!important;line-height:1.08!important;}
       .exam-synthese-sheet .synthese-header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px}
       .exam-synthese-sheet .synthese-header>div{font-size:11pt;line-height:1.35;flex:1}
       .exam-synthese-sheet .synthese-title{width:100%;text-align:center;margin:10px 0 12px}
       .exam-synthese-sheet .synthese-title strong{font-size:15pt;font-weight:800;letter-spacing:.3px;text-decoration:underline}
-      .exam-synthese-sheet .synthese-signatures{margin-top:16px}
+      .exam-synthese-sheet .synthese-signatures{margin-top:6px!important}
       .exam-synthese-sheet .synthese-teacher-signature{min-height:22px;padding:1px;page-break-inside:avoid;break-inside:avoid;}
       .exam-synthese-sheet .synthese-director-signature .digital-signature-stamp{max-height:36px!important;}
       .exam-synthese-sheet .director-stamp-inline .blue-circular-stamp{width:118px!important;height:118px!important;min-width:118px!important;min-height:118px!important;}
-      @media print{@page{size:A4 landscape;margin:7mm;}.exam-synthese-sheet{width:283mm!important;max-width:283mm!important;}}
+      @media print{@page{size:A4 landscape;margin:7mm;}.exam-synthese-sheet{width:283mm!important;max-width:283mm!important;}.exam-synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important;}.exam-synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important;}.exam-synthese-sheet table.synthese-subject-table th,.exam-synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important;}.exam-synthese-sheet .synthese-signatures{margin-top:6px!important;}}
     </style>
     <div class="exam-synthese-sheet synthese-sheet" style="font-family:Arial,sans-serif;color:#111827;padding:10px;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact">
       <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px">
@@ -353,25 +360,17 @@ export function renderExamSyntheseHTML(context) {
           </table>
         </div>
         <div>
-          <div style="font-weight:800;text-align:center;margin-bottom:6px;font-size:11pt">Pourcentage de réussite par Discipline</div>
-          <table style="width:100%;border-collapse:collapse;border:1px solid #000">
+          <div style="font-weight:800;text-align:center;margin-bottom:6px;font-size:11pt">Réussite par Discipline</div>
+          <table class="synthese-subject-table" style="width:100%;border-collapse:collapse;border:1px solid #000">
             <thead>
               <tr style="background:#f1f5f9">
-                <th rowspan="2" style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">Matière</th>
-                <th colspan="3" style="border:1px solid #000;padding:5px">Garçons</th>
-                <th colspan="3" style="border:1px solid #000;padding:5px;color:#dc2626">Filles</th>
-                <th colspan="3" style="border:1px solid #000;padding:5px;color:#16a34a">Total</th>
-              </tr>
-              <tr style="background:#f1f5f9">
-                <th style="border:1px solid #000;padding:4px">≥ moy</th>
-                <th style="border:1px solid #000;padding:4px">&lt; moy</th>
-                <th style="border:1px solid #000;padding:4px">%</th>
-                <th style="border:1px solid #000;padding:4px;color:#dc2626">≥ moy</th>
-                <th style="border:1px solid #000;padding:4px;color:#dc2626">&lt; moy</th>
-                <th style="border:1px solid #000;padding:4px;color:#dc2626">%</th>
-                <th style="border:1px solid #000;padding:4px;color:#16a34a">≥ moy</th>
-                <th style="border:1px solid #000;padding:4px;color:#16a34a">&lt; moy</th>
-                <th style="border:1px solid #000;padding:4px;color:#16a34a">%</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:22%">Matière</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">Garçons</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">% Garçons</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">Filles</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">% Filles</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">Total</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">% Total</th>
               </tr>
             </thead>
             <tbody>${subjectRows}</tbody>
@@ -386,17 +385,23 @@ export function renderExamSyntheseHTML(context) {
       </div>
 
       <div class="synthese-signatures" style="margin-top:16px">
-        <div style="display:flex;justify-content:space-between;gap:24px">
+        <div style="text-align:center;font-weight:800;text-decoration:underline;font-size:12pt;margin-bottom:4px">Le conseil des maîtres</div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:24px">
           <div class="synthese-teacher-signature" style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:2px">${teacherBlock}</div>
+            <div style="border-top:1px solid #333;padding-top:4px">
+              <div class="digital-signature-title" style="${signatureTitleStyle}">Le / La Maître(sse) chargé(e) du cours</div>
+              <div style="display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:10px;margin-top:2px">${teacherCards}</div>
+            </div>
           </div>
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">
-              <div class="digital-signature-title" style="${signatureTitleStyle}">Le Directeur / La Directrice de l'école</div>
-              <div class="synthese-director-signature" style="display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;width:100%">
+              <div class="digital-signature-title" style="${signatureTitleStyle}">Le / La Directeur / Directrice de l'école</div>
+              <div class="synthese-director-signature" style="display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:center!important;gap:10px!important;width:100%">
                 ${directorStampSVG ? `<span class="director-stamp-inline" style="display:inline-flex;align-items:center;justify-content:center;transform:scale(1.15);transform-origin:center top">${directorStampSVG}</span>` : ''}
-                ${signatureImageHTML(directorSignature, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
-                ${directorFullName ? `<span class="digital-signature-name" style="${signatureNameStyle}">${esc(directorFullName)}</span>` : ''}
+                <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0">
+                  ${directorFullName ? `<span class="digital-signature-name" style="${signatureNameStyle}">${esc(directorFullName)}</span>` : ''}
+                  ${signatureImageHTML(directorSignature, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
+                </div>
               </div>
             </div>
           </div>
@@ -438,16 +443,19 @@ export function examSyntheseCSVRows(context) {
     ['Garçons', boysCompose],
     ['Filles', girlsCompose],
     [],
-    ['Pourcentage de réussite par Discipline', 'Garçons', '', '', 'Filles', '', '', 'Total', '', ''],
-    ['Matière', '>= moy', '< moy', '%', '>= moy', '< moy', '%', '>= moy', '< moy', '%'],
-    ...stats.bySubject.map(item => {
-      const gFail = Math.max(0, (item.boysTotal || 0) - item.g);
-      const fFail = Math.max(0, (item.girlsTotal || 0) - item.f);
-      const tFail = Math.max(0, (item.total || 0) - item.t);
-      return [item.subject.name, item.g, gFail, pct(item.g, item.boysTotal), item.f, fFail, pct(item.f, item.girlsTotal), item.t, tFail, pct(item.t, item.total)];
-    }),
+    ['Réussite par Discipline'],
+    ['Matière', 'Garçons', '% Garçons', 'Filles', '% Filles', 'Total', '% Total'],
+    ...stats.bySubject.map(item => [
+      item.subject.name,
+      item.g,
+      pct(item.g, item.boysTotal),
+      item.f,
+      pct(item.f, item.girlsTotal),
+      item.t,
+      pct(item.t, item.total)
+    ]),
     [],
-    ['Le / La Maître(sse) chargé(e) du cours', '', '', '', '', '', '', '', 'Le Directeur / La Directrice de l\'école']
+    ['Le / La Maître(sse) chargé(e) du cours', '', '', '', '', '', 'Le / La Directeur / Directrice de l\'école']
   ];
   return lines;
 }

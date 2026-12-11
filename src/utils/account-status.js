@@ -73,69 +73,120 @@ export function normalizePhone(value) {
 }
 
 /**
- * Recherche un compte existant partageant l'identifiant (insensible à la casse)
- * ou le même numéro WhatsApp/téléphone (comparaison sur les chiffres).
- * Renvoie { duplicate, match, reason } ou lève une erreur si le contrôle
- * autoritatif est indisponible afin que l'inscription puisse échouer fermée.
+ * Recherche un compte existant partageant l'identifiant (insensible à la casse),
+ * le même numéro WhatsApp/téléphone (comparaison sur les chiffres) ou le même
+ * matricule.
+ *
+ * Cette vérification est un service « best-effort » : elle ne doit JAMAIS
+ * empêcher la création d'un compte quand la lecture de `profiles` est refusée
+ * par la RLS ou quand une colonne/RPC n'existe pas encore dans la base. Un
+ * visiteur non connecté n'a normalement pas le droit de lire `profiles` :
+ * on s'appuie d'abord sur la RPC publique `account_exists`, puis on tente des
+ * lectures directes avec des colonnes sûres, sans jamais lever d'erreur.
+ *
+ * Renvoie { duplicate, match, reason, unavailable }.
  */
 export async function findDuplicateAccount(supabase, { identifiant, whatsapp, matricule, excludeId } = {}) {
   const cleanId = String(identifiant == null ? '' : identifiant).trim();
   const idNorm = normalizeIdentifier(cleanId);
-  const phoneNorm = normalizePhone(whatsapp);
-  const matriculeNorm = normalizeIdentifier(matricule);
+  const cleanPhone = String(whatsapp == null ? '' : whatsapp).trim();
+  const phoneNorm = normalizePhone(cleanPhone);
+  const cleanMatricule = String(matricule == null ? '' : matricule).trim();
+  const matriculeNorm = normalizeIdentifier(cleanMatricule);
+
+  // Rien à vérifier : on laisse l'inscription se poursuivre.
   if (!supabase || (!idNorm && !phoneNorm && !matriculeNorm)) {
-    throw new Error(DUPLICATE_CHECK_UNAVAILABLE_MESSAGE);
+    return { duplicate: false, match: null, reason: '', unavailable: true };
   }
 
-  const columns = 'id,identifiant,full_name,matricule,whatsapp_phone,whatsapp,telephone';
-  let identifierQueryError = null;
+  const isExcluded = (row) => Boolean(excludeId) && String(row && row.id) === String(excludeId);
 
-  // Keep the explicit case-insensitive profile check. Escape LIKE metacharacters
-  // so an identifier containing "%" or "_" is still compared literally.
-  if (idNorm) {
-    const ilikePattern = cleanId.replace(/[\\%_]/g, '\\$&');
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select(columns)
-        .ilike('identifiant', ilikePattern)
-        .limit(25);
-      if (error) identifierQueryError = error;
-      else if (Array.isArray(data)) {
-        const match = data.find(row =>
-          (!excludeId || String(row.id) !== String(excludeId)) &&
-          normalizeIdentifier(row.identifiant) === idNorm
-        );
-        if (match) return { duplicate: true, match, reason: 'identifiant' };
-      }
-    } catch (error) {
-      identifierQueryError = error;
-    }
-  }
-
-  // 0) RPC publique (migration 008) : indispensable avant l'inscription, car
-  // un visiteur non connecté ne peut pas lire `profiles` (RLS).
+  // 1) RPC publique (migration 008) : seul contrôle réellement autoritatif
+  // avant l'inscription, car un visiteur non connecté ne peut pas lire
+  // `profiles` (RLS). Si elle n'est pas déployée, on passe au repli.
   if (typeof supabase.rpc === 'function') {
     try {
       const { data, error } = await supabase.rpc('account_exists', {
         p_identifiant: cleanId || null,
-        p_whatsapp: String(whatsapp == null ? '' : whatsapp).trim() || null,
-        p_matricule: String(matricule == null ? '' : matricule).trim() || null
+        p_whatsapp: cleanPhone || null,
+        p_matricule: cleanMatricule || null
       });
       if (!error && typeof data === 'boolean') {
         return data
           ? { duplicate: true, match: null, reason: 'rpc' }
-          : { duplicate: false, match: null, reason: '' };
+          : { duplicate: false, match: null, reason: '', unavailable: false };
       }
     } catch (error) {
       console.warn('Vérification RPC des doublons indisponible :', error);
     }
   }
 
-  const cause = identifierQueryError && identifierQueryError.message
-    ? ` ${identifierQueryError.message}`
-    : '';
-  throw new Error(`${DUPLICATE_CHECK_UNAVAILABLE_MESSAGE}${cause}`);
+  // 2) Repli : lecture directe limitée aux colonnes sûres (`id`,
+  // `identifiant`). Une erreur RLS ou une colonne absente est ignorée.
+  if (idNorm) {
+    const ilikePattern = cleanId.replace(/[\\%_]/g, '\\$&');
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id,identifiant')
+        .ilike('identifiant', ilikePattern)
+        .limit(25);
+      if (!error && Array.isArray(data)) {
+        const match = data.find(row =>
+          !isExcluded(row) && normalizeIdentifier(row.identifiant) === idNorm
+        );
+        if (match) return { duplicate: true, match, reason: 'identifiant', unavailable: false };
+      }
+    } catch (error) {
+      console.warn('Vérification directe des doublons indisponible :', error);
+    }
+  }
+
+  // 3) Contrôles facultatifs par téléphone : chaque colonne est testée
+  // séparément car toutes les versions du schéma ne les ont pas. Aucune
+  // erreur (colonne absente, RLS, réseau) n'est bloquante.
+  if (phoneNorm) {
+    for (const column of ['whatsapp_phone', 'whatsapp', 'telephone']) {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select(`id,${column}`)
+          .eq(column, cleanPhone)
+          .limit(25);
+        if (error || !Array.isArray(data)) continue;
+        const match = data.find(row =>
+          !isExcluded(row) && normalizePhone(row[column]) === phoneNorm
+        );
+        if (match) return { duplicate: true, match, reason: column, unavailable: false };
+      } catch (error) {
+        /* colonne absente ou lecture refusée : on tente la suivante */
+      }
+    }
+  }
+
+  // 4) Contrôle facultatif par matricule, tolérant à l'absence de colonne.
+  if (matriculeNorm) {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id,matricule')
+        .ilike('matricule', cleanMatricule.replace(/[\\%_]/g, '\\$&'))
+        .limit(25);
+      if (!error && Array.isArray(data)) {
+        const match = data.find(row =>
+          !isExcluded(row) && normalizeIdentifier(row.matricule) === matriculeNorm
+        );
+        if (match) return { duplicate: true, match, reason: 'matricule', unavailable: false };
+      }
+    } catch (error) {
+      /* colonne absente ou lecture refusée : on continue */
+    }
+  }
+
+  // Aucun doublon trouvé, ou vérification indisponible : on laisse
+  // l'inscription se poursuivre (le contrôle e-mail de Supabase Auth reste
+  // la barrière contre deux comptes strictement identiques).
+  return { duplicate: false, match: null, reason: '', unavailable: true };
 }
 
 /**

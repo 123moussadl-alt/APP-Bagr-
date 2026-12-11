@@ -7,7 +7,7 @@ import { esc, formatClassName, formatPct, normalizeNotes } from './format.js';
 import { sortStudents } from './students.js';
 import { effectifTotals, normalizeEffectifs, saveEffectifs } from './effectifs.js';
 import { normalizePaiDiscipline } from './pai.js';
-import { signatureImageHTML, signaturePeopleHTML, signatureUrlForProfile } from './signature.js';
+import { signatureImageHTML, signatureUrlForProfile } from './signature.js';
 import { CONSEIL_CLASS_LABELS, normalizeConseilClassLabel } from './teachers.js';
 
 const SYNTHESIS_SIGNATURE_TITLE_STYLE = 'font-family:Arial,sans-serif!important;font-size:9pt!important;font-weight:700!important;text-decoration:underline!important;line-height:1.2!important';
@@ -298,7 +298,7 @@ export function renderBilanTrimestrielHTML({
   const forte = avgValues.length ? Math.max(...avgValues) : null;
   const faible = avgValues.length ? Math.min(...avgValues) : null;
   const moyenne = avgValues.length ? avgValues.reduce((a, b) => a + b, 0) / avgValues.length : null;
-  const fmtAvg = value => value != null ? Number(value).toFixed(2) + ' / 10' : '0.00 / 10';
+  const fmtAvg = value => value != null ? Number(value).toFixed(2).replace('.', ',') : '0,00';
 
   // Taux de fréquentation : dernier mois clôturé du trimestre
   let attendanceRate = attendanceRateProp != null ? attendanceRateProp : null;
@@ -376,6 +376,28 @@ export function renderBilanTrimestrielHTML({
     CONSEIL_CLASS_LABELS.indexOf(left) - CONSEIL_CLASS_LABELS.indexOf(right)
   );
 
+  const signerSignatureUrl = person => {
+    const direct = signatureUrlForProfile(person);
+    if (direct) return direct;
+    // Le directeur peut signer la classe qu'il tient : on réutilise sa signature officielle.
+    const role = String((person && person.role) || '').toLowerCase();
+    const name = String((person && (person.full_name || person.name)) || '').trim();
+    if (role.includes('direct') || (directorFullName && name === directorFullName)) {
+      return visaDirecteurSignatureUrl || '';
+    }
+    return '';
+  };
+
+  const teacherSignerCard = (person, label, showName = true) => {
+    const name = String((person && (person.full_name || person.name)) || '').trim();
+    const url = signerSignatureUrl(person);
+    return `<div class="synthese-teacher-signature" style="min-width:64px;display:flex;flex-direction:column;align-items:center;text-align:center">
+      ${label ? `<div class="digital-signature-class" style="font-weight:800;text-decoration:underline;line-height:1.15">${esc(label)}</div>` : ''}
+      ${signatureImageHTML(url, `Signature de ${name || label || 'enseignant'}`, 'display:block;margin:2px auto;max-height:32px;width:auto;height:auto;object-fit:contain;')}
+      ${showName && name ? `<div class="digital-signature-name" style="${SYNTHESIS_SIGNATURE_NAME_STYLE}">${esc(name)}</div>` : ''}
+    </div>`;
+  };
+
   return `
     <style>
       .synthese-sheet { box-sizing:border-box; width:100%; max-width:283mm; padding:1mm; font:7pt Arial,sans-serif; line-height:1.05; page-break-inside:avoid; break-inside:avoid; }
@@ -410,13 +432,25 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .synthese-average-distribution { padding:2px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-distribution td { padding:1px !important; font-size:6.5pt !important; }
       .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:6.5pt !important; }
+      .synthese-sheet .synthese-header { height:55px !important; }
+      .synthese-sheet table.synthese-subject-table { table-layout:fixed !important; width:100% !important; font-size:10px !important; }
+      .synthese-sheet table.synthese-subject-table th,
+      .synthese-sheet table.synthese-subject-table td { padding:2px 3px !important; font-size:10px !important; line-height:1.08 !important; }
+      .synthese-sheet .synthese-teacher-signature .digital-signature-class { font-size:8pt !important; }
+      .synthese-sheet .synthese-director-signature { flex-direction:row !important; align-items:center !important; justify-content:center !important; }
+      .synthese-sheet .synthese-signatures { margin-top:6px !important; }
       @media print {
         @page { size:A4 landscape; margin:7mm; }
         .synthese-sheet { width:283mm !important; max-width:283mm !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+        .synthese-sheet .synthese-header { height:55px !important; min-height:55px !important; max-height:55px !important; }
+        .synthese-sheet table.synthese-subject-table { table-layout:fixed !important; width:100% !important; }
+        .synthese-sheet table.synthese-subject-table th,
+        .synthese-sheet table.synthese-subject-table td { font-size:7.5px !important; line-height:1.1 !important; padding:1.5px 2px !important; }
+        .synthese-sheet .synthese-signatures { margin-top:6px !important; }
       }
     </style>
     <div class="synthese-sheet">
-      <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px">
+      <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:2px">
         <div style="font-size:11pt;line-height:1.35;text-align:left;flex:1">
           <strong style="font-size:11pt">CIRCONSCRIPTION D'EDUCATION DE BASE DE BAGRE</strong><br>
           <span>*-*-*-*-*-*</span><br>
@@ -480,25 +514,17 @@ export function renderBilanTrimestrielHTML({
         </div>
 
         <div>
-          <div style="font-weight:800;text-align:center;margin-bottom:6px;font-size:11pt">Pourcentage de réussite par Discipline</div>
-          <table style="width:100%;border-collapse:collapse;border:1px solid #000">
+          <div style="font-weight:800;text-align:center;margin-bottom:6px;font-size:11pt">Réussite par Discipline</div>
+          <table class="synthese-subject-table" style="width:100%;border-collapse:collapse;border:1px solid #000">
             <thead>
               <tr style="background:#f1f5f9">
-                <th rowspan="2" style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">Matière</th>
-                <th colspan="3" style="border:1px solid #000;padding:5px">Garçons</th>
-                <th colspan="3" style="border:1px solid #000;padding:5px;color:#dc2626">Filles</th>
-                <th colspan="3" style="border:1px solid #000;padding:5px;color:#16a34a">Total</th>
-              </tr>
-              <tr style="background:#f1f5f9">
-                <th style="border:1px solid #000;padding:4px">≥ 5</th>
-                <th style="border:1px solid #000;padding:4px">&lt; 5</th>
-                <th style="border:1px solid #000;padding:4px">%</th>
-                <th style="border:1px solid #000;padding:4px">≥ 5</th>
-                <th style="border:1px solid #000;padding:4px">&lt; 5</th>
-                <th style="border:1px solid #000;padding:4px">%</th>
-                <th style="border:1px solid #000;padding:4px">≥ 5</th>
-                <th style="border:1px solid #000;padding:4px">&lt; 5</th>
-                <th style="border:1px solid #000;padding:4px">%</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:22%">Matière</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">Garçons</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">% Garçons</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">Filles</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">% Filles</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">Total</th>
+                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">% Total</th>
               </tr>
             </thead>
             <tbody>
@@ -506,16 +532,13 @@ export function renderBilanTrimestrielHTML({
                 <tr>
                   <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(r.name)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center">${r.bPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center">${r.bFail}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${formatPct(r.pctG)}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gFail}</td>
                   <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${formatPct(r.pctF)}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${r.tPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a">${r.tFail}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#16a34a"><strong data-eff-subject="${index}" data-eff-gender="T">${formatPct(r.pctT)}</strong></td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:700">${r.tPass}</td>
+                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:700"><strong data-eff-subject="${index}" data-eff-gender="T">${formatPct(r.pctT)}</strong></td>
                 </tr>
-              `).join('') || '<tr><td colspan="10" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
+              `).join('') || '<tr><td colspan="7" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -583,34 +606,32 @@ export function renderBilanTrimestrielHTML({
           ${conseilLabels.map(label => {
             const signers = (conseilByClass && conseilByClass[label])
               || (label === classColumn ? (teacherSigners || []) : []);
-            const stacks = (signers || []).map(person => signatureImageHTML(
-              signatureUrlForProfile(person),
-              `Signature de ${person.full_name || label}`,
-              'display:block;margin:2px auto;max-height:32px;width:auto;height:auto;object-fit:contain;'
-            )).join('');
+            const cards = (signers || []).map(person => teacherSignerCard(person, '', false)).join('');
             return `<div class="synthese-teacher-signature" style="border:1px solid #000;padding:4px 4px 6px;min-height:58px;display:flex;flex-direction:column;align-items:center;text-align:center">
-              <div style="font-weight:800;text-decoration:underline;margin-bottom:3px">${esc(label)}</div>
-              <div style="display:flex;flex-direction:column;align-items:center;width:100%">${stacks}</div>
+              <div class="digital-signature-class" style="font-weight:800;text-decoration:underline;line-height:1.15">${esc(label)}</div>
+              <div style="display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:6px;width:100%">${cards}</div>
             </div>`;
           }).join('')}
         </div>
-        <div style="display:flex;justify-content:space-between;gap:24px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:24px">
           <div class="synthese-teacher-signature" style="flex:1;text-align:center">
-            <div style="border-top:1px solid #333;padding-top:2px">${signaturePeopleHTML(
-              teacherSigners,
-              teacherStr,
-              'Le / La Maître(sse) chargé(e) du cours',
-              '',
-              { titleStyle: SYNTHESIS_SIGNATURE_TITLE_STYLE, nameStyle: SYNTHESIS_SIGNATURE_NAME_STYLE }
-            )}</div>
+            <div style="border-top:1px solid #333;padding-top:2px">
+              <div class="digital-signature-title" style="${SYNTHESIS_SIGNATURE_TITLE_STYLE}">Le / La Maître(sse) chargé(e) du cours</div>
+              <div style="display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:10px;margin-top:2px">
+                ${(teacherSigners && teacherSigners.length ? teacherSigners : [{ name: teacherStr }])
+                  .map(person => teacherSignerCard(person, '')).join('')}
+              </div>
+            </div>
           </div>
           <div style="flex:1;text-align:center">
             <div style="border-top:1px solid #333;padding-top:4px">
-              <div class="digital-signature-title" style="${SYNTHESIS_SIGNATURE_TITLE_STYLE}">Le Directeur / La Directrice de l'école</div>
-              <div class="synthese-director-signature" style="display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:2px!important;width:100%">
+              <div class="digital-signature-title" style="${SYNTHESIS_SIGNATURE_TITLE_STYLE}">Le / La Directeur / Directrice de l'école</div>
+              <div class="synthese-director-signature" style="display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:center!important;gap:10px!important;width:100%">
                 ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
-                ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
-                ${directorFullName ? `<span class="digital-signature-name" style="${SYNTHESIS_SIGNATURE_NAME_STYLE}">${esc(directorFullName)}</span>` : ''}
+                <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0">
+                  ${directorFullName ? `<span class="digital-signature-name" style="${SYNTHESIS_SIGNATURE_NAME_STYLE}">${esc(directorFullName)}</span>` : ''}
+                  ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
+                </div>
               </div>
             </div>
           </div>
@@ -691,13 +712,13 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
   sheet.append(zone1, zone2, zone3);
 
   const printCSS = `
-    @page { size: A4 portrait; margin: 10mm; }
+    @page { size: A4 landscape; margin: 8mm; }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; color: #000; background: #fff; }
-    body { width: 190mm; margin: 0 auto; }
-    .sheet { width: 100%; min-height: 275mm; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: "Times New Roman", serif; font-size: 11.5pt; color: #000; page-break-inside: avoid; break-inside: avoid; overflow: visible; }
+    body { width: 281mm; margin: 0 auto; }
+    .sheet { width: 100%; min-height: 194mm; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: "Times New Roman", serif; font-size: 10.5pt; color: #000; page-break-inside: avoid; break-inside: avoid; overflow: visible; }
     .zone-header { flex: 0 0 auto; }
-    .synthese-header { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 5mm !important; padding: 0 0 2mm !important; border-bottom: 1px solid #000 !important; }
+    .synthese-header { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 5mm !important; padding: 0 0 1mm !important; height: 55px !important; min-height: 55px !important; }
     .synthese-header > div { min-width: 0 !important; flex: 1 !important; font-family: "Times New Roman", serif !important; font-size: 9.5pt !important; line-height: 1.2 !important; text-align: left !important; }
     .synthese-header > div:last-child { align-items: flex-end !important; text-align: right !important; }
     .synthese-header strong { font-size: 9.5pt !important; }
@@ -728,7 +749,6 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .synthese-average-layout > section:last-child td { border-bottom: 1px dotted #475569 !important; }
     .left-column > div:first-child > table:first-of-type thead th:not(:first-child) { display: none !important; }
     .left-column > div:first-child > table:first-of-type thead th:first-child { text-align: left !important; }
-    .left-column > div:first-child > table:first-of-type thead th:first-child::after { content: " (≥ 5/10)"; }
     .left-column > div:first-child > table:first-of-type tbody tr { display: grid !important; grid-template-columns: 1fr auto auto !important; }
     .left-column > div:first-child > table:first-of-type tbody td { display: block !important; }
     .left-column > div:first-child > table:first-of-type tbody td:nth-child(3)::before { content: "soit "; }
@@ -757,35 +777,37 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .synthese-average-layout > section:last-child td:first-child { width: 70% !important; }
     .synthese-average-layout > section:last-child td:last-child { width: 30% !important; text-align: right !important; }
     .right-column > div:first-child { margin: 0 0 1.5mm !important; text-align: center !important; font-size: 9pt !important; line-height: 1.2 !important; }
-    .right-column table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; border: 1px solid #000 !important; font-size: 7pt !important; }
-    .right-column th, .right-column td { border: 1px solid #000 !important; padding: .8mm .5mm !important; line-height: 1.1 !important; white-space: normal !important; overflow-wrap: break-word !important; }
-    .right-column thead th[colspan="2"] { width: 24% !important; }
+    .right-column table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; border: 1px solid #000 !important; font-size: 7.5px !important; }
+    .right-column table.synthese-subject-table { font-size: 7.5px !important; table-layout: fixed !important; width: 100% !important; }
+    .right-column table.synthese-subject-table th,
+    .right-column table.synthese-subject-table td { padding: 1.5px 2px !important; font-size: 7.5px !important; line-height: 1.1 !important; }
+    .right-column th, .right-column td { border: 1px solid #000 !important; padding: .6mm .4mm !important; line-height: 1.1 !important; white-space: normal !important; overflow-wrap: break-word !important; }
     .right-column thead tr:first-child th:first-child,
-    .right-column tbody td:first-child { width: 28% !important; }
-    .right-column thead tr:nth-child(2) th,
-    .right-column tbody td:not(:first-child) { width: 12% !important; }
-    .zone-footer { display: flex; flex-direction: column; justify-content: flex-end; gap: 2mm; margin-top: 4mm; }
-    .synthese-difficulties { width: 100% !important; margin: 0 !important; text-align: left !important; font-size: 8.5pt !important; }
+    .right-column tbody td:first-child { width: 22% !important; }
+    .right-column tbody td:not(:first-child) { width: 13% !important; }
+    .zone-footer { display: flex; flex-direction: column; justify-content: flex-end; gap: 1.5mm; margin-top: 2mm; }
+    .synthese-difficulties { width: 100% !important; margin: 0 !important; text-align: left !important; font-size: 8pt !important; }
     .synthese-difficulties > div:first-child { margin-bottom: 1mm !important; }
-    .difficulty-entry { min-height: 5mm; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px dotted #475569; }
-    .difficulty-writing-line { min-height: 5mm !important; border-bottom: 1px dotted #475569 !important; }
-    .synthese-signatures { margin: 1mm 0 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
-    .synthese-signatures > div:first-child { font-size: 9.5pt !important; }
-    .synthese-signatures > div:nth-child(2) { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(18mm, 1fr)) !important; gap: 1.5mm !important; margin: 1mm 0 3mm !important; font-size: 8pt !important; }
-    .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { min-height: 10mm !important; padding: 1mm !important; border: 0 !important; border-bottom: 1px dotted #475569 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
-    .synthese-teacher-signature img { max-height: 8mm !important; }
-    .synthese-signatures > div:last-child { display: flex !important; justify-content: space-between !important; gap: 8mm !important; margin-top: 10px !important; min-height: 65px !important; }
+    .difficulty-entry { min-height: 4mm; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px dotted #475569; }
+    .difficulty-writing-line { min-height: 4mm !important; border-bottom: 1px dotted #475569 !important; }
+    .synthese-signatures { margin: 6px 0 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .synthese-signatures > div:first-child { font-size: 8.5pt !important; }
+    .synthese-signatures > div:nth-child(2) { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(18mm, 1fr)) !important; gap: 1mm !important; margin: .5mm 0 1mm !important; font-size: 7.5pt !important; }
+    .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { min-height: 7mm !important; padding: .4mm !important; border: 0 !important; border-bottom: 1px dotted #475569 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .synthese-teacher-signature img { max-height: 5.5mm !important; }
+    .synthese-signatures > div:last-child { display: flex !important; justify-content: space-between !important; gap: 6mm !important; margin-top: 2px !important; min-height: 20px !important; }
     .synthese-signatures > div:last-child > div { flex: 1 !important; min-width: 0 !important; text-align: center !important; }
-    .synthese-signatures > div:last-child > div > div:first-child { min-height: 5mm; padding-top: 1mm !important; border-top: 1px solid #333 !important; }
-    .synthese-director-signature { min-height: 8mm !important; font-size: 11.5pt !important; }
-    .synthese-director-signature img { max-height: 8mm !important; }
-    .director-stamp-inline .blue-circular-stamp { width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; }
-    .digital-signature-person { font-size: 11.5pt !important; }
-    .digital-signature-ink { min-height: 8mm !important; }
+    .synthese-signatures > div:last-child > div > div:first-child { min-height: 4mm; padding-top: .6mm !important; border-top: 1px solid #333 !important; }
+    .synthese-teacher-signature .digital-signature-class { font-size: 7.5pt !important; }
+    .synthese-director-signature { min-height: 6mm !important; font-size: 9pt !important; flex-direction: row !important; align-items: center !important; justify-content: center !important; gap: 3mm !important; }
+    .synthese-director-signature img { max-height: 6mm !important; }
+    .director-stamp-inline .blue-circular-stamp { width: 92px !important; height: 92px !important; min-width: 92px !important; min-height: 92px !important; }
+    .digital-signature-person { font-size: 9pt !important; }
+    .digital-signature-ink { min-height: 6mm !important; }
     .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
     @media print {
-      html, body { width: 190mm; margin: 0 auto; }
-      .sheet { min-height: 275mm; }
+      html, body { width: 281mm; margin: 0 auto; }
+      .sheet { min-height: 194mm; }
     }
   `;
   const printDoc = printWindow.document;

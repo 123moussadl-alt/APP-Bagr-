@@ -2861,7 +2861,7 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-overview > div:nth-child(2) th,
             #schoolTermSheet .synthese-sheet .synthese-overview > div:nth-child(2) td { padding:1px 1.5px !important; font-size:9px !important; line-height:1.08 !important; overflow-wrap:anywhere !important; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:nth-child(2) th:first-child,
-            #schoolTermSheet .synthese-sheet .synthese-overview > div:nth-child(2) td:first-child { width:27% !important; }
+            #schoolTermSheet .synthese-sheet .synthese-overview > div:nth-child(2) td:first-child { width:22% !important; }
             #schoolTermSheet .synthese-sheet > div:nth-of-type(4) { display:contents !important; }
             #schoolTermSheet .synthese-sheet .synthese-average-distribution { grid-area:distribution !important; margin:0 !important; padding:1mm !important; }
             #schoolTermSheet .synthese-sheet .synthese-average-distribution > div:first-child { font-size:8.5px !important; margin-bottom:1px !important; }
@@ -2907,7 +2907,6 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead tr { display:block !important; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th { display:none !important; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th:first-child { display:block !important; text-align:left !important; }
-            #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type thead th:first-child:after { content:" (≥ 5/10)"; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child tr { background:transparent !important; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type tbody tr { display:grid !important; grid-template-columns:1fr auto 1fr !important; }
             #schoolTermSheet .synthese-sheet .synthese-overview > div:first-child > table:first-of-type tbody td { display:block !important; }
@@ -2932,6 +2931,13 @@ const synScopeKey = 'dir';
             #schoolTermSheet .synthese-sheet .synthese-average-layout > section:last-child td:last-child { width:30% !important; text-align:right !important; }
             #schoolTermSheet .synthese-sheet .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { border:0 !important; border-bottom:1px dotted #475569 !important; }
             #schoolTermSheet .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
+            @media print {
+              #schoolTermSheet .synthese-sheet .synthese-header { height:55px !important; min-height:55px !important; max-height:55px !important; }
+              #schoolTermSheet .synthese-sheet table.synthese-subject-table { table-layout:fixed !important; width:100% !important; }
+              #schoolTermSheet .synthese-sheet table.synthese-subject-table th,
+              #schoolTermSheet .synthese-sheet table.synthese-subject-table td { font-size:7.5px !important; line-height:1.1 !important; padding:1.5px 2px !important; }
+              #schoolTermSheet .synthese-sheet .synthese-signatures { margin-top:6px !important; }
+            }
             ${BILAN_FIXED_SHEET_CSS}
           </style>` : ''}</div>
         ${mode === 'class' ? '</div>' : ''}
@@ -3031,11 +3037,10 @@ const synScopeKey = 'dir';
       ['Effectif début année (G/F/Total)', effectifs ? effectifs.debutGarcons : '', effectifs ? effectifs.debutFilles : '', effectifs ? effectifs.debutGarcons + effectifs.debutFilles : ''],
       ['Effectif composé (G/F/Total)', effectifs ? effectifs.composeGarcons : '', effectifs ? effectifs.composeFilles : '', effectifs ? effectifs.composeGarcons + effectifs.composeFilles : ''],
       [],
-      ['Discipline', 'Garçons ≥ 5', 'Garçons < 5', 'Garçons (%)', 'Filles ≥ 5', 'Filles < 5', 'Filles (%)', 'Total ≥ 5', 'Total < 5', 'Total (%)']
+      ['Discipline', 'Garçons', '% Garçons', 'Filles', '% Filles', 'Total', '% Total']
     ];
     subjectRows.forEach(subject => rows.push([
-      subject.name, subject.bPass, subject.bFail, formatPct(subject.pctG), subject.gPass, subject.gFail,
-      formatPct(subject.pctF), subject.tPass, subject.tFail, formatPct(subject.pctT)
+      subject.name, subject.bPass, formatPct(subject.pctG), subject.gPass, formatPct(subject.pctF), subject.tPass, formatPct(subject.pctT)
     ]));
     downloadXLSX(`fiche_synthese_${schoolTermClassId}_T${schoolTerm}.xlsx`, [
       { name: 'Fiche synthese', rows }

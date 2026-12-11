@@ -807,23 +807,20 @@ export function setupEncadreur(container, state, render, supabase) {
       ['Classe', formatClassName(cls)],
       ['Effectif inscrit — Garçons / Filles / Total', boys, girls, list.length],
       [],
-      ['Matière', 'G ≥ 5', 'G < 5', '% G', 'F ≥ 5', 'F < 5', '% F', 'Total ≥ 5', 'Total < 5', '% Total'],
+      ['Matière', 'Garçons', '% Garçons', 'Filles', '% Filles', 'Total', '% Total'],
       ...subjectRows.map(row => [
         row.name,
         row.bPass,
-        row.bFail,
         formatPct(row.pctG),
         row.gPass,
-        row.gFail,
         formatPct(row.pctF),
         row.tPass,
-        row.tFail,
         formatPct(row.pctT)
       ]),
       [],
-      ['Plus forte moyenne', averageSummary.highest == null ? '' : averageSummary.highest.toFixed(2) + ' / 10'],
-      ['Plus faible moyenne', averageSummary.lowest == null ? '' : averageSummary.lowest.toFixed(2) + ' / 10'],
-      ['Moyenne de la classe', averageSummary.classAverage == null ? '' : averageSummary.classAverage.toFixed(2) + ' / 10'],
+      ['Plus forte moyenne', averageSummary.highest == null ? '' : averageSummary.highest.toFixed(2).replace('.', ',')],
+      ['Plus faible moyenne', averageSummary.lowest == null ? '' : averageSummary.lowest.toFixed(2).replace('.', ',')],
+      ['Moyenne de la classe', averageSummary.classAverage == null ? '' : averageSummary.classAverage.toFixed(2).replace('.', ',')],
       [],
       ['PAI — Discipline', pai && pai.discipline || ''],
       ['PAI — Taux de début d’année (%)', tauxDepart == null ? '' : formatPct(tauxDepart)],
@@ -866,7 +863,7 @@ export function setupEncadreur(container, state, render, supabase) {
       selectedClass = schoolClasses.some(c => String(c.id) === String(previousClass)) ? previousClass : '';
       viewContainer.innerHTML = `
         <div class="card">
-          <style>${BILAN_FIXED_SHEET_CSS}</style>
+          <style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>
           <h3>Fiche Synthèse Trimestrielle</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">
@@ -1138,7 +1135,7 @@ export function setupEncadreur(container, state, render, supabase) {
         </div>
 
         <div class="card" style="margin-top:16px">
-          <style>${BILAN_FIXED_SHEET_CSS}</style>
+          <style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>
           <h3>Fiche Synthèse Trimestrielle — ${esc(school.name)}</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">

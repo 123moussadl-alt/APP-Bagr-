@@ -17,8 +17,8 @@ import { PROFILE_LITE_WITH_NAME_COLUMNS } from './profileLite.js';
 /** Colonnes nécessaires aux signataires, sans les champs inutiles. */
 export const TEACHER_PROFILE_COLUMNS = `${PROFILE_LITE_WITH_NAME_COLUMNS},signature_url,class_id,classe_id,classe_tenue,classe_niveau,niveau_etude,ecole_id`;
 
-/** Colonnes du conseil des maîtres : aucune signature base64. */
-export const CONSEIL_PROFILE_COLUMNS = 'id,full_name,nom,prenom,sexe,role,school_id,ecole_id,class_id,classe_id,classe_nom,classe_tenue,classe_niveau,niveau_etude,classe,class_name';
+/** Colonnes du conseil des maîtres : signatures incluses pour la Fiche Synthèse. */
+export const CONSEIL_PROFILE_COLUMNS = 'id,full_name,nom,prenom,sexe,role,school_id,ecole_id,class_id,classe_id,classe_nom,classe_tenue,classe_niveau,niveau_etude,classe,class_name,signature_url';
 
 function text(value) {
   return String(value ?? '').trim();

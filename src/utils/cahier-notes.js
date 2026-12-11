@@ -28,7 +28,7 @@ export function overlayGradeValues(notes, updates, term, classId) {
     const matches = result.filter(note =>
       String(note?.eleve_id ?? note?.student_id) === String(update.studentId)
       && String(note?.matiere_id ?? note?.subject_id) === String(update.subjectId)
-      && parseInt(note?.trimestre ?? note?.term, 10) === Number(term)
+      && parseInt(note?.trimestre ?? note?.trimester ?? note?.term, 10) === Number(term)
     );
     if (matches.length) {
       matches.forEach(note => {
@@ -56,7 +56,7 @@ export function createCahierNotesDocument({
   const subjectList = subjects || [];
   const notesByStudentSubject = new Map();
   (notes || []).forEach(note => {
-    const noteTerm = note?.trimestre ?? note?.term;
+    const noteTerm = note?.trimestre ?? note?.trimester ?? note?.term;
     if (parseInt(noteTerm, 10) !== selectedTerm) return;
     const sid = note?.eleve_id ?? note?.student_id;
     const subjectId = note?.matiere_id ?? note?.subject_id;

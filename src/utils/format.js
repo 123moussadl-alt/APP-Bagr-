@@ -90,15 +90,18 @@ export function defaultSubjects(_level) {
  */
 export function normalizeNotes(notes) {
   if (!notes || !notes.length) return [];
-  const s = notes[0];
-  const eleveKey = s.eleve_id !== undefined ? 'eleve_id' : (s.student_id !== undefined ? 'student_id' : 'eleve_id');
-  const matKey = s.matiere_id !== undefined ? 'matiere_id' : (s.subject_id !== undefined ? 'subject_id' : 'matiere_id');
-  const noteKey = s.note !== undefined ? 'note' : (s.valeur !== undefined ? 'valeur' : 'note');
-  const termKey = s.trimestre !== undefined ? 'trimestre' : (s.term !== undefined ? 'term' : 'trimestre');
-  return notes.map(n => ({
-    eleve_id: n[eleveKey],
-    matiere_id: n[matKey],
-    trimestre: parseInt(n[termKey], 10),
-    note: n[noteKey]
-  }));
+  return notes.map(n => {
+    const eleveId = n.eleve_id != null ? n.eleve_id : n.student_id;
+    const matiereId = n.matiere_id != null ? n.matiere_id : n.subject_id;
+    const note = n.note != null ? n.note : (n.valeur != null ? n.valeur : n.score);
+    const rawTerm = n.trimestre != null
+      ? n.trimestre
+      : (n.trimester != null ? n.trimester : n.term);
+    return {
+      eleve_id: eleveId,
+      matiere_id: matiereId,
+      trimestre: parseInt(rawTerm, 10),
+      note
+    };
+  });
 }

@@ -200,7 +200,7 @@ export function setupChefCEB(container, state, render, supabase) {
       if (!schoolOptions.some(school => String(school.id) === String(selectedSchoolId))) selectedSchoolId = schoolOptions[0].id;
       const classes = await loadClasses();
       const teacherNamesByClass = await fetchClassTeacherNames(supabase, classes);
-      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}</style>${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
+      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
       fillClasses(classes, teacherNamesByClass);
       await renderFicheSynthese();
     } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger la Fiche Synthèse'); }
@@ -299,10 +299,9 @@ export function setupChefCEB(container, state, render, supabase) {
       ['Année scolaire', cls.year || cls.annee_scolaire || state.activeSchoolYear || ''],
       ['Enseignant(s)', teachers.map(p => p.full_name).filter(Boolean).join(', ') || '—'],
       [],
-      ['Matière', 'Barème', 'Composants G', 'G ≥ 5', 'G < 5', 'Composants F', 'F ≥ 5', 'F < 5', 'Total composé', 'Total ≥ 5', 'Total < 5', '% G', '% F', '% T'],
+      ['Matière', 'Garçons', '% Garçons', 'Filles', '% Filles', 'Total', '% Total'],
       ...subjectRows.map(row => [
-        row.name, row.max, row.bComp, row.bPass, row.bFail, row.gComp, row.gPass, row.gFail, row.tComp, row.tPass, row.tFail,
-        formatPct(row.pctG), formatPct(row.pctF), formatPct(row.pctT)
+        row.name, row.bPass, formatPct(row.pctG), row.gPass, formatPct(row.pctF), row.tPass, formatPct(row.pctT)
       ])
     ];
     const averages = (students || []).filter(student => student.status !== 'A').map(student => {

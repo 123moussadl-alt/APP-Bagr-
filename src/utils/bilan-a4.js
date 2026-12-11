@@ -103,6 +103,19 @@ export const BILAN_FIXED_SHEET_CSS = `
     font-weight: 700 !important;
     line-height: 1.08 !important;
   }
+  #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table,
+  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table {
+    table-layout: fixed !important;
+    font-size: 10px !important;
+  }
+  #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+  #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td,
+  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td {
+    font-size: 10px !important;
+    padding: 2px 3px !important;
+    line-height: 1.08 !important;
+  }
   #syntheseSheet.fiche-synthese-a4 .synthese-average-distribution .synthese-average-table td,
   #schoolTermSheet.fiche-synthese-a4 .synthese-average-distribution .synthese-average-table td {
     padding: .5mm .2mm !important;
@@ -203,6 +216,30 @@ export const BILAN_FIXED_SHEET_CSS = `
     font-size: 11pt !important;
   }
   @media print {
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-header,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-header {
+      height: 55px !important;
+      min-height: 55px !important;
+      max-height: 55px !important;
+    }
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table {
+      table-layout: fixed !important;
+      width: 100% !important;
+      font-size: 7.5px !important;
+    }
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td {
+      font-size: 7.5px !important;
+      line-height: 1.1 !important;
+      padding: 1.5px 2px !important;
+    }
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-signatures,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-signatures {
+      margin-top: 6px !important;
+    }
     html, body {
       width: 210mm !important;
       height: 297mm !important;

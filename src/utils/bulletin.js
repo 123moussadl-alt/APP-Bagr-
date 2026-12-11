@@ -12,8 +12,14 @@ function findNote(notes, eleveId, matiereId, term) {
   return notes.find(n => {
     const ne = (n.eleve_id != null && n.eleve_id !== '') ? n.eleve_id : n.student_id;
     const nm = (n.matiere_id != null && n.matiere_id !== '') ? n.matiere_id : n.subject_id;
-    const nt = (n.trimestre != null && n.trimestre !== '') ? n.trimestre : n.term;
-    return ne === eleveId && nm === matiereId && parseInt(nt, 10) === term;
+    const nt = (n.trimestre != null && n.trimestre !== '')
+      ? n.trimestre
+      : (n.trimester != null && n.trimester !== '' ? n.trimester : n.term);
+    // Comparaison texte : un UUID lu comme chaîne ne doit jamais être ignoré
+    // parce qu'un identifiant local était numérique.
+    return String(ne) === String(eleveId)
+      && String(nm) === String(matiereId)
+      && parseInt(nt, 10) === term;
   }) || null;
 }
 

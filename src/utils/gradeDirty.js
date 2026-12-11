@@ -166,7 +166,7 @@ export function applyDirtyGradeState({ root, selector, scope, dirty }) {
   Array.from(container.querySelectorAll(selector)).forEach(input => {
     if (!input || input.dataset.lockedByOther === '1') return;
     const key = gradeSnapshotKey(input.dataset.student, input.dataset.subject, scope);
-    if (dirtyKeys.has(key)) input.dataset.dirty = '1';
+    if (dirtyKeys.has(key)) input.dataset.dirty = 'true';
     else delete input.dataset.dirty;
   });
 }
