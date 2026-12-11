@@ -3040,8 +3040,8 @@ const synScopeKey = 'dir';
     const classData = schoolTermExport.classData;
     if (!classData) return;
     const effectifs = schoolTermExport.effectifs;
-    const subjectRows = computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm, effectifs)
-      .filter(subject => subject.tComp > 0);
+    // Toutes les matières de la classe sont exportées, même celles sans note.
+    const subjectRows = computeSubjectRows(classData.students, classData.subjects, classData.notes, schoolTerm, effectifs);
     const rows = [
       ['École', schoolTermExport.school.name],
       ['Classe', formatClassName(classData.cls)],

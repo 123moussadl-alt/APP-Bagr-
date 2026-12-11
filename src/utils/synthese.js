@@ -144,8 +144,10 @@ export function computeSubjectRows(students, subjects, notes, term, _effectifs) 
       pctF: pctOf(gPass, gComp || composed.girls),
       pctT: pctOf(tPass, tComp || composed.total)
     };
-    return tComp ? row : null;
-  }).filter(Boolean);
+    // Toutes les matières de `public.matieres` restent affichées, même sans
+    // note encore saisie (ex. Dessin en CP2). Aucun filtre CP/CE/CM ici.
+    return row;
+  });
 }
 
 /** Moyennes trimestrielles pondérées des élèves ayant au moins une note. */

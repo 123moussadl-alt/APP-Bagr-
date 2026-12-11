@@ -432,10 +432,6 @@ export function setupTitulaire(container, state, render, supabase) {
     }
   }
 
-  function isLowerGrade(level) {
-    return ['CP1', 'CP2', 'CE1', 'CE2'].includes(level);
-  }
-
   function updateExamBlancNav(classRef = null) {
     const navExam = container.querySelector('#navExamBlanc');
     if (!navExam) return;

@@ -129,8 +129,10 @@ export function computeSchoolTermSynthesis(classesData, term) {
         : null;
     });
 
+    // Toutes les matières de la classe (public.matieres) figurent dans la
+    // Fiche Synthèse, y compris celles sans note. Le regroupement CP/CE/CM
+    // reste réservé au Tableau synoptique.
     row.subjects = computeSubjectRows(classData.students, classData.subjects, classData.notes, term, effectifs)
-      .filter(subject => subject.tComp > 0)
       .map(subject => {
         const bComp = Number(effectifs.composeGarcons || 0);
         const gComp = Number(effectifs.composeFilles || 0);
