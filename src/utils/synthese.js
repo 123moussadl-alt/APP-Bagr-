@@ -290,6 +290,15 @@ export function renderBilanTrimestrielHTML({
     ayantBoys, ayantGirls, ayantTotal,
     pctAyantGarcons, pctAyantFilles, pctAyantTotal
   } = numbers;
+  // Les classes CE1/CE2 comptent souvent 11 matières ou plus : on réduit la
+  // table pour que la fiche et le cachet du Directeur tiennent sur une page.
+  const subjectCount = Math.max(
+    Array.isArray(subjectRows) ? subjectRows.length : 0,
+    Array.isArray(subjects) ? subjects.length : 0
+  );
+  const compactSubjects = subjectCount >= 11;
+  const subjectFontSize = compactSubjects ? '7px' : '7.5px';
+  const sheetVars = `--synthese-subject-font:${subjectFontSize};--synthese-stamp-size:${compactSubjects ? '56px' : '76px'};--synthese-footer-gap:${compactSubjects ? '2px' : '4px'};`;
   const year = cls?.year || cls?.annee_scolaire || activeSchoolYear || '';
   const className = formatClassName(cls || {});
   const termLabel = term === 1 ? '1' : (term === 2 ? '2' : '3');
@@ -368,25 +377,56 @@ export function renderBilanTrimestrielHTML({
     ? conseilByClass.__existingClassLabels
     : [];
   const hasExistingClassLabels = Array.isArray(conseilByClass && conseilByClass.__existingClassLabels);
-  const conseilLabels = Array.from(new Set(
-    hasExistingClassLabels
-      ? existingClassLabels.map(normalizeConseilClassLabel)
-      : [classColumn, ...Object.keys(conseilByClass || {})
-        .filter(label => label !== '__existingClassLabels')
-        .map(normalizeConseilClassLabel)]
-  )).filter(Boolean).sort((left, right) =>
+  const conseilMap = new Map();
+  Object.entries(conseilByClass || {}).forEach(([label, people]) => {
+    if (label === '__existingClassLabels') return;
+    const normalized = normalizeConseilClassLabel(label) || String(label || '').trim();
+    if (!normalized) return;
+    if (!conseilMap.has(normalized)) conseilMap.set(normalized, []);
+    if (Array.isArray(people)) conseilMap.get(normalized).push(...people);
+  });
+  const rawConseilLabels = hasExistingClassLabels
+    ? existingClassLabels.map(normalizeConseilClassLabel)
+    : [classColumn, ...Object.keys(conseilByClass || {})
+      .filter(label => label !== '__existingClassLabels')
+      .map(normalizeConseilClassLabel)];
+  if (classColumn) rawConseilLabels.push(classColumn);
+  const conseilLabels = Array.from(new Set(rawConseilLabels)).filter(Boolean).sort((left, right) =>
     CONSEIL_CLASS_LABELS.indexOf(left) - CONSEIL_CLASS_LABELS.indexOf(right)
   );
+
+  const mergeSigners = (...lists) => {
+    const seen = new Set();
+    const out = [];
+    lists.forEach(list => {
+      (Array.isArray(list) ? list : []).forEach(person => {
+        if (!person) return;
+        const marker = person.id || person.full_name || person.name || person.signature_url;
+        const key = marker ? String(marker) : `${out.length}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(person);
+      });
+    });
+    return out;
+  };
+  const classSigners = mergeSigners(conseilMap.get(classColumn), teacherSigners);
+  const isDirectorPerson = person => {
+    const role = String((person && person.role) || '').toLowerCase();
+    const name = String((person && (person.full_name || person.name)) || '').trim();
+    return role.includes('direct') || (!!directorFullName && name === directorFullName);
+  };
+  const directorSigner = classSigners.find(isDirectorPerson) || null;
+  const directorSignatureUrl = visaDirecteurSignatureUrl
+    || (directorSigner ? signatureUrlForProfile(directorSigner) : '');
+  const directorDisplayName = directorFullName
+    || String((directorSigner && (directorSigner.full_name || directorSigner.name)) || '').trim();
 
   const signerSignatureUrl = person => {
     const direct = signatureUrlForProfile(person);
     if (direct) return direct;
     // Le directeur peut signer la classe qu'il tient : on réutilise sa signature officielle.
-    const role = String((person && person.role) || '').toLowerCase();
-    const name = String((person && (person.full_name || person.name)) || '').trim();
-    if (role.includes('direct') || (directorFullName && name === directorFullName)) {
-      return visaDirecteurSignatureUrl || '';
-    }
+    if (isDirectorPerson(person)) return directorSignatureUrl || '';
     return '';
   };
 
@@ -407,22 +447,22 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet th, .synthese-sheet td { white-space:normal !important; overflow-wrap:anywhere !important; line-height:1.05 !important; padding:1px 2px !important; }
       .synthese-sheet tr { page-break-inside:avoid !important; break-inside:avoid !important; }
       .synthese-sheet > div { margin-top:2px !important; margin-bottom:2px !important; }
-      .synthese-sheet .synthese-header { gap:5px !important; padding-bottom:2px !important; }
-      .synthese-sheet .synthese-header > div { font-size:7pt !important; line-height:1.05 !important; }
+      .synthese-sheet .synthese-header { gap:5px !important; padding-bottom:4px !important; margin-bottom:3px !important; height:auto !important; min-height:0 !important; max-height:none !important; }
+      .synthese-sheet .synthese-header > div { font-size:7pt !important; line-height:1.25 !important; }
       .synthese-sheet .synthese-header strong { font-size:7pt !important; }
-      .synthese-sheet .synthese-title { margin:2px 0 !important; font-size:8pt !important; line-height:1.05 !important; }
+      .synthese-sheet .synthese-title { margin:6px 0 6px !important; font-size:8pt !important; line-height:1.2 !important; }
       .synthese-sheet .synthese-title strong { font-size:8pt !important; }
-      .synthese-sheet .synthese-overview { grid-template-columns:43% 55% !important; gap:3px !important; }
+      .synthese-sheet .synthese-overview { grid-template-columns:43% 55% !important; gap:3px !important; margin-top:3px !important; }
       .synthese-sheet .synthese-overview > div > div:first-child { font-size:7pt !important; line-height:1.05 !important; }
-      .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:2px !important; margin-bottom:2px !important; }
+      .synthese-sheet .synthese-overview > div:first-child > div:first-child { gap:2px !important; margin-top:6px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-layout { gap:3px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-distribution > div:first-child,
       .synthese-sheet .synthese-average-panel > div:first-child { font-size:7pt !important; margin-bottom:1px !important; }
       .synthese-sheet .synthese-difficulties { margin:2px auto !important; }
-      .synthese-sheet .synthese-signatures { margin-top:2px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
+      .synthese-sheet .synthese-signatures { margin-top:var(--synthese-footer-gap,4px) !important; page-break-inside:avoid !important; break-inside:avoid !important; }
       .synthese-sheet .synthese-signatures > div:first-child { font-size:7pt !important; }
       .synthese-sheet .synthese-signatures > div:nth-child(2) { gap:2px !important; margin:2px 0 !important; }
-      .synthese-sheet .synthese-signatures > div:last-child { gap:4px !important; }
+      .synthese-sheet .synthese-signatures > div:last-child { gap:4px !important; margin-top:var(--synthese-footer-gap,4px) !important; }
       .synthese-sheet .synthese-teacher-signature { min-height:22px !important; padding:1px !important; page-break-inside:avoid !important; break-inside:avoid !important; }
       .synthese-sheet .synthese-teacher-signature > div:first-child { font-size:6.5pt !important; margin-bottom:1px !important; }
       .synthese-sheet .synthese-teacher-signature img { max-height:14px !important; }
@@ -430,29 +470,29 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .digital-signature-person { font-size:6.5pt !important; }
       .synthese-sheet .digital-signature-ink { min-height:8px !important; height:auto !important; margin:0 auto !important; }
       .synthese-sheet .digital-signature-people { gap:2px !important; }
-      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:118px !important; height:118px !important; min-width:118px !important; min-height:118px !important; }
+      .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:var(--synthese-stamp-size,76px) !important; height:var(--synthese-stamp-size,76px) !important; min-width:var(--synthese-stamp-size,76px) !important; min-height:var(--synthese-stamp-size,76px) !important; }
       .synthese-sheet .synthese-average-distribution { padding:2px !important; margin-bottom:2px !important; }
       .synthese-sheet .synthese-average-distribution td { padding:1px !important; font-size:6.5pt !important; }
       .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:6.5pt !important; }
-      .synthese-sheet .synthese-header { height:55px !important; }
-      .synthese-sheet table.synthese-subject-table { table-layout:fixed !important; width:100% !important; font-size:10px !important; }
+      .synthese-sheet table.synthese-subject-table { table-layout:fixed !important; width:100% !important; font-size:var(--synthese-subject-font,7.5px) !important; }
       .synthese-sheet table.synthese-subject-table th,
-      .synthese-sheet table.synthese-subject-table td { padding:2px 3px !important; font-size:10px !important; line-height:1.08 !important; }
+      .synthese-sheet table.synthese-subject-table td { padding:1.5px 2px !important; font-size:var(--synthese-subject-font,7.5px) !important; line-height:1.1 !important; }
       .synthese-sheet .synthese-teacher-signature .digital-signature-class { font-size:8pt !important; }
       .synthese-sheet .synthese-director-signature { flex-direction:row !important; align-items:center !important; justify-content:center !important; }
-      .synthese-sheet .synthese-signatures { margin-top:6px !important; }
+      .synthese-sheet .synthese-signatures { margin-top:var(--synthese-footer-gap,4px) !important; }
       @media print {
         @page { size:A4 landscape; margin:7mm; }
         .synthese-sheet { width:283mm !important; max-width:283mm !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
-        .synthese-sheet .synthese-header { height:55px !important; min-height:55px !important; max-height:55px !important; }
+        .synthese-sheet .synthese-header { height:auto !important; min-height:0 !important; max-height:none !important; padding-bottom:3px !important; margin-bottom:3px !important; }
         .synthese-sheet table.synthese-subject-table { table-layout:fixed !important; width:100% !important; }
         .synthese-sheet table.synthese-subject-table th,
-        .synthese-sheet table.synthese-subject-table td { font-size:7.5px !important; line-height:1.1 !important; padding:1.5px 2px !important; }
-        .synthese-sheet .synthese-signatures { margin-top:6px !important; }
+        .synthese-sheet table.synthese-subject-table td { font-size:var(--synthese-subject-font,7.5px) !important; line-height:1.1 !important; padding:1.5px 2px !important; }
+        .synthese-sheet .synthese-signatures { margin-top:var(--synthese-footer-gap,4px) !important; }
+        .synthese-sheet .director-stamp-inline .blue-circular-stamp { width:var(--synthese-stamp-size,76px) !important; height:var(--synthese-stamp-size,76px) !important; min-width:var(--synthese-stamp-size,76px) !important; min-height:var(--synthese-stamp-size,76px) !important; }
       }
     </style>
-    <div class="synthese-sheet">
-      <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:2px">
+    <div class="synthese-sheet" style="${sheetVars}">
+      <div class="synthese-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:6px;margin-bottom:4px">
         <div style="font-size:11pt;line-height:1.35;text-align:left;flex:1">
           <strong style="font-size:11pt">CIRCONSCRIPTION D'EDUCATION DE BASE DE BAGRE</strong><br>
           <span>*-*-*-*-*-*</span><br>
@@ -467,11 +507,11 @@ export function renderBilanTrimestrielHTML({
         </div>
       </div>
 
-      <div class="synthese-title" style="width:100%;text-align:center;margin:10px 0 12px">
+      <div class="synthese-title" style="width:100%;text-align:center;margin:8px 0 8px">
         <strong style="font-size:15pt;font-weight:800;letter-spacing:.3px;text-decoration:underline">BILAN Trimestriel n° ${esc(termLabel)}</strong>
       </div>
 
-      <div class="synthese-overview" style="display:grid;grid-template-columns:44% 56%;gap:10px;align-items:start">
+      <div class="synthese-overview" style="display:grid;grid-template-columns:44% 56%;gap:10px;align-items:start;margin-top:4px">
         <div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
             <table style="width:100%;border-collapse:collapse;border:1px solid #000">
@@ -596,7 +636,7 @@ export function renderBilanTrimestrielHTML({
             </table>
           </section>
         </div>              <div class="synthese-difficulties" style="margin:10px auto;width:80%;text-align:center">
-        <div style="font-size:13pt;font-weight:700;text-decoration:underline;margin-bottom:4px">Difficultés rencontrées et suggestions</div>
+        <div style="font-size:10pt;font-weight:700;text-decoration:underline;margin-bottom:2px">Difficultés rencontrées et suggestions</div>
         ${editable
           ? `<textarea id="syntheseDifficultes" rows="3" style="width:100%;padding:4px;border:1px dotted #333;resize:vertical">${esc((pai && pai.difficultes) || '')}</textarea>`
           : `<div style="border-bottom:1px dotted #333;min-height:22px">${esc((pai && pai.difficultes) || '')}</div><div style="border-bottom:1px dotted #333;min-height:22px"></div>`}
@@ -606,9 +646,10 @@ export function renderBilanTrimestrielHTML({
         <div style="text-align:center;font-weight:800;text-decoration:underline;font-size:12pt">Le conseil des maîtres</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px;margin:6px 0 12px;font-size:9pt;text-align:center">
           ${conseilLabels.map(label => {
-            const signers = (conseilByClass && conseilByClass[label])
-              || (label === classColumn ? (teacherSigners || []) : []);
-            const cards = (signers || []).map(person => teacherSignerCard(person, '', false)).join('');
+            const signers = label === classColumn
+              ? classSigners
+              : mergeSigners(conseilMap.get(label));
+            const cards = signers.map(person => teacherSignerCard(person, '', false)).join('');
             return `<div class="synthese-teacher-signature" style="border:1px solid #000;padding:4px 4px 6px;min-height:58px;display:flex;flex-direction:column;align-items:center;text-align:center">
               <div class="digital-signature-class" style="font-weight:800;text-decoration:underline;line-height:1.15">${esc(label)}</div>
               <div style="display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:6px;width:100%">${cards}</div>
@@ -620,7 +661,7 @@ export function renderBilanTrimestrielHTML({
             <div style="border-top:1px solid #333;padding-top:2px">
               <div class="digital-signature-title" style="${SYNTHESIS_SIGNATURE_TITLE_STYLE}">Le / La Maître(sse) chargé(e) du cours</div>
               <div style="display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:10px;margin-top:2px">
-                ${(teacherSigners && teacherSigners.length ? teacherSigners : [{ name: teacherStr }])
+                ${(classSigners.length ? classSigners : [{ name: teacherStr }])
                   .map(person => teacherSignerCard(person, '')).join('')}
               </div>
             </div>
@@ -631,8 +672,8 @@ export function renderBilanTrimestrielHTML({
               <div class="synthese-director-signature" style="display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:center!important;gap:10px!important;width:100%">
                 ${directorStampSVG ? `<span class="director-stamp-inline">${directorStampSVG}</span>` : ''}
                 <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0">
-                  ${directorFullName ? `<span class="digital-signature-name" style="${SYNTHESIS_SIGNATURE_NAME_STYLE}">${esc(directorFullName)}</span>` : ''}
-                  ${signatureImageHTML(visaDirecteurSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
+                  ${directorDisplayName ? `<span class="digital-signature-name" style="${SYNTHESIS_SIGNATURE_NAME_STYLE}">${esc(directorDisplayName)}</span>` : ''}
+                  ${signatureImageHTML(directorSignatureUrl, 'Signature du Directeur', 'max-height:36px;width:auto;height:auto;object-fit:contain;')}
                 </div>
               </div>
             </div>
@@ -720,12 +761,12 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     body { width: 281mm; margin: 0 auto; }
     .sheet { width: 100%; min-height: 194mm; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: "Times New Roman", serif; font-size: 10.5pt; color: #000; page-break-inside: avoid; break-inside: avoid; overflow: visible; }
     .zone-header { flex: 0 0 auto; }
-    .synthese-header { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 5mm !important; padding: 0 0 1mm !important; height: 55px !important; min-height: 55px !important; }
-    .synthese-header > div { min-width: 0 !important; flex: 1 !important; font-family: "Times New Roman", serif !important; font-size: 9.5pt !important; line-height: 1.2 !important; text-align: left !important; }
+    .synthese-header { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 5mm !important; padding: 0 0 2mm !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin-bottom: 2mm !important; }
+    .synthese-header > div { min-width: 0 !important; flex: 1 !important; font-family: "Times New Roman", serif !important; font-size: 9.5pt !important; line-height: 1.25 !important; text-align: left !important; }
     .synthese-header > div:last-child { align-items: flex-end !important; text-align: right !important; }
     .synthese-header strong { font-size: 9.5pt !important; }
     .synthese-class-heading { display: block !important; margin-top: 1mm !important; }
-    .synthese-title { width: 100% !important; margin: 3mm 0 2mm !important; text-align: center !important; font-size: 13pt !important; line-height: 1.2 !important; }
+    .synthese-title { width: 100% !important; margin: 4mm 0 2.5mm !important; text-align: center !important; font-size: 13pt !important; line-height: 1.2 !important; }
     .synthese-title strong { font-size: 13pt !important; }
     .zone-middle { display: grid; grid-template-columns: 44% 54%; gap: 2%; align-items: start; flex: 1 0 auto; min-height: 0; }
     .left-column, .right-column { min-width: 0; }
@@ -779,10 +820,10 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .synthese-average-layout > section:last-child td:first-child { width: 70% !important; }
     .synthese-average-layout > section:last-child td:last-child { width: 30% !important; text-align: right !important; }
     .right-column > div:first-child { margin: 0 0 1.5mm !important; text-align: center !important; font-size: 9pt !important; line-height: 1.2 !important; }
-    .right-column table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; border: 1px solid #000 !important; font-size: 7.5px !important; }
-    .right-column table.synthese-subject-table { font-size: 7.5px !important; table-layout: fixed !important; width: 100% !important; }
+    .right-column table { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; border: 1px solid #000 !important; font-size: var(--synthese-subject-font, 7.5px) !important; }
+    .right-column table.synthese-subject-table { font-size: var(--synthese-subject-font, 7.5px) !important; table-layout: fixed !important; width: 100% !important; }
     .right-column table.synthese-subject-table th,
-    .right-column table.synthese-subject-table td { padding: 1.5px 2px !important; font-size: 7.5px !important; line-height: 1.1 !important; }
+    .right-column table.synthese-subject-table td { padding: 1.5px 2px !important; font-size: var(--synthese-subject-font, 7.5px) !important; line-height: 1.1 !important; }
     .right-column th, .right-column td { border: 1px solid #000 !important; padding: .6mm .4mm !important; line-height: 1.1 !important; white-space: normal !important; overflow-wrap: break-word !important; }
     .right-column thead tr:first-child th:first-child,
     .right-column tbody td:first-child { width: 22% !important; }
@@ -792,18 +833,18 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .synthese-difficulties > div:first-child { margin-bottom: 1mm !important; }
     .difficulty-entry { min-height: 4mm; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px dotted #475569; }
     .difficulty-writing-line { min-height: 4mm !important; border-bottom: 1px dotted #475569 !important; }
-    .synthese-signatures { margin: 6px 0 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .synthese-signatures { margin: var(--synthese-footer-gap, 4px) 0 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
     .synthese-signatures > div:first-child { font-size: 8.5pt !important; }
     .synthese-signatures > div:nth-child(2) { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(18mm, 1fr)) !important; gap: 1mm !important; margin: .5mm 0 1mm !important; font-size: 7.5pt !important; }
     .synthese-signatures > div:nth-child(2) .synthese-teacher-signature { min-height: 7mm !important; padding: .4mm !important; border: 0 !important; border-bottom: 1px dotted #475569 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
     .synthese-teacher-signature img { max-height: 5.5mm !important; }
-    .synthese-signatures > div:last-child { display: flex !important; justify-content: space-between !important; gap: 6mm !important; margin-top: 2px !important; min-height: 20px !important; }
+    .synthese-signatures > div:last-child { display: flex !important; justify-content: space-between !important; gap: 6mm !important; margin-top: var(--synthese-footer-gap, 4px) !important; min-height: 20px !important; }
     .synthese-signatures > div:last-child > div { flex: 1 !important; min-width: 0 !important; text-align: center !important; }
     .synthese-signatures > div:last-child > div > div:first-child { min-height: 4mm; padding-top: .6mm !important; border-top: 1px solid #333 !important; }
     .synthese-teacher-signature .digital-signature-class { font-size: 7.5pt !important; }
     .synthese-director-signature { min-height: 6mm !important; font-size: 9pt !important; flex-direction: row !important; align-items: center !important; justify-content: center !important; gap: 3mm !important; }
     .synthese-director-signature img { max-height: 6mm !important; }
-    .director-stamp-inline .blue-circular-stamp { width: 92px !important; height: 92px !important; min-width: 92px !important; min-height: 92px !important; }
+    .director-stamp-inline .blue-circular-stamp { width: var(--synthese-stamp-size, 76px) !important; height: var(--synthese-stamp-size, 76px) !important; min-width: var(--synthese-stamp-size, 76px) !important; min-height: var(--synthese-stamp-size, 76px) !important; }
     .digital-signature-person { font-size: 9pt !important; }
     .digital-signature-ink { min-height: 6mm !important; }
     .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }

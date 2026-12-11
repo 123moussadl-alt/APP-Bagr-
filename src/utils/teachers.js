@@ -17,8 +17,13 @@ import { PROFILE_LITE_WITH_NAME_COLUMNS } from './profileLite.js';
 /** Colonnes nécessaires aux signataires, sans les champs inutiles. */
 export const TEACHER_PROFILE_COLUMNS = `${PROFILE_LITE_WITH_NAME_COLUMNS},signature_url,class_id,classe_id,classe_tenue,classe_niveau,niveau_etude,ecole_id`;
 
-/** Colonnes du conseil des maîtres : signatures incluses pour la Fiche Synthèse. */
-export const CONSEIL_PROFILE_COLUMNS = 'id,full_name,nom,prenom,sexe,role,school_id,ecole_id,class_id,classe_id,classe_nom,classe_tenue,classe_niveau,niveau_etude,classe,class_name,signature_url';
+/**
+ * Colonnes du conseil des maîtres : signatures incluses pour la Fiche Synthèse.
+ * Ne jamais lister ici une colonne absente du schéma `profiles` : PostgREST
+ * rejette alors toute la requête et aucune signature n'est chargée.
+ */
+export const CONSEIL_PROFILE_COLUMNS = 'id,full_name,nom,prenom,sexe,role,school_id,ecole_id,class_id,classe_id,classe_nom,classe_tenue,classe_niveau,niveau_etude,signature_url';
+const CONSEIL_PROFILE_FALLBACK_COLUMNS = 'id,full_name,role,school_id,ecole_id,class_id,classe_id,classe_nom,signature_url';
 
 function text(value) {
   return String(value ?? '').trim();
@@ -39,26 +44,53 @@ export async function fetchClassTeacherProfiles(supabase, classId, classInfo = {
   const cached = getCached(key);
   if (cached !== undefined) return { data: cached, error: null };
 
-  const linksResult = await supabase.from('class_teachers').select('*').eq('class_id', classId);
-  if (linksResult.error) return { data: [], error: linksResult.error };
-
-  const links = linksResult.data || [];
-  if (!links.length) {
-    setCached(key, []);
-    return { data: [], error: null };
+  let links = [];
+  try {
+    const linksResult = await supabase.from('class_teachers').select('*').eq('class_id', classId);
+    if (!linksResult.error) links = linksResult.data || [];
+  } catch (error) {
+    // La table class_teachers peut ne pas exister : on continue avec les
+    // affectations directes `profiles.class_id` / `profiles.classe_id`.
   }
 
-  // Uniquement les profils concernés : plus de scan complet de la table.
+  // Un enseignant (ou le Directeur) peut être affecté directement via
+  // `profiles.class_id` / `profiles.classe_id`, sans ligne `class_teachers`.
   const teacherIds = links.map(link => link.teacher_id).filter(Boolean);
-  let query = supabase.from('profiles').select(TEACHER_PROFILE_COLUMNS);
-  if (teacherIds.length) query = query.in('id', teacherIds);
-  else if (classInfo.school_id || classInfo.ecole_id) {
-    query = query.eq('school_id', classInfo.school_id || classInfo.ecole_id);
+  const queries = [];
+  if (teacherIds.length) {
+    queries.push(supabase.from('profiles').select(TEACHER_PROFILE_COLUMNS).in('id', teacherIds));
   }
-  const profilesResult = await query;
-  if (profilesResult.error) return { data: [], error: profilesResult.error };
+  queries.push(supabase.from('profiles').select(TEACHER_PROFILE_COLUMNS)
+    .or(`class_id.eq.${classId},classe_id.eq.${classId}`));
+  if (!teacherIds.length && (classInfo.school_id || classInfo.ecole_id)) {
+    queries.push(supabase.from('profiles').select(TEACHER_PROFILE_COLUMNS)
+      .eq('school_id', classInfo.school_id || classInfo.ecole_id));
+  }
 
-  const profiles = profilesResult.data || [];
+  const results = await Promise.all(queries);
+  const profilesById = new Map();
+  results.forEach(result => {
+    if (!result.error) {
+      (result.data || []).forEach(person => {
+        if (person && person.id) profilesById.set(String(person.id), person);
+      });
+    }
+  });
+  // Repli défensif si une colonne optionnelle manque dans un ancien schéma.
+  if (!profilesById.size && (teacherIds.length || classId)) {
+    let fallbackQuery = supabase.from('profiles')
+      .select(CONSEIL_PROFILE_FALLBACK_COLUMNS);
+    fallbackQuery = teacherIds.length
+      ? fallbackQuery.in('id', teacherIds)
+      : fallbackQuery.or(`class_id.eq.${classId},classe_id.eq.${classId}`);
+    const fallback = await fallbackQuery;
+    if (!fallback.error) {
+      (fallback.data || []).forEach(person => {
+        if (person && person.id) profilesById.set(String(person.id), person);
+      });
+    }
+  }
+  const profiles = Array.from(profilesById.values());
   const className = text(classInfo.name || classInfo.nom || classInfo.class_name);
   const classLabel = text(formatClassName(classInfo));
 
@@ -70,6 +102,17 @@ export async function fetchClassTeacherProfiles(supabase, classId, classInfo = {
       || null;
     return profile ? { ...link, profiles: profile } : null;
   }).filter(Boolean);
+
+  // Ajoute les profils directement affectés à la classe mais absents de
+  // `class_teachers`, notamment le Directeur qui tient aussi une classe.
+  const linkedProfileIds = new Set(data.map(row => String(row.profiles.id)));
+  profiles.forEach(person => {
+    if (!person || !person.full_name || linkedProfileIds.has(String(person.id))) return;
+    const directClass = sameId(person.class_id, classId) || sameId(person.classe_id, classId);
+    if (!directClass) return;
+    linkedProfileIds.add(String(person.id));
+    data.push({ teacher_id: person.id, class_id: classId, profiles: person });
+  });
 
   setCached(key, data);
   return { data, error: null };
@@ -120,63 +163,101 @@ export async function fetchSchoolConseilByClass(supabase, schoolId) {
   const cached = getCached(key);
   if (cached !== undefined) return cached;
 
-  const [classesResult, profilesResult] = await Promise.all([
-    supabase.from('classes').select('*').eq('school_id', schoolId),
-    supabase.from('profiles').select(CONSEIL_PROFILE_COLUMNS)
-      .or(`school_id.eq.${schoolId},ecole_id.eq.${schoolId}`)
-  ]);
+  const classLabelOf = row => normalizeConseilClassLabel(formatClassName(row))
+    || normalizeConseilClassLabel(row?.name || row?.nom || row?.level);
+
+  // Certaines écoles historiques utilisent `ecole_id` au lieu de `school_id`.
+  let classesResult = await supabase.from('classes').select('*').eq('school_id', schoolId);
+  if (classesResult.error) classesResult = await supabase.from('classes').select('*').eq('ecole_id', schoolId);
   const classes = classesResult.error ? [] : (classesResult.data || []);
-  const profiles = profilesResult.error ? [] : (profilesResult.data || []);
+
   const labelById = new Map();
-  const grouped = new Map();
-  const classIds = [];
-
-  const classLabel = row => normalizeConseilClassLabel(formatClassName(row))
-    || normalizeConseilClassLabel(row?.name || row?.nom || row?.class_name || row?.level);
-
   classes.forEach(row => {
-    const label = classLabel(row);
-    if (row?.id) {
-      labelById.set(String(row.id), label);
-      classIds.push(String(row.id));
-    }
+    if (row?.id) labelById.set(String(row.id), classLabelOf(row));
   });
+  const classIds = Array.from(labelById.keys());
 
-  const add = (person, label) => {
-    if (!person || !label) return;
-    const id = String(person.id || person.full_name || '');
-    if (!id) return;
-    const key = normalizeConseilClassLabel(label);
-    if (!key) return;
-    if (!grouped.has(key)) grouped.set(key, new Map());
-    const people = grouped.get(key);
-    if (!people.has(id)) people.set(id, person);
-  };
-
-  profiles.forEach(person => {
-    if (!person || !person.full_name || String(person.full_name).includes('Aperçu')) return;
-    const personSchool = text(person.school_id || person.ecole_id);
-    if (personSchool && personSchool !== text(schoolId)) return;
-    const idLabel = labelById.get(String(person.class_id || person.classe_id || ''));
-    const nameLabel = [
-      person.classe_nom, person.classe_tenue, person.classe_niveau,
-      person.niveau_etude, person.classe, person.class_name
-    ].map(normalizeConseilClassLabel).find(Boolean);
-    add(person, idLabel || nameLabel);
-  });
-
+  // Les liens `class_teachers` sont lus avant les profils pour pouvoir
+  // récupérer les signatures même si le profil n'a pas d'école renseignée.
+  let links = [];
   if (classIds.length) {
     try {
       const linksResult = await supabase.from('class_teachers').select('*').in('class_id', classIds);
-      const links = linksResult.error ? [] : (linksResult.data || []);
-      links.forEach(link => {
-        const person = profiles.find(item => sameId(item.id, link.teacher_id));
-        add(person, labelById.get(String(link.class_id || '')) || link.class_label);
-      });
+      if (!linksResult.error) links = linksResult.data || [];
     } catch (error) {
       // La table class_teachers peut ne pas exister dans certaines installations.
     }
   }
+  const teacherIds = Array.from(new Set(links.map(link => link.teacher_id).filter(Boolean)));
+
+  const queries = [
+    supabase.from('profiles').select(CONSEIL_PROFILE_COLUMNS)
+      .or(`school_id.eq.${schoolId},ecole_id.eq.${schoolId}`)
+  ];
+  if (classIds.length) {
+    queries.push(supabase.from('profiles').select(CONSEIL_PROFILE_COLUMNS)
+      .or(`class_id.in.(${classIds.join(',')}),classe_id.in.(${classIds.join(',')})`));
+  }
+  if (teacherIds.length) {
+    queries.push(supabase.from('profiles').select(CONSEIL_PROFILE_COLUMNS).in('id', teacherIds));
+  }
+
+  const profilesById = new Map();
+  const collect = rows => (rows || []).forEach(person => {
+    if (person && person.id) profilesById.set(String(person.id), person);
+  });
+
+  const results = await Promise.all(queries);
+  results.forEach(result => {
+    if (!result.error) collect(result.data);
+  });
+
+  // Repli défensif : si une colonne optionnelle manque dans un ancien schéma,
+  // la sélection large échoue. On relit alors le minimum utile, signature comprise.
+  if (!profilesById.size) {
+    const fallback = await supabase.from('profiles')
+      .select(CONSEIL_PROFILE_FALLBACK_COLUMNS)
+      .or(`school_id.eq.${schoolId},ecole_id.eq.${schoolId}`);
+    if (!fallback.error) collect(fallback.data);
+    if (teacherIds.length) {
+      const fallbackLinks = await supabase.from('profiles')
+        .select(CONSEIL_PROFILE_FALLBACK_COLUMNS)
+        .in('id', teacherIds);
+      if (!fallbackLinks.error) collect(fallbackLinks.data);
+    }
+  }
+
+  const grouped = new Map();
+  const add = (person, label) => {
+    if (!person || !label) return;
+    const id = String(person.id || person.full_name || '');
+    if (!id) return;
+    const normalized = normalizeConseilClassLabel(label);
+    if (!normalized) return;
+    if (!grouped.has(normalized)) grouped.set(normalized, new Map());
+    const people = grouped.get(normalized);
+    if (!people.has(id)) people.set(id, person);
+  };
+
+  const profiles = Array.from(profilesById.values());
+  profiles.forEach(person => {
+    if (!person || !person.full_name || String(person.full_name).includes('Aperçu')) return;
+    const personSchool = text(person.school_id || person.ecole_id);
+    const assignedClassId = String(person.class_id || person.classe_id || '');
+    const linkedToClass = !!assignedClassId && classIds.includes(assignedClassId);
+    const linkedTeacher = teacherIds.some(id => sameId(id, person.id));
+    if (personSchool && personSchool !== text(schoolId) && !linkedToClass && !linkedTeacher) return;
+    const idLabel = labelById.get(assignedClassId);
+    const nameLabel = [
+      person.classe_nom, person.classe_tenue, person.classe_niveau, person.niveau_etude
+    ].map(normalizeConseilClassLabel).find(Boolean);
+    add(person, idLabel || nameLabel);
+  });
+
+  links.forEach(link => {
+    const person = profiles.find(item => sameId(item.id, link.teacher_id));
+    add(person, labelById.get(String(link.class_id || '')) || link.class_label);
+  });
 
   const result = Object.fromEntries(Array.from(grouped, ([label, people]) => [label, Array.from(people.values())]));
   result.__existingClassLabels = Array.from(new Set(labelById.values())).filter(Boolean);

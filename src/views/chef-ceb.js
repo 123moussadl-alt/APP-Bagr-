@@ -200,7 +200,7 @@ export function setupChefCEB(container, state, render, supabase) {
       if (!schoolOptions.some(school => String(school.id) === String(selectedSchoolId))) selectedSchoolId = schoolOptions[0].id;
       const classes = await loadClasses();
       const teacherNamesByClass = await fetchClassTeacherNames(supabase, classes);
-      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
+      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}</style>${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
       fillClasses(classes, teacherNamesByClass);
       await renderFicheSynthese();
     } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger la Fiche Synthèse'); }
