@@ -126,13 +126,41 @@ export function createCahierNotesDocument({
   };
 }
 
-export function renderCahierNotesHTML(doc) {
+/**
+ * Classe les lignes du cahier par mérite : les élèves notés d'abord
+ * (1er → dernier), puis les élèves non notés, et enfin les abandons.
+ * À moyenne égale, l'ordre alphabétique est conservé.
+ */
+export function sortCahierRowsByMerit(rows = []) {
+  const byName = (a, b) => studentFullName(a.s).localeCompare(studentFullName(b.s), 'fr', { sensitivity: 'base' });
+  const graded = rows
+    .filter(row => !row.abandon && row.moyenne != null)
+    .sort((a, b) => (b.moyenne - a.moyenne) || byName(a, b));
+  const ungraded = rows
+    .filter(row => !row.abandon && row.moyenne == null)
+    .sort(byName);
+  const abandoned = rows
+    .filter(row => row.abandon)
+    .sort(byName);
+  return [...graded, ...ungraded, ...abandoned];
+}
+
+/**
+ * Retourne les lignes dans l'ordre d'affichage demandé, renumérotées.
+ * `ranked = false` conserve exactement l'ordre alphabétique du cahier.
+ */
+export function cahierNotesDisplayRows(doc, { ranked = false } = {}) {
+  const source = ranked ? sortCahierRowsByMerit(doc?.rows || []) : (doc?.rows || []);
+  return source.map((row, index) => ({ ...row, index: index + 1 }));
+}
+
+export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
   const printColor = '-webkit-print-color-adjust:exact;print-color-adjust:exact;';
   const totalStyle = `color:#1d4ed8;background-color:#eff6ff;font-weight:700;${printColor}`;
   const moyenneStyle = `color:#15803d;background-color:#f0fdf4;font-weight:700;${printColor}`;
   const rangStyle = `color:#7e22ce;background-color:#faf5ff;font-weight:700;${printColor}`;
   const headers = doc.subjects.map(subject => `<th style="border:1px solid #334155;padding:4px 3px;text-align:center;font-size:10px;background:#f8fafc;${printColor}">${esc(subject.name)}<br><span style="font-weight:400;color:#64748b">/${esc(subject.max)}</span></th>`).join('');
-  const body = doc.rows.map(row => {
+  const body = cahierNotesDisplayRows(doc, { ranked }).map(row => {
     const nameStyle = row.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
     const cells = row.values.map(value => {
       const text = value.raw == null ? '' : formatNumber(value.raw);
@@ -167,6 +195,7 @@ export function renderCahierNotesHTML(doc) {
     </div>
     <div style="text-align:center;margin:10px 0 12px">
       <div style="font-size:20px;font-weight:800;letter-spacing:.5px;text-decoration:underline">CAHIER DES NOTES</div>
+      ${ranked ? '<div style="font-size:11px;color:#475569;margin-top:3px">Classement par mérite — du 1er au dernier</div>' : ''}
     </div>
     <div style="overflow:auto">
       <table style="width:100%;border-collapse:collapse;min-width:720px;${printColor}">

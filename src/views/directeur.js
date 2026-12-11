@@ -10,7 +10,7 @@ import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../ut
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, exportPDF, printPage, wirePDFExportButton } from '../utils/export.js';
 import { renderBulletinsHTML } from '../utils/bulletin.js';
-import { createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
+import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
@@ -401,6 +401,10 @@ export function setupDirecteur(container, state, render, supabase) {
     }
     if (e.target.closest('[data-action="dir-eval-cahier-excel"]')) {
       await openDirEvalCahier(true);
+      return;
+    }
+    if (e.target.closest('[data-action="dir-eval-cahier-ranked"]')) {
+      await openDirEvalCahier(false, true);
       return;
     }
     if (e.target.closest('[data-action="dir-eval-bulletins"]')) {
@@ -2276,6 +2280,7 @@ export function setupDirecteur(container, state, render, supabase) {
       <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <button type="button" class="btn secondary" data-action="dir-eval-cahier">📒 Cahier de notes</button>
         <button type="button" class="btn secondary" data-action="dir-eval-cahier-excel">📥 Cahier Excel</button>
+        <button type="button" class="btn secondary" data-action="dir-eval-cahier-ranked">🏆 Cahier classé (1er → dernier)</button>
         <button type="button" class="btn secondary" data-action="dir-eval-bulletins">📄 Bulletins trimestriels — Imprimer / PDF</button>
       </div>
       <div class="no-print sticky-grade-toolbar" style="position:sticky;top:8px;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 2px 8px rgba(15,23,42,.08)">
@@ -2434,7 +2439,7 @@ export function setupDirecteur(container, state, render, supabase) {
     showToast(`✅ ${entries.length} note(s) enregistrée(s), 0 échec`);
   }
 
-  async function openDirEvalCahier(exportExcel = false) {
+  async function openDirEvalCahier(exportExcel = false, ranked = false) {
     if (!dirEvalClass) return;
     const notes = overlayGradeValues(dirEvalNotes, dirEvalPendingUpdates(), dirEvalTerm, dirEvalClass.id);
     const doc = createCahierNotesDocument({
@@ -2448,10 +2453,12 @@ export function setupDirecteur(container, state, render, supabase) {
       teacherLabel: dirEvalTeacherNames.join(' / ') || '—'
     });
     if (!exportExcel) {
+      const exportRanked = ranked ? () => openDirEvalCahier(true, true) : undefined;
       openPreview({
-        title: `Cahier des notes — ${formatClassName(dirEvalClass)} — ${doc.termLabel}`,
-        html: renderCahierNotesHTML(doc),
-        onPrint: printPage
+        title: `${ranked ? 'Cahier des notes classé' : 'Cahier des notes'} — ${formatClassName(dirEvalClass)} — ${doc.termLabel}`,
+        html: renderCahierNotesHTML(doc, { ranked }),
+        onPrint: printPage,
+        onCSV: exportRanked
       });
       return;
     }
@@ -2461,14 +2468,15 @@ export function setupDirecteur(container, state, render, supabase) {
       [],
       ['N°', 'Nom et Prénom(s)', 'Sexe', ...doc.subjects.map(subject => `${subject.name} (/${subject.max})`), 'Total', 'Moyenne /10', 'Rang']
     ];
-    doc.rows.forEach(row => rows.push([
+    cahierNotesDisplayRows(doc, { ranked }).forEach(row => rows.push([
       row.index, row.s.full_name || '', row.isGirl ? 'F' : 'M',
       ...row.values.map(value => value.raw == null ? '' : value.raw),
       row.abandon ? 0 : (row.sumPoints == null ? '' : row.sumPoints),
       row.abandon ? 0 : (row.moyenne == null ? '' : row.moyenne),
       row.abandon ? 'A' : (doc.ranks.get(String(row.s.id)) || '')
     ]));
-    downloadXLSX(`cahier_notes_${formatClassName(dirEvalClass)}_T${dirEvalTerm}.xlsx`.replace(/\s+/g, '_'), [{ name: 'Cahier des notes', rows }]);
+    const suffix = ranked ? '_classement' : '';
+    downloadXLSX(`cahier_notes${suffix}_${formatClassName(dirEvalClass)}_T${dirEvalTerm}.xlsx`.replace(/\s+/g, '_'), [{ name: ranked ? 'Cahier classé' : 'Cahier des notes', rows }]);
   }
 
   async function openDirEvalBulletins() {

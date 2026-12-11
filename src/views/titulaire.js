@@ -7,7 +7,7 @@ import { esc, formatNumber, formatPct, formatClassName } from '../utils/format.j
 import { loadClassNotes } from '../utils/notes.js';
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
-import { createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML as renderSharedCahierNotesHTML } from '../utils/cahier-notes.js';
+import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML as renderSharedCahierNotesHTML } from '../utils/cahier-notes.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import {
   buildFinAnneeRows, computeFinAnneeStats, exportFinAnneeStatsXLSX,
@@ -775,6 +775,7 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn secondary" data-action="go-matieres" style="margin-bottom:2px">📚 Gérer les matières</button>
           <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">📄 Exporter en PDF</button>
           <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📊 Exporter Excel (.xlsx)</button>
+          <button class="btn secondary" data-action="preview-notes-ranked" style="margin-bottom:2px">🏆 Cahier classé (1er → dernier)</button>
         </div>
 
         <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — <span id="entrySubjectLabel">${esc(initialSubject ? initialSubject.name + ' (/ ' + initialSubject.max + ')' : '')}</span></h4>
@@ -1444,11 +1445,11 @@ export function setupTitulaire(container, state, render, supabase) {
     });
   }
 
-  function renderCahierNotesHTML(doc) {
-    return renderSharedCahierNotesHTML(doc);
+  function renderCahierNotesHTML(doc, options) {
+    return renderSharedCahierNotesHTML(doc, options);
   }
 
-  async function exportCahierNotesXLSX(docOverride) {
+  async function exportCahierNotesXLSX(docOverride, { ranked = false } = {}) {
     const doc = docOverride || await buildCahierNotesDocument();
     if (!doc) return;
     const rows = [];
@@ -1458,7 +1459,7 @@ export function setupTitulaire(container, state, render, supabase) {
     rows.push(['Année scolaire', doc.schoolYear]);
     rows.push([]);
     rows.push(['N°', 'Nom et Prénom(s)', 'Sexe', ...doc.subjects.map(s => `${s.name} (/${s.max})`), 'Total', 'Moyenne /10', 'Rang']);
-    doc.rows.forEach(r => {
+    cahierNotesDisplayRows(doc, { ranked }).forEach(r => {
       rows.push([
         r.index,
         r.s.full_name || studentFullName(r.s),
@@ -1469,7 +1470,8 @@ export function setupTitulaire(container, state, render, supabase) {
         r.abandon ? 'A' : (doc.ranks.get(String(r.s.id)) || '')
       ]);
     });
-    downloadXLSX(`cahier_notes_${formatClassName(doc.cls)}_${doc.termLabel}.xlsx`.replace(/\s+/g, '_'), [{ name: 'Cahier des notes', rows }]);
+    const suffix = ranked ? '_classement' : '';
+    downloadXLSX(`cahier_notes${suffix}_${formatClassName(doc.cls)}_${doc.termLabel}.xlsx`.replace(/\s+/g, '_'), [{ name: ranked ? 'Cahier classé' : 'Cahier des notes', rows }]);
   }
 
   function gradeErrorBanner(err) {
@@ -3917,6 +3919,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button type="button" class="btn secondary" data-action="eval-cahier-preview">📒 Cahier de notes</button>
           <button type="button" class="btn secondary" data-action="eval-cahier-excel">📥 Cahier Excel</button>
+          <button type="button" class="btn secondary" data-action="eval-cahier-ranked">🏆 Cahier classé (1er → dernier)</button>
           <button type="button" class="btn secondary" data-action="eval-bulletins-preview">📄 Bulletins trimestriels — Imprimer / PDF</button>
         </div>
         <div class="table-wrap" style="margin-top:12px">
@@ -3959,7 +3962,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       }));
   }
 
-  async function openEvalCahier(exportExcel = false) {
+  async function openEvalCahier(exportExcel = false, ranked = false) {
     if (!evalClass) return;
     const doc = await buildCahierNotesDocument({
       cls: evalClass,
@@ -3970,13 +3973,14 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     });
     if (!doc) return;
     if (exportExcel) {
-      exportCahierNotesXLSX(doc);
+      exportCahierNotesXLSX(doc, { ranked });
       return;
     }
     openPreview({
-      title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
-      html: renderCahierNotesHTML(doc),
-      onPrint: () => window.print()
+      title: `${ranked ? 'Cahier des notes classé' : 'Cahier des notes'} — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
+      html: renderCahierNotesHTML(doc, { ranked }),
+      onPrint: () => window.print(),
+      onCSV: ranked ? () => exportCahierNotesXLSX(doc, { ranked: true }) : undefined
     });
   }
 
@@ -5831,6 +5835,15 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const doc = await buildCahierNotesDocument();
       if (doc) openPreview({ title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`, html: renderCahierNotesHTML(doc), onPrint: () => window.print() });
     }
+    else if (action === 'preview-notes-ranked') {
+      const doc = await buildCahierNotesDocument();
+      if (doc) openPreview({
+        title: `Cahier des notes classé — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
+        html: renderCahierNotesHTML(doc, { ranked: true }),
+        onPrint: () => window.print(),
+        onCSV: () => exportCahierNotesXLSX(doc, { ranked: true })
+      });
+    }
     else if (action === 'export-notes-xlsx') exportCahierNotesXLSX();
     else if (action === 'print-bulletins') window.print();
     else if (action === 'print-page') window.print();
@@ -5930,6 +5943,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'eval-save-notes') saveEvalNotes();
     else if (action === 'eval-cahier-preview') openEvalCahier(false);
     else if (action === 'eval-cahier-excel') openEvalCahier(true);
+    else if (action === 'eval-cahier-ranked') openEvalCahier(false, true);
     else if (action === 'eval-bulletins-preview') openEvalBulletins();
     else if (action === 'create-exam') createExamBlanc();
     else if (action === 'exam-tab') { examSportTab = btn.dataset.tab || 'notes'; renderExamBlanc(); }
