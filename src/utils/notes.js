@@ -1,42 +1,52 @@
 /**
- * Chargement unique des notes d'une classe.
- *
- * Cahier de notes, Bulletins trimestriels et Fiche Synthèse doivent lire
- * exactement les mêmes lignes de `public.notes`. Ce module centralise :
- *  - les alias de colonnes (`classe_id`/`class_id`, `eleve_id`/`student_id`,
- *    `matiere_id`/`subject_id`, `note`/`valeur`/`score`,
- *    `trimestre`/`trimester`/`term`) ;
- *  - la correspondance souple du trimestre (`1`, `'1'`, `'T1'`,
- *    `'1er Trimestre'`, `'Trimestre 1'`…) ;
- *  - le filtrage des lignes sur les élèves réellement inscrits dans la classe.
+ * Chargement unique des notes d'une classe par la liste de ses élèves.
  */
 
 import { normalizeTerm, pickValue } from './format.js';
 
 function classValuesMatch(note, classId) {
+  if (classId == null) return true;
   const values = [note && note.classe_id, note && note.class_id]
     .filter(value => value !== undefined && value !== null && value !== '');
-  // Les lignes sans référence de classe (anciennes données) restent visibles.
   if (!values.length) return true;
   return values.some(value => String(value) === String(classId));
 }
 
-async function fetchNotesRows(supabase, classId) {
+async function fetchNotesRows(supabase, classId, students) {
+  const ids = Array.from(studentIdSet(students));
+  if (ids.length) {
+    const attempts = [
+      () => supabase.from('notes').select('*').in('student_id', ids).limit(10000),
+      () => supabase.from('notes').select('*').in('eleve_id', ids).limit(10000)
+    ];
+    const merged = new Map();
+    for (const run of attempts) {
+      try {
+        const { data, error } = await run();
+        if (!error && Array.isArray(data)) {
+          data.forEach(row => {
+            if (row && row.id != null) merged.set(String(row.id), row);
+          });
+        }
+      } catch (e) { /* ignore */ }
+    }
+    if (merged.size) {
+      return Array.from(merged.values()).filter(note => classValuesMatch(note, classId));
+    }
+  }
+
   if (classId == null) return [];
-  // On essaie les deux alias de classe, puis la table entière : une colonne
-  // absente ne doit jamais faire croire que la classe n'a aucune note.
-  const attempts = [
-    query => query.or(`classe_id.eq.${classId},class_id.eq.${classId}`),
-    query => query.eq('classe_id', classId),
-    query => query.eq('class_id', classId),
-    query => query
+  const fallback = [
+    query => query.or(`classe_id.eq.${classId},class_id.eq.${classId}`).limit(10000),
+    query => query.eq('class_id', classId).limit(10000),
+    query => query.eq('classe_id', classId).limit(10000),
+    query => query.limit(10000)
   ];
   let lastError = null;
-  for (const apply of attempts) {
+  for (const apply of fallback) {
     try {
       const { data, error } = await apply(supabase.from('notes').select('*'));
       if (error) { lastError = error; continue; }
-      // Une requête réussie fait foi, même si elle ne renvoie aucune ligne.
       return (data || []).filter(note => classValuesMatch(note, classId));
     } catch (error) {
       lastError = error;
@@ -45,7 +55,6 @@ async function fetchNotesRows(supabase, classId) {
   throw lastError || new Error('Impossible de charger les notes de la classe.');
 }
 
-/** Normalise une ligne brute vers { eleve_id, matiere_id, trimestre, note }. */
 export function normalizeNoteRow(row) {
   if (!row) return null;
   const eleveId = pickValue(row.eleve_id, row.student_id);
@@ -73,17 +82,8 @@ export function studentIdSet(students) {
   );
 }
 
-/**
- * Charge et normalise les notes d'une classe.
- *
- * @param {object} supabase client Supabase
- * @param {string|number} classId classe ciblée
- * @param {Array} students élèves de la classe (filtre `student_id`)
- * @param {string|number} [term] trimestre souhaité ; absent = tous
- * @returns {Promise<Array>} lignes normalisées
- */
 export async function loadClassNotes(supabase, classId, students, term) {
-  const rows = await fetchNotesRows(supabase, classId);
+  const rows = await fetchNotesRows(supabase, classId, students);
   const allowedStudents = studentIdSet(students);
   const wantedTerm = term == null ? null : normalizeTerm(term);
   return (rows || [])
