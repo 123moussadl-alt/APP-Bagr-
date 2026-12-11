@@ -1,26 +1,38 @@
 /**
- * Chargement unique des notes d'une classe par la liste de ses élèves.
+ * Chargement unique des notes d'une classe par paquets de 25 élèves
+ * (évite le plafond de 1 000 lignes de Supabase sur les classes nombreuses).
  */
 
 import { normalizeTerm, pickValue } from './format.js';
 
+function chunkArray(items, size) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
 async function fetchNotesRows(supabase, classId, students) {
   const ids = Array.from(studentIdSet(students));
   if (ids.length) {
-    const attempts = [
-      () => supabase.from('notes').select('*').in('student_id', ids).order('created_at', { ascending: true }).limit(10000),
-      () => supabase.from('notes').select('*').in('eleve_id', ids).order('created_at', { ascending: true }).limit(10000)
-    ];
     const merged = new Map();
-    for (const run of attempts) {
-      try {
-        const { data, error } = await run();
-        if (!error && Array.isArray(data)) {
-          data.forEach(row => {
-            if (row && row.id != null) merged.set(String(row.id), row);
-          });
-        }
-      } catch (e) { /* ignore */ }
+    const chunks = chunkArray(ids, 25);
+    for (const group of chunks) {
+      const attempts = [
+        () => supabase.from('notes').select('*').in('student_id', group).order('created_at', { ascending: true }).limit(1000),
+        () => supabase.from('notes').select('*').in('eleve_id', group).order('created_at', { ascending: true }).limit(1000)
+      ];
+      for (const run of attempts) {
+        try {
+          const { data, error } = await run();
+          if (!error && Array.isArray(data)) {
+            data.forEach(row => {
+              if (row && row.id != null) merged.set(String(row.id), row);
+            });
+          }
+        } catch (e) { /* ignore */ }
+      }
     }
     if (merged.size) {
       return Array.from(merged.values());
@@ -29,9 +41,9 @@ async function fetchNotesRows(supabase, classId, students) {
 
   if (classId == null) return [];
   const fallback = [
-    query => query.or(`classe_id.eq.${classId},class_id.eq.${classId}`).order('created_at', { ascending: true }).limit(10000),
-    query => query.eq('class_id', classId).order('created_at', { ascending: true }).limit(10000),
-    query => query.limit(10000)
+    query => query.or(`classe_id.eq.${classId},class_id.eq.${classId}`).order('created_at', { ascending: false }).limit(1000),
+    query => query.eq('class_id', classId).order('created_at', { ascending: false }).limit(1000),
+    query => query.order('created_at', { ascending: false }).limit(1000)
   ];
   for (const apply of fallback) {
     try {
