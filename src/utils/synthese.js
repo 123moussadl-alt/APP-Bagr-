@@ -300,7 +300,9 @@ export function renderBilanTrimestrielHTML({
     Array.isArray(subjectRows) ? subjectRows.length : 0,
     Array.isArray(subjects) ? subjects.length : 0
   );
-  const subjectTableFont = subjectTableCount >= 14 ? '7.5px' : '8.5px';
+  const compactSubjectTable = subjectTableCount >= 14;
+  const subjectTableFont = compactSubjectTable ? '7.5px' : '10px';
+  const subjectTableCellPadding = compactSubjectTable ? '2.5px 1.5px' : '5px 4px';
 
   const avgValues = studentAverages.map(item => item.avg);
   const forte = avgValues.length ? Math.max(...avgValues) : null;
@@ -447,11 +449,11 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:6.5pt !important; }
       .synthese-sheet .synthese-header { height:55px !important; }
       #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table,
-      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table { table-layout:fixed !important; width:100% !important; font-size:${subjectTableFont} !important; }
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table { table-layout:fixed !important; width:100% !important; min-width:100% !important; font-size:${subjectTableFont} !important; }
       #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table th,
       #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table th,
       #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td,
-      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td { padding:3px 2px !important; font-size:${subjectTableFont} !important; line-height:1.08 !important; }
+      #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td { padding:${subjectTableCellPadding} !important; font-size:${subjectTableFont} !important; line-height:1.08 !important; }
       .synthese-sheet .synthese-teacher-signature .digital-signature-class { font-size:8pt !important; }
       .synthese-sheet .synthese-director-signature { flex-direction:row !important; align-items:center !important; justify-content:center !important; }
       .synthese-sheet .synthese-signatures { margin-top:6px !important; }
@@ -460,11 +462,11 @@ export function renderBilanTrimestrielHTML({
         .synthese-sheet { width:283mm !important; max-width:283mm !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
         .synthese-sheet .synthese-header { height:55px !important; min-height:55px !important; max-height:55px !important; }
         #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table,
-        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table { table-layout:fixed !important; width:100% !important; font-size:${subjectTableFont} !important; }
+        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table { table-layout:fixed !important; width:100% !important; min-width:100% !important; font-size:${subjectTableFont} !important; }
         #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table th,
         #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table th,
         #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td,
-        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td { font-size:${subjectTableFont} !important; line-height:1.1 !important; padding:3px 2px !important; }
+        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td { font-size:${subjectTableFont} !important; line-height:1.1 !important; padding:${subjectTableCellPadding} !important; }
         .synthese-sheet .synthese-signatures { margin-top:6px !important; }
       }
     </style>
@@ -532,32 +534,32 @@ export function renderBilanTrimestrielHTML({
           </table>
         </div>
 
-        <div>
+        <div style="width:100%;min-width:0">
           <div style="font-weight:800;text-align:center;margin-bottom:6px;font-size:11pt">Réussite par Discipline</div>
-          <table class="synthese-subject-table" style="width:100%;border-collapse:collapse;border:1px solid #000">
+          <table class="synthese-subject-table" style="width:100%;min-width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #000;font-size:${subjectTableFont}">
             <thead>
               <tr style="background:#f1f5f9">
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:22%">Matière</th>
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">Garçons</th>
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">% Garçons</th>
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">Filles</th>
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">% Filles</th>
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">Total</th>
-                <th style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">% Total</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:22%">Matière</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">Garçons</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%">% Garçons</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">Filles</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#dc2626">% Filles</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">Total</th>
+                <th style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2;width:13%;color:#15803d">% Total</th>
               </tr>
             </thead>
             <tbody>
               ${subjectRows.map((r, index) => `
                 <tr>
-                  <td style="border:1px solid #000;padding:5px;white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(r.name)}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center">${r.bPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center" data-eff-subject="${index}" data-eff-gender="G">${formatPct(r.pctG)}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626">${r.gPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${formatPct(r.pctF)}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:700">${r.tPass}</td>
-                  <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:700"><strong data-eff-subject="${index}" data-eff-gender="T">${formatPct(r.pctT)}</strong></td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};white-space:normal;overflow-wrap:break-word;line-height:1.2">${esc(r.name)}</td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center">${r.bPass}</td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center" data-eff-subject="${index}" data-eff-gender="G">${formatPct(r.pctG)}</td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center;color:#dc2626">${r.gPass}</td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center;color:#dc2626" data-eff-subject="${index}" data-eff-gender="F">${formatPct(r.pctF)}</td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center;color:#15803d;font-weight:700">${r.tPass}</td>
+                  <td style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center;color:#15803d;font-weight:700"><strong data-eff-subject="${index}" data-eff-gender="T">${formatPct(r.pctT)}</strong></td>
                 </tr>
-              `).join('') || '<tr><td colspan="7" style="border:1px solid #000;padding:5px;text-align:center">Aucune matière</td></tr>'}
+              `).join('') || `<tr><td colspan="7" style="border:1px solid #000;padding:${subjectTableCellPadding};font-size:${subjectTableFont};text-align:center">Aucune matière</td></tr>`}
             </tbody>
           </table>
         </div>
