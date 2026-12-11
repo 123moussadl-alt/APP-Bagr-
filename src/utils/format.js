@@ -83,24 +83,45 @@ export function defaultSubjects(_level) {
   ];
 }
 
+/** Première valeur réellement renseignée (ignore null/undefined/'', garde 0). */
+export function pickValue(...values) {
+  for (const value of values) {
+    if (value !== undefined && value !== null && value !== '') return value;
+  }
+  return null;
+}
+
+/**
+ * Convertit un trimestre quelconque en numéro 1..3 :
+ * `1`, `'1'`, `'T1'`, `'1er Trimestre'`, `'Trimestre 1'`, `2`, `'T2'`…
+ */
+export function normalizeTerm(value) {
+  if (value == null) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const text = String(value).trim();
+  if (!text) return null;
+  const match = text.match(/[1-3]/);
+  return match ? parseInt(match[0], 10) : null;
+}
+
 /**
  * Normalise les lignes de notes (tolère eleve_id/student_id,
- * matiere_id/subject_id, note/valeur, trimestre/term) vers un format
- * standard { eleve_id, matiere_id, trimestre, note }.
+ * matiere_id/subject_id, note/valeur/score, trimestre/trimester/term)
+ * vers un format standard { eleve_id, matiere_id, trimestre, note }.
+ * Les autres colonnes (id, updated_at, …) sont conservées.
  */
 export function normalizeNotes(notes) {
   if (!notes || !notes.length) return [];
   return notes.map(n => {
-    const eleveId = n.eleve_id != null ? n.eleve_id : n.student_id;
-    const matiereId = n.matiere_id != null ? n.matiere_id : n.subject_id;
-    const note = n.note != null ? n.note : (n.valeur != null ? n.valeur : n.score);
-    const rawTerm = n.trimestre != null
-      ? n.trimestre
-      : (n.trimester != null ? n.trimester : n.term);
+    const eleveId = pickValue(n.eleve_id, n.student_id);
+    const matiereId = pickValue(n.matiere_id, n.subject_id);
+    const note = pickValue(n.note, n.valeur, n.score);
+    const rawTerm = pickValue(n.trimestre, n.trimester, n.term);
     return {
+      ...n,
       eleve_id: eleveId,
       matiere_id: matiereId,
-      trimestre: parseInt(rawTerm, 10),
+      trimestre: normalizeTerm(rawTerm),
       note
     };
   });

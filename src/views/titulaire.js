@@ -4,6 +4,7 @@
  */
 
 import { esc, formatNumber, formatPct, defaultSubjects, formatClassName } from '../utils/format.js';
+import { loadClassNotes } from '../utils/notes.js';
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
 import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
 import { createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML as renderSharedCahierNotesHTML } from '../utils/cahier-notes.js';
@@ -305,7 +306,11 @@ export function setupTitulaire(container, state, render, supabase) {
     return swrQuery(
       key,
       async () => {
-        const { data, error } = await query();
+        const result = await query();
+        // Certains chargeurs (notes partagées) renvoient déjà un tableau ;
+        // d'autres renvoient un builder Supabase `{ data, error }`.
+        if (Array.isArray(result)) return result;
+        const { data, error } = result || {};
         if (error) throw error;
         return data || [];
       },
@@ -1102,98 +1107,27 @@ export function setupTitulaire(container, state, render, supabase) {
       return;
     }
 
-    // Le schéma réel peut utiliser `classe_id`/`trimestre`/`eleve_id` ou les
-    // alias `class_id`/`trimester`/`student_id`. On interroge les colonnes
-    // réellement présentes : sinon la requête échouait et les cases étaient
-    // vidées après l'enregistrement.
-    const detectedCols = await detectNotesCols();
-    const cols = Array.isArray(detectedCols) ? detectedCols : null;
-    const pickCol = names => (cols ? names.find(name => cols.includes(name)) : null) || null;
-    const classAliases = ['classe_id', 'class_id'];
-    const studentAliases = ['eleve_id', 'student_id'];
-    const subjectAliases = ['matiere_id', 'subject_id'];
-    const noteAliases = ['note', 'valeur'];
-    const classCols = cols ? classAliases.filter(name => cols.includes(name)) : [];
-    const cacheScope = classCols.length === 2 ? 'both' : (classCols[0] || 'all');
-
-    const fetchNotes = (scope, colName) => cachedRows(
-      cacheKeys.notes(currentClass.id, { by: scope }),
-      () => {
-        let query = supabase.from('notes').select('*');
-        if (colName === 'both') {
-          query = query.or(`classe_id.eq.${currentClass.id},class_id.eq.${currentClass.id}`);
-        } else if (colName) {
-          query = query.eq(colName, currentClass.id);
-        }
-        return query;
-      }
-    );
-
-    let allNotes = [];
-    let loadFailed = false;
+    // Lecture unique et partagée avec les bulletins et la Fiche Synthèse :
+    // alias de colonnes, trimestre souple (1 / T1 / 1er Trimestre) et valeur
+    // `note ?? valeur ?? score`. Le filtre élève garantit qu'aucune note d'une
+    // autre classe n'est affichée.
+    let loadedNotes;
     try {
-      allNotes = await fetchNotes(cacheScope, cacheScope === 'both' ? 'both' : classCols[0] || null) || [];
+      loadedNotes = await loadClassNotes(supabase, currentClass.id, students, termValue);
     } catch (error) {
-      loadFailed = true;
-    }
-    if (loadFailed) {
-      // Repli sur chaque alias de classe, puis sans filtre (table vide).
-      for (const candidate of classAliases) {
-        try {
-          allNotes = await fetchNotes(candidate, candidate) || [];
-          loadFailed = false;
-          break;
-        } catch (error) { loadFailed = true; }
-      }
-    }
-    if (loadFailed) {
-      try {
-        allNotes = await fetchNotes('all', null) || [];
-        loadFailed = false;
-      } catch (error) { loadFailed = true; }
-    }
-    if (loadFailed) {
       // Ne jamais vider une case visible à cause d'une simple erreur réseau.
       refreshNotesDirtyState();
       return;
     }
 
-    // Filtrage de sécurité côté client : la note doit appartenir à la classe
-    // (les lignes sans référence de classe restent visibles).
-    const scopedNotes = allNotes.filter(n => {
-      const values = classAliases.map(alias => n && n[alias]).filter(value => value != null);
-      if (!values.length) return true;
-      return values.some(value => String(value) === String(currentClass.id));
-    });
-
-    const sample = scopedNotes.find(Boolean) || {};
-    const termKey = pickCol(['trimestre', 'trimester'])
-      || (sample.trimester !== undefined && sample.trimestre === undefined ? 'trimester' : 'trimestre');
-    const eleveKey = studentAliases.find(key => sample[key] != null) || 'eleve_id';
-    const matKey = subjectAliases.find(key => sample[key] != null) || 'matiere_id';
-    const noteKey = noteAliases.find(key => sample[key] != null) || 'note';
-
     // Le snapshot couvre les deux jeux d'alias pour ne jamais croire qu'une
     // note partagée est vide.
-    rebuildNotesSnapshot(scopedNotes, eleveKey, matKey, noteKey, termKey);
+    rebuildNotesSnapshot(loadedNotes, 'eleve_id', 'matiere_id', 'note', 'trimestre');
 
-    const notes = (scopedNotes || []).filter(n => {
-      const raw = n[termKey] != null
-        ? n[termKey]
-        : (n.trimestre != null ? n.trimestre : n.trimester);
-      return parseInt(raw, 10) === termValue;
-    });
-
-    // Indexe élève/matière sur tous les alias : la note est retrouvée même si
-    // elle a été écrite avec `subject_id`/`student_id` par un autre chemin.
     const map = new Map();
-    (notes || []).forEach(n => {
-      studentAliases.forEach(studentCol => {
-        subjectAliases.forEach(subjectCol => {
-          if (n[studentCol] == null || n[subjectCol] == null) return;
-          map.set(`${String(n[studentCol])}:${String(n[subjectCol])}`, n);
-        });
-      });
+    loadedNotes.forEach(n => {
+      if (n.eleve_id == null || n.matiere_id == null) return;
+      map.set(`${String(n.eleve_id)}:${String(n.matiere_id)}`, n);
     });
 
     viewContainer.querySelectorAll('.grade-input').forEach(input => {
@@ -1203,11 +1137,7 @@ export function setupTitulaire(container, state, render, supabase) {
       delete input.dataset.dirty;
       const key = `${String(input.dataset.student)}:${String(input.dataset.subject)}`;
       const n = map.get(key);
-      let value = n
-        ? (n[noteKey] != null
-          ? n[noteKey]
-          : (n.note != null ? n.note : n.valeur))
-        : null;
+      let value = n ? n.note : null;
       // La note vient peut-être d'être enregistrée mais la relecture réseau ne
       // la renvoie pas encore : on garde la valeur affichée.
       if (value === undefined || value === null) {
@@ -1500,7 +1430,7 @@ export function setupTitulaire(container, state, render, supabase) {
         ? currentStudents
         : await cachedRows(cacheKeys.students(cls.id), () => supabase.from('students').select('*').eq('class_id', cls.id), refreshActiveView)));
     students = sortStudents([...(students || [])]);
-    let allNotes = options.notes || await cachedRows(cacheKeys.notes(cls.id, { by: 'class-alias' }), () => loadClassNotesRows(cls.id));
+    let allNotes = options.notes || await cachedRows(cacheKeys.notes(cls.id, { by: 'class-alias' }), () => loadClassNotesRows(cls.id, students));
     if (options.pendingUpdates) allNotes = overlayGradeValues(allNotes, options.pendingUpdates, term, cls.id);
     const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }));
     const coTeachers = (links || []).map(l => l.profiles?.full_name).filter(Boolean);
@@ -1802,43 +1732,22 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   /**
-   * Charge les notes d'une classe quel que soit l'alias de colonne utilisé
-   * (`classe_id` ou `class_id`). Les bulletins et synthèses ne doivent jamais
-   * ignorer une note simplement parce qu'elle a été écrite sous l'autre alias.
+   * Charge les notes d'une classe via le helper partagé (mêmes règles que le
+   * Cahier de notes et la Fiche Synthèse). Les bulletins et synthèses ne doivent
+   * jamais ignorer une note écrite sous un autre alias de colonne.
    */
-  async function loadClassNotesRows(classId) {
+  async function loadClassNotesRows(classId, students) {
     if (classId == null) return [];
-    const cols = await detectNotesCols().catch(() => null);
-    const classCols = Array.isArray(cols)
-      ? ['classe_id', 'class_id'].filter(name => cols.includes(name))
-      : [];
-    const attempts = [];
-    if (classCols.length === 2) {
-      attempts.push(query => query.or(`classe_id.eq.${classId},class_id.eq.${classId}`));
-    } else if (classCols.length === 1) {
-      attempts.push(query => query.eq(classCols[0], classId));
-    }
-    ['classe_id', 'class_id'].forEach(col => {
-      attempts.push(query => query.eq(col, classId));
-    });
-    attempts.push(query => query);
-
-    let lastError = null;
-    for (const apply of attempts) {
+    let roster = students;
+    if (!Array.isArray(roster) || !roster.length) {
       try {
-        const { data, error } = await apply(supabase.from('notes').select('*'));
-        if (error) { lastError = error; continue; }
-        // Filtrage de sécurité côté client, au cas où l'alias demandé existe
-        // mais ne contient pas la valeur.
-        return (data || []).filter(n => {
-          const values = ['classe_id', 'class_id'].map(alias => n && n[alias]).filter(value => value != null);
-          return !values.length || values.some(value => String(value) === String(classId));
-        });
+        const { data } = await supabase.from('students').select('id').eq('class_id', classId);
+        roster = data || [];
       } catch (error) {
-        lastError = error;
+        roster = [];
       }
     }
-    throw lastError || new Error('Impossible de charger les notes de la classe.');
+    return loadClassNotes(supabase, classId, roster);
   }
 
   async function renderMatieres() {
@@ -2034,23 +1943,28 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) return renderClassSetup();
     myClassLevel = cls.level || null;
     updateExamBlancNav();
-    const [subjects, students, notes, school, teacherResult] = await Promise.all([
+    const [subjects, students, school, teacherResult] = await Promise.all([
       getSubjectsForClass(cls),
       cachedRows(cacheKeys.students(cls.id), () => supabase
         .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
-      cachedRows(cacheKeys.notes(cls.id, { by: 'class-alias' }), () => loadClassNotesRows(cls.id), refreshActiveView),
       cls.school_id
         ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
           .from('schools').select('name').eq('id', cls.school_id).single())
         : Promise.resolve(null),
       fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }))
     ]);
+    const list = sortStudents(students || []);
+    // Les bulletins lisent les notes via le helper partagé (mêmes lignes que
+    // le Cahier de notes et la Fiche Synthèse).
+    const allNotes = await cachedRows(
+      cacheKeys.notes(cls.id, { by: 'class-alias' }),
+      () => loadClassNotesRows(cls.id, list),
+      refreshActiveView
+    ) || [];
     const directorContext = await directorStampContext(supabase, {
       schoolId: cls.school_id || '',
       schoolName: (school && school.name) || ''
     });
-    const list = sortStudents(students || []);
-    const allNotes = notes || [];
     const schoolName = (school && school.name) || '';
     let teacherName = (state.realProfile && state.realProfile.full_name) || (state.profile ? state.profile.full_name : '');
     let teacherSigners = [];
@@ -2904,11 +2818,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     currentClass = cls;
     myClassLevel = cls.level || null;
     updateExamBlancNav();
-    const [subjects, students, notes, school, teacherResult, conseilResult, visaResult] = await Promise.all([
+    const [subjects, students, school, teacherResult, conseilResult, visaResult] = await Promise.all([
       getSubjectsForClass(cls),
       cachedRows(cacheKeys.students(cls.id), () => supabase
         .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
-      cachedRows(cacheKeys.notes(cls.id, { by: 'class-alias' }), () => loadClassNotesRows(cls.id), refreshActiveView),
       cls.school_id
         ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
           .from('schools').select('name').eq('id', cls.school_id).single())
@@ -2919,7 +2832,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         .from('registre_configs').select('visa_directeur').eq('classe_id', cls.id)).catch(() => [])
     ]);
     const list = sortStudents(students || []);
-    const allNotes = notes || [];
+    // La Fiche Synthèse lit les notes via le helper partagé (mêmes lignes que
+    // le Cahier de notes et les Bulletins trimestriels).
+    const allNotes = await cachedRows(
+      cacheKeys.notes(cls.id, { by: 'class-alias' }),
+      () => loadClassNotesRows(cls.id, list),
+      refreshActiveView
+    ) || [];
     const schoolName = (school && school.name) || '';
     let teacherNames = [];
     let teacherSigners = [];
@@ -4076,7 +3995,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     let notes, schoolResult, teacherResult, directorContext;
     try {
       [notes, schoolResult, teacherResult, directorContext] = await Promise.all([
-        cachedRows(cacheKeys.notes(evalClass.id, { by: 'class-alias' }), () => loadClassNotesRows(evalClass.id), refreshActiveView),
+        cachedRows(cacheKeys.notes(evalClass.id, { by: 'class-alias' }), () => loadClassNotesRows(evalClass.id, evalStudents), refreshActiveView),
         evalClass.school_id
           ? supabase.from('schools').select('name').eq('id', evalClass.school_id).maybeSingle()
           : Promise.resolve({ data: null }),
@@ -4211,40 +4130,22 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return;
     }
     const term = parseInt(evalTerm, 10) || 1;
-    const cols = await detectNotesCols().catch(() => null);
-    const termCol = Array.isArray(cols)
-      ? (cols.includes('trimestre') ? 'trimestre' : (cols.includes('trimester') ? 'trimester' : 'trimestre'))
-      : 'trimestre';
 
     let notes = [];
     try {
-      const { data, error } = await supabase
-        .from('notes')
-        .select('*')
-        .eq(termCol, term);
-      if (error) throw error;
-      notes = data || [];
+      // Même helper que le Cahier de notes principal et les bulletins.
+      notes = await loadClassNotes(supabase, evalClass.id, evalStudents, term);
     } catch (error) {
       // Ne jamais vider une case visible à cause d'une simple erreur réseau.
       refreshEvalDirtyState();
       return;
     }
 
-    // Garde uniquement les notes de la classe, quel que soit l'alias utilisé.
-    notes = notes.filter(n => {
-      const values = ['classe_id', 'class_id'].map(alias => n && n[alias]).filter(v => v != null);
-      if (!values.length) return true;
-      return values.some(v => String(v) === String(evalClass.id));
-    });
-
     const subjectKey = String(evalSubjectId);
     const map = new Map();
     notes.forEach(n => {
-      const subjectValues = ['matiere_id', 'subject_id'].map(alias => n && n[alias]).filter(v => v != null);
-      if (!subjectValues.length) return;
-      if (!subjectValues.some(v => String(v) === subjectKey)) return;
-      const studentValues = ['eleve_id', 'student_id'].map(alias => n && n[alias]).filter(v => v != null);
-      studentValues.forEach(studentId => map.set(String(studentId), n));
+      if (String(n.matiere_id) !== subjectKey) return;
+      map.set(String(n.eleve_id), n);
     });
     const noteValue = n => {
       if (!n) return null;
@@ -5855,7 +5756,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!cls) { alert('Aucune classe assignée.'); return; }
     const subjects = await getSubjectsForClass(cls);
     const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
-    const notes = await loadClassNotesRows(cls.id);
+    const notes = await loadClassNotesRows(cls.id, students);
     const map = {};
     (notes || []).forEach(n => {
       const rawTerm = n.trimestre != null ? n.trimestre : (n.trimester != null ? n.trimester : n.term);

@@ -1,4 +1,5 @@
 import { esc, formatPct, normalizeNotes } from './format.js';
+import { loadClassNotes } from './notes.js';
 import { sortStudents } from './students.js';
 import { computeSubjectRows } from './synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from './effectifs.js';
@@ -15,14 +16,15 @@ export async function loadSchoolTermData(supabase, schoolId) {
   if (classesResult.error) throw classesResult.error;
 
   const classesData = await Promise.all((classesResult.data || []).map(async cls => {
-    const [studentsResult, subjectsResult, notesResult] = await Promise.all([
+    const [studentsResult, subjectsResult] = await Promise.all([
       supabase.from('students').select('*').eq('class_id', cls.id),
-      supabase.from('matieres').select('*').eq('class_id', cls.id),
-      supabase.from('notes').select('*').eq('classe_id', cls.id)
+      supabase.from('matieres').select('*').eq('class_id', cls.id)
     ]);
     if (studentsResult.error) throw studentsResult.error;
     if (subjectsResult.error) throw subjectsResult.error;
-    if (notesResult.error) throw notesResult.error;
+    const students = sortStudents(studentsResult.data || []);
+    // Même helper que le Cahier de notes et les Bulletins trimestriels.
+    const notes = await loadClassNotes(supabase, cls.id, students);
 
     const subjects = subjectsResult.data && subjectsResult.data.length
       ? subjectsResult.data.map(subject => ({
@@ -38,8 +40,6 @@ export async function loadSchoolTermData(supabase, schoolId) {
         coef: subject.coef || 1
       }));
 
-    const students = sortStudents(studentsResult.data || []);
-    const notes = normalizeNotes(notesResult.data || []);
     const effectifsByTerm = {};
     for (let term = 1; term <= 3; term++) {
       effectifsByTerm[term] = await loadEffectifs(supabase, cls.id, term, computeEffectifDefaults(students, notes, term));

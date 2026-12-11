@@ -3,7 +3,8 @@
  * Pattern : render (HTML shell) + setup (logique + délégation d'événements)
  */
 
-import { esc, formatClassName, formatPct, normalizeNotes } from '../utils/format.js';
+import { esc, formatClassName, formatPct } from '../utils/format.js';
+import { loadClassNotes } from '../utils/notes.js';
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
@@ -2102,13 +2103,11 @@ export function setupDirecteur(container, state, render, supabase) {
     const classes = await getClasses();
     dirEvalClass = classes.find(cls => String(cls.id) === String(dirEvalClassId)) || null;
     if (!dirEvalClass) throw new Error('Classe introuvable dans cette école.');
-    const [matieres, students, notes, namesByClass] = await Promise.all([
+    const [matieres, students, namesByClass] = await Promise.all([
       getMatieres(dirEvalClassId),
       getStudents(dirEvalClassId),
-      supabase.from('notes').select('*').eq('classe_id', dirEvalClassId),
       fetchClassTeacherNames(supabase, [dirEvalClass])
     ]);
-    if (notes.error) throw notes.error;
     dirEvalSubjects = (matieres || []).map(subject => ({
       id: subject.id, name: subject.nom, max: subject.bareme, coef: subject.coefficient != null ? subject.coefficient : 1
     }));
@@ -2118,7 +2117,8 @@ export function setupDirecteur(container, state, render, supabase) {
       }));
     }
     dirEvalStudents = sortStudents(students || []);
-    dirEvalNotes = notes.data || [];
+    // Même helper que le Cahier de notes et la Fiche Synthèse.
+    dirEvalNotes = await loadClassNotes(supabase, dirEvalClassId, dirEvalStudents);
     dirEvalTeacherNames = namesByClass[String(dirEvalClassId)] || [];
     if (!dirEvalSubjects.some(subject => String(subject.id) === String(dirEvalSubjectId))) {
       dirEvalSubjectId = dirEvalSubjects[0] ? String(dirEvalSubjects[0].id) : '';
@@ -2561,10 +2561,9 @@ export function setupDirecteur(container, state, render, supabase) {
         const classes = await getClasses();
         const cls = (classes || []).find(item => String(item.id) === String(clsId)) || null;
         if (!cls) return { cls: null };
-        const [students, matieres, notesRes, schoolRes, titulaireRes] = await Promise.all([
+        const [students, matieres, schoolRes, titulaireRes] = await Promise.all([
           getStudents(clsId),
           getMatieres(clsId),
-          supabase.from('notes').select('*').eq('classe_id', clsId),
           cls.school_id
             ? supabase.from('schools').select('name').eq('id', cls.school_id).single()
             : Promise.resolve({ data: null }),
@@ -2572,6 +2571,8 @@ export function setupDirecteur(container, state, render, supabase) {
             ? supabase.from('profiles').select('id,full_name,signature_url').eq('id', cls.titulaire_id).single()
             : Promise.resolve({ data: null })
         ]);
+        // Même helper que le Cahier de notes et la Fiche Synthèse.
+        const notes = await loadClassNotes(supabase, clsId, students || []);
         const directorContext = await directorStampContext(supabase, {
           schoolId: cls.school_id || '',
           schoolName: schoolRes.data?.name || ''
@@ -2580,7 +2581,7 @@ export function setupDirecteur(container, state, render, supabase) {
           cls,
           students: students || [],
           matieres: matieres || [],
-          notes: notesRes.data || [],
+          notes,
           school: schoolRes.data || null,
           titulaire: titulaireRes.data || null,
           directorContext
