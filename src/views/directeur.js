@@ -1594,8 +1594,8 @@ export function setupDirecteur(container, state, render, supabase) {
       const cmClasses = (data || []).filter(c => isMockExamEligibleClass(c.name || c.level || c.niveau));
       viewContainer.innerHTML = `
         <div class="card">
-          <h3 style="margin-top:0">📝 Noter un examen blanc — CM1 / CM2</h3>
-          <p style="margin:0 0 12px;color:#475569;font-size:14px">Sélectionnez la classe, le numéro de l'examen blanc et le niveau. Le relevé et la fiche synthèse se mettent à jour après enregistrement des notes.</p>
+          <h3 style="margin-top:0">📝 Créer un examen blanc — CM1 / CM2</h3>
+          <p style="margin:0 0 12px;color:#475569;font-size:14px">Choisissez la classe, le numéro et le niveau, puis gérez les matières de l'examen (barème compris). L'examen créé est immédiatement visible par tous les enseignants de l'école.</p>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:220px">
               <label>Classe (CM1 / CM2)</label>
@@ -1616,7 +1616,9 @@ export function setupDirecteur(container, state, render, supabase) {
                 ${EXAM_SCOPE_OPTIONS.map(option => `<option value="${esc(option.value)}">${esc(option.label)}</option>`).join('')}
               </select>
             </div>
+            <button type="button" class="btn" data-action="dir-exam-create">✅ Créer l'examen blanc</button>
           </div>
+          <div id="dirExamSubjectManager" style="margin-top:14px"></div>
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
             <button type="button" class="btn ${dirExamTab === 'notes' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="notes">📝 Noter un examen blanc</button>
             <button type="button" class="btn ${dirExamTab === 'sport' ? '' : 'secondary'}" data-action="dir-exam-tab" data-tab="sport">🏃 Épreuve de Sport (EPS)</button>
@@ -1625,10 +1627,15 @@ export function setupDirecteur(container, state, render, supabase) {
         <div id="dirExamArea" style="margin-top:16px"></div>
       `;
       const select = viewContainer.querySelector('#dirExamClass');
-      const rerenderDirExam = () => { const c = select?.value; if (c) renderDirExamSheet(c); };
+      const rerenderDirExam = () => {
+        const c = select?.value;
+        if (c) renderDirExamSheet(c);
+        renderDirExamSubjectManager(c || '');
+      };
       if (select) select.addEventListener('change', rerenderDirExam);
       viewContainer.querySelector('#dirExamNumber')?.addEventListener('change', rerenderDirExam);
       viewContainer.querySelector('#dirExamLevel')?.addEventListener('change', rerenderDirExam);
+      viewContainer.querySelector('[data-action="dir-exam-create"]')?.addEventListener('click', createDirExamBlanc);
     });
     const cmClasses = (classes || []).filter(c => isMockExamEligibleClass(c.name || c.level || c.niveau));
     directorOwnClass = (classes || []).find(c => String(c.id) === String(actualProfile.class_id || actualProfile.classe_id)) || directorOwnClass;
@@ -1638,11 +1645,190 @@ export function setupDirecteur(container, state, render, supabase) {
       const ownEligible = directorOwnClass && isMockExamEligibleClass(directorOwnClass.name || directorOwnClass.level || directorOwnClass.niveau);
       const defaultClass = ownEligible ? directorOwnClass : cmClasses[0];
       if (select) select.value = defaultClass.id;
+      await renderDirExamSubjectManager(defaultClass.id);
       await renderDirExamSheet(defaultClass.id);
     } else {
       const area = viewContainer.querySelector('#dirExamArea');
       if (area) area.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucune classe CM1 ou CM2 dans cette école.</p></div>';
     }
+  }
+
+  function normalizeDirSubjectName(name) {
+    return String(name == null ? '' : name)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  async function renderDirExamSubjectManager(classId) {
+    const host = viewContainer.querySelector('#dirExamSubjectManager');
+    if (!host) return;
+    if (!classId) {
+      host.innerHTML = '<p style="color:#64748b;margin:0;font-size:13px">Sélectionnez une classe pour gérer les matières de l\'examen.</p>';
+      return;
+    }
+    host.innerHTML = '<p style="color:#64748b;margin:0;font-size:13px">Chargement des matières…</p>';
+    let subjects = [];
+    try {
+      const { data, error } = await supabase.from('matieres').select('*').eq('class_id', classId).order('created_at');
+      if (error) throw error;
+      subjects = normalizeExamSubjects(data || []);
+    } catch (error) {
+      host.innerHTML = `<p style="color:#b91c1c;margin:0;font-size:13px">Impossible de charger les matières : ${esc(error?.message || String(error))}</p>`;
+      return;
+    }
+    host.innerHTML = `
+      <div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;background:#f8fafc">
+        <div style="font-weight:600;color:#334155;font-size:14px;margin-bottom:8px">Matières de l'examen (barème modifiable)</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${subjects.length
+            ? subjects.map(subject => subject.autoSport
+              ? `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#eef2ff;font-size:13px;color:#3730a3">🏃 ${esc(subject.name)} (/${esc(subject.max)}) — calcul auto</span>`
+              : `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;font-size:13px">${esc(subject.name)}
+                   <input type="number" min="1" step="0.5" value="${esc(subject.max)}" data-dir-subject-max="${esc(subject.id)}" title="Barème de la matière" aria-label="Barème de ${esc(subject.name)}" style="width:58px;padding:2px 4px;border:1px solid #cbd5e1;border-radius:6px">
+                   <button type="button" data-action="dir-exam-remove-subject" data-id="${esc(subject.id)}" title="Supprimer cette matière" style="border:none;background:none;color:#dc2626;font-weight:700;cursor:pointer;padding:0 2px;line-height:1">✕</button>
+                 </span>`).join('')
+            : '<span style="color:#64748b;font-size:13px">Aucune matière. Ajoutez-en une ci-dessous.</span>'}
+        </div>
+        <form id="dirExamSubjectAddForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+          <div class="form-group" style="margin:0;min-width:180px">
+            <label for="dirExamSubjectName">Ajouter une matière</label>
+            <input id="dirExamSubjectName" type="text" required placeholder="Nom de la matière">
+          </div>
+          <div class="form-group" style="margin:0;width:105px">
+            <label for="dirExamSubjectMax">Barème</label>
+            <input id="dirExamSubjectMax" type="number" min="1" step="0.5" value="10" required>
+          </div>
+          <div class="form-group" style="margin:0;width:105px">
+            <label for="dirExamSubjectCoef">Coefficient</label>
+            <input id="dirExamSubjectCoef" type="number" min="0.5" step="0.5" value="1">
+          </div>
+          <button type="submit" class="btn secondary">＋ Ajouter matière</button>
+        </form>
+      </div>
+    `;
+
+    host.querySelector('#dirExamSubjectAddForm')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const name = (host.querySelector('#dirExamSubjectName')?.value || '').trim();
+      const max = Number(host.querySelector('#dirExamSubjectMax')?.value) || 10;
+      const coef = Number(host.querySelector('#dirExamSubjectCoef')?.value) || 1;
+      if (!name) return;
+      if (subjects.some(subject => normalizeDirSubjectName(subject.name) === normalizeDirSubjectName(name))) {
+        showToast('Cette matière existe déjà pour la classe.');
+        return;
+      }
+      const classes = await getClasses();
+      const cls = classes.find(c => String(c.id) === String(classId));
+      const { error } = await supabase.from('matieres').insert({
+        class_id: classId,
+        ecole_id: cls?.school_id || schoolId() || null,
+        nom: name,
+        bareme: max,
+        coefficient: coef
+      });
+      if (error) {
+        window.alert(`Impossible d'ajouter la matière : ${error.message}`);
+        return;
+      }
+      invalidateTable('matieres');
+      invalidateTable('notes_examens_blancs');
+      showToast('Matière ajoutée : ' + name + '.');
+      await renderDirExamSubjectManager(classId);
+      if (viewContainer.querySelector('#dirExamClass')?.value === classId) renderDirExamSheet(classId);
+    });
+
+    host.querySelectorAll('[data-action="dir-exam-remove-subject"]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const subjectId = button.dataset.id;
+        const subject = subjects.find(item => String(item.id) === String(subjectId));
+        if (!subject || subject.autoSport) return;
+        if (!window.confirm(`Supprimer la matière « ${subject.name} » ? Ses notes d'examen seront également supprimées.`)) return;
+        const { error } = await supabase.from('matieres').delete().eq('id', subjectId);
+        if (error) {
+          window.alert(`Impossible de supprimer la matière : ${error.message}`);
+          return;
+        }
+        invalidateTable('matieres');
+        invalidateTable('notes_examens_blancs');
+        showToast('Matière supprimée.');
+        await renderDirExamSubjectManager(classId);
+        if (viewContainer.querySelector('#dirExamClass')?.value === classId) renderDirExamSheet(classId);
+      });
+    });
+
+    host.querySelectorAll('[data-dir-subject-max]').forEach(input => {
+      input.addEventListener('change', async () => {
+        const subjectId = input.dataset.dirSubjectMax;
+        const bareme = Number(input.value) || 10;
+        const { error } = await supabase.from('matieres').update({ bareme }).eq('id', subjectId);
+        if (error) {
+          window.alert(`Impossible de modifier le barème : ${error.message}`);
+          return;
+        }
+        invalidateTable('matieres');
+        invalidateTable('notes_examens_blancs');
+        showToast('Barème mis à jour.');
+        if (viewContainer.querySelector('#dirExamClass')?.value === classId) renderDirExamSheet(classId);
+      });
+    });
+  }
+
+  async function createDirExamBlanc() {
+    const classId = viewContainer.querySelector('#dirExamClass')?.value || '';
+    const examNumber = parseInt(viewContainer.querySelector('#dirExamNumber')?.value || '1', 10) || 1;
+    const niveau = examLevelLabel(viewContainer.querySelector('#dirExamLevel')?.value || 'Niveau École');
+    if (!classId) { window.alert('Sélectionnez une classe CM1 ou CM2.'); return; }
+    const classes = await getClasses();
+    const cls = classes.find(c => String(c.id) === String(classId));
+    if (!cls) { window.alert('Classe introuvable.'); return; }
+    if (!isMockExamEligibleClass(cls.name || cls.level || cls.niveau)) {
+      window.alert("L'examen blanc est réservé aux classes CM1 et CM2.");
+      return;
+    }
+    const { data: existingRows, error: existingError } = await supabase
+      .from('exam_blancs')
+      .select('*')
+      .eq('class_id', classId)
+      .order('created_at', { ascending: false })
+      .limit(30);
+    if (existingError) { window.alert('Erreur : ' + existingError.message); return; }
+    const found = (existingRows || []).find(row => examNumberFromExam(row) === examNumber && examLevelLabel(row.niveau) === niveau)
+      || (existingRows || []).find(row => examNumberFromExam(row) === examNumber);
+    if (found) {
+      showToast(`L'examen blanc N° ${examNumber} existe déjà pour cette classe.`);
+      await renderDirExamSheet(classId);
+      return;
+    }
+    const sessionLabel = examNumberLabel(examNumber);
+    const { data: exam, error } = await supabase.from('exam_blancs').insert({
+      name: sessionLabel,
+      class_id: cls.id,
+      school_id: cls.school_id || schoolId() || null,
+      term: 1,
+      year: cls.year || state.activeSchoolYear || '2026-2027',
+      niveau,
+      session_label: sessionLabel,
+      evaluator_id: state.user ? state.user.id : (actualProfile.id || null),
+      status: 'brouillon'
+    }).select().single();
+    if (error || !exam) {
+      window.alert('Erreur : ' + (error ? error.message : 'création impossible'));
+      return;
+    }
+    // La liste des élèves est lue en direct depuis `students`, mais on garde
+    // aussi le lien historique `exam_blanc_students` pour les anciens écrans.
+    try {
+      const { data: students } = await supabase.from('students').select('id').eq('class_id', cls.id);
+      const roster = (students || []).map(student => ({ exam_blanc_id: exam.id, student_id: student.id, composed: false }));
+      if (roster.length) await supabase.from('exam_blanc_students').insert(roster);
+    } catch (_) { /* le roster live suffit */ }
+    invalidateTable('exam_blancs');
+    invalidateTable('notes_examens_blancs');
+    showToast(`✅ Examen blanc N° ${examNumber} créé — visible par tous les enseignants de l'école.`);
+    await renderDirExamSheet(classId);
   }
 
   async function renderDirExamSheet(classId) {
@@ -1692,7 +1878,7 @@ export function setupDirecteur(container, state, render, supabase) {
       const target = viewContainer.querySelector('#dirExamArea');
       if (!target) return;
       if (!data.exam) {
-        target.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe.</p></div>';
+        target.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Aucun examen blanc enregistré pour cette classe. Utilisez le bouton « ✅ Créer l\'examen blanc » ci-dessus.</p></div>';
         return;
       }
       const exam = data.exam;
@@ -1779,7 +1965,7 @@ export function setupDirecteur(container, state, render, supabase) {
           <div class="table-wrap" style="margin-top:12px">
             <table>${tables.head}<tbody>${tables.body}</tbody></table>
           </div>
-          <h4 style="margin:16px 0 6px;font-size:15px">📋 Tableau récapitulatif des notes</h4>
+          <h4 style="margin:16px 0 6px;font-size:15px">📋 Feuille récapitulative des notes</h4>
           <div class="table-wrap">
             <table>${tables.overviewHead}<tbody>${tables.overviewBody}</tbody></table>
           </div>

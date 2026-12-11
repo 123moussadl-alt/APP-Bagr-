@@ -96,6 +96,15 @@ function numeric(value) {
   return Number.isFinite(number) ? number : '';
 }
 
+/** Meilleure performance (plus grande distance) parmi les essais de saut. */
+function bestSautValue(values) {
+  const numbers = (values || [])
+    .map(numeric)
+    .filter(value => value !== '' && Number.isFinite(Number(value)))
+    .map(Number);
+  return numbers.length ? Math.max(...numbers) : '';
+}
+
 function recordStudentId(record) {
   return record && (record.student_id || record.eleve_id || record.sid);
 }
@@ -105,11 +114,19 @@ export function normalizeSportRecords(records) {
   (records || []).forEach(record => {
     const id = recordStudentId(record);
     if (!id) return;
+    const legacySaut = numeric(record.saut != null ? record.saut : (record.perf_saut != null ? record.perf_saut : record.distance));
+    const trial1 = numeric(record.saut1 != null ? record.saut1 : record.essai1);
+    const trial2 = numeric(record.saut2 != null ? record.saut2 : record.essai2);
+    const trial3 = numeric(record.saut3 != null ? record.saut3 : record.essai3);
+    const hasTrials = [trial1, trial2, trial3].some(value => value !== '');
     byStudent[id] = {
       student_id: id,
       age: normalizeStudentAge(record.age) != null ? normalizeStudentAge(record.age) : '',
       vitesse: numeric(record.vitesse != null ? record.vitesse : record.perf_vitesse),
-      saut: numeric(record.saut != null ? record.saut : (record.perf_saut != null ? record.perf_saut : record.distance))
+      saut1: hasTrials ? trial1 : (legacySaut === '' ? '' : legacySaut),
+      saut2: trial2,
+      saut3: trial3,
+      saut: bestSautValue(hasTrials ? [trial1, trial2, trial3] : [legacySaut])
     };
   });
   return byStudent;
@@ -117,9 +134,12 @@ export function normalizeSportRecords(records) {
 
 export function updateSportRecord(records, studentId, field, value) {
   const id = String(studentId);
-  const current = records[id] || { student_id: id, age: '', vitesse: '', saut: '' };
+  const current = records[id] || { student_id: id, age: '', vitesse: '', saut1: '', saut2: '', saut3: '', saut: '' };
   if (field === 'age') current.age = normalizeStudentAge(value) == null ? '' : normalizeStudentAge(value);
-  else current[field] = numeric(value);
+  else if (field === 'saut1' || field === 'saut2' || field === 'saut3') {
+    current[field] = numeric(value);
+    current.saut = bestSautValue([current.saut1, current.saut2, current.saut3]);
+  } else current[field] = numeric(value);
   records[id] = current;
   return current;
 }
@@ -136,11 +156,15 @@ export function computeSportRows(students, records) {
     const age = record.age !== '' && record.age != null
       ? normalizeStudentAge(record.age)
       : studentAgeValue(student);
+    const bestSaut = bestSautValue([record.saut1, record.saut2, record.saut3]);
+    const sautValue = bestSaut !== ''
+      ? bestSaut
+      : (record.saut !== '' && record.saut != null ? record.saut : null);
     const result = computeSportResult({
       gender: student.gender,
       age,
       vitesse: record.vitesse !== '' && record.vitesse != null ? record.vitesse : null,
-      saut: record.saut !== '' && record.saut != null ? record.saut : null
+      saut: sautValue
     });
     return {
       index: index + 1,
@@ -151,7 +175,10 @@ export function computeSportRows(students, records) {
       age,
       bracket: result.bracket,
       vitesse: record.vitesse === undefined ? '' : record.vitesse,
-      saut: record.saut === undefined ? '' : record.saut,
+      saut1: record.saut1 === undefined ? '' : record.saut1,
+      saut2: record.saut2 === undefined ? '' : record.saut2,
+      saut3: record.saut3 === undefined ? '' : record.saut3,
+      saut: sautValue == null ? '' : sautValue,
       vitesseNote: result.vitesse ? result.vitesse.note : null,
       vitesseBareme: result.vitesse ? result.vitesse.bareme : '',
       sautNote: result.saut ? result.saut.note : null,
@@ -205,7 +232,22 @@ export async function loadSportRecords(supabase, examId) {
     .select('*')
     .eq('exam_blanc_id', examId);
   if (error || !data) return normalizeSportRecords(readSportBackup(examId));
-  const merged = Object.assign(normalizeSportRecords(readSportBackup(examId)), normalizeSportRecords(data));
+  const local = normalizeSportRecords(readSportBackup(examId));
+  const remote = normalizeSportRecords(data);
+  const merged = { ...local };
+  Object.entries(remote).forEach(([id, record]) => {
+    const previous = local[id] || {};
+    const hasLocalTrials = [previous.saut1, previous.saut2, previous.saut3].some(value => value !== '' && value != null);
+    merged[id] = hasLocalTrials
+      ? {
+          ...record,
+          saut1: previous.saut1,
+          saut2: previous.saut2,
+          saut3: previous.saut3,
+          saut: bestSautValue([previous.saut1, previous.saut2, previous.saut3])
+        }
+      : record;
+  });
   return merged;
 }
 
@@ -267,13 +309,20 @@ export function renderSportSheetHTML(rows, context = {}) {
   } = context;
   const headers = [
     'N°', 'Nom & Prénom(s)', 'Sexe', 'Âge', 'Perf. Vitesse (s)', 'Barème retenu',
-    'Note Vitesse (/20)', 'Perf. Saut (m)', 'Barème retenu', 'Note Saut (/20)', 'Note Sport (/10)'
+    'Note Vitesse (/20)', 'Essais Saut (m)', 'Barème retenu', 'Note Saut (/20)', 'Note Sport (/10)'
   ];
   const body = rows.map(row => {
     const st = row.gender === 'F' ? 'color:#dc2626;font-weight:600;' : '';
     const input = (attr, value, extra = '') => editable
       ? `<input type="number" inputmode="decimal" step="0.01" class="sport-input" data-student="${esc(row.id)}" data-sport-${attr}="${esc(row.id)}" value="${esc(value === '' || value == null ? '' : value)}" ${extra}>`
       : esc(value === '' || value == null ? '—' : value);
+    const sautCell = editable
+      ? `<span style="display:flex;gap:3px;justify-content:center">
+           ${input('saut1', row.saut1, 'min="0" step="0.01" placeholder="Essai 1" title="Essai 1" style="width:54px"')}
+           ${input('saut2', row.saut2, 'min="0" step="0.01" placeholder="Essai 2" title="Essai 2" style="width:54px"')}
+           ${input('saut3', row.saut3, 'min="0" step="0.01" placeholder="Essai 3" title="Essai 3" style="width:54px"')}
+         </span>`
+      : esc(row.saut === '' || row.saut == null ? '—' : row.saut);
     return `
       <tr data-sport-row="${esc(row.id)}">
         <td style="border:1px solid #333;padding:4px 5px;text-align:center;${st}">${row.index}</td>
@@ -283,7 +332,7 @@ export function renderSportSheetHTML(rows, context = {}) {
         <td style="border:1px solid #333;padding:4px 5px;text-align:center;${st}">${input('vitesse', row.vitesse, 'min="0" step="0.01" placeholder="—"')}</td>
         <td data-sport-vitesse-bareme="${esc(row.id)}" style="border:1px solid #333;padding:4px 5px;text-align:center;${st}">${esc(row.vitesseBareme || '—')}</td>
         <td data-sport-vitesse-note="${esc(row.id)}" style="border:1px solid #333;padding:4px 5px;text-align:center;font-weight:700;${st}">${row.vitesseNote == null ? '—' : row.vitesseNote}</td>
-        <td style="border:1px solid #333;padding:4px 5px;text-align:center;${st}">${input('saut', row.saut, 'min="0" step="0.01" placeholder="—"')}</td>
+        <td style="border:1px solid #333;padding:4px 5px;text-align:center;${st}">${sautCell}</td>
         <td data-sport-saut-bareme="${esc(row.id)}" style="border:1px solid #333;padding:4px 5px;text-align:center;${st}">${esc(row.sautBareme || '—')}</td>
         <td data-sport-saut-note="${esc(row.id)}" style="border:1px solid #333;padding:4px 5px;text-align:center;font-weight:700;${st}">${row.sautNote == null ? '—' : row.sautNote}</td>
         <td data-sport-note="${esc(row.id)}" style="border:1px solid #333;padding:4px 5px;text-align:center;color:#1d4ed8;background:#eff6ff;font-weight:800;${st}">${formatSportNote(row.noteSport) || '—'}</td>
@@ -312,7 +361,7 @@ export function renderSportSheetHTML(rows, context = {}) {
       </div>
       <div style="margin-top:8px;font-size:8.5pt;color:#475569">
         Tranches CEP : ${AGE_BRACKET_OPTIONS.map(bracket => esc(bracket)).join(' · ')}.
-        Vitesse : palier immédiatement plus lent retenu. Saut : palier immédiatement inférieur retenu.
+        Vitesse : palier immédiatement plus lent retenu. Saut : meilleur des 3 essais, puis palier immédiatement inférieur retenu.
         Note Sport = (Vitesse + Saut) / 4, arrondie au demi-point supérieur.
       </div>
     </div>`;
@@ -328,7 +377,7 @@ export function sportCSVRows(rows, context = {}) {
     [schoolName || 'CEB de Bagré', '', '', '', '', '', '', '', '', '', ''],
     [`${classeLabel || ''} ${sessionLabel ? '— ' + sessionLabel : ''} ${niveau || ''} ${activeSchoolYear || ''}`.trim(), '', '', '', '', '', '', '', '', '', ''],
     ['ÉPREUVE DE SPORT — VITESSE & SAUT', '', '', '', '', '', '', '', '', '', ''],
-    ['N°', 'Nom & Prénom(s)', 'Sexe', 'Âge', 'Perf. Vitesse (s)', 'Barème retenu', 'Note Vitesse (/20)', 'Perf. Saut (m)', 'Barème retenu', 'Note Saut (/20)', 'Note Sport (/10)'],
+    ['N°', 'Nom & Prénom(s)', 'Sexe', 'Âge', 'Perf. Vitesse (s)', 'Barème retenu', 'Note Vitesse (/20)', 'Meilleur Saut (m)', 'Barème retenu', 'Note Saut (/20)', 'Note Sport (/10)'],
     ...rows.map(row => [
       row.index,
       row.full_name,
