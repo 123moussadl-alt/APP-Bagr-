@@ -289,6 +289,17 @@ export function setupTitulaire(container, state, render, supabase) {
     export: ['Exports', 'Télécharger les données (CSV)']
   };
 
+  /** Ferme le tiroir mobile sans dépendre du gestionnaire de navigation global. */
+  function closeMobileSidebar() {
+    container.querySelectorAll('.app-drawer-overlay.open').forEach(overlay => {
+      overlay.classList.remove('open');
+      overlay.setAttribute('aria-hidden', 'true');
+    });
+    document.body.classList.remove('app-drawer-open');
+    const menuBtn = container.querySelector('[data-action="toggle-drawer"]');
+    if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
+  }
+
   navItems.forEach(item => {
     item.addEventListener('click', () => {
       const view = item.dataset.view;
@@ -299,6 +310,13 @@ export function setupTitulaire(container, state, render, supabase) {
       const t = titles[view] || ['', ''];
       if (pageTitle) pageTitle.textContent = t[0];
       if (pageSubtitle) pageSubtitle.textContent = t[1];
+      if (view === 'examblanc') {
+        // Ouvre toujours la vue, même pour un enseignant hors CM1/CM2 : la
+        // sélection de la classe d'examen se fait à l'intérieur de la vue.
+        closeMobileSidebar();
+        renderExamBlanc();
+        return;
+      }
       renderSubView(view);
     });
   });
@@ -4408,13 +4426,29 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function renderExamBlanc() {
+    try {
+      await renderExamBlancContent();
+    } catch (error) {
+      // La vue ne doit jamais rester vide, même si le chargement échoue.
+      console.error('Examen blanc : affichage impossible', error);
+      if (!viewContainer) return;
+      viewContainer.innerHTML = `<div class="card">
+        <h3 style="margin-top:0">📝 Noter un examen blanc</h3>
+        <p style="color:#64748b;margin:0">Aucun examen blanc n'a encore été créé par le Directeur pour votre école.</p>
+      </div>`;
+    }
+  }
+
+  async function renderExamBlancContent() {
+    if (!viewContainer) return;
     const { classes } = await loadSchoolClasses();
     const cmClasses = (classes || []).filter(cls => isMockExamEligibleClass(cls.name || cls.level || cls.niveau));
     updateExamBlancNav();
     if (!cmClasses.length) {
       viewContainer.innerHTML = `<div class="card">
         <h3 style="margin-top:0">📝 Noter un examen blanc</h3>
-        <p style="color:#b45309;margin:0">Aucune classe CM1 ou CM2 n'est enregistrée dans votre école. Créez d'abord ces classes depuis la section « Classes ».</p>
+        <p style="color:#64748b;margin:0">Aucun examen blanc n'a encore été créé par le Directeur pour votre école.</p>
+        <p style="color:#b45309;margin:8px 0 0;font-size:13px">Aucune classe CM1 ou CM2 n'est enregistrée dans votre école. Créez d'abord ces classes depuis la section « Classes ».</p>
       </div>`;
       return;
     }
