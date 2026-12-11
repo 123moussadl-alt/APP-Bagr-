@@ -863,7 +863,7 @@ export function setupEncadreur(container, state, render, supabase) {
       selectedClass = schoolClasses.some(c => String(c.id) === String(previousClass)) ? previousClass : '';
       viewContainer.innerHTML = `
         <div class="card">
-          <style>${BILAN_FIXED_SHEET_CSS}</style>
+          <style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>
           <h3>Fiche Synthèse Trimestrielle</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">
@@ -942,7 +942,7 @@ export function setupEncadreur(container, state, render, supabase) {
           supabase.from('notes').select('*').eq('classe_id', classId),
           cls.school_id ? supabase.from('schools').select('name').eq('id', cls.school_id).single() : Promise.resolve({ data: null }),
           fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
-          fetchSchoolConseilByClass(supabase, cls.school_id || cls.ecole_id).catch(() => ({})),
+          fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
           Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id, cls.year || cls.annee_scolaire || state.activeSchoolYear || '')),
           supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
         ]);
@@ -1135,7 +1135,7 @@ export function setupEncadreur(container, state, render, supabase) {
         </div>
 
         <div class="card" style="margin-top:16px">
-          <style>${BILAN_FIXED_SHEET_CSS}</style>
+          <style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>
           <h3>Fiche Synthèse Trimestrielle — ${esc(school.name)}</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
             <div class="form-group" style="margin:0;min-width:240px">
@@ -1287,7 +1287,7 @@ export function setupEncadreur(container, state, render, supabase) {
           supabase.from('notes').select('*').eq('classe_id', classId),
           cls.school_id ? supabase.from('schools').select('name').eq('id', cls.school_id).single() : Promise.resolve({ data: null }),
           fetchClassTeacherProfiles(supabase, classId, cls).catch(() => ({ data: [] })),
-          fetchSchoolConseilByClass(supabase, cls.school_id || cls.ecole_id).catch(() => ({})),
+          fetchSchoolConseilByClass(supabase, cls.school_id).catch(() => ({})),
           Promise.resolve(loadPaiForEncadreur(classId, term, cls.school_id, cls.year || cls.annee_scolaire || state.activeSchoolYear || '')),
           supabase.from('registre_configs').select('visa_directeur').eq('classe_id', classId)
         ]);

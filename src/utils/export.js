@@ -112,11 +112,6 @@ function cloneForExport(element) {
 export async function exportPDF(element, filename, options = {}) {
   const clone = cloneForExport(element);
   const hasSyntheseSheet = element.matches('.synthese-sheet') || element.querySelector('.synthese-sheet');
-  const syntheseSubjectCount = element.querySelectorAll('.synthese-subject-table tbody tr').length;
-  const syntheseCompact = syntheseSubjectCount >= 11;
-  const syntheseSubjectFont = syntheseCompact ? '7px' : '7.5px';
-  const syntheseStampSize = syntheseCompact ? '56px' : '76px';
-  const syntheseFooterGap = syntheseCompact ? '2px' : '4px';
   const hasPortraitSheet = element.matches('.portrait-sheet, .arret-mois, .bulletin-sheet') ||
     element.querySelector('.portrait-sheet, .arret-mois, .bulletin-sheet');
   const hasLandscapeSheet = element.matches('.landscape-sheet, .monthly-register-sheet, .monthly-register-table') ||
@@ -162,29 +157,23 @@ export async function exportPDF(element, filename, options = {}) {
     .synthese-sheet select.pai-decision { display: none !important; }
     .synthese-sheet select { border: none !important; background: transparent !important; }
     .synthese-sheet { font-size: 7pt !important; line-height: 1.05 !important; page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: avoid !important; break-after: avoid !important; }
-    .synthese-sheet .synthese-header { height: auto !important; min-height: 0 !important; max-height: none !important; padding-bottom: 1.5mm !important; margin-bottom: 1.5mm !important; align-items: flex-start !important; }
-    .synthese-sheet .synthese-title { margin: 2mm 0 1.5mm !important; line-height: 1.2 !important; }
-    .synthese-sheet .synthese-overview { margin-top: 1mm !important; }
     .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
     .synthese-sheet > div { margin-top: 2px !important; margin-bottom: 2px !important; }
     .synthese-sheet table:not(.synthese-average-table) { font-size: 6.8pt !important; }
     .synthese-sheet table:not(.synthese-average-table) th,
     .synthese-sheet table:not(.synthese-average-table) td { padding: 1px 2px !important; line-height: 1.05 !important; }
-    .synthese-sheet table.synthese-subject-table { font-size: ${syntheseSubjectFont} !important; }
-    .synthese-sheet table.synthese-subject-table th,
-    .synthese-sheet table.synthese-subject-table td { font-size: ${syntheseSubjectFont} !important; padding: 1.5px 2px !important; line-height: 1.1 !important; }
     .synthese-sheet .synthese-average-table td { padding: 1px !important; }
     .synthese-sheet .synthese-mini-table .synthese-average-table td { padding: 1px 2px !important; }
     .synthese-sheet textarea { height: 22px !important; min-height: 22px !important; }
-    .synthese-sheet .synthese-signatures { margin-top: ${syntheseFooterGap} !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .synthese-sheet .synthese-signatures { margin-top: 2px !important; page-break-inside: avoid !important; break-inside: avoid !important; }
     .synthese-sheet .synthese-signatures > div:nth-child(2) { gap: 2px !important; margin: 2px 0 !important; }
-    .synthese-sheet .synthese-signatures > div:last-child { gap: 4px !important; margin-top: ${syntheseFooterGap} !important; min-height: 0 !important; }
+    .synthese-sheet .synthese-signatures > div:last-child { gap: 4px !important; }
     .synthese-sheet .synthese-teacher-signature { min-height: 22px !important; padding: 1px !important; page-break-inside: avoid !important; break-inside: avoid !important; }
     .synthese-sheet .synthese-teacher-signature img { max-height: 14px !important; }
     .synthese-sheet .digital-signature-person { font-size: 6.5pt !important; }
     .synthese-sheet .digital-signature-ink { min-height: 8px !important; height: auto !important; margin: 0 auto !important; }
     .synthese-sheet .digital-signature-people { gap: 2px !important; }
-    .synthese-sheet .director-stamp-inline .blue-circular-stamp { width: ${syntheseStampSize} !important; height: ${syntheseStampSize} !important; min-width: ${syntheseStampSize} !important; min-height: ${syntheseStampSize} !important; }
+    .synthese-sheet .director-stamp-inline .blue-circular-stamp { width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; }
     .synthese-sheet .synthese-director-signature .digital-signature-stamp { max-height: 14px !important; }
     .synthese-sheet .synthese-average-distribution { padding: 2px !important; margin-bottom: 2px !important; page-break-inside: avoid !important; break-inside: avoid !important; }
     .synthese-sheet .synthese-difficulties { margin: 2px auto !important; page-break-inside: avoid !important; break-inside: avoid !important; }
@@ -218,7 +207,7 @@ export async function exportPDF(element, filename, options = {}) {
     .synthese-sheet .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 8px !important; }
     .synthese-sheet .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
     .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 8px !important; }
-    .synthese-sheet .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: ${syntheseStampSize} !important; height: ${syntheseStampSize} !important; min-width: ${syntheseStampSize} !important; min-height: ${syntheseStampSize} !important; }
+    .synthese-sheet .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; }
     .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 12px !important; }
     .bulletin-sheet { width: 100% !important; max-width: 100% !important; break-inside: avoid; page-break-after: always; }
     .bulletin-sheet:last-child { break-after: auto; page-break-after: auto; }
@@ -267,11 +256,6 @@ export function wirePDFExportButton(button, getElement, getFilename, options = {
 export function downloadWord(element, filename, title = 'Document', options = {}) {
   const clone = cloneForExport(element);
   const hasSyntheseSheet = element.matches('.synthese-sheet') || element.querySelector('.synthese-sheet');
-  const syntheseSubjectCount = element.querySelectorAll('.synthese-subject-table tbody tr').length;
-  const syntheseCompact = syntheseSubjectCount >= 11;
-  const syntheseSubjectFont = syntheseCompact ? '7px' : '7.5px';
-  const syntheseStampSize = syntheseCompact ? '56px' : '76px';
-  const syntheseFooterGap = syntheseCompact ? '2px' : '4px';
   const orientation = hasSyntheseSheet || options.orientation === 'landscape' ? 'landscape' : 'portrait';
   const pageSize = orientation === 'landscape' ? 'A4 landscape' : 'A4 portrait';
   const pageMargin = hasSyntheseSheet ? '7mm' : orientation === 'landscape' ? '10mm' : '12mm';
@@ -300,18 +284,10 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .synthese-sheet select.pai-decision { display: none !important; }
     .synthese-sheet select { border: none !important; background: transparent !important; }
     .synthese-sheet { font-size: 8pt !important; line-height: 1.1 !important; }
-    .synthese-sheet .synthese-header { height: auto !important; min-height: 0 !important; max-height: none !important; padding-bottom: 2mm !important; margin-bottom: 2mm !important; }
-    .synthese-sheet .synthese-title { margin: 3mm 0 2.5mm !important; line-height: 1.2 !important; }
-    .synthese-sheet .synthese-overview { margin-top: 1mm !important; }
     .synthese-sheet > div { margin-top: 4px !important; margin-bottom: 4px !important; }
     .synthese-sheet table:not(.synthese-average-table) { font-size: 8pt !important; }
     .synthese-sheet table:not(.synthese-average-table) th,
     .synthese-sheet table:not(.synthese-average-table) td { padding: 2px 3px !important; }
-    .synthese-sheet table.synthese-subject-table { font-size: ${syntheseSubjectFont} !important; }
-    .synthese-sheet table.synthese-subject-table th,
-    .synthese-sheet table.synthese-subject-table td { font-size: ${syntheseSubjectFont} !important; padding: 1.5px 2px !important; line-height: 1.1 !important; }
-    .synthese-sheet .synthese-signatures { margin-top: ${syntheseFooterGap} !important; }
-    .synthese-sheet .synthese-signatures > div:last-child { margin-top: ${syntheseFooterGap} !important; min-height: 0 !important; }
     .synthese-sheet .synthese-average-table td { padding: 3px 2px !important; }
     .synthese-sheet .synthese-mini-table .synthese-average-table td { padding: 4px 3px !important; }
     .synthese-sheet textarea { height: 38px !important; min-height: 38px !important; }
@@ -329,7 +305,7 @@ export function downloadWord(element, filename, title = 'Document', options = {}
     .digital-signature-ink { position: relative !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 148px !important; }
     .blue-circular-stamp { position: absolute !important; left: 50% !important; top: 50% !important; width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; transform: translate(-50%, -50%) !important; opacity: .92 !important; }
     .synthese-director-signature { display: inline-flex !important; align-items: center !important; gap: 8px !important; }
-    .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: ${syntheseStampSize} !important; height: ${syntheseStampSize} !important; min-width: ${syntheseStampSize} !important; min-height: ${syntheseStampSize} !important; }
+    .director-stamp-inline .blue-circular-stamp { position: static !important; left: auto !important; top: auto !important; transform: none !important; width: 118px !important; height: 118px !important; min-width: 118px !important; min-height: 118px !important; }
     .digital-signature-people { text-align: center !important; }
     .arret-mois > div:last-child { margin-top: 12px !important; gap: 12px !important; font-size: 12px !important; }
     .arret-mois > div:last-child > div { min-width: 0 !important; }

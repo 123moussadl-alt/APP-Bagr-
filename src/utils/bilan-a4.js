@@ -1,21 +1,21 @@
 import { esc } from './format.js';
 
 export const BILAN_FIXED_SHEET_CSS = `
-  @page { size: A4 landscape; margin: 0; }
+  @page { size: A4 portrait; margin: 0; }
   .fiche-synthese-preview {
     overflow-x: auto !important;
     background: #e2e8f0 !important;
     padding: 16px !important;
   }
   .fiche-synthese-a4 {
-    width: 297mm !important;
-    min-width: 297mm !important;
-    max-width: 297mm !important;
-    height: 210mm !important;
-    min-height: 210mm !important;
-    max-height: 210mm !important;
+    width: 210mm !important;
+    min-width: 210mm !important;
+    max-width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-height: 297mm !important;
     margin: 0 auto !important;
-    padding: 7mm !important;
+    padding: 10mm !important;
     box-sizing: border-box !important;
     background: #ffffff !important;
     color: #000000 !important;
@@ -30,13 +30,13 @@ export const BILAN_FIXED_SHEET_CSS = `
   #syntheseSheet.fiche-synthese-a4,
   #schoolTermSheet.fiche-synthese-a4 {
     display: flex !important;
-    width: 297mm !important;
-    min-width: 297mm !important;
-    max-width: 297mm !important;
-    height: 210mm !important;
-    min-height: 210mm !important;
-    max-height: 210mm !important;
-    padding: 7mm !important;
+    width: 210mm !important;
+    min-width: 210mm !important;
+    max-width: 210mm !important;
+    height: 297mm !important;
+    min-height: 297mm !important;
+    max-height: 297mm !important;
+    padding: 10mm !important;
     margin: 0 auto !important;
     box-sizing: border-box !important;
     flex-direction: column !important;
@@ -60,12 +60,12 @@ export const BILAN_FIXED_SHEET_CSS = `
     margin: 0 !important;
     padding: 0 !important;
     box-sizing: border-box !important;
-    grid-template-columns: minmax(0, 38fr) minmax(0, 62fr) !important;
-    column-gap: 2mm !important;
+    grid-template-columns: 81.57mm 103.37mm !important;
+    column-gap: 4mm !important;
     row-gap: 1.5mm !important;
     align-content: space-between !important;
     font-family: "Times New Roman", serif !important;
-    font-size: 8.5pt !important;
+    font-size: 11.5pt !important;
     font-weight: 700 !important;
     line-height: 1.15 !important;
   }
@@ -75,7 +75,7 @@ export const BILAN_FIXED_SHEET_CSS = `
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet th,
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet td,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet td {
-    font-size: 7pt !important;
+    font-size: 11.5pt !important;
     font-weight: 700 !important;
     line-height: 1.08 !important;
   }
@@ -85,7 +85,7 @@ export const BILAN_FIXED_SHEET_CSS = `
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table,
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-pai-panel table,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-pai-panel table {
-    font-size: 7pt !important;
+    font-size: 11.5pt !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child th,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child th,
@@ -99,22 +99,22 @@ export const BILAN_FIXED_SHEET_CSS = `
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-pai-panel th,
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-pai-panel td,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-pai-panel td {
-    font-size: 7pt !important;
+    font-size: 11.5pt !important;
     font-weight: 700 !important;
     line-height: 1.08 !important;
   }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table {
+  #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table,
+  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table {
     table-layout: fixed !important;
-    font-size: var(--synthese-subject-font, 7.5px) !important;
+    font-size: 10px !important;
   }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table th,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table th,
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table td,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table td {
-    font-size: var(--synthese-subject-font, 7.5px) !important;
-    padding: 1.5px 2px !important;
-    line-height: 1.1 !important;
+  #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+  #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td,
+  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td {
+    font-size: 10px !important;
+    padding: 2px 3px !important;
+    line-height: 1.08 !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-average-distribution .synthese-average-table td,
   #schoolTermSheet.fiche-synthese-a4 .synthese-average-distribution .synthese-average-table td {
@@ -134,63 +134,33 @@ export const BILAN_FIXED_SHEET_CSS = `
   #schoolTermSheet.fiche-synthese-a4 .synthese-header > div,
   #syntheseSheet.fiche-synthese-a4 .synthese-header strong,
   #schoolTermSheet.fiche-synthese-a4 .synthese-header strong {
-    font-size: 11pt !important;
+    font-size: 14pt !important;
     font-weight: 700 !important;
-  }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-header,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-header {
-    height: auto !important;
-    min-height: 0 !important;
-    max-height: none !important;
-    padding-bottom: 1.5mm !important;
-    margin-bottom: 1.5mm !important;
-    align-items: flex-start !important;
-    line-height: 1.25 !important;
-  }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-title,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-title {
-    margin: 1.5mm 0 1.5mm !important;
-    line-height: 1.2 !important;
-  }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview {
-    margin-top: 1mm !important;
-  }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child > div:first-child,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:first-child > div:first-child {
-    margin-top: 3mm !important;
-  }
-  #syntheseSheet.fiche-synthese-a4 .synthese-sheet .director-stamp-inline .blue-circular-stamp,
-  #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .director-stamp-inline .blue-circular-stamp {
-    width: var(--synthese-stamp-size, 76px) !important;
-    height: var(--synthese-stamp-size, 76px) !important;
-    min-width: var(--synthese-stamp-size, 76px) !important;
-    min-height: var(--synthese-stamp-size, 76px) !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-title strong,
   #schoolTermSheet.fiche-synthese-a4 .synthese-title strong {
-    font-size: 13pt !important;
+    font-size: 15pt !important;
     font-weight: 700 !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-overview > div:nth-child(2) > div:first-child,
   #schoolTermSheet.fiche-synthese-a4 .synthese-overview > div:nth-child(2) > div:first-child,
   #syntheseSheet.fiche-synthese-a4 .synthese-signatures > div:first-child,
   #schoolTermSheet.fiche-synthese-a4 .synthese-signatures > div:first-child {
-    font-size: 11pt !important;
+    font-size: 14pt !important;
     font-weight: 700 !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-signatures > div:nth-child(2),
   #schoolTermSheet.fiche-synthese-a4 .synthese-signatures > div:nth-child(2),
   #syntheseSheet.fiche-synthese-a4 .synthese-signatures > div:nth-child(2) .synthese-teacher-signature > div:first-child,
   #schoolTermSheet.fiche-synthese-a4 .synthese-signatures > div:nth-child(2) .synthese-teacher-signature > div:first-child {
-    font-size: 8.5pt !important;
+    font-size: 11.5pt !important;
     font-weight: 700 !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-average-distribution > div:first-child,
   #schoolTermSheet.fiche-synthese-a4 .synthese-average-distribution > div:first-child,
   #syntheseSheet.fiche-synthese-a4 .synthese-pai-panel > div:first-child,
   #schoolTermSheet.fiche-synthese-a4 .synthese-pai-panel > div:first-child {
-    font-size: 9pt !important;
+    font-size: 12.5pt !important;
     font-weight: 700 !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-mini-table tr:first-child td,
@@ -230,8 +200,8 @@ export const BILAN_FIXED_SHEET_CSS = `
     display: flex !important;
     justify-content: space-between !important;
     gap: 8mm !important;
-    margin-top: var(--synthese-footer-gap, 4px) !important;
-    min-height: 0 !important;
+    margin-top: 10px !important;
+    min-height: 65px !important;
   }
   #syntheseSheet .synthese-signatures > div:last-child > div,
   #schoolTermSheet .synthese-signatures > div:last-child > div {
@@ -243,45 +213,36 @@ export const BILAN_FIXED_SHEET_CSS = `
   #syntheseSheet .synthese-director-signature strong,
   #schoolTermSheet .synthese-signatures > div:last-child .digital-signature-person,
   #schoolTermSheet .synthese-director-signature strong {
-    font-size: 8.5pt !important;
+    font-size: 11pt !important;
   }
   @media print {
     #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-header,
     #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-header {
-      height: auto !important;
-      min-height: 0 !important;
-      max-height: none !important;
-      padding-bottom: 2mm !important;
-      margin-bottom: 2mm !important;
+      height: 55px !important;
+      min-height: 55px !important;
+      max-height: 55px !important;
     }
-    #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table,
-    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table {
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table {
       table-layout: fixed !important;
       width: 100% !important;
-      font-size: var(--synthese-subject-font, 7.5px) !important;
+      font-size: 7.5px !important;
     }
-    #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table th,
-    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table th,
-    #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table td,
-    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview table.synthese-subject-table td {
-      font-size: var(--synthese-subject-font, 7.5px) !important;
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td {
+      font-size: 7.5px !important;
       line-height: 1.1 !important;
       padding: 1.5px 2px !important;
     }
     #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-signatures,
     #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-signatures {
-      margin-top: var(--synthese-footer-gap, 4px) !important;
-    }
-    #syntheseSheet.fiche-synthese-a4 .synthese-sheet .director-stamp-inline .blue-circular-stamp,
-    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .director-stamp-inline .blue-circular-stamp {
-      width: var(--synthese-stamp-size, 76px) !important;
-      height: var(--synthese-stamp-size, 76px) !important;
-      min-width: var(--synthese-stamp-size, 76px) !important;
-      min-height: var(--synthese-stamp-size, 76px) !important;
+      margin-top: 6px !important;
     }
     html, body {
-      width: 297mm !important;
-      height: 210mm !important;
+      width: 210mm !important;
+      height: 297mm !important;
       margin: 0 !important;
       padding: 0 !important;
       overflow: hidden !important;
@@ -292,8 +253,8 @@ export const BILAN_FIXED_SHEET_CSS = `
     .fiche-synthese-a4,
     .fiche-synthese-a4 * { visibility: visible !important; }
     .fiche-synthese-preview {
-      width: 297mm !important;
-      height: 210mm !important;
+      width: 210mm !important;
+      height: 297mm !important;
       margin: 0 !important;
       padding: 0 !important;
       overflow: visible !important;
@@ -349,8 +310,8 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
         <meta charset="utf-8">
         <title>${esc(title)}</title>
         <style>
-          @page { size: A4 landscape; margin: 0; }
-          html, body { width: 297mm; height: 210mm; margin: 0; padding: 0; background: #fff; }
+          @page { size: A4 portrait; margin: 0; }
+          html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; background: #fff; }
           body { overflow: hidden; }
         </style>
       </head>
