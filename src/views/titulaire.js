@@ -119,7 +119,7 @@ export function renderTitulaire(state, render, supabase) {
           <button class="nav-item" data-view="annuel">📊 Moyenne annuelle</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition fin d'année</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
-          <button class="nav-item" data-view="examblanc" id="navExamBlanc" style="display:none">📝 Noter un examen blanc</button>
+          <button class="nav-item" data-view="examblanc" id="navExamBlanc">📝 Noter un examen blanc</button>
           <button class="nav-item" data-view="export">📊 Exports</button>
         </nav>
         <div class="role-footer">
@@ -166,6 +166,7 @@ export function setupTitulaire(container, state, render, supabase) {
   );
   let currentStudents = [];
   let examSession = null;
+  let examClassId = null;
   let examStudents = [];
   let examSubjects = [];
   let examNotes = [];
@@ -431,18 +432,12 @@ export function setupTitulaire(container, state, render, supabase) {
     }
   }
 
-  function updateExamBlancNav(classRef = null) {
+  function updateExamBlancNav() {
     const navExam = container.querySelector('#navExamBlanc');
     if (!navExam) return;
-    const className = classRef?.name || classRef?.level || classRef?.niveau || myClassLevel || state.profile?.classe_nom || state.profile?.classe_tenue || '';
-    const eligible = isMockExamEligibleClass(className);
-    navExam.style.display = eligible ? '' : 'none';
-    navExam.disabled = !eligible;
-    if (!eligible && activeView === 'examblanc') {
-      activeView = 'maclasse';
-      navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'maclasse'));
-      renderSubView('maclasse');
-    }
+    // Tous les enseignants de l'école peuvent noter un examen blanc (CM1/CM2).
+    navExam.style.display = '';
+    navExam.disabled = false;
   }
 
   async function renderMaClasse() {
@@ -4392,29 +4387,40 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function renderExamBlanc() {
-    const cls = await getMyClass();
-    if (!cls) return renderClassSetup();
-    myClassLevel = cls.level || cls.niveau || cls.name || null;
-    updateExamBlancNav(cls);
-    if (!isMockExamEligibleClass(cls.name || cls.level || cls.niveau)) {
-      activeView = 'maclasse';
-      navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'maclasse'));
-      await renderSubView('maclasse');
+    const { classes } = await loadSchoolClasses();
+    const cmClasses = (classes || []).filter(cls => isMockExamEligibleClass(cls.name || cls.level || cls.niveau));
+    updateExamBlancNav();
+    if (!cmClasses.length) {
+      viewContainer.innerHTML = `<div class="card">
+        <h3 style="margin-top:0">📝 Noter un examen blanc</h3>
+        <p style="color:#b45309;margin:0">Aucune classe CM1 ou CM2 n'est enregistrée dans votre école. Créez d'abord ces classes depuis la section « Classes ».</p>
+      </div>`;
       return;
     }
+
+    const ownClass = await getMyClass().catch(() => null);
+    if (!examClassId || !cmClasses.some(cls => String(cls.id) === String(examClassId))) {
+      const ownEligible = ownClass && cmClasses.find(cls => String(cls.id) === String(ownClass.id));
+      examClassId = String((ownEligible || cmClasses[0]).id);
+    }
+    const cls = cmClasses.find(item => String(item.id) === String(examClassId)) || cmClasses[0];
+    examClassId = String(cls.id);
+    if (examSession && String(examSession.class_id) !== String(cls.id)) examSession = null;
     currentClass = cls;
+    myClassLevel = cls.level || cls.niveau || cls.name || null;
+
     const selectedNum = String(examSession?._examNumber || examNumberFromExam(examSession) || 1);
     const selectedScope = examLevelLabel(examSession?.niveau || 'Niveau École');
 
     viewContainer.innerHTML = `
       <div class="card">
-        <h3 style="margin-top:0">📝 Noter un examen blanc - ${esc(formatClassName(cls))}</h3>
-        <p style="margin:0 0 12px;color:#475569;font-size:14px">Sélectionnez l'examen blanc, choisissez une seule matière, puis saisissez les notes des candidats. La sauvegarde met à jour immédiatement le relevé, les rangs et la fiche synthèse.</p>
+        <h3 style="margin-top:0">📝 Noter un examen blanc — ${esc(formatClassName(cls))}</h3>
+        <p style="margin:0 0 12px;color:#475569;font-size:14px">Tous les enseignants de l'école peuvent choisir la classe CM1 ou CM2, l'examen blanc et le niveau, puis saisir les notes des candidats. La sauvegarde met à jour immédiatement le relevé, les rangs et la fiche synthèse.</p>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:160px">
-            <label>Classe</label>
-            <select id="examClassSelect" disabled>
-              <option value="${esc(cls.id)}" selected>${esc(formatClassName(cls))}</option>
+          <div class="form-group" style="margin:0;min-width:200px">
+            <label for="examClassSelect">Classe (CM1 / CM2)</label>
+            <select id="examClassSelect">
+              ${cmClasses.map(item => `<option value="${esc(item.id)}"${String(item.id) === String(cls.id) ? ' selected' : ''}>${esc(formatClassName(item))}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="margin:0;min-width:180px">
@@ -4440,13 +4446,27 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       <div id="examBlancArea" style="margin-top:16px"></div>
     `;
 
+    const classSelect = viewContainer.querySelector('#examClassSelect');
+    classSelect?.addEventListener('change', event => {
+      examClassId = event.target.value || null;
+      examSession = null;
+      examSubjectId = null;
+      examStudents = [];
+      examSubjects = [];
+      examNotes = [];
+      examSportRows = [];
+      examSportRecords = {};
+      examSportSubjectId = null;
+      renderExamBlanc();
+    });
+
     const area = viewContainer.querySelector('#examBlancArea');
     if (examSession) {
       await renderExamBlancSession(area, cls);
     } else {
       area.innerHTML = `<div class="card"><p style="color:#64748b;margin:0">${examSportTab === 'sport'
         ? "Créez/Ouvrez d'abord un examen blanc pour saisir l'épreuve de sport."
-        : "Choisissez la classe, le numéro de l'examen blanc et le niveau, puis cliquez sur « Créer / Ouvrir l'examen blanc »."}</p></div>`;
+        : "Choisissez le numéro et le niveau, puis cliquez sur « Créer / Ouvrir l'examen blanc »."}</p></div>`;
     }
   }
 
@@ -4507,6 +4527,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     });
     const sessionLabel = examSessionLabel(examSession);
     const niveauLabel = examLevelLabel(examSession.niveau);
+    const syntheseHtml = renderExamSyntheseHTML(await examSyntheseContext(cls));
 
     area.innerHTML = `
       <div class="card">
@@ -4517,8 +4538,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           </div>
           <div class="top-actions">
             <button type="button" class="btn secondary" data-action="exam-synthese-preview">📊 Fiche Synthèse</button>
-            <button type="button" class="btn secondary" data-action="exam-synthese-pdf">🖨️ Exporter en PDF</button>
-            <button type="button" class="btn secondary" data-action="exam-synthese-xlsx">📥 Exporter Excel</button>
+            <button type="button" class="btn secondary" data-action="exam-synthese-pdf">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" data-action="exam-synthese-xlsx">📥 Exporter en Excel</button>
           </div>
         </div>
 
@@ -4533,6 +4554,27 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           </div>
           <button type="button" class="btn" data-action="exam-save-notes" id="examSaveNotesBtn">💾 Enregistrer les notes</button>
           <div id="examSaveStatus" role="status" aria-live="polite" style="font-size:12px;color:#64748b;min-height:18px"></div>
+        </div>
+
+        <form id="examSubjectForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+          <div class="form-group" style="margin:0;min-width:180px">
+            <label for="examSubjectName">Ajouter une matière</label>
+            <input id="examSubjectName" type="text" required placeholder="Nom de la matière">
+          </div>
+          <div class="form-group" style="margin:0;width:105px">
+            <label for="examSubjectMax">Barème</label>
+            <input id="examSubjectMax" type="number" min="1" step="0.5" value="10" required>
+          </div>
+          <div class="form-group" style="margin:0;width:105px">
+            <label for="examSubjectCoef">Coefficient</label>
+            <input id="examSubjectCoef" type="number" min="0.5" step="0.5" value="1">
+          </div>
+          <button type="submit" class="btn secondary">＋ Ajouter matière</button>
+        </form>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          ${examSubjects.length
+            ? examSubjects.map(subject => `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#f8fafc;font-size:13px">${esc(subject.name)} (/${esc(subject.max)})<button type="button" data-action="exam-remove-subject" data-id="${esc(subject.id)}" title="Supprimer cette matière" style="border:none;background:none;color:#dc2626;font-weight:700;cursor:pointer;padding:0 2px;line-height:1">✕</button></span>`).join('')
+            : '<span style="color:#64748b;font-size:13px">Aucune matière. Ajoutez-en une ci-dessus.</span>'}
         </div>
 
         <h4 style="margin:16px 0 6px;font-size:15px">📝 Saisie — <span id="examEntryLabel">${selected ? esc(selected.name) + ' (/ ' + esc(selected.max) + ')' : ''}</span></h4>
@@ -4553,7 +4595,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
         <h4 style="margin:22px 0 6px;font-size:15px">📊 Fiche Synthèse — Examen Blanc</h4>
         <div id="examSyntheseHost" class="table-wrap">
-          ${renderExamSyntheseHTML(examSyntheseContext(cls))}
+          ${syntheseHtml}
         </div>
       </div>
     `;
@@ -4566,6 +4608,59 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         renderExamBlanc();
       });
     }
+
+    const subjectForm = area.querySelector('#examSubjectForm');
+    if (subjectForm) {
+      subjectForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const name = (area.querySelector('#examSubjectName')?.value || '').trim();
+        const max = Number(area.querySelector('#examSubjectMax')?.value) || 10;
+        const coef = Number(area.querySelector('#examSubjectCoef')?.value) || 1;
+        if (!name) return;
+        let existing = null;
+        try {
+          existing = await findClassSubjectByName(cls.id, name);
+        } catch (error) {
+          alert(`Impossible de vérifier les matières existantes : ${error && error.message ? error.message : String(error)}`);
+          return;
+        }
+        if (existing) {
+          showToast('Cette matière existe déjà pour la classe.');
+          return;
+        }
+        const { error } = await supabase.from('matieres').insert({
+          class_id: cls.id,
+          ecole_id: cls.school_id || null,
+          nom: name,
+          bareme: max,
+          coefficient: coef
+        });
+        if (error) {
+          alert(`Impossible d'ajouter la matière : ${error.message}`);
+          return;
+        }
+        try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
+        showToast('Matière ajoutée : ' + name + '.');
+        await renderExamBlanc();
+      });
+    }
+    area.querySelectorAll('[data-action="exam-remove-subject"]').forEach(removeBtn => {
+      removeBtn.addEventListener('click', async () => {
+        const subjectId = removeBtn.dataset.id;
+        const subject = examSubjects.find(item => String(item.id) === String(subjectId));
+        if (!subject) return;
+        if (!confirm(`Supprimer la matière « ${subject.name} » ? Les notes associées seront également supprimées.`)) return;
+        const { error } = await supabase.from('matieres').delete().eq('id', subjectId);
+        if (error) {
+          alert(`Impossible de supprimer la matière : ${error.message}`);
+          return;
+        }
+        try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
+        if (String(examSubjectId) === String(subjectId)) examSubjectId = null;
+        showToast('Matière supprimée.');
+        await renderExamBlanc();
+      });
+    });
 
     (notesRes.data || []).forEach(note => {
       if (note.eleve_id == null || note.matiere_id == null) return;
@@ -4601,6 +4696,21 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   async function examSyntheseContext(cls) {
     const rows = currentExamRows();
     const director = await examDirectorContext(cls);
+    let teacherSigners = [];
+    if (cls?.id) {
+      const { data: links } = await fetchClassTeacherProfiles(supabase, cls.id, cls).catch(() => ({ data: [] }));
+      teacherSigners = (links || [])
+        .map(link => link.profiles)
+        .filter(person => person && person.full_name)
+        .map(person => ({ ...person, name: person.full_name, signature_url: signatureUrlForProfile(person) || '' }));
+    }
+    if (!teacherSigners.length && titularSigners.length) {
+      teacherSigners = titularSigners.map(person => ({ ...person, name: person.full_name, signature_url: signatureUrlForProfile(person) || '' }));
+    }
+    if (!teacherSigners.length && actualProfile.full_name) {
+      teacherSigners = [{ ...actualProfile, name: actualProfile.full_name, signature_url: signatureUrlForProfile(actualProfile) || '' }];
+    }
+    const titulaireName = teacherSigners.map(person => person.full_name || person.name).filter(Boolean).join(', ');
     return {
       rows,
       subjects: examSubjects,
@@ -4610,9 +4720,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       examNumber: examSession ? examNumberFromExam(examSession) : 1,
       schoolName: state.profile ? (state.profile.ecole_nom || state.profile.schoolName || 'CEB de Bagré') : 'CEB de Bagré',
       activeSchoolYear: state.activeSchoolYear || cls?.year || '',
-      titulaireName: actualProfile.full_name || '',
-      titulaireSignature: signatureUrlForProfile(actualProfile) || '',
-      teacherSigners: [{ name: actualProfile.full_name || '', signature_url: signatureUrlForProfile(actualProfile) || '' }],
+      titulaireName,
+      titulaireSignature: teacherSigners[0]?.signature_url || '',
+      teacherSigners,
       ...director
     };
   }
@@ -5712,16 +5822,20 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const niveau = examLevelLabel((viewContainer.querySelector('#examLevel')?.value || 'Niveau École').trim());
     const examNumber = parseInt(viewContainer.querySelector('#examNumberSelect')?.value || '1', 10) || 1;
     const sessionLabel = examNumberLabel(examNumber);
-    const cls = await getMyClass();
-    if (!cls) { alert('Aucune classe assignée.'); return; }
+    const selectedClassId = viewContainer.querySelector('#examClassSelect')?.value || examClassId || null;
+    let cls = currentClass;
+    if (selectedClassId && (!cls || String(cls.id) !== String(selectedClassId))) {
+      const { data } = await supabase.from('classes').select('*').eq('id', selectedClassId).maybeSingle();
+      cls = data || null;
+    }
+    if (!cls) cls = await getMyClass();
+    if (!cls) { alert('Aucune classe disponible pour cet examen blanc.'); return; }
     if (!isMockExamEligibleClass(cls.name || cls.level || cls.niveau)) {
-      alert('Les examens blancs sont réservés aux classes CM1 et CM2.');
-      activeView = 'maclasse';
-      updateExamBlancNav(cls);
-      navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'maclasse'));
-      await renderSubView('maclasse');
+      alert("L'examen blanc est réservé aux classes CM1 et CM2.");
       return;
     }
+    examClassId = String(cls.id);
+    currentClass = cls;
 
     const { data: existing, error: existingError } = await supabase
       .from('exam_blancs')
@@ -6005,8 +6119,6 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'exam-tab') { examSportTab = btn.dataset.tab || 'notes'; renderExamBlanc(); }
     else if (action === 'exam-save-notes') saveExamNotes();
     else if (action === 'exam-synthese-preview') openExamBlancPreview();
-    else if (action === 'exam-synthese-pdf') handleExamSyntheseExport('pdf');
-    else if (action === 'exam-synthese-xlsx') handleExamSyntheseExport('xlsx');
     else if (action === 'exam-synthese-pdf') handleExamSyntheseExport('pdf');
     else if (action === 'exam-synthese-xlsx') handleExamSyntheseExport('xlsx');
     else if (action === 'exam-synthese-csv') exportExamSyntheseCSV();

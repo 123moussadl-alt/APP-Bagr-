@@ -1749,9 +1749,10 @@ export function setupDirecteur(container, state, render, supabase) {
         activeSchoolYear: state.activeSchoolYear || classe.year || '',
         titulaireName: classe.titulaire_nom || '',
         titulaireSignature: '',
-        directeurName: state.profile ? state.profile.full_name : '',
-        directeurSignature: state.profile ? (state.profile.signature_url || '') : '',
-        directorStampSVG: ''
+        directorName: state.profile ? state.profile.full_name : '',
+        directorSignature: state.profile ? (state.profile.signature_url || '') : '',
+        directorStampSVG: '',
+        teacherSigners: classe.titulaire_nom ? [{ name: classe.titulaire_nom, signature_url: '' }] : []
       };
       target.innerHTML = `
         <div class="card">
@@ -1759,8 +1760,8 @@ export function setupDirecteur(container, state, render, supabase) {
             <h3 style="margin:0">${esc(examNumberLabel(examNumberFromExam(exam)))} — ${esc(formatClassName(classe))} (${esc(examLevelLabel(exam.niveau))})</h3>
             <div class="top-actions">
               <button type="button" class="btn secondary" data-action="dir-exam-preview">📊 Fiche Synthèse</button>
-              <button type="button" class="btn secondary" data-action="dir-exam-export-pdf">🖨️ Exporter en PDF</button>
-              <button type="button" class="btn secondary" data-action="dir-exam-export-xlsx">📥 Exporter Excel</button>
+              <button type="button" class="btn secondary" data-action="dir-exam-export-pdf">📄 Exporter en PDF</button>
+              <button type="button" class="btn secondary" data-action="dir-exam-export-xlsx">📥 Exporter en Excel</button>
             </div>
           </div>
           <div id="dirExamDraftBanner" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#ecfeff;border:1px solid #67e8f9;color:#155e75;font-size:13px"></div>
@@ -1812,7 +1813,7 @@ export function setupDirecteur(container, state, render, supabase) {
       target.querySelector('[data-action="dir-exam-save-notes"]')?.addEventListener('click', () => saveDirExamNotes(exam, classId));
       const buildDirExamContext = async () => {
         const directorCtx = await directorStampContext(supabase, { schoolId: classe.school_id || schoolId(), name: state.profile?.full_name || '', schoolName: state.profile?.ecole_nom || stampSchoolName || 'CEB de Bagré' });
-        return { ...context, examNumber: examNumberFromExam(exam), activeSchoolYear: state.activeSchoolYear || classe.year || '', directeurName: directorCtx.profile?.full_name || state.profile?.full_name || '', directeurSignature: directorCtx.signatureUrl || state.profile?.signature_url || '', directorStampSVG: directorCtx.stampHTML || '', teacherSigners: (context.titulaireName || classe.titulaire_nom) ? [{ name: context.titulaireName || classe.titulaire_nom || '', signature_url: context.titulaireSignature || '' }] : [] };
+        return { ...context, examNumber: examNumberFromExam(exam), activeSchoolYear: state.activeSchoolYear || classe.year || '', directorName: directorCtx.profile?.full_name || state.profile?.full_name || '', directorSignature: directorCtx.signatureUrl || state.profile?.signature_url || '', directorStampSVG: directorCtx.stampHTML || '', teacherSigners: (context.titulaireName || classe.titulaire_nom) ? [{ name: context.titulaireName || classe.titulaire_nom || '', signature_url: context.titulaireSignature || '' }] : [] };
       };
       const previewBtn = target.querySelector('[data-action="dir-exam-preview"]');
       if (previewBtn) previewBtn.addEventListener('click', async () => { const ctx = await buildDirExamContext(); const html = renderExamSyntheseHTML(ctx); const host=target.querySelector('#dirExamSyntheseHost'); if(host) host.innerHTML=html; openPreview({ title: examBilanTitle(examNumberFromExam(exam), exam.niveau), html, onPrint: () => window.print() }); });
