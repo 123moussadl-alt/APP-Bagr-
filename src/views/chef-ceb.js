@@ -3,7 +3,7 @@ import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents, studentFullName } from '../utils/students.js';
 import { downloadXLSX, exportPDF, printPage } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
-import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
+import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading } from '../utils/bilan-a4.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts, agentMonths } from '../utils/agents.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
@@ -157,8 +157,8 @@ export function setupChefCEB(container, state, render, supabase) {
               </select>
             </div>
             <button type="button" class="btn" id="chefSynPreviewBtn">👁 Aperçu</button>
-            <button type="button" class="btn secondary" id="chefSynPrintBtn">🖨️ Imprimer / PDF A4</button>
-            <button type="button" class="btn secondary" id="chefSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+            <button type="button" class="btn secondary" id="chefSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="chefSynExcelBtn">📥 Exporter en Excel</button>
           </div>
           ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
         </div>
@@ -170,7 +170,7 @@ export function setupChefCEB(container, state, render, supabase) {
         scopeKey,
         commentScopeKey,
         getRenderArgs: () => renderArgs,
-        printBtn: viewContainer.querySelector('#chefSynPrintBtn'),
+        pdfBtn: viewContainer.querySelector('#chefSynPdfBtn'),
         excelBtn: viewContainer.querySelector('#chefSynExcelBtn'),
         previewBtn: viewContainer.querySelector('#chefSynPreviewBtn'),
         filenameBase: `tableau_synoptique_${String(schoolData.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
@@ -268,7 +268,7 @@ export function setupChefCEB(container, state, render, supabase) {
       const director = directorContext?.profile;
       const directorStampSVG = directorContext?.stampHTML || '';
       currentFiche = { schoolName, cls, students, subjects, notes, term, pai, teachers, effectifs };
-      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="fiche-print">🖨️ Imprimer / PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: directorContext?.signatureUrl || (director ? signatureUrlForProfile(director) : ''), directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;
+      target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📥 Exporter en Excel</button><button class="btn secondary" data-action="fiche-print">📄 Exporter en PDF</button></div>${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: directorContext?.signatureUrl || (director ? signatureUrlForProfile(director) : ''), directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;
       centerBilanClassHeading(target);
       wireEffectifsInputs({
         container: target,
@@ -367,12 +367,12 @@ export function setupChefCEB(container, state, render, supabase) {
   function renderDailyRegister(target, ctx) {
     const info = monthInfo(), config = ctx.configs.find(row => row.mois === selectedMonth) || {}, dates = (config.jours_valides?.length ? config.jours_valides : (config.jours_pointes?.length ? config.jours_pointes : weekdays(info))).slice(0, 31), absent = new Set(ctx.presences.filter(row => row.statut === 'A').map(row => `${row.eleve_id}|${row.date_jour}`)), students = ctx.students.filter(row => row.status !== 'A');
     currentRegister = { mode: 'daily', ctx, dates, absent };
-    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="register-print">🖨️ Imprimer / PDF</button></div><section class="monthly-register-sheet"><h3 style="margin-top:0">📋 Registre d'appel journalier — ${esc(selectedMonth)}</h3><p><strong>École :</strong> ${esc(ctx.schoolName)} &nbsp; <strong>Classe :</strong> ${esc(formatClassName(ctx.cls))}</p><div class="table-wrap" style="overflow-x:auto"><table style="min-width:${Math.max(900, 260 + dates.length * 42)}px"><thead><tr><th rowspan="2">N°</th><th rowspan="2">Nom et Prénom(s)</th><th rowspan="2">Sexe</th><th colspan="${dates.length}">Jours pointés</th><th rowspan="2">Abs.</th></tr><tr>${dates.map(d => `<th>${esc(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${students.map((student, index) => { const count = dates.filter(d => absent.has(`${student.id}|${d}`)).length, female = String(student.gender || '').toUpperCase() === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${index + 1}</td><td>${esc(studentFullName(student))}</td><td>${esc(student.gender || '—')}</td>${dates.map(d => `<td style="text-align:center;color:${absent.has(`${student.id}|${d}`) ? '#dc2626' : '#16a34a'};font-weight:700">${absent.has(`${student.id}|${d}`) ? 'A' : 'P'}</td>`).join('')}<td style="text-align:center;color:#dc2626;font-weight:700">${count}</td></tr>`; }).join('') || `<tr><td colspan="${dates.length + 4}">Aucun élève enregistré.</td></tr>`}</tbody></table></div><p style="margin-bottom:0;color:#64748b">P = Présent · A = Absent. Consultation en lecture seule.</p></section>`;
+    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📥 Exporter en Excel</button><button class="btn secondary" data-action="register-print">📄 Exporter en PDF</button></div><section class="monthly-register-sheet"><h3 style="margin-top:0">📋 Registre d'appel journalier — ${esc(selectedMonth)}</h3><p><strong>École :</strong> ${esc(ctx.schoolName)} &nbsp; <strong>Classe :</strong> ${esc(formatClassName(ctx.cls))}</p><div class="table-wrap" style="overflow-x:auto"><table style="min-width:${Math.max(900, 260 + dates.length * 42)}px"><thead><tr><th rowspan="2">N°</th><th rowspan="2">Nom et Prénom(s)</th><th rowspan="2">Sexe</th><th colspan="${dates.length}">Jours pointés</th><th rowspan="2">Abs.</th></tr><tr>${dates.map(d => `<th>${esc(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${students.map((student, index) => { const count = dates.filter(d => absent.has(`${student.id}|${d}`)).length, female = String(student.gender || '').toUpperCase() === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${index + 1}</td><td>${esc(studentFullName(student))}</td><td>${esc(student.gender || '—')}</td>${dates.map(d => `<td style="text-align:center;color:${absent.has(`${student.id}|${d}`) ? '#dc2626' : '#16a34a'};font-weight:700">${absent.has(`${student.id}|${d}`) ? 'A' : 'P'}</td>`).join('')}<td style="text-align:center;color:#dc2626;font-weight:700">${count}</td></tr>`; }).join('') || `<tr><td colspan="${dates.length + 4}">Aucun élève enregistré.</td></tr>`}</tbody></table></div><p style="margin-bottom:0;color:#64748b">P = Présent · A = Absent. Consultation en lecture seule.</p></section>`;
   }
   function renderMonthlyRegister(target, ctx) {
     const info = monthInfo(), byMonth = Object.fromEntries(ctx.configs.map(row => [row.mois, row])), config = byMonth[selectedMonth] || {}, data = computeFicheArretMensuel(ctx.students, ctx.presences, info, config.jours_valides || config.jours_pointes || []), year = info.year - (info.month >= 9 ? 0 : 1), rows = computeMonthlyRegister(ctx.students, ctx.presences, year, Object.fromEntries(REGISTER_MONTHS.map(m => [m, byMonth[m]?.jours_valides || byMonth[m]?.jours_pointes || []]))).filter(row => row.name === selectedMonth), directorStamp = config.visa_directeur_nom ? { date: config.visa_directeur_date || '', nom: config.visa_directeur_nom, signatureUrl: config.visa_directeur_signature || '' } : null, encadreurStamp = config.visa_encadreur_nom ? { date: config.visa_encadreur_date || '', nom: config.visa_encadreur_nom, signatureUrl: config.visa_encadreur_signature || '' } : null;
     currentRegister = { mode: 'monthly', ctx, data, rows };
-    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="register-print">🖨️ Imprimer / PDF</button></div><div class="portrait-sheet">${renderFicheArretMensuelHTML({ schoolName: ctx.schoolName, className: formatClassName(ctx.cls), monthName: selectedMonth, data, teacherNames: ctx.teachers.map(p => p.full_name), teacherSigners: ctx.teachers, visaDirecteur: config.visa_directeur || '', visaDirecteurSignatureProfile: ctx.director && profileMatchesVisa(config.visa_directeur || '', ctx.director) ? ctx.director : null, showVisaButton: false, onVisaLabel: '', directorStamp, cebStampSVG: chefStamp, cebSignatureUrl: signatureUrlForProfile(actualProfile), cebName: actualProfile.full_name || '' })}</div><section class="monthly-register-sheet" style="margin-top:16px"><h3>Visa du Directeur et de l'Encadreur — ${esc(selectedMonth)}</h3>${renderMonthlyRegisterTable(rows, { visaDirecteurByMonth: { [selectedMonth]: config.visa_directeur || '' }, visaEncadreurByMonth: { [selectedMonth]: config.visa_encadreur || '' }, visaDirectorStamps: { [selectedMonth]: directorStamp }, visaEncadreurStamps: { [selectedMonth]: encadreurStamp } })}</section>`;
+    target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📥 Exporter en Excel</button><button class="btn secondary" data-action="register-print">📄 Exporter en PDF</button></div><div class="portrait-sheet">${renderFicheArretMensuelHTML({ schoolName: ctx.schoolName, className: formatClassName(ctx.cls), monthName: selectedMonth, data, teacherNames: ctx.teachers.map(p => p.full_name), teacherSigners: ctx.teachers, visaDirecteur: config.visa_directeur || '', visaDirecteurSignatureProfile: ctx.director && profileMatchesVisa(config.visa_directeur || '', ctx.director) ? ctx.director : null, showVisaButton: false, onVisaLabel: '', directorStamp, cebStampSVG: chefStamp, cebSignatureUrl: signatureUrlForProfile(actualProfile), cebName: actualProfile.full_name || '' })}</div><section class="monthly-register-sheet" style="margin-top:16px"><h3>Visa du Directeur et de l'Encadreur — ${esc(selectedMonth)}</h3>${renderMonthlyRegisterTable(rows, { visaDirecteurByMonth: { [selectedMonth]: config.visa_directeur || '' }, visaEncadreurByMonth: { [selectedMonth]: config.visa_encadreur || '' }, visaDirectorStamps: { [selectedMonth]: directorStamp }, visaEncadreurStamps: { [selectedMonth]: encadreurStamp } })}</section>`;
   }
 
   function exportRegisterExcel() {
@@ -897,10 +897,16 @@ export function setupChefCEB(container, state, render, supabase) {
     if (!button) return;
     try {
       const action = button.dataset.action;
-      if (action === 'fiche-print') openBilanTrimestrielPrintWindow(viewContainer.querySelector('#chefFicheSheet'), `Fiche Synthèse Trimestrielle T${selectedTerm}`);
+      if (action === 'fiche-print') {
+        const sheet = viewContainer.querySelector('#chefFicheSheet');
+        if (sheet) await exportPDF(sheet, `fiche_synthese_T${selectedTerm}.pdf`, { orientation: 'portrait', format: 'a4', margin: 5 });
+      }
       else if (action === 'fiche-excel') exportFicheExcel();
       else if (action === 'register-mode') { registerMode = button.dataset.mode === 'monthly' ? 'monthly' : 'daily'; await renderRegistres(); }
-      else if (action === 'register-print') printSheet('#chefRegisterSheet', registerMode === 'daily' ? "Registre d'appel journalier" : "Fiche d'arrêt mensuel");
+      else if (action === 'register-print') {
+        const sheet = viewContainer.querySelector('#chefRegisterSheet');
+        if (sheet) await exportPDF(sheet, registerMode === 'daily' ? 'registre_appel_journalier.pdf' : 'fiche_arret_mensuel.pdf');
+      }
       else if (action === 'register-excel') exportRegisterExcel();
       else if (action === 'agents-excel') exportAgentsExcel();
       else if (action === 'agents-print') printSheet('#agentsSheet', 'Liste de tous les agents de la CEB');

@@ -394,3 +394,75 @@ export function annualBulletinCSVRows(rows, className) {
     ])
   ];
 }
+
+/**
+ * Lignes Excel des bulletins trimestriels (mêmes notes, totaux, moyennes et
+ * rangs que les bulletins imprimés). Utilisé par les boutons « Exporter en Excel ».
+ */
+export function bulletinTrimestreCSVRows({ students, subjects, notes, term, className, schoolName }) {
+  const list = sortStudents(students || []);
+  const subjectList = Array.isArray(subjects) ? subjects : [];
+  const stats = list.map(student => {
+    let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
+    const values = subjectList.map(sub => {
+      const n = findNote(notes, student.id, sub.id, term);
+      const raw = noteVal(n);
+      const note = raw != null && raw !== '' && !isNaN(raw) ? Number(raw) : null;
+      if (note != null) {
+        const max = parseFloat(sub.max) || 10;
+        const coef = parseFloat(sub.coef) || 1;
+        sumPoints += note;
+        sumPN += (note / max) * coef;
+        sumCoef += coef;
+        count++;
+      }
+      return note;
+    });
+    const moy = (count > 0 && sumCoef > 0) ? (sumPN / sumCoef * 10) : null;
+    return { s: student, values, sumPoints, moy, count, isGirl: isFemaleStudent(student) };
+  });
+
+  const graded = stats.filter(x => x.moy != null && x.s.status !== 'A');
+  const composedCount = graded.length;
+  const sorted = [...graded].sort((a, b) => b.moy - a.moy);
+  const rankMap = {};
+  const moyCount = {};
+  graded.forEach(x => { const k = x.moy.toFixed(4); moyCount[k] = (moyCount[k] || 0) + 1; });
+  let lastMoy = null, lastRank = 0;
+  sorted.forEach((x, i) => {
+    const k = x.moy.toFixed(4);
+    if (lastMoy === null || k !== lastMoy) { lastRank = i + 1; lastMoy = k; }
+    rankMap[x.s.id] = { rank: lastRank, tie: (moyCount[k] || 0) > 1 };
+  });
+
+  const termLabel = term === 1 ? '1er TRIMESTRE' : (term === 2 ? '2e TRIMESTRE' : '3e TRIMESTRE');
+  const header = [
+    'N°', 'Nom et Prénom(s)', 'Sexe',
+    ...subjectList.map(sub => `${sub.name || ''} (/${sub.max || 10})`),
+    'Total', 'Moyenne /10', 'Rang', 'Appréciation'
+  ];
+  const rows = [
+    ['CEB de Bagré'],
+    ['École', schoolName || ''],
+    ['Classe', className || ''],
+    [`BULLETINS DU ${termLabel}`],
+    [],
+    header
+  ];
+  stats.forEach((x, index) => {
+    const abandon = x.s.status === 'A';
+    const r = rankMap[x.s.id];
+    const rang = abandon ? 'Abandon (A)' : (r ? `${rankSuffix(r.rank, x.isGirl, r.tie)} / ${composedCount}` : '—');
+    rows.push([
+      index + 1,
+      x.s.full_name || '',
+      x.isGirl ? 'F' : 'M',
+      ...x.values.map(value => value == null ? '' : value),
+      x.count > 0 ? x.sumPoints : '',
+      x.moy != null ? x.moy.toFixed(2) : '',
+      rang,
+      abandon ? 'Abandon (A)' : appreciationFor(x.moy)
+    ]);
+  });
+  return rows;
+}

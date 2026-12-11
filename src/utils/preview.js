@@ -1,11 +1,15 @@
 /**
  * Modale d'aperçu universelle (A4) avant téléchargement / impression.
- * Affiche le contenu HTML dans une fenêtre scrollable avec boutons
- * "Imprimer / PDF" et "Exporter Excel/CSV".
+ * Affiche le contenu HTML dans une fenêtre scrollable avec deux boutons
+ * standardisés : "📄 Exporter en PDF" et "📥 Exporter en Excel".
  */
 import { autoPaginatePrintArea } from './pagination.js';
+import { exportPDF } from './export.js';
 
-export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 Excel/CSV' }) {
+export function openPreview({
+  title, html, onPrint, onCSV, onExportPDF,
+  exportLabel = '📥 Exporter en Excel', pdfLabel = '📄 Exporter en PDF', pdfFilename
+}) {
   closePreview();
 
   const overlay = document.createElement('div');
@@ -25,10 +29,34 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   actions.className = 'preview-actions no-print';
   actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
 
+  // Télécharge directement un PDF propre (pas de boîte d'impression), ce qui
+  // permet aux utilisateurs de téléphone d'obtenir un fichier .pdf.
   const printBtn = document.createElement('button');
   printBtn.className = 'btn';
-  printBtn.textContent = '🖨️ Imprimer / PDF';
-  printBtn.onclick = () => { if (onPrint) onPrint(); else window.print(); };
+  printBtn.textContent = pdfLabel;
+  printBtn.onclick = async () => {
+    if (onExportPDF) {
+      try { await onExportPDF(); } catch (error) {
+        alert('Erreur lors de la création du PDF : ' + (error && error.message ? error.message : String(error)));
+      }
+      return;
+    }
+    const originalText = printBtn.textContent;
+    printBtn.disabled = true;
+    printBtn.textContent = 'Création du PDF…';
+    try {
+      await exportPDF(paper, pdfFilename || `${title || 'document'}.pdf`);
+    } catch (error) {
+      if (onPrint) {
+        try { onPrint(); } catch (fallbackError) { /* ignore */ }
+      } else {
+        alert('Erreur lors de la création du PDF : ' + (error && error.message ? error.message : String(error)));
+      }
+    } finally {
+      printBtn.disabled = false;
+      printBtn.textContent = originalText;
+    }
+  };
 
   const csvBtn = document.createElement('button');
   csvBtn.className = 'btn secondary';
@@ -62,7 +90,7 @@ export function openPreview({ title, html, onPrint, onCSV, exportLabel = '📥 E
   sheet.querySelectorAll('div, span, p, a').forEach(node => {
     if (node.querySelector('button, .no-print')) return;
     const text = (node.textContent || '').trim().replace(/^[^\p{L}\p{N}]+/u, '');
-    if (/^(Exporter Excel|Imprimer(?:\s*\/\s*PDF)?|Excel\/CSV)\s*$/.test(text)) node.remove();
+    if (/^(Exporter en PDF|Exporter en Excel|Exporter Excel|Imprimer(?:\s*\/\s*PDF)?|Excel\/CSV)\s*$/.test(text)) node.remove();
   });
   paper.innerHTML = sheet.innerHTML;
   // Découpe les longues listes en pages A4 distinctes + pied « Page X / Y ».

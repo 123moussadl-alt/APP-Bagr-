@@ -9,7 +9,7 @@ import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, exportPDF, printPage, wirePDFExportButton } from '../utils/export.js';
-import { renderBulletinsHTML } from '../utils/bulletin.js';
+import { renderBulletinsHTML, bulletinTrimestreCSVRows } from '../utils/bulletin.js';
 import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
 import { openPreview } from '../utils/preview.js';
@@ -141,9 +141,8 @@ export function renderDirecteur(state, render, supabase) {
           </div>
           <div class="top-actions">
             <button class="btn" data-action="preview-current">👁 Aperçu</button>
-            <button class="btn" data-action="export-csv">📥 Exporter Excel/CSV</button>
-            <button class="btn" data-action="export-pdf">📄 Exporter en PDF</button>
-            <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+            <button class="btn" data-action="export-csv">📥 Exporter en Excel</button>
+            <button class="btn secondary" data-action="export-pdf">📄 Exporter en PDF</button>
           </div>
         </header>
 
@@ -355,7 +354,6 @@ export function setupDirecteur(container, state, render, supabase) {
     else exportEffectifsCSV();
   }
 
-  container.querySelector('[data-action="print-page"]')?.addEventListener('click', printPage);
   container.querySelector('[data-action="export-csv"]')?.addEventListener('click', exportCurrent);
   container.querySelector('[data-action="preview-current"]')?.addEventListener('click', () => {
     openPreview({ title: 'Aperçu — ' + activeView, html: viewContainer.innerHTML, onPrint: printPage, onCSV: exportCurrent });
@@ -435,7 +433,8 @@ export function setupDirecteur(container, state, render, supabase) {
         onPrint: activeView === 'fiche-synthese'
           ? () => openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${schoolTerm}`)
           : printPage,
-        onCSV: exportSchoolTermCSV
+        onCSV: exportSchoolTermCSV,
+        pdfFilename: `${activeView === 'fiche-synthese' ? 'fiche_synthese' : 'tableau_synoptique_ecole'}_T${schoolTerm}.pdf`
       });
       return;
     }
@@ -558,6 +557,11 @@ export function setupDirecteur(container, state, render, supabase) {
       await saveDailyAgentAttendance();
       return;
     }
+    if (e.target.closest('[data-action="agent-daily-pdf"]')) {
+      const sheet = viewContainer.querySelector('#agentDailySheet');
+      if (sheet) await exportPDF(sheet, `fiche_presence_agents_${agentCurrentDate}.pdf`, { orientation: 'portrait', format: 'a4', margin: 8 });
+      return;
+    }
     if (e.target.closest('[data-action="agent-monthly-save"]')) {
       await saveMonthlyFicheB();
       return;
@@ -589,6 +593,11 @@ export function setupDirecteur(container, state, render, supabase) {
       if (sheet) openPreview({ title: 'Fiche d\'Arrêt Mensuel', html: sheet.innerHTML, onPrint: printPage, onCSV: exportDirRegistreCSV });
       return;
     }
+    if (e.target.closest('[data-action="dir-reg-pdf"]')) {
+      const sheet = viewContainer.querySelector('#dirRegSheet');
+      if (sheet) exportPDF(sheet, `fiche_arret_mensuel_${dirCurrentFiche ? dirCurrentFiche.monthName : ''}.pdf`.replace(/\s+/g, '_'), { orientation: 'portrait', format: 'a4', margin: 8 });
+      return;
+    }
     if (e.target.closest('[data-action="dir-reg-csv"]')) {
       exportDirRegistreCSV();
       return;
@@ -601,11 +610,6 @@ export function setupDirecteur(container, state, render, supabase) {
     if (e.target.closest('[data-action="dir-reg-summary-pdf"]')) return;
     if (e.target.closest('[data-action="dir-reg-summary-csv"]')) {
       exportDirMonthlyCSV();
-      return;
-    }
-    if (e.target.closest('[data-action="dir-reg-summary-print"]')) {
-      const summary = viewContainer.querySelector('#dirRegSummary')?.closest('.monthly-register-sheet');
-      if (summary) openPreview({ title: 'Synthèse des Mois Arrêtés', html: summary.outerHTML, onPrint: printPage, onCSV: exportDirMonthlyCSV });
       return;
     }
     const btn = e.target.closest('[data-action="visa-directeur"]');
@@ -977,7 +981,7 @@ export function setupDirecteur(container, state, render, supabase) {
               <input id="agentAttendanceDate" type="date" value="${esc(agentCurrentDate)}" max="${formatISODate(new Date())}">
             </div>
             <button type="button" class="btn" data-action="agent-save-daily" style="background:linear-gradient(145deg,#15803d,#16a34a);box-shadow:0 4px 0 #166534;font-weight:700">💾 Enregistrer FICHE A</button>
-            <button type="button" class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+            <button type="button" class="btn secondary" data-action="agent-daily-pdf">📄 Exporter en PDF</button>
           </div>
           <p id="agentAttendanceStatus" role="status" style="margin:10px 0 0"></p>
         </div>
@@ -1836,8 +1840,8 @@ export function setupDirecteur(container, state, render, supabase) {
               <select id="dirRegMonth" style="width:100%"><option value="">-- Choisir --</option></select>
             </div>
             <button class="btn" data-action="dir-reg-preview">👁 Aperçu</button>
-            <button class="btn" data-action="dir-reg-csv">📥 Excel/CSV</button>
-            <button class="btn secondary" onclick="window.print()">🖨️ Imprimer / PDF</button>
+            <button class="btn" data-action="dir-reg-pdf">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="dir-reg-csv">📥 Exporter en Excel</button>
             <div style="display:flex;flex-direction:column;gap:2px">
               <button type="button" class="btn" data-action="visa-directeur">✍️ Viser (Vu ce jour)</button>
             </div>
@@ -2015,9 +2019,8 @@ export function setupDirecteur(container, state, render, supabase) {
         <h3 style="margin:0">${ANNUAL_SYNTHESIS_TITLE}${cls ? ' — ' + esc(formatClassName(cls)) : ''}</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" data-action="dir-reg-summary-preview">👁 Aperçu</button>
-          <button type="button" class="btn" data-action="dir-reg-summary-pdf">📄 PDF (A4 paysage)</button>
-          <button type="button" class="btn secondary" data-action="dir-reg-summary-print">🖨️ Imprimer</button>
-          <button type="button" class="btn" data-action="dir-reg-summary-csv">📥 Excel/CSV</button>
+          <button type="button" class="btn" data-action="dir-reg-summary-pdf">📄 Exporter en PDF</button>
+          <button type="button" class="btn secondary" data-action="dir-reg-summary-csv">📥 Exporter en Excel</button>
         </div>
       </div>
       <div id="dirRegSummary" style="margin-top:12px">${renderMonthlyRegisterTable(dirMonthlyRows, {
@@ -2278,10 +2281,10 @@ export function setupDirecteur(container, state, render, supabase) {
         <button type="submit" class="btn secondary">＋ Ajouter matière</button>
       </form>
       <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        <button type="button" class="btn secondary" data-action="dir-eval-cahier">📒 Cahier de notes</button>
-        <button type="button" class="btn secondary" data-action="dir-eval-cahier-excel">📥 Cahier Excel</button>
+        <button type="button" class="btn secondary" data-action="dir-eval-cahier">📄 Cahier de notes</button>
+        <button type="button" class="btn secondary" data-action="dir-eval-cahier-excel">📥 Exporter en Excel</button>
         <button type="button" class="btn secondary" data-action="dir-eval-cahier-ranked">🏆 Cahier classé (1er → dernier)</button>
-        <button type="button" class="btn secondary" data-action="dir-eval-bulletins">📄 Bulletins trimestriels — Imprimer / PDF</button>
+        <button type="button" class="btn secondary" data-action="dir-eval-bulletins">📄 Bulletins trimestriels</button>
       </div>
       <div class="no-print sticky-grade-toolbar" style="position:sticky;top:8px;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 2px 8px rgba(15,23,42,.08)">
         <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
@@ -2453,12 +2456,12 @@ export function setupDirecteur(container, state, render, supabase) {
       teacherLabel: dirEvalTeacherNames.join(' / ') || '—'
     });
     if (!exportExcel) {
-      const exportRanked = ranked ? () => openDirEvalCahier(true, true) : undefined;
       openPreview({
         title: `${ranked ? 'Cahier des notes classé' : 'Cahier des notes'} — ${formatClassName(dirEvalClass)} — ${doc.termLabel}`,
         html: renderCahierNotesHTML(doc, { ranked }),
         onPrint: printPage,
-        onCSV: exportRanked
+        onCSV: () => openDirEvalCahier(true, ranked),
+        pdfFilename: `${ranked ? 'cahier_notes_classe' : 'cahier_notes'}_${formatClassName(dirEvalClass)}_T${dirEvalTerm}.pdf`.replace(/\s+/g, '_')
       });
       return;
     }
@@ -2513,7 +2516,11 @@ export function setupDirecteur(container, state, render, supabase) {
         directorSignatureUrl: directorContext.signatureUrl || '',
         directorStampHTML: directorContext.stampHTML || ''
       }),
-      onPrint: printPage
+      pdfFilename: `bulletins_trimestriels_${formatClassName(dirEvalClass)}_T${dirEvalTerm}.pdf`.replace(/\s+/g, '_'),
+      onCSV: () => downloadXLSX(
+        `bulletins_trimestriels_${formatClassName(dirEvalClass)}_T${dirEvalTerm}.xlsx`.replace(/\s+/g, '_'),
+        [{ name: 'Bulletins T' + dirEvalTerm, rows: bulletinTrimestreCSVRows({ students: dirEvalStudents, subjects: dirEvalSubjects, notes, term: dirEvalTerm, className: formatClassName(dirEvalClass), schoolName: school?.name || stampSchoolName }) }]
+      )
     });
   }
 
@@ -2544,7 +2551,8 @@ export function setupDirecteur(container, state, render, supabase) {
               <option value="3" ${prevTerm === '3' ? 'selected' : ''}>Trimestre 3</option>
             </select>
           </div>
-          <button class="btn" onclick="window.print()" style="margin-bottom:2px">🖨️ Imprimer / PDF</button>
+          <button class="btn" id="dirBulletinPdfBtn" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" id="dirBulletinXlsxBtn" style="margin-bottom:2px">📥 Exporter en Excel</button>
         </div>
         <div id="dirBulletinSheets" style="margin-top:12px">
           <p style="color:#64748b">Sélectionnez une classe pour générer les bulletins.</p>
@@ -2555,6 +2563,12 @@ export function setupDirecteur(container, state, render, supabase) {
       const ts = viewContainer.querySelector('#dirBulletinTerm');
       if (cs) cs.addEventListener('change', () => renderDirBulletins(cs.value, ts ? ts.value : undefined));
       if (ts) ts.addEventListener('change', () => renderDirBulletins(cs ? cs.value : '', ts.value));
+      wirePDFExportButton(
+        viewContainer.querySelector('#dirBulletinPdfBtn'),
+        () => viewContainer.querySelector('#dirBulletinSheets'),
+        () => `bulletins_trimestriels_${(cs && cs.options[cs.selectedIndex]?.text) || 'classe'}_T${(ts && ts.value) || '1'}.pdf`.replace(/\s+/g, '_'),
+        { orientation: 'landscape', format: 'a4', margin: 6 }
+      );
     });
   }
 
@@ -2631,6 +2645,13 @@ export function setupDirecteur(container, state, render, supabase) {
         directorSignatureUrl: data.directorContext?.signatureUrl || '',
         directorStampHTML: data.directorContext?.stampHTML || ''
       });
+      const xlsxBtn = viewContainer.querySelector('#dirBulletinXlsxBtn');
+      if (xlsxBtn) {
+        xlsxBtn.onclick = () => downloadXLSX(
+          `bulletins_trimestriels_${formatClassName(cls)}_T${t}.xlsx`.replace(/\s+/g, '_'),
+          [{ name: 'Bulletins T' + t, rows: bulletinTrimestreCSVRows({ students: list, subjects, notes: data.notes || [], term: t, className: formatClassName(cls), schoolName: (data.school && data.school.name) || '' }) }]
+        );
+      }
     });
   }
 
@@ -2844,13 +2865,12 @@ const synScopeKey = 'dir';
             </div>
             ${mode === 'school' ? `
               <button type="button" class="btn" id="dirSynPreviewBtn">👁 Aperçu</button>
-              <button type="button" class="btn" id="schoolTermPdf">📄 Exporter PDF A4</button>
-              <button type="button" class="btn secondary" id="dirSynPrintBtn">🖨️ Imprimer / PDF A4</button>
-              <button type="button" class="btn secondary" id="dirSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+              <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
+              <button type="button" class="btn secondary" id="dirSynExcelBtn">📥 Exporter en Excel</button>
             ` : `
               <button type="button" class="btn" data-action="school-term-preview">👁 Aperçu</button>
-              <button type="button" class="btn" id="schoolTermPdf">📄 Imprimer / PDF</button>
-              <button type="button" class="btn secondary" data-action="school-term-excel">📊 Exporter Excel</button>
+              <button type="button" class="btn" id="schoolTermPdf">📄 Exporter en PDF</button>
+              <button type="button" class="btn secondary" data-action="school-term-excel">📥 Exporter en Excel</button>
             `}
           </div>
           ${mode === 'school' ? renderDisciplinesFilterBar(loadSelectedDisciplines(synScopeKey), evaluatedSubjectNormIds) : ''}
@@ -2986,16 +3006,18 @@ const synScopeKey = 'dir';
             evaluatedSubjectNormIds
           }),
           pdfBtn: viewContainer.querySelector('#schoolTermPdf'),
-          printBtn: viewContainer.querySelector('#dirSynPrintBtn'),
           excelBtn: viewContainer.querySelector('#dirSynExcelBtn'),
           previewBtn: viewContainer.querySelector('#dirSynPreviewBtn'),
           filenameBase: `tableau_synoptique_${String(school.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
         });
       } else {
         if (mode === 'class') {
-          viewContainer.querySelector('#schoolTermPdf')?.addEventListener('click', () => {
-            openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${term}`);
-          });
+          wirePDFExportButton(
+            viewContainer.querySelector('#schoolTermPdf'),
+            sheet,
+            `fiche_synthese_T${term}.pdf`,
+            { orientation: 'portrait', format: 'a4', margin: 5 }
+          );
         } else {
           wirePDFExportButton(
             viewContainer.querySelector('#schoolTermPdf'),

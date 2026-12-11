@@ -6,7 +6,7 @@
 import { esc, formatNumber, formatPct, formatClassName } from '../utils/format.js';
 import { loadClassNotes } from '../utils/notes.js';
 import { sortStudents, studentNameParts, studentFullName, studentStatusLabel } from '../utils/students.js';
-import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows } from '../utils/bulletin.js';
+import { renderBulletinsHTML, renderBulletinsAnnuelsHTML, annualBulletinCSVRows, bulletinTrimestreCSVRows } from '../utils/bulletin.js';
 import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML as renderSharedCahierNotesHTML } from '../utils/cahier-notes.js';
 import { getStudentAnnual, rankSuffix } from '../utils/stats.js';
 import {
@@ -136,7 +136,6 @@ export function renderTitulaire(state, render, supabase) {
           </div>
           <div class="top-actions">
             <button class="btn" data-action="export-pdf">📄 Exporter en PDF</button>
-            <button class="btn secondary" onclick="window.print()">🖨️ Imprimer</button>
           </div>
         </header>
 
@@ -774,7 +773,7 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <button class="btn secondary" data-action="go-matieres" style="margin-bottom:2px">📚 Gérer les matières</button>
           <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">📄 Exporter en PDF</button>
-          <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📊 Exporter Excel (.xlsx)</button>
+          <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📥 Exporter en Excel</button>
           <button class="btn secondary" data-action="preview-notes-ranked" style="margin-bottom:2px">🏆 Cahier classé (1er → dernier)</button>
         </div>
 
@@ -1985,7 +1984,8 @@ export function setupTitulaire(container, state, render, supabase) {
               <option value="3" ${term === 3 ? 'selected' : ''}>Trimestre 3</option>
             </select>
           </div>
-          <button class="btn" data-action="print-bulletins" style="margin-bottom:2px">🖨️ Imprimer / PDF (tous)</button>
+          <button class="btn" id="bulletinPdfBtn" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" id="bulletinXlsxBtn" style="margin-bottom:2px">📥 Exporter en Excel</button>
         </div>
       </div>
       <div id="bulletinSheets">${renderBulletinsHTML({
@@ -1995,6 +1995,18 @@ export function setupTitulaire(container, state, render, supabase) {
         directorStampHTML: directorContext.stampHTML || ''
       })}</div>
     `;
+    wirePDFExportButton(
+      viewContainer.querySelector('#bulletinPdfBtn'),
+      () => viewContainer.querySelector('#bulletinSheets'),
+      () => `bulletins_trimestriels_${classLabel(cls)}_T${term}.pdf`.replace(/\s+/g, '_'),
+      { orientation: 'landscape', format: 'a4', margin: 6 }
+    );
+    viewContainer.querySelector('#bulletinXlsxBtn')?.addEventListener('click', () => {
+      downloadXLSX(
+        `bulletins_trimestriels_${classLabel(cls)}_T${term}.xlsx`.replace(/\s+/g, '_'),
+        [{ name: 'Bulletins T' + term, rows: bulletinTrimestreCSVRows({ students: list, subjects, notes: allNotes, term, className: classLabel(cls), schoolName }) }]
+      );
+    });
     const sel = viewContainer.querySelector('#bulletinTerm');
     if (sel) sel.addEventListener('change', () => renderBulletins());
   }
@@ -2065,7 +2077,7 @@ export function setupTitulaire(container, state, render, supabase) {
               ${currentAnnualBulletinRows.map(row => `<option value="${esc(row.s.id)}" ${selectedStudentId === String(row.s.id) ? 'selected' : ''}>${esc(row.s.full_name || '')}</option>`).join('')}
             </select>
           </div>
-          <button type="button" class="btn" data-action="annual-bulletins-pdf">📄 Imprimer / Exporter tous les bulletins annuels en PDF</button>
+          <button type="button" class="btn" data-action="annual-bulletins-pdf">📄 Exporter en PDF</button>
           <button type="button" class="btn" data-action="preview-annual-bulletins">👁 Aperçu</button>
           <button type="button" class="btn" data-action="csv-annual-bulletins">📥 Exporter en Excel</button>
         </div>
@@ -2271,8 +2283,9 @@ export function setupTitulaire(container, state, render, supabase) {
         <span style="color:#475569;font-weight:600">Cochez les élèves qui redoublent, puis validez.</span>
       ` : `
         <button class="btn" data-action="toggle-redoubler">🔁 Redoubler un élève</button>
-        <button class="btn" data-action="preview-prop">📄 Exporter en PDF</button>
-        <button class="btn secondary" data-action="csv-prop">📥 Excel/CSV</button>
+        <button class="btn" data-action="preview-prop">👁 Aperçu</button>
+        <button class="btn" data-action="pdf-prop">📄 Exporter en PDF</button>
+        <button class="btn secondary" data-action="csv-prop">📥 Exporter en Excel</button>
       `}
       ${conseilStatusMessage ? `<span id="conseilDecisionStatus" role="status" aria-live="polite" style="color:#16a34a;font-weight:700">${esc(conseilStatusMessage)}</span>` : ''}`;
   }
@@ -2532,12 +2545,12 @@ export function setupTitulaire(container, state, render, supabase) {
     const rows = await loadAnnualData(cls);
     currentAnnualRows = rows;
     viewContainer.innerHTML = `
-      <div class="card landscape-sheet">
+      <div class="card landscape-sheet" id="annuelSheet">
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <h3 style="margin:0;flex:1">Moyenne annuelle — ${esc(classLabel(cls))}</h3>
           <button class="btn" data-action="preview-annuel">👁 Aperçu</button>
-          <button class="btn" data-action="csv-annuel">📥 Excel/CSV</button>
-          <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+          <button class="btn" data-action="csv-annuel">📥 Exporter en Excel</button>
+          <button class="btn secondary" data-action="pdf-annuel">📄 Exporter en PDF</button>
         </div>
         <div class="table-wrap" style="margin-top:12px">
           <table>
@@ -2699,8 +2712,8 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
         <div id="finAnneeStatsPanel" style="margin-top:12px;${finAnneeTab==='stats'?'':'display:none'}">
           <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <button class="btn" data-action="fin-annee-stats-preview">📄 Exporter en PDF</button>
-            <button class="btn secondary" data-action="fin-annee-stats-excel">📥 Exporter Excel</button>
+            <button class="btn" data-action="fin-annee-stats-preview">👁 Aperçu</button>
+            <button class="btn secondary" data-action="fin-annee-stats-excel">📥 Exporter en Excel</button>
           </div>
           <div id="finAnneeStatsSheetWrap">${statsHTML}</div>
         </div>
@@ -2777,8 +2790,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
               </select>
             </div>
             <button type="button" class="btn" id="titSynPreviewBtn">👁 Aperçu</button>
-            <button type="button" class="btn secondary" id="titSynPrintBtn">🖨️ Imprimer / PDF A4</button>
-            <button type="button" class="btn secondary" id="titSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+            <button type="button" class="btn secondary" id="titSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="titSynExcelBtn">📥 Exporter en Excel</button>
           </div>
           ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
         </div>
@@ -2790,7 +2803,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         scopeKey,
         commentScopeKey,
         getRenderArgs: () => renderArgs,
-        printBtn: viewContainer.querySelector('#titSynPrintBtn'),
+        pdfBtn: viewContainer.querySelector('#titSynPdfBtn'),
         excelBtn: viewContainer.querySelector('#titSynExcelBtn'),
         previewBtn: viewContainer.querySelector('#titSynPreviewBtn'),
         filenameBase: `tableau_synoptique_${String(schoolData.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
@@ -2880,12 +2893,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             </select>
           </div>
           <button class="btn" data-action="preview-synth">👁 Aperçu</button>
-
-          <button class="btn" data-action="csv-synth">📥 Excel/CSV</button>
           <button class="btn" data-action="synth-pdf">📄 Exporter en PDF</button>
+          <button class="btn secondary" data-action="csv-synth">📥 Exporter en Excel</button>
           <button class="btn secondary" data-action="synth-word">📝 Exporter en Word (.doc)</button>
           <button class="btn no-print synthese-save-button" data-action="save-synthese">💾 Enregistrer la fiche synthèse</button>
-          <button class="btn secondary" data-action="synth-print">🖨️ Imprimer / PDF</button>
         </div>
         <div id="paiSaveStatus" class="no-print" role="status" aria-live="polite" style="display:none;margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:700"></div>
         ${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}
@@ -3005,8 +3016,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       viewContainer.querySelector('#syntheseSheet'),
       `Fiche Synthèse Trimestrielle T${term}`
     );
-    viewContainer.querySelector('[data-action="synth-pdf"]')?.addEventListener('click', printBilan);
-    viewContainer.querySelector('[data-action="synth-print"]')?.addEventListener('click', printBilan);
+    viewContainer.querySelector('[data-action="synth-pdf"]')?.addEventListener('click', exportSynthesePDF);
     wireWordExportButton(
       viewContainer.querySelector('[data-action="synth-word"]'),
       () => viewContainer.querySelector('#syntheseSheet'),
@@ -3237,6 +3247,22 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     return { recomputeSubjectRows };
   }
 
+  function exportSynthesePDF() {
+    const sheet = viewContainer.querySelector('#syntheseSheet');
+    if (!sheet) { alert('Ouvrez la Fiche Synthèse d\'abord.'); return; }
+    // Clone portrait dédié au téléchargement direct : on neutralise la largeur
+    // paysage de la feuille pour conserver la mise en page A4 portrait.
+    const clone = sheet.cloneNode(true);
+    clone.querySelectorAll('.no-print, button').forEach(node => node.remove());
+    clone.querySelectorAll('.synthese-sheet').forEach(node => {
+      node.style.setProperty('width', '186mm', 'important');
+      node.style.setProperty('max-width', '186mm', 'important');
+      node.style.setProperty('min-height', '0', 'important');
+    });
+    const term = currentSynthese ? currentSynthese.term : '';
+    return exportPDF(clone, `fiche_synthese_T${term}.pdf`, { orientation: 'portrait', format: 'a4', margin: 5 });
+  }
+
   function exportSynthCSV() {
     if (!currentSynthese) { alert('Ouvrez la Fiche Synthèse d\'abord.'); return; }
     const { schoolName, cls, list, subjects, allNotes, term, effectifs } = currentSynthese;
@@ -3439,7 +3465,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <h3 style="margin:0">Appel — ${esc(dateStr)} ${isFullDay ? '(Matin + Soir)' : '(Mercredi — Matin uniquement)'}</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn" data-action="validate-day">💾 Valider l'appel du jour</button>
-            <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+            <button class="btn secondary" data-action="pdf-appel">📄 Exporter en PDF</button>
           </div>
         </div>
         ${excluded > 0 ? `<p style="font-size:12px;color:#64748b;margin-top:6px">${excluded} élève(s) abandonné(s) (A) exclu(s) des effectifs actifs.</p>` : ''}
@@ -3741,8 +3767,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
               <select id="ficheMonth">${opts}</select>
             </div>
             <button class="btn" data-action="preview-reg">👁 Aperçu</button>
-            <button class="btn" data-action="csv-reg">📥 Excel/CSV</button>
-            <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>` : ''}
+            <button class="btn" data-action="pdf-reg">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="csv-reg">📥 Exporter en Excel</button>` : ''}
         </div>
       </div>
       ${ficheCard}`;
@@ -3753,9 +3779,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <h3 style="margin:0">${ANNUAL_SYNTHESIS_TITLE}</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn" data-action="preview-closed-months">👁 Aperçu</button>
-            <button class="btn" data-action="pdf-closed-months">📄 PDF (A4 paysage)</button>
-            <button class="btn secondary" data-action="print-closed-months">🖨️ Imprimer</button>
-            <button class="btn" data-action="csv-closed-months">📥 Excel/CSV</button>
+            <button class="btn" data-action="pdf-closed-months">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="csv-closed-months">📥 Exporter en Excel</button>
           </div>
         </div>
         <div id="closedMonthsSummary" style="margin-top:12px">${renderMonthlyRegisterTable(currentClosedMonthRows, {
@@ -3917,10 +3942,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <button type="submit" class="btn secondary">＋ Ajouter matière</button>
         </form>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-          <button type="button" class="btn secondary" data-action="eval-cahier-preview">📒 Cahier de notes</button>
-          <button type="button" class="btn secondary" data-action="eval-cahier-excel">📥 Cahier Excel</button>
+          <button type="button" class="btn secondary" data-action="eval-cahier-preview">📄 Cahier de notes</button>
+          <button type="button" class="btn secondary" data-action="eval-cahier-excel">📥 Exporter en Excel</button>
           <button type="button" class="btn secondary" data-action="eval-cahier-ranked">🏆 Cahier classé (1er → dernier)</button>
-          <button type="button" class="btn secondary" data-action="eval-bulletins-preview">📄 Bulletins trimestriels — Imprimer / PDF</button>
+          <button type="button" class="btn secondary" data-action="eval-bulletins-preview">📄 Bulletins trimestriels</button>
         </div>
         <div class="table-wrap" style="margin-top:12px">
           <table id="evalGradeTable">
@@ -3979,8 +4004,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     openPreview({
       title: `${ranked ? 'Cahier des notes classé' : 'Cahier des notes'} — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
       html: renderCahierNotesHTML(doc, { ranked }),
-      onPrint: () => window.print(),
-      onCSV: ranked ? () => exportCahierNotesXLSX(doc, { ranked: true }) : undefined
+      pdfFilename: `${ranked ? 'cahier_notes_classe' : 'cahier_notes'}_${formatClassName(doc.cls)}_T${doc.term}.pdf`.replace(/\s+/g, '_'),
+      onCSV: () => exportCahierNotesXLSX(doc, { ranked })
     });
   }
 
@@ -4022,7 +4047,11 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     openPreview({
       title: `Bulletins trimestriels — ${formatClassName(evalClass)} — T${evalTerm}`,
       html,
-      onPrint: () => window.print()
+      pdfFilename: `bulletins_trimestriels_${formatClassName(evalClass)}_T${evalTerm}.pdf`.replace(/\s+/g, '_'),
+      onCSV: () => downloadXLSX(
+        `bulletins_trimestriels_${formatClassName(evalClass)}_T${evalTerm}.xlsx`.replace(/\s+/g, '_'),
+        [{ name: 'Bulletins T' + evalTerm, rows: bulletinTrimestreCSVRows({ students: evalStudents, subjects: evalSubjects, notes: allNotes, term: evalTerm, className: formatClassName(evalClass), schoolName }) }]
+      )
     });
   }
 
@@ -5833,20 +5862,40 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'save-all-notes') saveAllNotes();
     else if (action === 'preview-notes') {
       const doc = await buildCahierNotesDocument();
-      if (doc) openPreview({ title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`, html: renderCahierNotesHTML(doc), onPrint: () => window.print() });
+      if (doc) openPreview({
+        title: `Cahier des notes — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
+        html: renderCahierNotesHTML(doc),
+        pdfFilename: `cahier_notes_${formatClassName(doc.cls)}_T${doc.term}.pdf`.replace(/\s+/g, '_'),
+        onCSV: () => exportCahierNotesXLSX(doc)
+      });
     }
     else if (action === 'preview-notes-ranked') {
       const doc = await buildCahierNotesDocument();
       if (doc) openPreview({
         title: `Cahier des notes classé — ${formatClassName(doc.cls)} — ${doc.termLabel}`,
         html: renderCahierNotesHTML(doc, { ranked: true }),
-        onPrint: () => window.print(),
+        pdfFilename: `cahier_notes_classe_${formatClassName(doc.cls)}_T${doc.term}.pdf`.replace(/\s+/g, '_'),
         onCSV: () => exportCahierNotesXLSX(doc, { ranked: true })
       });
     }
     else if (action === 'export-notes-xlsx') exportCahierNotesXLSX();
-    else if (action === 'print-bulletins') window.print();
-    else if (action === 'print-page') window.print();
+    else if (action === 'pdf-appel') {
+      const card = btn.closest('.card');
+      if (!card) return;
+      const clone = card.cloneNode(true);
+      // Les cases P/A sont des boutons interactifs : on les convertit en texte
+      // pour que le PDF conserve les présences de la journée.
+      clone.querySelectorAll('button').forEach(node => {
+        const span = document.createElement('span');
+        span.className = node.className;
+        span.textContent = node.textContent.trim();
+        const style = node.getAttribute('style');
+        if (style) span.setAttribute('style', style);
+        node.replaceWith(span);
+      });
+      clone.querySelectorAll('.no-print').forEach(node => node.remove());
+      exportPDF(clone, 'registre_appel_journalier.pdf', { orientation: 'portrait', format: 'a4', margin: 8 });
+    }
     else if (action === 'fin-annee-tab') {
       finAnneeTab = btn.dataset.tab || 'liste';
       syncFinAnneeRowsFromUI();
@@ -5875,12 +5924,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         schoolYear: currentClass.year || state.activeSchoolYear || ''
       });
     }
-    else if (action === 'preview-bulletins') {
-      const sheets = viewContainer.querySelector('#bulletinSheets');
-      if (sheets) openPreview({ title: 'Bulletins trimestriels', html: sheets.innerHTML, onPrint: () => window.print() });
-    }
     else if (action === 'preview-annuel') {
-      if (currentClass) openPreview({ title: 'Moyenne annuelle', html: annualSheetsHTML(currentAnnualRows, currentClass), onPrint: () => window.print(), onCSV: exportAnnuelCSV });
+      if (currentClass) openPreview({ title: 'Moyenne annuelle', html: annualSheetsHTML(currentAnnualRows, currentClass), onCSV: exportAnnuelCSV, pdfFilename: `moyenne_annuelle_${classLabel(currentClass)}.pdf` });
+    }
+    else if (action === 'pdf-annuel') {
+      const sheet = viewContainer.querySelector('#annuelSheet');
+      if (sheet) exportPDF(sheet, `moyenne_annuelle_${classLabel(currentClass)}.pdf`, { orientation: 'landscape', format: 'a4', margin: 8 });
     }
     else if (action === 'csv-annuel') exportAnnuelCSV();
     else if (action === 'annual-bulletins-pdf') exportAllAnnualBulletinsPDF(btn);
@@ -5890,14 +5939,20 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         title: 'Bulletins Annuels',
         html: sheets.innerHTML,
         onPrint: () => window.print(),
-        onCSV: exportAnnualBulletinsCSV
+        onCSV: exportAnnualBulletinsCSV,
+        pdfFilename: 'bulletins_annuels.pdf'
       });
     }
     else if (action === 'csv-annual-bulletins') exportAnnualBulletinsCSV();
     else if (action === 'preview-prop') {
       syncFinAnneeRowsFromUI();
       renderPropClosingHTML(true);
-      if (currentClass) openPreview({ title: 'Aperçu de la liste nominative', html: propSheetsHTML(currentPropRows, currentClass, false), onPrint: () => window.print(), onCSV: exportPropCSV });
+      if (currentClass) openPreview({ title: 'Aperçu de la liste nominative', html: propSheetsHTML(currentPropRows, currentClass, false), onCSV: exportPropCSV, pdfFilename: `proposition_fin_annee_${classLabel(currentClass)}.pdf`.replace(/\s+/g, '_') });
+    }
+    else if (action === 'pdf-prop') {
+      syncFinAnneeRowsFromUI();
+      const sheet = viewContainer.querySelector('#propSheet');
+      if (sheet && currentClass) exportPDF(sheet, `proposition_fin_annee_${classLabel(currentClass)}.pdf`.replace(/\s+/g, '_'), { orientation: 'landscape', format: 'a4', margin: 8 });
     }
     else if (action === 'csv-prop') exportPropCSV();
     else if (action === 'preview-synth') {
@@ -5908,8 +5963,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         openPreview({
           title: 'Fiche Synthèse Trimestrielle',
           html: previewSheet.innerHTML,
-          onPrint: () => openBilanTrimestrielPrintWindow(sheet, 'Fiche Synthèse Trimestrielle'),
-          onCSV: exportSynthCSV
+          onExportPDF: exportSynthesePDF,
+          onCSV: exportSynthCSV,
+          pdfFilename: 'fiche_synthese_trimestrielle.pdf'
         });
       }
     }
@@ -5923,13 +5979,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'cloture-mois') clotureMois();
     else if (action === 'preview-reg') {
       const sheet = viewContainer.querySelector('#ficheSheet');
-      if (sheet) openPreview({ title: "Fiche d'Arrêt Mensuel — " + (currentFicheData ? currentFicheData.monthName : ''), html: sheet.innerHTML, onPrint: () => window.print(), onCSV: exportRegistreCSV });
+      if (sheet) openPreview({ title: "Fiche d'Arrêt Mensuel — " + (currentFicheData ? currentFicheData.monthName : ''), html: sheet.innerHTML, onCSV: exportRegistreCSV, pdfFilename: `fiche_arret_mensuel_${currentFicheData ? currentFicheData.monthName : ''}.pdf`.replace(/\s+/g, '_') });
+    }
+    else if (action === 'pdf-reg') {
+      const sheet = viewContainer.querySelector('#ficheSheet');
+      if (sheet) exportPDF(sheet, `fiche_arret_mensuel_${currentFicheData ? currentFicheData.monthName : ''}.pdf`.replace(/\s+/g, '_'), { orientation: 'portrait', format: 'a4', margin: 8 });
     }
     else if (action === 'preview-closed-months') {
-      const summary = viewContainer.querySelector('#closedMonthsSummary')?.closest('.monthly-register-sheet');
-      if (summary) openPreview({ title: 'Synthèse des Mois Arrêtés', html: summary.outerHTML, onPrint: () => window.print(), onCSV: exportClosedMonthsCSV });
-    }
-    else if (action === 'print-closed-months') {
       const summary = viewContainer.querySelector('#closedMonthsSummary')?.closest('.monthly-register-sheet');
       if (summary) openPreview({ title: 'Synthèse des Mois Arrêtés', html: summary.outerHTML, onPrint: () => window.print(), onCSV: exportClosedMonthsCSV });
     }

@@ -80,8 +80,7 @@ export function renderEncadreur(state, render, supabase) {
           </div>
           <div class="top-actions">
             <button class="btn" data-action="export-pdf">📄 Exporter en PDF</button>
-            <button class="btn" data-action="export-synthese">📥 Exporter Excel/CSV</button>
-            <button class="btn secondary" data-action="print-page">🖨️ Imprimer / PDF</button>
+            <button class="btn secondary" data-action="export-synthese">📥 Exporter en Excel</button>
           </div>
         </header>
 
@@ -120,7 +119,6 @@ export function setupEncadreur(container, state, render, supabase) {
     },
     () => `${container.querySelector('#pageTitle')?.textContent || 'Document'}_encadreur.pdf`
   );
-  container.querySelector('[data-action="print-page"]')?.addEventListener('click', printPage);
 
   viewContainer.addEventListener('change', (e) => {
     if (e.target.id === 'encSchool') {
@@ -135,18 +133,14 @@ export function setupEncadreur(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('click', async (e) => {
-    if (e.target.closest('[data-action="fs-synth-pdf"]') || e.target.closest('[data-action="fs-synth-print"]')) {
-      openBilanTrimestrielPrintWindow(
-        viewContainer.querySelector('#fsSheet'),
-        `Fiche Synthèse Trimestrielle T${viewContainer.querySelector('#fsTerm')?.value || '1'}`
-      );
+    if (e.target.closest('[data-action="fs-synth-pdf"]')) {
+      const sheet = viewContainer.querySelector('#fsSheet');
+      if (sheet) exportPDF(sheet, `fiche_synthese_T${viewContainer.querySelector('#fsTerm')?.value || '1'}.pdf`, { orientation: 'portrait', format: 'a4', margin: 5 });
       return;
     }
-    if (e.target.closest('[data-action="enc-school-synth-pdf"]') || e.target.closest('[data-action="enc-school-synth-print"]')) {
-      openBilanTrimestrielPrintWindow(
-        viewContainer.querySelector('#encSynthSheet'),
-        `Fiche Synthèse Trimestrielle T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}`
-      );
+    if (e.target.closest('[data-action="enc-school-synth-pdf"]')) {
+      const sheet = viewContainer.querySelector('#encSynthSheet');
+      if (sheet) exportPDF(sheet, `fiche_synthese_T${viewContainer.querySelector('#encSynthTerm')?.value || '1'}.pdf`, { orientation: 'portrait', format: 'a4', margin: 5 });
       return;
     }
     if (e.target.closest('[data-action="preview-quarterly-synth"]')) {
@@ -157,18 +151,27 @@ export function setupEncadreur(container, state, render, supabase) {
       exportCurrentEncQuarterlyExcel();
       return;
     }
+    if (e.target.closest('[data-action="enc-reg-preview"]')) {
+      const sheet = viewContainer.querySelector('#encRegSheet');
+      if (sheet) openPreview({ title: "Fiche d'Arrêt Mensuel", html: sheet.innerHTML, onCSV: exportEncRegCSV, pdfFilename: 'fiche_arret_mensuel.pdf' });
+      return;
+    }
+    if (e.target.closest('[data-action="enc-reg-pdf"]')) {
+      const sheet = viewContainer.querySelector('#encRegSheet');
+      if (sheet) exportPDF(sheet, 'fiche_arret_mensuel.pdf', { orientation: 'portrait', format: 'a4', margin: 8 });
+      return;
+    }
+    if (e.target.closest('[data-action="enc-reg-csv"]')) {
+      exportEncRegCSV();
+      return;
+    }
     if (e.target.closest('[data-action="enc-reg-summary-preview"]')) {
       const summary = viewContainer.querySelector('#encRegSummary');
-      if (summary) openPreview({ title: 'Synthèse des Mois Arrêtés', html: summary.innerHTML, onPrint: printPage, onCSV: exportEncMonthlyCSV });
+      if (summary) openPreview({ title: 'Synthèse des Mois Arrêtés', html: summary.innerHTML, onPrint: printPage, onCSV: exportEncMonthlyCSV, pdfFilename: 'synthese_mois_arretes.pdf' });
       return;
     }
     if (e.target.closest('[data-action="enc-reg-summary-csv"]')) {
       exportEncMonthlyCSV();
-      return;
-    }
-    if (e.target.closest('[data-action="enc-reg-summary-print"]')) {
-      const summary = viewContainer.querySelector('#encRegSummary');
-      if (summary) openPreview({ title: 'Synthèse des Mois Arrêtés', html: summary.innerHTML, onPrint: printPage, onCSV: exportEncMonthlyCSV });
       return;
     }
     const btn = e.target.closest('[data-action="visa-encadreur"]');
@@ -553,7 +556,9 @@ export function setupEncadreur(container, state, render, supabase) {
               <label>Mois clôturé</label>
               <select id="encRegMonth" style="width:100%"><option value="">-- Choisir --</option></select>
             </div>
-            <button class="btn" onclick="window.print()">🖨️ Imprimer / PDF</button>
+            <button class="btn" data-action="enc-reg-preview">👁 Aperçu</button>
+            <button class="btn" data-action="enc-reg-pdf">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="enc-reg-csv">📥 Exporter en Excel</button>
             <div style="display:flex;flex-direction:column;gap:2px">
               <button type="button" class="btn" data-action="visa-encadreur">✍️ Viser (Vu ce jour)</button>
             </div>
@@ -567,9 +572,8 @@ export function setupEncadreur(container, state, render, supabase) {
             <h3 style="margin:0">${ANNUAL_SYNTHESIS_TITLE}</h3>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" class="btn" data-action="enc-reg-summary-preview">👁 Aperçu</button>
-              <button type="button" class="btn" data-action="enc-reg-summary-pdf">📄 PDF (A4 paysage)</button>
-              <button type="button" class="btn secondary" data-action="enc-reg-summary-print">🖨️ Imprimer</button>
-              <button type="button" class="btn" data-action="enc-reg-summary-csv">📥 Excel/CSV</button>
+              <button type="button" class="btn" data-action="enc-reg-summary-pdf">📄 Exporter en PDF</button>
+              <button type="button" class="btn secondary" data-action="enc-reg-summary-csv">📥 Exporter en Excel</button>
             </div>
           </div>
           <div id="encRegSummary" style="margin-top:12px"><p style="color:#64748b">Sélectionnez une classe pour afficher la synthèse annuelle.</p></div>
@@ -738,6 +742,14 @@ export function setupEncadreur(container, state, render, supabase) {
     });
   }
 
+  function exportEncRegCSV() {
+    const sheet = viewContainer.querySelector('#encRegSheet');
+    const table = sheet?.querySelector('.arret-mois table') || sheet?.querySelector('table');
+    if (!table) { alert('Sélectionnez une classe et un mois clôturé.'); return; }
+    const rows = Array.from(table.rows).map(row => Array.from(row.cells).map(cell => cell.innerText.trim()));
+    downloadCSV('fiche_arret_mensuel.csv', rows);
+  }
+
   function exportEncMonthlyCSV() {
     if (!encMonthlyRows.length) { alert('Aucun mois clôturé à exporter.'); return; }
     const dirVisaDates = Object.fromEntries(Object.entries(encVisaDirectorStamps).map(([k,v]) => [k, v?.date || '']));
@@ -777,7 +789,8 @@ export function setupEncadreur(container, state, render, supabase) {
       title: 'Fiche Synthèse Trimestrielle — T' + term,
       html: previewSheet.innerHTML,
       onPrint: () => openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${term}`),
-      onCSV: exportCurrentEncQuarterlyExcel
+      onCSV: exportCurrentEncQuarterlyExcel,
+      pdfFilename: `fiche_synthese_T${term}.pdf`
     });
   }
 
@@ -896,7 +909,6 @@ export function setupEncadreur(container, state, render, supabase) {
             <button class="btn" data-action="fiche-excel" style="margin-bottom:2px">📥 Exporter en Excel</button>
             <button class="btn" data-action="fs-synth-pdf" style="margin-bottom:2px">📄 Exporter en PDF</button>
             <button class="btn secondary" data-action="fs-synth-word" style="margin-bottom:2px">📝 Exporter en Word (.doc)</button>
-            <button class="btn secondary" data-action="fs-synth-print" style="margin-bottom:2px">🖨️ Imprimer</button>
           </div>
         </div>
         <div class="card" style="margin-top:16px">
@@ -1157,7 +1169,6 @@ export function setupEncadreur(container, state, render, supabase) {
             <button class="btn" data-action="fiche-excel" style="margin-bottom:2px">📥 Exporter en Excel</button>
             <button class="btn" data-action="enc-school-synth-pdf" style="margin-bottom:2px">📄 Exporter en PDF</button>
             <button class="btn secondary" data-action="enc-school-synth-word" style="margin-bottom:2px">📝 Exporter en Word (.doc)</button>
-            <button class="btn secondary" data-action="enc-school-synth-print" style="margin-bottom:2px">🖨️ Imprimer</button>
           </div>
           <div id="encSynthSheet" style="margin-top:12px">
             <p style="color:#64748b">Sélectionnez une classe pour afficher la fiche de synthèse.</p>
@@ -1239,8 +1250,8 @@ export function setupEncadreur(container, state, render, supabase) {
               </select>
             </div>
             <button type="button" class="btn" id="encSynPreviewBtn">👁 Aperçu</button>
-            <button type="button" class="btn secondary" id="encSynPrintBtn">🖨️ Imprimer / PDF A4</button>
-            <button type="button" class="btn secondary" id="encSynExcelBtn">📊 Exporter Excel (.xlsx)</button>
+            <button type="button" class="btn secondary" id="encSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="encSynExcelBtn">📥 Exporter en Excel</button>
           </div>
           ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
         </div>
@@ -1252,7 +1263,7 @@ export function setupEncadreur(container, state, render, supabase) {
         scopeKey,
         commentScopeKey,
         getRenderArgs: () => renderArgs,
-        printBtn: viewContainer.querySelector('#encSynPrintBtn'),
+        pdfBtn: viewContainer.querySelector('#encSynPdfBtn'),
         excelBtn: viewContainer.querySelector('#encSynExcelBtn'),
         previewBtn: viewContainer.querySelector('#encSynPreviewBtn'),
         filenameBase: `tableau_synoptique_${String(schoolData.name || 'ecole').replace(/\s+/g, '_')}_T${term}`
