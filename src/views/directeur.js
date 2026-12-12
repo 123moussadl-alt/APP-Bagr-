@@ -114,7 +114,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
-          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs" style="display:none">📝 Noter un examen blanc</button>
+          <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs">📝 Créer un examen blanc</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
@@ -171,8 +171,13 @@ export function setupDirecteur(container, state, render, supabase) {
   const directorStampSVG = stampHTMLForProfile(stampProfile, stampSchoolName);
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
   /** Ensures Director exam navigation UI state is consistent after role switches. */
-  function updateDirectorExamBlancNav() {
-    // No-op placeholder – prevents ReferenceError; real logic is wired per-class if needed.
+  function updateDirectorExamBlancNav(classes) {
+    const nav = container.querySelector('#navExamensBlancs');
+    if (!nav) return;
+    // La section « Créer un examen blanc » reste accessible : la vue affiche
+    // elle-même un message si l'école n'a aucune classe CM1 / CM2.
+    nav.style.display = '';
+    nav.disabled = false;
   }
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
@@ -373,7 +378,7 @@ export function setupDirecteur(container, state, render, supabase) {
         'fiche-synthese': 'Fiche Synthèse',
         'school-synthese': "Tableau Synoptique de l'École",
         registre: "Registre d'appel",
-        'examens-blancs': 'Examens Blancs',
+        'examens-blancs': 'Créer un examen blanc',
         agents: 'Présence des agents',
         evaluer: 'Évaluer une classe',
         bulletins: 'Bulletins'
