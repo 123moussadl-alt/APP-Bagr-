@@ -63,11 +63,12 @@ function appreciationFor(moy) {
  */
 const TRIMESTER_BULLETIN_STYLE = `
 <style>
-  .bulletin-trimestre-grid { display: block; }
+  .bulletin-trimestre-grid { display:block;width:100%;max-width:100%;box-sizing:border-box; }
   .bulletin-trimestre-grid .bulletin-pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0;
+    width: 100%;
     page-break-inside: avoid;
     break-inside: avoid;
     page-break-after: always;
@@ -89,7 +90,12 @@ const TRIMESTER_BULLETIN_STYLE = `
     break-inside: avoid;
     border: 1.5px solid #000;
     font-size: 9.5pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
+  .bulletin-trimestre-grid .bulletin-sheet table { width:100%;border-collapse:collapse;table-layout:fixed; }
+  .bulletin-trimestre-grid .bulletin-sheet td,
+  .bulletin-trimestre-grid .bulletin-sheet th { overflow-wrap:anywhere;word-wrap:break-word; }
   .bulletin-sheet .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
   .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
     border-right: 2px dashed #94a3b8;
@@ -244,7 +250,11 @@ export function renderBulletinsHTML({
   for (let i = 0; i < cards.length; i += 2) {
     const second = cards[i + 1] || '';
     const pairClass = second ? 'bulletin-pair' : 'bulletin-pair bulletin-pair--solo';
-    pairs.push(`<div class="${pairClass}">${cards[i]}${second}</div>`);
+    const isLast = i + 2 >= cards.length;
+    // Saut de page explicite après chaque paire : exactement 2 bulletins par
+    // page A4 paysage, y compris lors de l'export PDF mobile (html2pdf).
+    const breakStyle = isLast ? '' : 'page-break-after:always;break-after:page;';
+    pairs.push(`<div class="${pairClass}" style="${breakStyle}">${cards[i]}${second}</div>`);
   }
   return `${TRIMESTER_BULLETIN_STYLE}<div class="bulletin-trimestre-grid">${pairs.join('')}</div>`;
 }

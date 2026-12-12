@@ -10,6 +10,7 @@
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
 import { autoPaginatePrintArea } from './pagination.js';
+import { esc } from './format.js';
 
 export function downloadCSV(filename, rows, sep = ';') {
   const csv = rows.map(r => r.map(c => {
@@ -109,19 +110,81 @@ function cloneForExport(element) {
   return clone;
 }
 
+function triggerPDFDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+/**
+ * Découpe un libellé en colonnes de caractères empilés (max 11 caractères
+ * par colonne, soit ~88 px de haut en 8 px).
+ */
+export function splitVerticalChunks(text, maxChars = 11) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  const chunks = [];
+  let current = '';
+  words.forEach(word => {
+    if (!current) current = word;
+    else if ((current + ' ' + word).length <= maxChars) current += ' ' + word;
+    else { chunks.push(current); current = word; }
+  });
+  if (current) chunks.push(current);
+  const out = [];
+  chunks.forEach(chunk => {
+    if (chunk.length <= maxChars) { out.push(chunk); return; }
+    for (let i = 0; i < chunk.length; i += maxChars) out.push(chunk.slice(i, i + maxChars));
+  });
+  return out.length ? out : [''];
+}
+
+/**
+ * html2canvas (utilisé par html2pdf) ne gère pas `writing-mode` ni de façon
+ * fiable le positionnement absolu dans les cellules de tableau. Pour le PDF,
+ * on remplace donc l'en-tête vertical par des caractères empilés, qui se
+ * rendent à l'identique sur ordinateur et sur téléphone.
+ */
+function prepareCahierVerticalHeaders(clone) {
+  clone.querySelectorAll('.cahier-vertical-header').forEach(node => {
+    const text = String(node.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    const inline = node.getAttribute('style') || '';
+    const colorMatch = inline.match(/(?:^|;)\s*color\s*:\s*([^;]+)/);
+    const color = colorMatch ? colorMatch[1].trim() : '#0f172a';
+    const chunks = splitVerticalChunks(text);
+    node.setAttribute('style', `display:inline-block;vertical-align:bottom;height:95px;white-space:normal;text-align:center;font-size:8px;line-height:1;color:${color};margin:0;`);
+    node.innerHTML = chunks.map(chunk => `<span class="cahier-vchunk" style="display:inline-block;vertical-align:bottom;text-align:center;">${[...chunk].map(ch => `<span class="cahier-vchar" style="display:block;line-height:1;">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('')}</span>`).join('');
+  });
+}
+
 export async function exportPDF(element, filename, options = {}) {
   const clone = cloneForExport(element);
+  prepareCahierVerticalHeaders(clone);
   const hasSyntheseSheet = element.matches('.synthese-sheet') || element.querySelector('.synthese-sheet');
-  const hasPortraitSheet = element.matches('.portrait-sheet, .arret-mois, .bulletin-sheet') ||
-    element.querySelector('.portrait-sheet, .arret-mois, .bulletin-sheet');
-  const hasLandscapeSheet = element.matches('.landscape-sheet, .monthly-register-sheet, .monthly-register-table') ||
+  const hasCahierSheet = element.matches('.cahier-notes-sheet') || element.querySelector('.cahier-notes-sheet');
+  const hasTrimesterBulletins = element.matches('.bulletin-trimestre-grid') || element.querySelector('.bulletin-trimestre-grid');
+  const hasPortraitSheet = !hasTrimesterBulletins && !hasCahierSheet &&
+    (element.matches('.portrait-sheet, .arret-mois, .bulletin-sheet') ||
+      element.querySelector('.portrait-sheet, .arret-mois, .bulletin-sheet'));
+  const hasLandscapeSheet = hasCahierSheet || hasTrimesterBulletins ||
+    element.matches('.landscape-sheet, .monthly-register-sheet, .monthly-register-table') ||
     element.querySelector('.landscape-sheet, .monthly-register-sheet, .monthly-register-table');
   const orientation = options.orientation || (hasSyntheseSheet ? 'landscape' : hasPortraitSheet ? 'portrait' : hasLandscapeSheet ? 'landscape' : 'portrait');
   const format = options.format || 'a4';
-  const margin = typeof options.margin === 'number' ? options.margin : hasSyntheseSheet ? 7 : orientation === 'landscape' ? 10 : 12;
+  const margin = typeof options.margin === 'number' ? options.margin : hasSyntheseSheet ? 7 : (hasCahierSheet || hasTrimesterBulletins) ? 6 : orientation === 'landscape' ? 10 : 12;
   const contentWidth = orientation === 'landscape'
     ? `${297 - margin * 2}mm`
     : `${210 - margin * 2}mm`;
+  // Largeur de fenêtre en pixels transmise à html2canvas : garantit un rendu
+  // correct même sur un téléphone plus étroit que la page A4.
+  const contentPx = Math.round((orientation === 'landscape' ? 297 - margin * 2 : 210 - margin * 2) * 96 / 25.4);
   clone.style.width = contentWidth;
   clone.style.maxWidth = 'none';
   clone.style.margin = '0 auto';
@@ -211,6 +274,28 @@ export async function exportPDF(element, filename, options = {}) {
     .digital-signature-people { display: flex !important; justify-content: center !important; align-items: flex-start !important; flex-wrap: wrap !important; gap: 12px !important; }
     .bulletin-sheet { width: 100% !important; max-width: 100% !important; break-inside: avoid; page-break-after: always; }
     .bulletin-sheet:last-child { break-after: auto; page-break-after: auto; }
+    .bulletin-trimestre-grid { display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }
+    .bulletin-trimestre-grid .bulletin-pair { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 0 !important; width: 100% !important; page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: always !important; break-after: page !important; }
+    .bulletin-trimestre-grid .bulletin-pair:last-child { page-break-after: auto !important; break-after: auto !important; }
+    .bulletin-trimestre-grid .bulletin-sheet { width: 100% !important; max-width: 100% !important; page-break-after: auto !important; break-after: auto !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .bulletin-trimestre-grid .bulletin-sheet:first-child { border-right: 2px dashed #94a3b8 !important; }
+    .bulletin-trimestre-grid .bulletin-pair--solo .bulletin-sheet:first-child { border-right: 1.5px solid #000 !important; }
+    .cahier-notes-sheet { max-width: none !important; box-sizing: border-box !important; padding: 8px 10px !important; page-break-inside: auto !important; break-inside: auto !important; }
+    .cahier-notes-sheet .cahier-notes-table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; table-layout: fixed !important; border-collapse: collapse !important; }
+    .cahier-notes-sheet table th, .cahier-notes-sheet table td { padding: 2px 1px !important; font-size: 8px !important; line-height: 1.1 !important; overflow: hidden !important; }
+    .cahier-notes-sheet thead th { overflow: visible !important; }
+    .cahier-notes-sheet .cahier-name-cell { font-size: 8.5px !important; white-space: normal !important; overflow-wrap: anywhere !important; }
+    /* html2canvas (html2pdf) ignore writing-mode : le PDF utilise des
+       caractères empilés (voir prepareCahierVerticalHeaders). */
+    .cahier-notes-sheet .cahier-vertical-header { display: inline-block !important; vertical-align: bottom !important; white-space: normal !important; height: 95px !important; }
+    .cahier-notes-sheet .cahier-vchunk { display: inline-block !important; vertical-align: bottom !important; text-align: center !important; }
+    .cahier-notes-sheet .cahier-vchar { display: block !important; line-height: 1 !important; font-size: 8px !important; }
+    .cahier-notes-sheet thead { display: table-header-group !important; }
+    .cahier-notes-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
+    .print-page-break-marker { display: none !important; }
+    .cahier-notes-sheet .print-paginated-tables { width: 100% !important; }
+    .cahier-notes-sheet .paginated-page-card { width: 100% !important; margin: 0 !important; box-shadow: none !important; page-break-after: always !important; break-after: page !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+    .cahier-notes-sheet .paginated-page-card:last-child { page-break-after: auto !important; break-after: auto !important; }
   `;
   clone.prepend(exportStyles);
 
@@ -222,15 +307,30 @@ export async function exportPDF(element, filename, options = {}) {
     ...extraOptions
   } = options;
   const exportMargin = typeof requestedMargin === 'number' ? requestedMargin : margin;
+  const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile|Opera Mini/i.test(navigator.userAgent || '');
   const pdfOptions = {
     ...extraOptions,
     margin: exportMargin,
     filename: safeFilename(filename, 'pdf'),
     image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: { scale: 2, useCORS: true, scrollY: 0 },
+    html2canvas: { scale: isMobile ? 1.5 : 2, useCORS: true, scrollY: 0, windowWidth: contentPx },
     jsPDF: { unit: 'mm', format: requestedFormat || format, orientation: requestedOrientation || orientation, ...(jsPdfOptions || {}) },
-    pagebreak: { mode: ['css', 'legacy'], avoid: ['.arret-mois', '.synthese-sheet', '.bulletin-sheet'] },
+    pagebreak: { mode: ['css', 'legacy'], avoid: ['.arret-mois', '.synthese-sheet', '.bulletin-trimestre-grid .bulletin-pair'] },
   };
+  // Téléchargement direct du fichier .pdf : plus fiable que la boîte
+  // d'impression ou un onglet ouvert sur téléphone mobile.
+  const worker = html2pdf().set(pdfOptions).from(clone);
+  let blob = null;
+  try {
+    blob = await worker.outputPdf('blob');
+  } catch (error) {
+    blob = null;
+  }
+  if (blob && typeof blob.size === 'number' && blob.size > 0) {
+    triggerPDFDownload(blob, pdfOptions.filename);
+    return;
+  }
+  // Repli : téléchargement géré directement par html2pdf.
   await html2pdf().set(pdfOptions).from(clone).save();
 }
 
@@ -239,13 +339,13 @@ export function wirePDFExportButton(button, getElement, getFilename, options = {
   button.addEventListener('click', async () => {
     const originalText = button.textContent;
     button.disabled = true;
-    button.textContent = 'Création du PDF…';
+    button.textContent = 'Génération du PDF...';
     try {
       const element = typeof getElement === 'function' ? getElement() : getElement;
       const filename = typeof getFilename === 'function' ? getFilename() : getFilename;
       await exportPDF(element, filename, options);
     } catch (error) {
-      alert('Erreur lors de la création du PDF : ' + (error && error.message ? error.message : String(error)));
+      alert('Erreur lors de la génération du PDF : ' + (error && error.message ? error.message : String(error)));
     } finally {
       button.disabled = false;
       button.textContent = originalText;
