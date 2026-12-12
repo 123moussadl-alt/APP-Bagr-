@@ -1,9 +1,10 @@
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
-import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from '../utils/school-year.js';
+import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
+import { rolloverStudents } from '../utils/rollover.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
 // son rôle authentifié. Cette vérification unique évite les écrans vides quand
@@ -127,6 +128,25 @@ export function renderAdminPrincipal(state) {
               <p id="schoolYearStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
             </div>
 
+            <div class="admin-card" style="margin-top:16px">
+              <h2>🔐 Verrouillage des années scolaires</h2>
+              <p class="admin-muted">Une année verrouillée reste consultable et exportable (bulletins, synthèses, tableaux synoptiques). Les notes, les élèves et les présences ne peuvent plus être modifiés jusqu’au déverrouillage par l’Administrateur.</p>
+              <div id="schoolYearLocks" style="display:flex;flex-direction:column;gap:8px"></div>
+              <p id="schoolYearLockStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
+            </div>
+
+            <div class="admin-card" style="margin-top:16px">
+              <h2>🎓 Reporter automatiquement les élèves</h2>
+              <p class="admin-muted">Lit la Proposition de fin d’année validée. Les élèves <strong>Passe</strong> rejoignent la classe supérieure avec le statut <strong>N</strong> (Nouveau). Les <strong>Redouble</strong> restent au même niveau avec le statut <strong>R</strong> (Redoublant). Les CM2 admis au CEPD et les Abandon / Transféré / Décédé ne sont pas réinscrits. Les anciens dossiers restent intacts.</p>
+              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+                <div class="form-group" style="margin:0;min-width:190px"><label for="rolloverFromYear">Année de départ</label><select id="rolloverFromYear"></select></div>
+                <div class="form-group" style="margin:0;min-width:190px"><label for="rolloverToYear">Nouvelle année</label><select id="rolloverToYear"></select></div>
+                <button type="button" class="btn btn-3d" id="rolloverRunBtn">🎓 Reporter automatiquement les élèves (Passants + Redoublants)</button>
+              </div>
+              <p id="rolloverStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
+              <div id="rolloverSummary"></div>
+            </div>
+
             <div class="admin-card admin-danger" style="margin-top:16px">
               <h2>🔒 Clôturer l’année scolaire</h2>
               <div style="display:flex;flex-direction:column;gap:2px">
@@ -234,6 +254,13 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   const schoolYearCustom = container.querySelector('#schoolYearCustom');
   const schoolYearSave = container.querySelector('#schoolYearSave');
   const schoolYearStatus = container.querySelector('#schoolYearStatus');
+  const schoolYearLocks = container.querySelector('#schoolYearLocks');
+  const schoolYearLockStatus = container.querySelector('#schoolYearLockStatus');
+  const rolloverFromYear = container.querySelector('#rolloverFromYear');
+  const rolloverToYear = container.querySelector('#rolloverToYear');
+  const rolloverRunBtn = container.querySelector('#rolloverRunBtn');
+  const rolloverStatus = container.querySelector('#rolloverStatus');
+  const rolloverSummary = container.querySelector('#rolloverSummary');
   const schoolsBody = container.querySelector('#schoolsBody');
   const schoolsStatus = container.querySelector('#schoolsStatus');
   const userSearch = container.querySelector('#userSearch');
@@ -379,6 +406,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
           <td><div style="display:flex;flex-direction:column;gap:6px">${readOnly ? '<span>Protégé</span>' : `
             <button type="button" class="btn btn-3d" data-action="save-user">💾 Enregistrer</button>
             <button type="button" class="btn btn-3d" data-action="toggle-access" style="${deactivated ? 'background:#ecfdf5;color:#166534' : (pending ? 'background:#eff6ff;color:#1d4ed8' : 'background:#fff1f2;color:#b91c1c')}">${toggleLabel}</button>
+            <button type="button" class="btn secondary btn-3d" data-action="release-class" style="color:#b45309" title="Détache le titulaire de sa classe (signature historique conservée)">🔄 Libérer / Remplacer le titulaire</button>
             <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser le mot de passe</button>
             <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c" title="Suppression définitive réservée aux comptes de test vides">🗑️ Supprimer</button>`}</div></td>
         </tr>`;
@@ -488,6 +516,8 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     updateKpis();
     renderAccounts();
     renderSchools();
+    setRolloverYears();
+    renderYearLocks();
 
     const errors = [profilesError, schoolsError, classesResult.error && !classesCount ? classesResult.error : null, studentsResult.error && !studentsCount ? studentsResult.error : null].filter(Boolean);
     if (errors.length && accountStatus) {
@@ -581,6 +611,30 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         ? '✅ Compte réactivé. Vous pouvez lui réattribuer une classe.'
         : '🚪 Compte désactivé : affectation libérée, élèves et notes conservés.';
       accountStatus.style.color = nextActive ? '#15803d' : '#b45309';
+    } else if (action === 'release-class') {
+      const name = row.querySelector('strong')?.textContent || profileId;
+      if (!window.confirm(`Libérer / remplacer le titulaire « ${name} » ?\n\nLe compte est détaché de sa classe. Ses signatures passées et les archives des années précédentes sont conservées. Un nouveau titulaire pourra être rattaché à cette classe.`)) return;
+      button.disabled = true;
+      button.textContent = '🔄 Libération…';
+      try {
+        const { data: target } = await supabase.from('profiles').select('class_id,classe_id').eq('id', profileId).maybeSingle();
+        const classId = target?.class_id || target?.classe_id || '';
+        if (classId) {
+          await supabase.from('class_teachers').delete().eq('class_id', classId).eq('teacher_id', profileId);
+          await supabase.from('classes').update({ titulaire_id: null }).eq('id', classId).eq('titulaire_id', profileId);
+        }
+        const { error } = await supabase.from('profiles').update({ class_id: null, classe_id: null, classe_nom: null }).eq('id', profileId);
+        if (error) throw error;
+        invalidateTable('profiles'); invalidateTable('classes'); invalidateTable('class_teachers');
+        accountStatus.textContent = `🔄 ${name} est libéré de sa classe. Un nouveau titulaire peut maintenant être rattaché.`;
+        accountStatus.style.color = '#15803d';
+        await loadAdminData();
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = '🔄 Libérer / Remplacer le titulaire';
+        accountStatus.textContent = `Échec de la libération : ${error?.message || error}`;
+        accountStatus.style.color = '#b91c1c';
+      }
     } else if (action === 'reset-mdp') {
       const newPassword = window.prompt('Nouveau mot de passe pour ce compte (minimum 6 caractères) :');
       if (!newPassword || newPassword.trim().length < 6) { accountStatus.textContent = '❌ Mot de passe trop court (6 caractères minimum).'; accountStatus.style.color = '#b91c1c'; return; }
@@ -661,8 +715,105 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       schoolYearSelect.value = activeYear; syncSchoolYearCustom();
     }
     updateKpis();
+    setRolloverYears();
+    renderYearLocks();
   }
   schoolYearSave?.addEventListener('click', saveActiveSchoolYear);
+
+  // Verrouillage des années scolaires
+  function fillYearSelect(select, value) {
+    if (!select) return;
+    const years = schoolYearChoices(state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR, Object.keys(readLocksForSelect()));
+    select.innerHTML = years.map(year => `<option value="${esc(year)}">${esc(year)}</option>`).join('');
+    if (value && years.includes(value)) select.value = value;
+  }
+  function readLocksForSelect() {
+    try { return JSON.parse(localStorage.getItem('educ_ceb_school_year_locks') || '{}') || {}; } catch { return {}; }
+  }
+
+  async function renderYearLocks() {
+    if (!schoolYearLocks) return;
+    const locks = await loadSchoolYearLocks(supabase);
+    const years = schoolYearChoices(state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR, Object.keys(locks || {}));
+    schoolYearLocks.innerHTML = years.map(year => {
+      const locked = !!(locks && locks[year]);
+      const isActive = year === (state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+      return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 10px;border:1px solid ${locked ? '#fecaca' : '#bbf7d0'};border-radius:10px;background:${locked ? '#fff1f2' : '#f0fdf4'}">
+        <span style="font-weight:700">${esc(year)}${isActive ? ' <small style="color:#15803d">— année active</small>' : ''}</span>
+        <span style="font-weight:700;color:${locked ? '#b91c1c' : '#15803d'}">${locked ? '🔒 Verrouillée' : '🔓 Déverrouillée'}</span>
+        <button type="button" class="btn secondary btn-3d" data-year-lock="${esc(year)}" data-locked="${locked ? '1' : '0'}" style="${locked ? 'color:#15803d' : 'color:#b91c1c'}">${locked ? '🔓 Déverrouiller l’année' : '🔒 Verrouiller l’année'}</button>
+      </div>`;
+    }).join('');
+  }
+
+  schoolYearLocks?.addEventListener('click', async event => {
+    const button = event.target.closest('[data-year-lock]');
+    if (!button) return;
+    const year = button.dataset.yearLock;
+    const locked = button.dataset.locked === '1';
+    button.disabled = true;
+    const result = await setSchoolYearLock(supabase, year, !locked);
+    if (schoolYearLockStatus) {
+      schoolYearLockStatus.textContent = result.locked
+        ? `🔒 Année ${year} verrouillée : consultation et export seulement.`
+        : `🔓 Année ${year} déverrouillée : les modifications sont de nouveau possibles.`;
+      schoolYearLockStatus.style.color = result.locked ? '#b91c1c' : '#15803d';
+      if (!result.remote) schoolYearLockStatus.textContent += ' (enregistré localement)'; };
+    await renderYearLocks();
+  });
+
+  // Report automatique des élèves
+  function setRolloverYears() {
+    fillYearSelect(rolloverFromYear, rolloverFromYear?.value || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+    const target = rolloverToYear?.value || nextSchoolYear(rolloverFromYear?.value || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+    fillYearSelect(rolloverToYear, target);
+  }
+  rolloverFromYear?.addEventListener('change', () => {
+    if (rolloverToYear) {
+      const target = nextSchoolYear(rolloverFromYear.value);
+      fillYearSelect(rolloverToYear, target);
+    }
+  });
+
+  rolloverRunBtn?.addEventListener('click', async () => {
+    const fromYear = rolloverFromYear?.value || '';
+    const toYear = rolloverToYear?.value || '';
+    if (!fromYear || !toYear) {
+      if (rolloverStatus) { rolloverStatus.textContent = 'Choisissez les deux années.'; rolloverStatus.style.color = '#b91c1c'; }
+      return;
+    }
+    if (!window.confirm(`Reporter automatiquement les élèves de ${fromYear} vers ${toYear} ?\n\nLes Passants rejoignent la classe supérieure (N), les Redoublants restent au même niveau (R). Aucun dossier de l’année ${fromYear} n’est supprimé.`)) return;
+    rolloverRunBtn.disabled = true;
+    rolloverRunBtn.textContent = '⏳ Report en cours…';
+    if (rolloverStatus) { rolloverStatus.textContent = 'Lecture des décisions et inscription des élèves…'; rolloverStatus.style.color = '#475569'; }
+    try {
+      const summary = await rolloverStudents(supabase, { fromYear, toYear });
+      clearCacheByPrefix('');
+      invalidateTable('students'); invalidateTable('classes'); invalidateTable('profiles');
+      if (rolloverStatus) {
+        rolloverStatus.textContent = summary.errors.length ? 'Report terminé avec des erreurs.' : '✅ Report terminé.';
+        rolloverStatus.style.color = summary.errors.length ? '#b91c1c' : '#15803d';
+      }
+      if (rolloverSummary) {
+        rolloverSummary.innerHTML = `<div style="margin-top:10px;padding:12px;border-radius:10px;border:1px solid ${summary.errors.length ? '#fecaca' : '#bbf7d0'};background:${summary.errors.length ? '#fff1f2' : '#ecfdf5'}">
+          <strong>${fromYear} ➜ ${toYear}</strong>
+          <ul style="margin:8px 0 0 18px">
+            <li>Passants inscrits en classe supérieure (N) : <strong>${summary.promoted}</strong></li>
+            <li>Redoublants réinscrits au même niveau (R) : <strong>${summary.repeaters}</strong></li>
+            <li>Non réinscrits (CM2 admis, Abandon, Transféré, Décédé) : <strong>${summary.skipped}</strong></li>
+            <li>Nouvelles classes créées : <strong>${summary.createdClasses}</strong></li>
+          </ul>
+          ${summary.errors.length ? `<div style="margin-top:8px;color:#991b1b"><strong>Erreurs :</strong><br>${summary.errors.map(e => esc(e)).join('<br>')}</div>` : ''}
+        </div>`;
+      }
+      await loadAdminData();
+    } catch (error) {
+      if (rolloverStatus) { rolloverStatus.textContent = `Échec du report : ${error?.message || error}`; rolloverStatus.style.color = '#b91c1c'; }
+    } finally {
+      rolloverRunBtn.disabled = false;
+      rolloverRunBtn.textContent = '🎓 Reporter automatiquement les élèves (Passants + Redoublants)';
+    }
+  });
 
   // Closure
   const closureModal = container.querySelector('#closureModal');

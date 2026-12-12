@@ -30,6 +30,7 @@ import {
 } from '../utils/tableau-synoptique.js';
 import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
+import { isSchoolYearLocked, loadSchoolYearLocks } from '../utils/school-year.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
@@ -154,6 +155,21 @@ export function setupTitulaire(container, state, render, supabase) {
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const actualProfile = state.realProfile || state.profile || {};
   const titularSigners = actualProfile.role === 'titulaire' ? [actualProfile] : [];
+
+  // Verrouillage d'année : une année verrouillée est en lecture seule.
+  function titulaireYear() {
+    return (currentClass && (currentClass.year || currentClass.annee_scolaire)) || state.activeSchoolYear || '';
+  }
+  function isTitulaireYearLocked() {
+    return isSchoolYearLocked(titulaireYear());
+  }
+  function blockLockedYear(label) {
+    const year = titulaireYear();
+    if (!isSchoolYearLocked(year)) return false;
+    alert(`🔒 L’année scolaire ${year} est verrouillée. Consultation et export seulement : ${label} ne peut pas être modifié.`);
+    return true;
+  }
+  loadSchoolYearLocks(supabase).catch(() => {});
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
     () => {
@@ -486,6 +502,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const girls = list.filter(s => s.gender === 'F').length;
 
     viewContainer.innerHTML = `
+      ${isTitulaireYearLocked() ? `<div class="card" style="border-left:5px solid #b91c1c;background:#fff1f2;color:#991b1b"><strong>🔒 Année scolaire ${esc(titulaireYear())} verrouillée.</strong> Consultation et export seulement : les notes, les élèves et les présences ne peuvent pas être modifiés. Contactez l’Administrateur pour déverrouiller l’année.</div>` : ''}
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">${esc(formatClassName(cls))}</h3>
@@ -1303,6 +1320,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function saveAllNotes() {
     if (isSaving) return;
+    if (blockLockedYear('les notes')) return;
     const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
     if (!validateGradeInputs(viewContainer.querySelectorAll('.grade-input'))) return;
     const dirty = refreshNotesDirtyState();
@@ -3563,6 +3581,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   async function savePendingDayAbsences(dateStr) {
     const cls = currentClass;
     if (!cls || !pendingDayAttendance || !selectedDate) return;
+    if (blockLockedYear('les présences')) return;
     const mois = moisFromDate(dateStr);
     const { error: deleteError } = await supabase.from('presences').delete().eq('classe_id', cls.id).eq('date_jour', dateStr);
     if (deleteError) throw deleteError;
@@ -4262,6 +4281,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   async function saveEvalNotes() {
     if (isSaving) return;
+    if (blockLockedYear('les notes')) return;
     if (!evalClass || !evalSubjectId) { alert('Sélectionnez une classe et une matière.'); return; }
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
@@ -4944,6 +4964,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   async function saveExamNotes() {
     if (!examSession) return;
+    if (blockLockedYear('les notes de l’examen blanc')) return;
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { gradeToast('Aucune note à enregistrer.'); return; }
     if (!validateGradeInputs(inputs) || inputs.some(input => input.dataset.gradeRejected === '1')) return;
@@ -5093,6 +5114,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   async function saveExamSport() {
     if (!examSession) { alert('Créez ou ouvrez un examen blanc.'); return; }
+    if (blockLockedYear('le module Sport')) return;
     const result = await saveSportRecords(supabase, examSession.id, examSportRecords);
     gradeToast(result.ok && !result.skipped
       ? 'Performances EPS enregistrées.'
@@ -5130,6 +5152,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   // ----- Actions (délégation d'événements) -----
 
   async function deleteStudent(id) {
+    if (blockLockedYear('un élève')) return;
     if (!confirm('Supprimer cet élève ?')) return;
     const clsId = currentClass && currentClass.id;
     const key = cacheKeys.students(clsId);
@@ -5459,6 +5482,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   async function saveStudentFromForm(e) {
     e.preventDefault();
+    if (blockLockedYear('un élève')) return;
     const overlay = document.getElementById('studentModalOverlay');
     if (!overlay) return;
     const query = (selector) => overlay.querySelector(selector);
@@ -5639,6 +5663,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
    * - retourne une erreur Supabase claire en cas d'échec.
    */
   async function saveNotesBatch(entries, options = {}) {
+    if (blockLockedYear('les notes')) return { ok: false, saved: 0, failed: 0, error: new Error('Année scolaire verrouillée.') };
     const unique = new Map();
     (entries || []).forEach(entry => {
       if (!entry || !entry.eleveId || !entry.matiereId) return;
@@ -5826,6 +5851,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function saveNoteRow(eleveId, matiereId, trimestre, note, bareme, classeIdOverride) {
+    if (blockLockedYear('les notes')) return { ok: false, error: new Error('Année scolaire verrouillée.') };
     if (!gradeWithinScale(note, bareme)) {
       const maxScale = gradeMaxScale(bareme);
       const error = new Error(`⛔ Saisie refusée : la note doit être comprise entre 0 et ${maxScale} !`);

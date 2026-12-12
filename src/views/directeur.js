@@ -79,6 +79,8 @@ import {
   writeGradeDraft
 } from '../utils/gradeDirty.js';
 import { upsertInChunks } from '../utils/supabaseBatch.js';
+import { isSchoolYearLocked, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
+import { rolloverStudents } from '../utils/rollover.js';
 
 installNumberInputGuards();
 
@@ -114,6 +116,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
+          <button class="nav-item" data-view="annee-scolaire">🗓️ Année scolaire & Report</button>
           <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs">📝 Créer un examen blanc</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
@@ -259,7 +262,11 @@ export function setupDirecteur(container, state, render, supabase) {
     });
     return restored;
   }
+  function dirYearLocked() {
+    return isSchoolYearLocked(state.activeSchoolYear);
+  }
   async function saveDirExamNotes(exam, classId) {
+    if (dirYearLocked()) { showToast(`🔒 L’année scolaire ${state.activeSchoolYear} est verrouillée : les notes ne peuvent pas être modifiées.`, 6000); return; }
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { showToast('Aucune note à enregistrer.'); return; }
     if (inputs.some(input => input.dataset.gradeRejected === '1')) return;
@@ -1567,7 +1574,7 @@ export function setupDirecteur(container, state, render, supabase) {
     if (view !== 'evaluer') setUnsavedGradesGuard({ active: false });
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
-      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
         await ensureSchoolId();
       }
       switch (view) {
@@ -1579,6 +1586,7 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'school-synthese':
           return await renderSchoolTermSynthesis();
         case 'registre': return await renderDirRegistre();
+        case 'annee-scolaire': return await renderDirAnneeScolaire();
         case 'examens-blancs': return await renderDirExamensBlancs();
         case 'agents': return await renderAgentAttendance();
         case 'evaluer': return await renderDirEvaluation();
@@ -2539,6 +2547,7 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function saveDirEvalGrades() {
+    if (dirYearLocked()) { window.alert(`🔒 L’année scolaire ${state.activeSchoolYear} est verrouillée. Consultation et export seulement : les notes ne peuvent pas être modifiées.`); return; }
     if (!dirEvalClass || !dirEvalSubjectId) return;
     const inputs = Array.from(viewContainer.querySelectorAll('.dir-eval-grade'));
     const invalid = inputs.find(input => input.value !== '' && (!Number.isFinite(Number(input.value)) || Number(input.value) < 0 || Number(input.value) > Number(input.dataset.maxScale)));
@@ -3460,13 +3469,22 @@ const synScopeKey = 'dir';
         const label = profile.full_name || profile.identifiant || profile.id;
         if (!teachersByClass[key].includes(label)) teachersByClass[key].push(label);
       });
+      const teacherIdsByClass = {};
+      (data.classProfiles || []).forEach(profile => {
+        if (!profile.class_id) return;
+        const key = String(profile.class_id);
+        if (!teacherIdsByClass[key]) teacherIdsByClass[key] = [];
+        if (!teacherIdsByClass[key].includes(profile.id)) teacherIdsByClass[key].push(profile.id);
+      });
 
       viewContainer.innerHTML = `
       <div class="card">
         <h3>Toutes les classes de l'école</h3>
+        <p style="color:#475569">Libérez le titulaire d'une classe pour rattacher un enseignant muté ou remplaçant. Ses signatures passées restent intactes. Ajoutez aussi un élève nouveau ou transféré dans n'importe quelle classe.</p>
+        <p id="dirClassStatus" role="status" aria-live="polite" style="font-weight:700"></p>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>N°</th><th>Classe</th><th>Titulaires</th><th>Année</th><th>Garçons</th><th>Filles</th><th>Total</th></tr></thead>
+            <thead><tr><th>N°</th><th>Classe</th><th>Titulaires</th><th>Année</th><th>Garçons</th><th>Filles</th><th>Total</th><th>Actions</th></tr></thead>
             <tbody>
               ${stats.map((c, i) => `
                 <tr>
@@ -3477,13 +3495,238 @@ const synScopeKey = 'dir';
                   <td>${c.boys}</td>
                   <td>${c.girls}</td>
                   <td><strong>${c.total}</strong></td>
+                  <td>
+                    <div style="display:flex;flex-direction:column;gap:6px;min-width:190px">
+                      <button type="button" class="btn secondary" data-action="dir-release-teacher" data-class-id="${esc(c.cls.id)}" data-class-name="${esc(formatClassName(c.cls))}" data-teacher-ids="${esc((teacherIdsByClass[String(c.cls.id)] || []).join(','))}">🔄 Libérer / Remplacer le titulaire</button>
+                      <button type="button" class="btn" data-action="dir-add-student" data-class-id="${esc(c.cls.id)}" data-class-name="${esc(formatClassName(c.cls))}">➕ Nouvel élève / Transféré</button>
+                    </div>
+                  </td>
                 </tr>
-              `).join('') || '<tr><td colspan="7">Aucune classe</td></tr>'}
+              `).join('') || '<tr><td colspan="8">Aucune classe</td></tr>'}
             </tbody>
           </table>
         </div>
       </div>
     `;
+
+      viewContainer.querySelectorAll('[data-action="dir-release-teacher"]').forEach(button => {
+        button.addEventListener('click', async () => {
+          const classId = button.dataset.classId;
+          const className = button.dataset.className || 'cette classe';
+          const teacherIds = String(button.dataset.teacherIds || '').split(',').filter(Boolean);
+          if (!window.confirm(`Libérer le titulaire de ${className} ?\n\nLe compte enseignant est détaché de la classe. Ses signatures passées et les archives des années précédentes sont conservées. Un nouveau titulaire pourra être rattaché.`)) return;
+          button.disabled = true;
+          button.textContent = '🔄 Libération…';
+          const statusEl = viewContainer.querySelector('#dirClassStatus');
+          try {
+            const ids = new Set(teacherIds);
+            try {
+              const { data: links } = await supabase.from('class_teachers').select('teacher_id').eq('class_id', classId);
+              (links || []).forEach(link => { if (link.teacher_id) ids.add(link.teacher_id); });
+            } catch (_) { /* table optionnelle */ }
+            for (const teacherId of ids) {
+              await supabase.from('class_teachers').delete().eq('class_id', classId).eq('teacher_id', teacherId);
+              await supabase.from('profiles').update({ class_id: null, classe_id: null, classe_nom: null }).eq('id', teacherId).eq('class_id', classId);
+              await supabase.from('profiles').update({ class_id: null, classe_id: null, classe_nom: null }).eq('id', teacherId).eq('classe_id', classId);
+            }
+            await supabase.from('class_teachers').delete().eq('class_id', classId);
+            await supabase.from('classes').update({ titulaire_id: null }).eq('id', classId);
+            invalidateTable('classes'); invalidateTable('profiles'); invalidateTable('class_teachers');
+            if (statusEl) { statusEl.textContent = `🔄 ${className} : titulaire libéré. Un nouveau titulaire peut être rattaché.`; statusEl.style.color = '#15803d'; }
+            await renderSubView('classes');
+          } catch (error) {
+            button.disabled = false;
+            button.textContent = '🔄 Libérer / Remplacer le titulaire';
+            if (statusEl) { statusEl.textContent = `Échec de la libération : ${error?.message || error}`; statusEl.style.color = '#b91c1c'; }
+          }
+        });
+      });
+
+      viewContainer.querySelectorAll('[data-action="dir-add-student"]').forEach(button => {
+        button.addEventListener('click', () => openDirStudentDialog(button.dataset.classId, button.dataset.className));
+      });
+    });
+  }
+
+  function openDirStudentDialog(classId, className) {
+    const existing = document.getElementById('dirStudentModalOverlay');
+    if (existing) existing.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'dirStudentModalOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:12000;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+    overlay.innerHTML = `
+      <div role="dialog" aria-modal="true" aria-label="Ajouter un élève" style="background:#fff;border-radius:16px;padding:20px;max-width:460px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.25)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <h3 style="margin:0">➕ Élève — ${esc(className || '')}</h3>
+          <button type="button" class="btn secondary" data-close style="padding:4px 10px">✕</button>
+        </div>
+        <p style="color:#475569">Ajoutez un élève nouveau ou transféré dans cette classe.</p>
+        <div class="form-group"><label>Nom</label><input id="dirStuNom" required></div>
+        <div class="form-group"><label>Prénom</label><input id="dirStuPrenom" required></div>
+        <div class="form-group"><label>Sexe</label><select id="dirStuGender"><option value="M">M</option><option value="F">F</option></select></div>
+        <div class="form-group"><label>Statut</label><select id="dirStuStatus"><option value="N">N — Nouveau</option><option value="Transféré">Transféré</option><option value="R">R — Redoublant</option></select></div>
+        <p id="dirStuStatusMsg" role="status" aria-live="polite" style="font-weight:700"></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button type="button" class="btn secondary" data-close>Annuler</button>
+          <button type="button" class="btn" id="dirStuSubmit">💾 Enregistrer</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelectorAll('[data-close]').forEach(btn => btn.addEventListener('click', close));
+    overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+    overlay.querySelector('#dirStuSubmit').addEventListener('click', async event => {
+      const nom = (overlay.querySelector('#dirStuNom').value || '').trim();
+      const prenom = (overlay.querySelector('#dirStuPrenom').value || '').trim();
+      const msg = overlay.querySelector('#dirStuStatusMsg');
+      if (!nom || !prenom) { msg.textContent = 'Le nom et le prénom sont requis.'; msg.style.color = '#b91c1c'; return; }
+      const year = state.activeSchoolYear || '';
+      if (isSchoolYearLocked(year)) { msg.textContent = `🔒 L’année ${year} est verrouillée : ajout impossible.`; msg.style.color = '#b91c1c'; return; }
+      const gender = overlay.querySelector('#dirStuGender').value || 'M';
+      const statusChoice = overlay.querySelector('#dirStuStatus').value || 'N';
+      const statut = statusChoice === 'R' ? 'R' : (statusChoice === 'Transféré' ? 'Transféré' : 'N');
+      const status = statusChoice === 'R' ? 'Redoublant' : (statusChoice === 'Transféré' ? 'Transféré' : 'Nouveau');
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Enregistrement…';
+      const payload = { class_id: classId, classe_id: classId, nom, prenom, full_name: `${nom} ${prenom}`, genre: gender, sexe: gender, gender, statut, status };
+      let { error } = await supabase.from('students').insert(payload);
+      if (error) ({ error } = await supabase.from('students').insert({ class_id: classId, nom, prenom, full_name: `${nom} ${prenom}`, gender, statut, status }));
+      if (error) {
+        button.disabled = false;
+        button.textContent = '💾 Enregistrer';
+        msg.textContent = `Échec : ${error.message}`;
+        msg.style.color = '#b91c1c';
+        return;
+      }
+      invalidateTable('students'); invalidateTable('classes');
+      close();
+      showToast(`✅ ${nom} ${prenom} ajouté dans ${className || 'la classe'}.`);
+      await renderSubView('classes');
+    });
+  }
+
+  async function renderDirAnneeScolaire() {
+    const activeYear = state.activeSchoolYear || '2026-2027';
+    const locks = await loadSchoolYearLocks(supabase);
+    const years = schoolYearChoices(activeYear, Object.keys(locks || {}));
+    const fromYear = activeYear;
+    const toYear = nextSchoolYear(activeYear) || '';
+    viewContainer.innerHTML = `
+      <div class="card">
+        <h3>🗓️ Gestion de l'année scolaire</h3>
+        <p>Année active : <strong>${esc(activeYear)}</strong> — les comptes existants travaillent automatiquement sur cette année.</p>
+        <p style="color:#475569">Une année verrouillée reste consultable et exportable (bulletins, synthèses, tableaux synoptiques). Toute modification de notes, d'élèves ou de présences est bloquée jusqu'au déverrouillage.</p>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${years.map(year => {
+            const locked = !!(locks && locks[year]);
+            return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 10px;border:1px solid ${locked ? '#fecaca' : '#bbf7d0'};border-radius:10px;background:${locked ? '#fff1f2' : '#f0fdf4'}">
+              <span style="font-weight:700">${esc(year)}${year === activeYear ? ' <small style="color:#15803d">— année active</small>' : ''}</span>
+              <span style="font-weight:700;color:${locked ? '#b91c1c' : '#15803d'}">${locked ? '🔒 Verrouillée' : '🔓 Déverrouillée'}</span>
+              <button type="button" class="btn secondary" data-dir-year-lock="${esc(year)}" data-locked="${locked ? '1' : '0'}" style="${locked ? 'color:#15803d' : 'color:#b91c1c'}">${locked ? '🔓 Déverrouiller l’année' : '🔒 Verrouiller l’année'}</button>
+            </div>`;
+          }).join('')}
+        </div>
+        <p id="dirYearLockStatus" role="status" aria-live="polite" style="font-weight:700;margin-top:10px"></p>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h3>🎓 Reporter automatiquement les élèves</h3>
+        <p style="color:#475569">Lit la <strong>Proposition de fin d'année</strong> de votre école. Les <strong>Passants</strong> montent d'un niveau (statut <strong>N</strong>). Les <strong>Redoublants</strong> restent au même niveau (statut <strong>R</strong>). Les CM2 admis au CEPD et les Abandon / Transféré / Décédé ne sont pas réinscrits. Les archives de l'année précédente restent intactes.</p>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;min-width:190px"><label>Année de départ</label><select id="dirRolloverFrom">${years.map(y => `<option value="${esc(y)}" ${y === fromYear ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select></div>
+          <div class="form-group" style="margin:0;min-width:190px"><label>Nouvelle année</label><select id="dirRolloverTo">${years.map(y => `<option value="${esc(y)}" ${y === toYear ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select></div>
+          <button type="button" class="btn" id="dirRolloverRun">🎓 Reporter automatiquement les élèves (Passants + Redoublants)</button>
+        </div>
+        <p id="dirRolloverStatus" role="status" aria-live="polite" style="font-weight:700;margin-top:10px"></p>
+        <div id="dirRolloverSummary"></div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h3>➕ Nouveaux et transférés</h3>
+        <p style="color:#475569">Ajoutez à tout moment un élève nouveau ou transféré dans n'importe quelle classe.</p>
+        <button type="button" class="btn" id="dirAddStudentAny">➕ Ajouter un élève nouveau / transféré</button>
+        <p id="dirAddStudentStatus" role="status" aria-live="polite" style="font-weight:700;margin-top:10px"></p>
+      </div>
+    `;
+
+    const lockStatus = viewContainer.querySelector('#dirYearLockStatus');
+    viewContainer.querySelectorAll('[data-dir-year-lock]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const year = button.dataset.dirYearLock;
+        const locked = button.dataset.locked === '1';
+        button.disabled = true;
+        const result = await setSchoolYearLock(supabase, year, !locked);
+        if (lockStatus) {
+          lockStatus.textContent = result.locked
+            ? `🔒 Année ${year} verrouillée : consultation et export seulement.`
+            : `🔓 Année ${year} déverrouillée : modifications de nouveau possibles.`;
+          lockStatus.style.color = result.locked ? '#b91c1c' : '#15803d';
+        }
+        await renderSubView('annee-scolaire');
+      });
+    });
+
+    const fromSelect = viewContainer.querySelector('#dirRolloverFrom');
+    const toSelect = viewContainer.querySelector('#dirRolloverTo');
+    fromSelect?.addEventListener('change', () => {
+      if (!toSelect) return;
+      const target = nextSchoolYear(fromSelect.value);
+      if (target && Array.from(toSelect.options).some(option => option.value === target)) toSelect.value = target;
+    });
+
+    viewContainer.querySelector('#dirRolloverRun')?.addEventListener('click', async event => {
+      const from = fromSelect?.value || '';
+      const to = toSelect?.value || '';
+      const status = viewContainer.querySelector('#dirRolloverStatus');
+      const summaryEl = viewContainer.querySelector('#dirRolloverSummary');
+      if (!from || !to || from === to) {
+        if (status) { status.textContent = 'Choisissez deux années différentes.'; status.style.color = '#b91c1c'; }
+        return;
+      }
+      if (!window.confirm(`Reporter automatiquement les élèves de votre école de ${from} vers ${to} ?\n\nAucun dossier de ${from} n'est supprimé.`)) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = '⏳ Report en cours…';
+      try {
+        const sid = await ensureSchoolId();
+        const summary = await rolloverStudents(supabase, { fromYear: from, toYear: to, schoolId: sid });
+        invalidateTable('students'); invalidateTable('classes');
+        if (status) {
+          status.textContent = summary.errors.length ? 'Report terminé avec des erreurs.' : '✅ Report terminé.';
+          status.style.color = summary.errors.length ? '#b91c1c' : '#15803d';
+        }
+        if (summaryEl) {
+          summaryEl.innerHTML = `<div style="margin-top:10px;padding:12px;border-radius:10px;border:1px solid ${summary.errors.length ? '#fecaca' : '#bbf7d0'};background:${summary.errors.length ? '#fff1f2' : '#ecfdf5'}">
+            <strong>${esc(from)} ➜ ${esc(to)}</strong>
+            <ul style="margin:8px 0 0 18px">
+              <li>Passants inscrits en classe supérieure (N) : <strong>${summary.promoted}</strong></li>
+              <li>Redoublants réinscrits au même niveau (R) : <strong>${summary.repeaters}</strong></li>
+              <li>Non réinscrits (CM2 admis, Abandon, Transféré, Décédé) : <strong>${summary.skipped}</strong></li>
+              <li>Nouvelles classes créées : <strong>${summary.createdClasses}</strong></li>
+            </ul>
+            ${summary.errors.length ? `<div style="margin-top:8px;color:#991b1b"><strong>Erreurs :</strong><br>${summary.errors.map(e => esc(e)).join('<br>')}</div>` : ''}
+          </div>`;
+        }
+      } catch (error) {
+        if (status) { status.textContent = `Échec du report : ${error?.message || error}`; status.style.color = '#b91c1c'; }
+      } finally {
+        button.disabled = false;
+        button.textContent = '🎓 Reporter automatiquement les élèves (Passants + Redoublants)';
+      }
+    });
+
+    viewContainer.querySelector('#dirAddStudentAny')?.addEventListener('click', async () => {
+      const classes = await getClasses();
+      if (!classes.length) {
+        const status = viewContainer.querySelector('#dirAddStudentStatus');
+        if (status) { status.textContent = 'Aucune classe disponible.'; status.style.color = '#b91c1c'; }
+        return;
+      }
+      const index = window.prompt('Numéro de la classe :\n' + classes.map((c, i) => `${i + 1}. ${formatClassName(c)}`).join('\n'), '1');
+      const position = parseInt(index || '', 10);
+      if (!position || !classes[position - 1]) return;
+      openDirStudentDialog(classes[position - 1].id, formatClassName(classes[position - 1]));
     });
   }
 
