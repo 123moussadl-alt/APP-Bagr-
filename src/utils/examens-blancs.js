@@ -7,6 +7,13 @@
 import { esc, formatPct } from './format.js';
 import { sortStudents } from './students.js';
 import { signatureImageHTML, signatureUrlForProfile } from './signature.js';
+import { downloadXLSX, wirePDFExportButton } from './export.js';
+import {
+  computeSportRows,
+  normalizeExamSubjects,
+  sportExamNotes,
+  sportSubjectFor
+} from './examens-blancs-sport.js';
 
 export const EXAM_LEVELS = ['Niveau École', 'Niveau CEB', 'Niveau Provincial'];
 export const EXAM_SCOPE_OPTIONS = [
@@ -389,6 +396,416 @@ export function renderExamSyntheseHTML(context) {
       </div>
     </div>`;
 }
+/* ====================================================================
+ * Bilan CEB des Examens Blancs — une ligne par école.
+ * ================================================================== */
+
+export const EXAM_BILAN_CLASS_LEVELS = ['CM2', 'CM1'];
+export const EXAM_BILAN_PASS_AVERAGE = 5;
+
+/** Ramène un libellé de classe à « CM2 » ou « CM1 » (vide si autre niveau). */
+export function examBilanClassLevel(label) {
+  const raw = String(label == null ? '' : label)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  if (/\bCM\s*2\b/.test(raw)) return 'CM2';
+  if (/\bCM\s*1\b/.test(raw)) return 'CM1';
+  return '';
+}
+
+function uniqueIds(list) {
+  return [...new Set((list || []).filter(value => value != null && value !== '').map(String))];
+}
+
+function chunkList(list, size) {
+  const chunks = [];
+  for (let i = 0; i < list.length; i += size) chunks.push(list.slice(i, i + size));
+  return chunks;
+}
+
+/**
+ * Lecture paginée `.range(from, to)` : aucun résultat n'est tronqué par le
+ * plafond de 1 000 lignes de Supabase.
+ */
+async function selectInPages(supabase, table, columns, column, ids, chunkSize = 10) {
+  const out = [];
+  for (const slice of chunkList(uniqueIds(ids), chunkSize)) {
+    let from = 0;
+    for (;;) {
+      const { data, error } = await supabase
+        .from(table)
+        .select(columns)
+        .in(column, slice)
+        .order('id', { ascending: true })
+        .range(from, from + 999);
+      if (error) throw error;
+      const rows = Array.isArray(data) ? data : [];
+      out.push(...rows);
+      if (rows.length < 1000) break;
+      from += 1000;
+    }
+  }
+  return out;
+}
+
+function emptyBilanTotals() {
+  return { composedG: 0, composedF: 0, composedT: 0, passG: 0, passF: 0, passT: 0 };
+}
+
+/**
+ * Charge le bilan de l'examen blanc n° `examNumber` pour les écoles données,
+ * sur la classe / niveau sélectionné (CM2 ou CM1).
+ */
+export async function loadExamBilanCEBData(supabase, {
+  schoolIds = [],
+  examNumber = 1,
+  classeLevel = 'CM2'
+} = {}) {
+  const number = Number(examNumber) || 1;
+  const level = examBilanClassLevel(classeLevel) || 'CM2';
+  const ids = uniqueIds(schoolIds);
+  const empty = { examNumber: number, classeLevel: level, rows: [], totals: emptyBilanTotals() };
+  if (!supabase || !ids.length) return empty;
+
+  const [schools, allClasses] = await Promise.all([
+    selectInPages(supabase, 'schools', 'id,name', 'id', ids),
+    selectInPages(supabase, 'classes', 'id,name,level,school_id', 'school_id', ids, 20)
+  ]);
+  const schoolNameById = new Map(schools.map(school => [
+    String(school.id),
+    String(school.name || '').trim() || 'École sans nom'
+  ]));
+  const classes = allClasses.filter(cls =>
+    examBilanClassLevel(`${cls.level || ''} ${cls.name || ''}`) === level
+  );
+  if (!classes.length) return empty;
+
+  const exams = await selectInPages(supabase, 'exam_blancs', '*', 'class_id', classes.map(cls => cls.id), 10);
+  const examByClass = new Map();
+  exams.forEach(exam => {
+    if (examNumberFromExam(exam) !== number) return;
+    const key = String(exam.class_id);
+    const current = examByClass.get(key);
+    if (!current || (examLevelLabel(exam.niveau) === 'Niveau CEB' && examLevelLabel(current.niveau) !== 'Niveau CEB')) {
+      examByClass.set(key, exam);
+    }
+  });
+  if (!examByClass.size) return empty;
+
+  const [studentRows, subjectRows, noteRows, sportRecords] = await Promise.all([
+    selectInPages(supabase, 'students', '*', 'class_id', classes.map(cls => cls.id), 10),
+    selectInPages(supabase, 'matieres', '*', 'class_id', classes.map(cls => cls.id), 10),
+    selectInPages(supabase, 'notes_examens_blancs', '*', 'exam_blanc_id', [...examByClass.values()].map(exam => exam.id), 5),
+    selectInPages(supabase, 'notes_sport_examens_blancs', '*', 'exam_blanc_id', [...examByClass.values()].map(exam => exam.id), 5)
+      .catch(() => [])
+  ]);
+
+  const groupBy = (list, keyFn) => {
+    const map = new Map();
+    (list || []).forEach(row => {
+      const key = keyFn(row);
+      if (!key) return;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(row);
+    });
+    return map;
+  };
+  const studentsByClass = groupBy(studentRows, row => String(row.class_id || row.classe_id || ''));
+  const subjectsByClass = groupBy(subjectRows, row => String(row.class_id || ''));
+  const notesByExam = groupBy(noteRows, row => String(row.exam_blanc_id || ''));
+  const sportByExam = groupBy(sportRecords, row => String(row.exam_blanc_id || ''));
+
+  const rowsBySchool = new Map();
+  classes.forEach(cls => {
+    const schoolId = String(cls.school_id || '');
+    if (!schoolId || rowsBySchool.has(schoolId)) return;
+    rowsBySchool.set(schoolId, {
+      schoolId,
+      schoolName: schoolNameById.get(schoolId) || 'École sans nom',
+      ...emptyBilanTotals()
+    });
+  });
+
+  classes.forEach(cls => {
+    const classId = String(cls.id);
+    const exam = examByClass.get(classId);
+    if (!exam) return;
+    const row = rowsBySchool.get(String(cls.school_id || ''));
+    if (!row) return;
+    const students = sortStudents(studentsByClass.get(classId) || []);
+    const subjects = normalizeExamSubjects(subjectsByClass.get(classId) || []);
+    const sportSubject = sportSubjectFor(subjects);
+    const sportRows = computeSportRows(students, sportByExam.get(String(exam.id)) || []);
+    const examNotes = [
+      ...(notesByExam.get(String(exam.id)) || []),
+      ...sportExamNotes(sportRows, sportSubject ? sportSubject.id : null)
+    ];
+    const studentRowsComputed = computeExamRows(students, subjects, examNotes);
+    studentRowsComputed.forEach(studentRow => {
+      if (studentRow.abandon || !studentRow.count) return;
+      const isBoy = studentRow.gender === 'M';
+      const isGirl = studentRow.gender === 'F';
+      if (isBoy) row.composedG += 1;
+      else if (isGirl) row.composedF += 1;
+      const passed = studentRow.moyenne != null && studentRow.moyenne >= EXAM_BILAN_PASS_AVERAGE;
+      if (!passed) return;
+      if (isBoy) row.passG += 1;
+      else if (isGirl) row.passF += 1;
+    });
+  });
+
+  const rows = Array.from(rowsBySchool.values())
+    .map(row => ({
+      ...row,
+      composedT: row.composedG + row.composedF,
+      passT: row.passG + row.passF
+    }))
+    .sort((left, right) => left.schoolName.localeCompare(right.schoolName, 'fr'));
+
+  const totals = rows.reduce((acc, row) => ({
+    composedG: acc.composedG + row.composedG,
+    composedF: acc.composedF + row.composedF,
+    composedT: acc.composedT + row.composedT,
+    passG: acc.passG + row.passG,
+    passF: acc.passF + row.passF,
+    passT: acc.passT + row.passT
+  }), emptyBilanTotals());
+
+  return { examNumber: number, classeLevel: level, rows, totals };
+}
+
+function bilanPctText(part, total) {
+  if (!total) return '—';
+  return formatPct((part / total) * 100);
+}
+
+/** Feuille CEB du bilan des examens blancs : une ligne par école + TOTAL CEB. */
+export function renderExamBilanCEBHTML({
+  data,
+  activeSchoolYear = '',
+  signerTitle = 'Le Chef de la CEB',
+  signerName = '',
+  signatureUrl = ''
+}) {
+  const rows = (data && data.rows) || [];
+  const totals = (data && data.totals) || emptyBilanTotals();
+  const number = (data && data.examNumber) || 1;
+  const level = (data && data.classeLevel) || 'CM2';
+  const border = 'border:1px solid #000;padding:4px 5px';
+  const title = `BILAN DE L'EXAMEN BLANC N° ${number} — CLASSE / NIVEAU : ${level}`;
+
+  const bodyRow = (row, options = {}) => {
+    const bold = options.bold ? 'font-weight:800;' : '';
+    const background = options.bold ? 'background:#f1f5f9;' : '';
+    const cell = (value, color, extra = '') =>
+      `<td style="${border};text-align:center;color:${color};${background}${bold}${extra}">${esc(value)}</td>`;
+    return `<tr>
+      <td style="${border};text-align:left;${background}${bold}">${esc(row.schoolName)}</td>
+      ${cell(row.composedG, '#111827')}
+      ${cell(row.composedF, '#dc2626')}
+      ${cell(row.composedT, '#15803d')}
+      ${cell(row.passG, '#111827')}
+      ${cell(bilanPctText(row.passG, row.composedG), '#111827')}
+      ${cell(row.passF, '#dc2626')}
+      ${cell(bilanPctText(row.passF, row.composedF), '#dc2626')}
+      ${cell(row.passT, '#15803d')}
+      ${cell(bilanPctText(row.passT, row.composedT), '#15803d')}
+    </tr>`;
+  };
+
+  return `
+    <div class="landscape-sheet wide-sheet exam-bilan-ceb-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
+        <div style="font-size:9.5pt;line-height:1.35;font-weight:700">
+          <div>CEB DE BAGRÉ</div>
+          <div>Nombre d'écoles : ${rows.length}</div>
+          <div>Année scolaire : ${esc(activeSchoolYear || '—')}</div>
+        </div>
+        <div style="text-align:center;font-size:9.5pt;line-height:1.35;white-space:nowrap">
+          <div style="font-weight:800">BURKINA FASO</div>
+          <div><em>La Patrie ou la Mort, nous Vaincrons.</em></div>
+          <div style="margin-top:4px;font-weight:700;border:1px solid #000;padding:2px 8px;display:inline-block">Bilan CEB</div>
+        </div>
+      </div>
+
+      <h2 style="text-align:center;font-size:12pt;font-weight:800;text-transform:uppercase;margin:6px 0 10px;text-decoration:underline">
+        ${esc(title)}
+      </h2>
+
+      <div style="display:flex;justify-content:center;flex-wrap:wrap;gap:14px;border:1px solid #000;background:#f8fafc;padding:5px 10px;margin-bottom:10px;font-size:9.5pt">
+        <span><strong>Ayant composé :</strong> <span style="color:#111827;font-weight:700">G ${totals.composedG}</span> · <span style="color:#dc2626;font-weight:700">F ${totals.composedF}</span> · <span style="color:#15803d;font-weight:800">T ${totals.composedT}</span></span>
+        <span>| <strong>Ayant eu la moyenne :</strong> <span style="color:#111827;font-weight:700">G ${totals.passG}</span> · <span style="color:#dc2626;font-weight:700">F ${totals.passF}</span> · <span style="color:#15803d;font-weight:800">T ${totals.passT}</span></span>
+        <span>| <strong>Seuil de réussite :</strong> moyenne ≥ ${EXAM_BILAN_PASS_AVERAGE}</span>
+      </div>
+
+      <div class="table-wrap" style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:9.5px">
+          <thead>
+            <tr>
+              <th rowspan="2" style="${border};background:#f1f5f9;text-align:left;min-width:150px">École</th>
+              <th colspan="3" style="${border};background:#f1f5f9">Ayant composé</th>
+              <th colspan="6" style="${border};background:#f1f5f9">Ayant eu la moyenne</th>
+            </tr>
+            <tr>
+              <th style="${border};background:#f8fafc;color:#111827">G</th>
+              <th style="${border};background:#f8fafc;color:#dc2626">F</th>
+              <th style="${border};background:#f8fafc;color:#15803d">T</th>
+              <th style="${border};background:#f8fafc;color:#111827">G</th>
+              <th style="${border};background:#f8fafc;color:#111827">% G</th>
+              <th style="${border};background:#f8fafc;color:#dc2626">F</th>
+              <th style="${border};background:#f8fafc;color:#dc2626">% F</th>
+              <th style="${border};background:#f8fafc;color:#15803d">Total</th>
+              <th style="${border};background:#f8fafc;color:#15803d">% Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(row => bodyRow(row)).join('') || '<tr><td colspan="10" style="border:1px solid #000;padding:8px;text-align:center;color:#64748b">Aucun examen blanc enregistré pour cette sélection.</td></tr>'}
+          </tbody>
+          <tfoot>
+            ${bodyRow({ schoolName: 'TOTAL CEB', ...totals }, { bold: true })}
+          </tfoot>
+        </table>
+      </div>
+
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;break-inside:avoid">
+        <div style="text-align:center;min-width:280px">
+          <div style="font-size:10px">Fait à Bagré, le ${esc(new Date().toLocaleDateString('fr-FR'))}</div>
+          <div style="font-weight:800;margin-top:6px">${esc(signerTitle)}</div>
+          ${signatureUrl ? `<div style="margin-top:4px"><img src="${esc(signatureUrl)}" alt="" style="max-height:48px;max-width:150px"></div>` : '<div style="height:48px"></div>'}
+          <div style="border-top:1px solid #000;margin-top:6px;padding-top:3px;font-weight:700">${esc(signerName || '________________')}</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/** Lignes Excel du bilan CEB (une ligne par école + TOTAL CEB). */
+export function examBilanCEBExcelRows(data, { activeSchoolYear = '' } = {}) {
+  const rows = (data && data.rows) || [];
+  const totals = (data && data.totals) || emptyBilanTotals();
+  const head = [
+    'École',
+    'Composé G', 'Composé F', 'Composé T',
+    'Moyenne G', '% G', 'Moyenne F', '% F', 'Moyenne Total', '% Total'
+  ];
+  const toRow = row => [
+    row.schoolName,
+    row.composedG, row.composedF, row.composedT,
+    row.passG, bilanPctText(row.passG, row.composedG),
+    row.passF, bilanPctText(row.passF, row.composedF),
+    row.passT, bilanPctText(row.passT, row.composedT)
+  ];
+  return [
+    ['CEB DE BAGRÉ'],
+    [`Année scolaire : ${activeSchoolYear || ''}`],
+    [`BILAN DE L'EXAMEN BLANC N° ${(data && data.examNumber) || 1} — CLASSE / NIVEAU : ${(data && data.classeLevel) || 'CM2'}`],
+    [],
+    head,
+    ...rows.map(toRow),
+    ['TOTAL CEB', ...toRow({ schoolName: '', ...totals }).slice(1)],
+    [],
+    ['Le Chef de la CEB']
+  ];
+}
+
+/**
+ * Monte la vue « 📊 Bilan Examens Blancs CEB » : sélecteurs Numéro et
+ * Classe / Niveau (CM2 / CM1), tableau par école, TOTAL CEB, exports.
+ */
+export async function mountExamBilanCEBView({
+  container,
+  supabase,
+  schoolIds = [],
+  activeSchoolYear = '',
+  signerTitle = 'Le Chef de la CEB',
+  signerName = '',
+  signatureUrl = '',
+  examNumber = 1,
+  classeLevel = 'CM2',
+  isActive
+}) {
+  if (!container) return null;
+  let currentNumber = Number(examNumber) || 1;
+  let currentLevel = examBilanClassLevel(classeLevel) || 'CM2';
+  let currentData = null;
+
+  container.innerHTML = `
+    <div class="card no-print">
+      <h3 style="margin-top:0">📊 Bilan Examens Blancs CEB</h3>
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div class="form-group" style="margin:0;min-width:200px">
+          <label for="examBilanNumber">Numéro de l'examen blanc</label>
+          <select id="examBilanNumber">
+            ${EXAM_NUMBERS.map(num => `<option value="${num}"${Number(num) === currentNumber ? ' selected' : ''}>${esc(examNumberLabel(num))}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;min-width:180px">
+          <label for="examBilanLevel">Classe / Niveau</label>
+          <select id="examBilanLevel">
+            ${EXAM_BILAN_CLASS_LEVELS.map(level => `<option value="${level}"${level === currentLevel ? ' selected' : ''}>${level}</option>`).join('')}
+          </select>
+        </div>
+        <button type="button" class="btn secondary" id="examBilanPdfBtn">📄 Exporter en PDF</button>
+        <button type="button" class="btn secondary" id="examBilanExcelBtn">📥 Exporter en Excel</button>
+      </div>
+    </div>
+    <div id="examBilanCebSheet" style="margin-top:16px"></div>`;
+
+  const sheetHost = container.querySelector('#examBilanCebSheet');
+  const baseName = () => `bilan_examen_blanc_${currentNumber}_${currentLevel}`;
+
+  async function load() {
+    if (sheetHost) sheetHost.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Chargement du bilan…</p></div>';
+    try {
+      const data = await loadExamBilanCEBData(supabase, {
+        schoolIds,
+        examNumber: currentNumber,
+        classeLevel: currentLevel
+      });
+      if (typeof isActive === 'function' && !isActive()) return null;
+      currentData = data;
+      if (sheetHost) {
+        sheetHost.innerHTML = renderExamBilanCEBHTML({
+          data,
+          activeSchoolYear,
+          signerTitle,
+          signerName,
+          signatureUrl
+        });
+      }
+      return data;
+    } catch (error) {
+      if (sheetHost) {
+        sheetHost.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le bilan : ${esc(error?.message || error || 'erreur inconnue')}</div>`;
+      }
+      return null;
+    }
+  }
+
+  container.querySelector('#examBilanNumber')?.addEventListener('change', event => {
+    currentNumber = Number(event.target.value) || 1;
+    load();
+  });
+  container.querySelector('#examBilanLevel')?.addEventListener('change', event => {
+    currentLevel = examBilanClassLevel(event.target.value) || 'CM2';
+    load();
+  });
+  wirePDFExportButton(
+    container.querySelector('#examBilanPdfBtn'),
+    () => sheetHost,
+    () => `${baseName()}.pdf`,
+    { orientation: 'landscape', format: 'a4', margin: 6 }
+  );
+  container.querySelector('#examBilanExcelBtn')?.addEventListener('click', () => {
+    downloadXLSX(`${baseName()}.xlsx`, [{
+      name: 'Bilan Examens Blancs',
+      rows: examBilanCEBExcelRows(currentData || { examNumber: currentNumber, classeLevel: currentLevel, rows: [], totals: emptyBilanTotals() }, { activeSchoolYear })
+    }]);
+  });
+
+  return load();
+}
+
 export function examSyntheseCSVRows(context) {
   const rows = Array.isArray(context) ? context : (context.rows || []);
   const subjects = Array.isArray(context) ? arguments[1] || [] : (context.subjects || []);

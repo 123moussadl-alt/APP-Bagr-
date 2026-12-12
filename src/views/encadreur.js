@@ -33,7 +33,8 @@ import {
   examSessionLabel,
   examSyntheseCSVRows,
   renderExamEntryTable,
-  renderExamSyntheseHTML
+  renderExamSyntheseHTML,
+  mountExamBilanCEBView
 } from '../utils/examens-blancs.js';
 import {
   computeSportRows,
@@ -63,6 +64,7 @@ export function renderEncadreur(state, render, supabase) {
           <button class="nav-item active" data-view="ecoles">🏫 Mes écoles</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs">🎓 Examens Blancs</button>
+          <button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button>
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="synthese">📊 Synthèse Examens Blancs</button>
@@ -228,6 +230,7 @@ export function setupEncadreur(container, state, render, supabase) {
         ecoles: ['Mes écoles suivies', 'Consultation lecture seule'],
         registre: ["Registre d'appel", 'Appel journalier et arrêt mensuel'],
         'examens-blancs': ['Examens Blancs', 'Saisie et résultats'],
+        'bilan-examens-blancs': ['Bilan Examens Blancs CEB', 'Une ligne par école — TOTAL CEB'],
         'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Résultats de la classe par trimestre'],
         'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées'],
         synthese: ['Synthèse Examens Blancs', 'Résultats consolidés']
@@ -308,6 +311,7 @@ export function setupEncadreur(container, state, render, supabase) {
         case 'ecoles': return await renderEcoles();
         case 'registre': return await renderEncRegistre();
         case 'examens-blancs': return await renderEncExamensBlancs();
+        case 'bilan-examens-blancs': return await renderEncBilanExamensBlancs();
         case 'fiche-synthese': return await renderEncFicheSynthese();
         case 'school-synthese': return await renderEncSynoptique();
         case 'synthese': return await renderSynthese();
@@ -520,6 +524,26 @@ export function setupEncadreur(container, state, render, supabase) {
         const ctx = await buildEncExamContext();
         downloadXLSX(`fiche_synthese_examen_blanc_${examNumberFromExam(exam)}.xlsx`, [{ name: 'Fiche Synthèse', rows: examSyntheseCSVRows(ctx) }]);
       });
+    });
+  }
+
+  async function renderEncBilanExamensBlancs() {
+    const schools = await getFollowedSchools();
+    const schoolIds = (schools || []).map(school => school.id).filter(Boolean);
+    if (!schoolIds.length) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école attribuée.</div>';
+      return;
+    }
+    const profile = state.profile || {};
+    await mountExamBilanCEBView({
+      container: viewContainer,
+      supabase,
+      schoolIds,
+      activeSchoolYear: state.activeSchoolYear || '',
+      signerTitle: "L'Encadreur pédagogique",
+      signerName: profile.full_name || '',
+      signatureUrl: profile.signature_url || '',
+      isActive: () => activeEncView === 'bilan-examens-blancs'
     });
   }
 
