@@ -4,7 +4,7 @@
  * Utilisé par : Directeur, Encadreur pédagogique et Chef de la CEB.
  */
 
-import { esc, formatPct, normalizeNotes } from './format.js';
+import { esc, formatPct, normalizeNotes, normalizeTerm, pickValue } from './format.js';
 import { sortStudents } from './students.js';
 import { loadClassNotes } from './notes.js';
 import { filterExistingClasses } from './synthese-ecole.js';
@@ -125,19 +125,24 @@ function gradedSubjectsForClass(classData, term) {
   const grouped = new Map();
   dedupeTermNotes(classData.notes, term).forEach(note => {
     // Correspondance par ID puis par nom de matière normalisé (comme synthese.js).
-    const byId = subjectById.get(String(note.matiere_id));
-    const fallbackName = String(
-      note.subject_name || note.matiere_name ||
-      (typeof note.matiere === 'string' ? note.matiere : '')
-    ).trim();
-    const subject = byId || subjectByNormName.get(normText(fallbackName));
+    const matiereId = pickValue(note.matiere_id, note.subject_id);
+    const byId = matiereId == null ? null : subjectById.get(String(matiereId));
+    const fallbackName = String(pickValue(
+      note.subject_name,
+      note.matiere_name,
+      note.matiere_nom,
+      typeof note.matiere === 'string' ? note.matiere : null,
+      typeof note.subject === 'string' ? note.subject : null
+    ) || '').trim();
+    const subject = byId || subjectByNormName.get(normText(fallbackName)) || null;
     const name = String((subject && (subject.name || subject.nom)) || fallbackName).trim();
     const id = normText(name);
     if (!id) return;
     if (!grouped.has(id)) grouped.set(id, { id, name, entries: [] });
     const group = grouped.get(id);
-    const studentId = String(note.eleve_id);
-    const value = gradeNumber(note.note);
+    const studentId = String(pickValue(note.eleve_id, note.student_id));
+    const value = gradeNumber(pickValue(note.note, note.valeur, note.score));
+    if (!studentId || studentId === 'null' || studentId === 'undefined') return;
     if (!Number.isFinite(value)) return;
     const maximum = Number(subject && (subject.max ?? subject.bareme));
     const entry = {
@@ -238,9 +243,15 @@ async function fetchInChunks(table, column, ids, extra = '*') {
   const results = [];
   for (let i = 0; i < list.length; i += chunkSize) {
     const slice = list.slice(i, i + chunkSize);
-    const { data, error } = await table(slice);
-    if (error) throw error;
-    if (Array.isArray(data)) results.push(...data);
+    const result = await table(slice);
+    // `table` renvoie soit `{ data, error }` (requête Supabase), soit
+    // directement un tableau (`fetchAllRows`). Les deux formes sont acceptées :
+    // sinon les élèves, les matières et les notes restaient vides.
+    if (result && result.error) throw result.error;
+    const rows = Array.isArray(result)
+      ? result
+      : (result && Array.isArray(result.data) ? result.data : []);
+    results.push(...rows);
   }
   return results;
 }
@@ -261,6 +272,19 @@ async function fetchAllRows(buildQuery, pageSize = 1000) {
     from += pageSize;
   }
   return out;
+}
+
+/** Notes d'une classe lues directement par colonne de classe (comme la Fiche Synthèse). */
+async function loadNotesByClassId(supabase, classId) {
+  for (const column of ['classe_id', 'class_id']) {
+    try {
+      const rows = await fetchAllRows(() =>
+        supabase.from('notes').select('*').eq(column, classId).order('created_at', { ascending: true })
+      );
+      if (rows.length) return rows;
+    } catch (_) { /* colonne absente : on essaie la suivante */ }
+  }
+  return [];
 }
 
 /**
@@ -333,6 +357,15 @@ export async function loadSynoptiqueSchoolsData(supabase, schoolIds = []) {
     });
   }
 
+  // Repli : une classe sans note par identifiant d'élève est relue par
+  // `classe_id` (même requête que la Fiche Synthèse).
+  for (const entry of classEntries) {
+    const cid = String(entry.cls.id);
+    if ((notesByClass.get(cid) || []).length) continue;
+    const rows = await loadNotesByClassId(supabase, entry.cls.id).catch(() => []);
+    if (rows.length) notesByClass.set(cid, normalizeNotes(rows));
+  }
+
   const classesData = classesRows.map(cls => {
     const cid = String(cls.id);
     const dbSubjects = subjectsByClass.get(cid);
@@ -361,15 +394,26 @@ function noteTimestamp(note) {
 
 function dedupeTermNotes(notes, term) {
   const map = new Map();
-  const rawNotes = toList(notes);
-  const normalized = normalizeNotes(rawNotes);
-  normalized.forEach((note, index) => {
-    const n = { ...rawNotes[index], ...note };
-    if (String(n.trimestre) !== String(term)) return;
-    if (gradeNumber(n.note) == null) return;
-    const sid = n.eleve_id;
-    const mid = n.matiere_id;
-    if (sid == null || mid == null || sid === '' || mid === '') return;
+  const wantedTerm = normalizeTerm(term);
+  toList(notes).forEach(row => {
+    if (!row) return;
+    // Champs normalisés par `loadClassNotes` (eleve_id/matiere_id/note) avec
+    // repli sur les variantes historiques du schéma.
+    const sid = pickValue(row.eleve_id, row.student_id);
+    const mid = pickValue(row.matiere_id, row.subject_id);
+    const value = gradeNumber(pickValue(row.note, row.valeur, row.score));
+    if (sid == null || sid === '' || mid == null || mid === '' || value == null) return;
+    // Le trimestre est déjà filtré par `loadClassNotes` quand il est fourni :
+    // on ne rejette que si les deux trimestres sont connus et différents.
+    const noteTerm = normalizeTerm(pickValue(row.trimestre, row.trimester, row.term));
+    if (wantedTerm != null && noteTerm != null && noteTerm !== wantedTerm) return;
+    const n = {
+      ...row,
+      eleve_id: sid,
+      matiere_id: mid,
+      note: value,
+      trimestre: noteTerm != null ? noteTerm : wantedTerm
+    };
     const key = `${String(sid)}_${String(mid)}`;
     const previous = map.get(key);
     if (previous) {
