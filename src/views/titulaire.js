@@ -2157,7 +2157,14 @@ export function setupTitulaire(container, state, render, supabase) {
       directorStampHTML: currentAnnualBulletinDirectorStamp
     })}</div>`;
     try {
-      await exportPDF(sheet, 'bulletins_annuels.pdf', { orientation: 'landscape', format: 'a4', margin: 6 });
+      await exportPDF(sheet, 'bulletins_annuels.pdf', {
+        orientation: 'landscape',
+        format: 'a4',
+        margin: 6,
+        onProgress: (page, total) => {
+          button.textContent = `Génération PDF (page ${page}/${total})...`;
+        }
+      });
     } catch (error) {
       alert('Erreur lors de la création des bulletins PDF : ' + (error && error.message ? error.message : String(error)));
     } finally {

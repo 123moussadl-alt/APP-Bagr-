@@ -156,9 +156,9 @@ export function cahierNotesDisplayRows(doc, { ranked = false } = {}) {
 
 export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
   const printColor = '-webkit-print-color-adjust:exact;print-color-adjust:exact;';
-  const totalStyle = `color:#1d4ed8;background-color:#eff6ff;font-weight:700;${printColor}`;
-  const moyenneStyle = `color:#15803d;background-color:#f0fdf4;font-weight:700;${printColor}`;
-  const rangStyle = `color:#7e22ce;background-color:#faf5ff;font-weight:700;${printColor}`;
+  const totalStyle = `color:#1d4ed8;background-color:#eff6ff;font-weight:800;${printColor}`;
+  const moyenneStyle = `color:#15803d;background-color:#f0fdf4;font-weight:800;${printColor}`;
+  const rangStyle = `color:#7e22ce;background-color:#faf5ff;font-weight:800;${printColor}`;
   const verticalStyle = `writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;height:95px;line-height:1.05;margin:0 auto;`;
   // En-têtes verticaux : toutes les disciplines restent visibles, même avec
   // beaucoup de matières, sur une seule largeur A4 paysage.
@@ -168,36 +168,32 @@ export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
     const nameStyle = row.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
     const cells = row.values.map(value => {
       const text = value.raw == null ? '' : formatNumber(value.raw);
-      return `<td style="border:1px solid #cbd5e1;padding:2px 1px;text-align:center;font-size:8px;overflow:hidden;${row.isGirl ? 'color:#dc2626;' : ''}${printColor}">${esc(text)}</td>`;
+      return `<td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${row.isGirl ? 'color:#dc2626;' : ''}${printColor}">${esc(text)}</td>`;
     }).join('');
     const total = row.abandon ? '0.00' : (row.sumPoints == null ? '' : formatNumber(row.sumPoints));
     const average = row.abandon ? '0.00' : (row.moyenne == null ? '' : row.moyenne.toFixed(2));
     const rank = row.abandon ? 'A' : (doc.ranks.get(studentId(row.s)) || '');
     return `<tr>
-      <td style="border:1px solid #cbd5e1;padding:2px 1px;text-align:center;font-size:8px;overflow:hidden;${printColor}">${row.index}</td>
-      <td class="cahier-name-cell" style="border:1px solid #cbd5e1;padding:2px 3px;font-size:8.5px;line-height:1.1;white-space:normal;overflow-wrap:anywhere;${nameStyle};${printColor}">${esc(row.s.full_name || studentFullName(row.s))}${row.abandon ? ' <span style="color:#64748b">(A)</span>' : ''}</td>
-      <td style="border:1px solid #cbd5e1;padding:2px 1px;text-align:center;font-size:8px;overflow:hidden;${row.isGirl ? 'color:#dc2626;font-weight:700;' : ''}${printColor}">${row.isGirl ? 'F' : 'M'}</td>
+      <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;width:22px;max-width:22px;${printColor}">${row.index}</td>
+      <td class="cahier-name-cell" style="border:1px solid #cbd5e1;padding:3px 4px;font-size:9px;line-height:1.15;white-space:normal;word-break:break-word;overflow-wrap:anywhere;width:115px;max-width:115px;${nameStyle};${printColor}">${esc(row.s.full_name || studentFullName(row.s))}${row.abandon ? ' <span style="color:#64748b">(A)</span>' : ''}</td>
+      <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;width:22px;max-width:22px;${row.isGirl ? 'color:#dc2626;font-weight:700;' : ''}${printColor}">${row.isGirl ? 'F' : 'M'}</td>
       ${cells}
-      <td style="border:1px solid #cbd5e1;padding:2px 1px;text-align:center;font-size:8px;overflow:hidden;${totalStyle}">${esc(total)}</td>
-      <td style="border:1px solid #cbd5e1;padding:2px 1px;text-align:center;font-size:8px;overflow:hidden;${moyenneStyle}">${esc(average)}</td>
-      <td style="border:1px solid #cbd5e1;padding:2px 1px;text-align:center;font-size:8px;overflow:hidden;${rangStyle}">${esc(rank)}</td>
+      <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${totalStyle}">${esc(total)}</td>
+      <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${moyenneStyle}">${esc(average)}</td>
+      <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${rangStyle}">${esc(rank)}</td>
     </tr>`;
   }).join('');
-  // Largeurs en pourcentage : la table occupe toujours exactement 100 % de la
-  // largeur A4 paysage, quel que soit le nombre de matières (aucune colonne
-  // n'est rognée à droite). Les cellules de notes restent étroites (~26 px).
-  const subjectCount = doc.subjects.length;
-  const fixedPercent = 17.2;
-  const subjectPercent = subjectCount ? Math.min(2.6, (100 - fixedPercent - 20) / subjectCount) : 0;
-  const namePercent = 100 - fixedPercent - subjectPercent * subjectCount;
+  // Nom compact (115 px max), N° et Sexe à 22 px. Tout l'espace restant est
+  // réparti entre les disciplines, Total, Moyenne et Rang (colonnes `auto`),
+  // pour que chaque note et chaque rang restent bien lisibles en A4 paysage.
   const columns = `<colgroup>
-    <col style="width:2.4%">
-    <col style="width:${namePercent.toFixed(3)}%">
-    <col style="width:2.6%">
-    ${doc.subjects.map(() => `<col style="width:${subjectPercent.toFixed(3)}%">`).join('')}
-    <col style="width:4.2%">
-    <col style="width:4.6%">
-    <col style="width:3.4%">
+    <col style="width:22px;max-width:22px">
+    <col style="width:115px;max-width:115px">
+    <col style="width:22px;max-width:22px">
+    ${doc.subjects.map(() => '<col>').join('')}
+    <col style="width:46px;max-width:46px">
+    <col style="width:50px;max-width:50px">
+    <col style="width:44px;max-width:44px">
   </colgroup>`;
 
   return `<div class="preview-doc-sheet cahier-notes-sheet landscape-sheet${ranked ? ' cahier-notes-ranked' : ''}" style="font-family:Arial,sans-serif;color:#0f172a;background:#fff;padding:10px;width:100%;max-width:100%;box-sizing:border-box;${printColor}">
@@ -221,9 +217,9 @@ export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
       <table class="cahier-notes-table" style="width:100%;max-width:100%;min-width:0;border-collapse:collapse;table-layout:fixed;${printColor}">
         ${columns}
         <thead><tr>
-          <th style="border:1px solid #334155;padding:2px 1px;text-align:center;font-size:8px;background:#f8fafc;${printColor}">N°</th>
-          <th style="border:1px solid #334155;padding:2px 3px;text-align:left;font-size:8px;background:#f8fafc;${printColor}">Nom et Prénom(s)</th>
-          <th style="border:1px solid #334155;padding:2px 1px;text-align:center;font-size:8px;background:#f8fafc;${printColor}">Sexe</th>
+          <th style="border:1px solid #334155;padding:3px 2px;text-align:center;font-size:9px;background:#f8fafc;width:22px;max-width:22px;${printColor}">N°</th>
+          <th style="border:1px solid #334155;padding:3px 4px;text-align:left;font-size:9px;background:#f8fafc;width:115px;max-width:115px;white-space:normal;word-break:break-word;line-height:1.15;${printColor}">Nom et Prénom(s)</th>
+          <th style="border:1px solid #334155;padding:3px 2px;text-align:center;font-size:9px;background:#f8fafc;width:22px;max-width:22px;${printColor}">Sexe</th>
           ${headers}
           <th style="${headerCellStyle}${totalStyle}"><div class="cahier-vertical-header" style="${verticalStyle}font-size:8px;color:#1d4ed8">Total</div></th>
           <th style="${headerCellStyle}${moyenneStyle}"><div class="cahier-vertical-header" style="${verticalStyle}font-size:8px;color:#15803d">Moyenne /10</div></th>

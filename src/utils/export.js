@@ -164,7 +164,118 @@ function prepareCahierVerticalHeaders(clone) {
   });
 }
 
+function hasBulletinPages(element) {
+  if (!element) return false;
+  if (element.matches?.('.bulletin-pair, .bulletin-annuel-sheet')) return true;
+  return !!(element.querySelector?.('.bulletin-pair, .bulletin-annuel-sheet'));
+}
+
+/**
+ * Regroupe les bulletins en pages A4 paysage : 2 bulletins trimestriels
+ * (paire) ou 2 bulletins annuels côte à côte par page.
+ */
+function collectBulletinPageMarkup(element) {
+  if (!element) return { kind: '', pages: [] };
+  const pairs = element.matches?.('.bulletin-pair')
+    ? [element]
+    : Array.from(element.querySelectorAll('.bulletin-pair'));
+  if (pairs.length) {
+    return { kind: 'trimester', pages: pairs.map(pair => pair.outerHTML) };
+  }
+  const annual = element.matches?.('.bulletin-annuel-sheet')
+    ? [element]
+    : Array.from(element.querySelectorAll('.bulletin-annuel-sheet'));
+  if (annual.length) {
+    const pages = [];
+    for (let i = 0; i < annual.length; i += 2) {
+      pages.push(annual.slice(i, i + 2).map(sheet => sheet.outerHTML).join(''));
+    }
+    return { kind: 'annual', pages };
+  }
+  return { kind: '', pages: [] };
+}
+
+/**
+ * Export PDF des bulletins, page par page.
+ *
+ * Capturer 50 à 100 bulletins dans un seul html2canvas dépasse la mémoire
+ * canvas des téléphones (page entièrement blanche). On rend donc chaque page
+ * A4 paysage (2 bulletins côte à côte) dans un conteneur hors écran, puis on
+ * ajoute l'image au même document jsPDF avant de le télécharger.
+ */
+export async function exportBulletinsPDF(element, filename, options = {}) {
+  const { kind, pages } = collectBulletinPageMarkup(element);
+  if (!pages.length) throw new Error('Aucun bulletin à exporter.');
+  const margin = typeof options.margin === 'number' ? options.margin : 6;
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas'),
+    import('jspdf')
+  ]);
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+  const usableW = 297 - margin * 2;
+  const usableH = 210 - margin * 2;
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  // Conteneur visible (jamais display:none, sinon capture blanche) mais placé
+  // hors écran, avec largeur A4 paysage en pixels et fond clair explicite.
+  host.style.cssText = 'position:absolute;left:-10000px;top:0;width:1122px;background:#ffffff;color:#000;z-index:-1;pointer-events:none;';
+  document.body.appendChild(host);
+  try {
+    for (let i = 0; i < pages.length; i++) {
+      onProgress?.(i + 1, pages.length);
+      const wrapper = document.createElement('div');
+      if (kind === 'annual') {
+        wrapper.className = 'bulletins-annuels-grid bulletin-pdf-page';
+        wrapper.setAttribute('style', 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
+      } else {
+        wrapper.className = 'bulletin-trimestre-grid bulletin-pdf-page';
+        wrapper.setAttribute('style', 'display:block;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
+      }
+      wrapper.innerHTML = pages[i];
+      host.appendChild(wrapper);
+      let canvas;
+      try {
+        canvas = await html2canvas(wrapper, {
+          scale: 1.5,
+          backgroundColor: '#ffffff',
+          useCORS: true,
+          logging: false,
+          windowWidth: 1122,
+          scrollX: 0,
+          scrollY: 0
+        });
+      } finally {
+        wrapper.remove();
+      }
+      if (!canvas || !canvas.width || !canvas.height) {
+        throw new Error(`La page ${i + 1} du PDF est vide.`);
+      }
+      if (i > 0) pdf.addPage('a4', 'landscape');
+      const image = canvas.toDataURL('image/jpeg', 0.95);
+      let drawW = usableW;
+      let drawH = drawW * canvas.height / canvas.width;
+      if (drawH > usableH) {
+        drawH = usableH;
+        drawW = drawH * canvas.width / canvas.height;
+      }
+      pdf.addImage(image, 'JPEG', margin + (usableW - drawW) / 2, margin, drawW, drawH, undefined, 'FAST');
+      // Libère la mémoire canvas avant la page suivante (téléphones).
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    pdf.save(safeFilename(filename, 'pdf'));
+  } finally {
+    host.remove();
+  }
+}
+
 export async function exportPDF(element, filename, options = {}) {
+  // Les bulletins sont capturés page par page pour éviter les canvas géants
+  // qui reviennent blancs sur téléphone.
+  if (hasBulletinPages(element)) {
+    return exportBulletinsPDF(element, filename, options);
+  }
   const clone = cloneForExport(element);
   prepareCahierVerticalHeaders(clone);
   const hasSyntheseSheet = element.matches('.synthese-sheet') || element.querySelector('.synthese-sheet');
@@ -282,9 +393,9 @@ export async function exportPDF(element, filename, options = {}) {
     .bulletin-trimestre-grid .bulletin-pair--solo .bulletin-sheet:first-child { border-right: 1.5px solid #000 !important; }
     .cahier-notes-sheet { max-width: none !important; box-sizing: border-box !important; padding: 8px 10px !important; page-break-inside: auto !important; break-inside: auto !important; }
     .cahier-notes-sheet .cahier-notes-table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; table-layout: fixed !important; border-collapse: collapse !important; }
-    .cahier-notes-sheet table th, .cahier-notes-sheet table td { padding: 2px 1px !important; font-size: 8px !important; line-height: 1.1 !important; overflow: hidden !important; }
+    .cahier-notes-sheet table th, .cahier-notes-sheet table td { padding: 3px 2px !important; font-size: 9px !important; line-height: 1.15 !important; overflow: hidden !important; }
     .cahier-notes-sheet thead th { overflow: visible !important; }
-    .cahier-notes-sheet .cahier-name-cell { font-size: 8.5px !important; white-space: normal !important; overflow-wrap: anywhere !important; }
+    .cahier-notes-sheet .cahier-name-cell { width: 115px !important; max-width: 115px !important; font-size: 9px !important; white-space: normal !important; word-break: break-word !important; overflow-wrap: anywhere !important; }
     /* html2canvas (html2pdf) ignore writing-mode : le PDF utilise des
        caractères empilés (voir prepareCahierVerticalHeaders). */
     .cahier-notes-sheet .cahier-vertical-header { display: inline-block !important; vertical-align: bottom !important; white-space: normal !important; height: 95px !important; }
@@ -304,6 +415,7 @@ export async function exportPDF(element, filename, options = {}) {
     format: requestedFormat,
     margin: requestedMargin,
     jsPDF: jsPdfOptions,
+    onProgress: _onProgress,
     ...extraOptions
   } = options;
   const exportMargin = typeof requestedMargin === 'number' ? requestedMargin : margin;
@@ -343,7 +455,12 @@ export function wirePDFExportButton(button, getElement, getFilename, options = {
     try {
       const element = typeof getElement === 'function' ? getElement() : getElement;
       const filename = typeof getFilename === 'function' ? getFilename() : getFilename;
-      await exportPDF(element, filename, options);
+      await exportPDF(element, filename, {
+        ...options,
+        onProgress: (page, total) => {
+          button.textContent = `Génération PDF (page ${page}/${total})...`;
+        }
+      });
     } catch (error) {
       alert('Erreur lors de la génération du PDF : ' + (error && error.message ? error.message : String(error)));
     } finally {
