@@ -283,10 +283,11 @@ export function setupStatisticien(container, state, render, supabase) {
   const GROUP_LABELS = { edf: 'EDF', esh: 'ESH', total: 'Total' };
 
   // Colonnes réellement affichées : une seule catégorie = aucune colonne vide.
-  function activeGroups() {
+  function activeGroups(mode = 'classes') {
     if (selectedCategory === 'edf') return ['edf'];
     if (selectedCategory === 'esh') return ['esh'];
-    return ['edf', 'esh', 'total'];
+    // Vue CEB : pas de colonne « Total » à droite, seulement EDF et ESH.
+    return mode === 'schools' ? ['edf', 'esh'] : ['edf', 'esh', 'total'];
   }
 
   function statCell(value, color, bold = false) {
@@ -326,22 +327,16 @@ export function setupStatisticien(container, state, render, supabase) {
     const report = currentReport();
     const nominativeList = showNominative ? nominativeStudents() : [];
 
-    const groups = activeGroups();
+    const groups = activeGroups(report.mode);
     const leadCells = report.mode === 'schools'
-      ? [
-          { label: 'N°', style: 'width:4%;text-align:center' },
-          { label: 'École', style: 'width:26%' },
-          { label: 'Classe(s)', style: 'width:10%' }
-        ]
+      ? [{ label: 'École', style: 'width:34%' }]
       : [{ label: 'Classe', style: 'text-align:center' }];
     const reportHead = groupHeaderRows(groups, leadCells);
 
     const bodyRows = report.rows.map((row, index) => {
       if (report.mode === 'schools') {
         return `<tr>
-          <td style="text-align:center">${index + 1}</td>
           <td><strong>${esc(row.label)}</strong></td>
-          <td>${esc(row.detail)}</td>
           ${statsCells(row.stats, groups)}
         </tr>`;
       }
@@ -351,16 +346,10 @@ export function setupStatisticien(container, state, render, supabase) {
       </tr>`;
     }).join('') || emptyRow(leadCells.length + groups.length * 3);
 
-    const totalRow = report.mode === 'schools'
-      ? `<tr style="background:#f1f5f9;font-weight:800">
-          <td></td>
-          <td colspan="2">${esc(report.totalLabel)}</td>
-          ${statsCells(report.totals, groups)}
-        </tr>`
-      : `<tr style="background:#f1f5f9;font-weight:800">
-          <td>${esc(report.totalLabel)}</td>
-          ${statsCells(report.totals, groups)}
-        </tr>`;
+    const totalRow = `<tr style="background:#f1f5f9;font-weight:800">
+        <td>${esc(report.totalLabel)}</td>
+        ${statsCells(report.totals, groups)}
+      </tr>`;
 
     const nominativeHTML = showNominative ? `
       <h3 style="margin:20px 0 8px;font-size:15px">Liste nominative (${nominativeList.length})</h3>
@@ -382,14 +371,15 @@ export function setupStatisticien(container, state, render, supabase) {
             const sex = String(student.gender || student.sexe || '').trim().toUpperCase();
             const isGirl = ['F', 'FILLE', 'FILLES', 'FEMININ', 'FÉMININ', 'FEMALE'].includes(sex);
             const rowStyle = isGirl ? ' style="color:#dc2626;font-weight:500"' : '';
+            const girlStyle = isGirl ? 'color:#dc2626;font-weight:500;' : '';
             return `<tr${rowStyle}>
-              <td style="text-align:center">${index + 1}</td>
-              <td>${esc(student.matricule || student.code || student.numero || '—')}</td>
-              <td>${esc(student.nom || String(student.full_name || '').split(' ').slice(1).join(' ') || '—')}</td>
-              <td>${esc(student.prenom || '—')}</td>
-              <td style="text-align:center">${esc(String(student.gender || student.sexe || '—').toUpperCase())}</td>
-              <td>${esc(classRecord ? formatClassName(classRecord) : '—')}</td>
-              <td>${esc(studentCategoryLabel(student))}</td>
+              <td style="${girlStyle}text-align:center">${index + 1}</td>
+              <td style="${girlStyle}">${esc(student.matricule || student.code || student.numero || '—')}</td>
+              <td style="${girlStyle}">${esc(student.nom || String(student.full_name || '').split(' ').slice(1).join(' ') || '—')}</td>
+              <td style="${girlStyle}">${esc(student.prenom || '—')}</td>
+              <td style="${girlStyle}text-align:center">${esc(String(student.gender || student.sexe || '—').toUpperCase())}</td>
+              <td style="${girlStyle}">${esc(classRecord ? formatClassName(classRecord) : '—')}</td>
+              <td style="${girlStyle}">${esc(studentCategoryLabel(student))}</td>
             </tr>`;
           }).join('') || '<tr><td colspan="7" style="text-align:center">Aucun élève correspondant.</td></tr>'}
         </tbody>
@@ -450,7 +440,7 @@ export function setupStatisticien(container, state, render, supabase) {
 
   function exportStatsCSV() {
     const report = currentReport();
-    const groups = activeGroups();
+    const groups = activeGroups(report.mode);
     const groupTitles = groups.flatMap(group => [`${GROUP_LABELS[group]} G`, `${GROUP_LABELS[group]} F`, `${GROUP_LABELS[group]} T`]);
     const statValues = stats => groups.flatMap(group => {
       const entry = stats[group] || { boys: 0, girls: 0, total: 0 };
@@ -463,17 +453,15 @@ export function setupStatisticien(container, state, render, supabase) {
       ['Classe', selectedClassLevel || 'Toutes les classes'],
       [],
       report.mode === 'schools'
-        ? ['N°', 'École', 'Classe(s)', ...groupTitles]
+        ? ['École', ...groupTitles]
         : ['Classe', ...groupTitles]
     ];
-    report.rows.forEach((row, index) => {
+    report.rows.forEach(row => {
       rows.push(report.mode === 'schools'
-        ? [index + 1, row.label, row.detail, ...statValues(row.stats)]
+        ? [row.label, ...statValues(row.stats)]
         : [row.label, ...statValues(row.stats)]);
     });
-    rows.push(report.mode === 'schools'
-      ? ['', report.totalLabel, '', ...statValues(report.totals)]
-      : [report.totalLabel, ...statValues(report.totals)]);
+    rows.push([report.totalLabel, ...statValues(report.totals)]);
 
     if (showNominative) {
       const classById = new Map(classes.map(cls => [String(cls.id), cls]));
