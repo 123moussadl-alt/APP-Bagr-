@@ -33,7 +33,7 @@ import {
   computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
 import { swrQuery, cacheKey, cacheKeys, getCached } from '../utils/fastCache.js';
-import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
+import { loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
 
 const REGISTER_MONTHS = ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin'];
 
@@ -429,7 +429,8 @@ export function setupChefCEB(container, state, render, supabase) {
       // Annuaire lourd : colonnes explicites, jamais signature_url en base64.
       await swrQuery(cacheKey('chef_agents', { scope: 'ceb' }), async () => {
         const [profilesR, schoolsR, classesR] = await Promise.all([
-          supabase.from('profiles').select(PROFILE_DIRECTORY_COLUMNS).order('full_name'),
+          // Annuaire tolérant : aucune colonne explicite ne casse le chargement.
+          loadDirectoryProfiles(supabase),
           supabase.from('schools').select('id,name,ceb').order('name'),
           supabase.from('classes').select('id,name,level,school_id')
         ]);
@@ -445,7 +446,7 @@ export function setupChefCEB(container, state, render, supabase) {
   }
   function filteredStaff() { const search = staffSearch.trim().toLocaleLowerCase('fr-FR'); return staffProfiles.filter(profile => { const school = profileSchoolName(profile).toLocaleLowerCase('fr-FR'), text = [profile.full_name, profile.nom, profile.prenom, profile.matricule, getAgentEmployment(profile), getAgentFunction(profile), school, profileClassName(profile), phoneOf(profile)].join(' ').toLocaleLowerCase('fr-FR'); const schoolMatches = !staffSchoolFilter || String(profile.school_id || profile.ecole_id || '') === staffSchoolFilter || school === staffSchoolFilter.toLocaleLowerCase('fr-FR'); return schoolMatches && (!search || text.includes(search)); }); }
   function renderAgentTable() {
-    const rows = filteredStaff(); viewContainer.innerHTML = `<section id="agentsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px"><div class="form-group" style="margin:0;min-width:240px;flex:1"><label for="staffSearch">Rechercher</label><input id="staffSearch" value="${esc(staffSearch)}" placeholder="Nom, matricule, emploi, contact…"></div><div class="form-group" style="margin:0;min-width:240px"><label for="staffSchoolFilter">École / Structure</label><select id="staffSchoolFilter"><option value="">Toutes les écoles / structures</option>${staffSchools.map(s => `<option value="${esc(s.id)}"${staffSchoolFilter === String(s.id) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="CEB de Bagré"${staffSchoolFilter === 'CEB de Bagré' ? ' selected' : ''}>CEB de Bagré</option></select></div><button class="btn" data-action="agents-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="agents-print">🖨️ Imprimer / PDF</button></div><h3>👥 Liste de tous les agents de la CEB</h3><div class="table-wrap"><table><thead><tr><th>Matricule</th><th>Nom &amp; Prénom(s)</th><th>Sexe</th><th>Emploi</th><th>Fonction</th><th>École / Structure</th><th>Classe tenue</th><th>Contact</th></tr></thead><tbody>${rows.map(p => { const female = agentGender(p) === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${esc(p.matricule || '—')}</td><td><strong>${esc(p.full_name || [p.nom, p.prenom].filter(Boolean).join(' ') || '—')}</strong></td><td>${esc(agentGender(p))}</td><td>${esc(getAgentEmployment(p))}</td><td>${esc(getAgentFunction(p))}</td><td>${esc(profileSchoolName(p))}</td><td>${esc(profileClassName(p))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="8">Aucun agent correspondant.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="7">TOTAL DES AGENTS AFFICHÉS</td><td>${rows.length}</td></tr></tfoot></table></div></section>`;
+    const rows = filteredStaff(); viewContainer.innerHTML = `<section id="agentsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px"><div class="form-group" style="margin:0;min-width:240px;flex:1"><label for="staffSearch">Rechercher</label><input id="staffSearch" value="${esc(staffSearch)}" placeholder="Nom, matricule, emploi, contact…"></div><div class="form-group" style="margin:0;min-width:240px"><label for="staffSchoolFilter">École / Structure</label><select id="staffSchoolFilter"><option value="">Toutes les écoles / structures</option>${staffSchools.map(s => `<option value="${esc(s.id)}"${staffSchoolFilter === String(s.id) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="CEB de Bagré"${staffSchoolFilter === 'CEB de Bagré' ? ' selected' : ''}>CEB de Bagré</option></select></div><button class="btn" data-action="agents-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="agents-print">🖨️ Imprimer / PDF</button></div><h3>👥 Liste de tous les agents de la CEB</h3><div class="table-wrap"><table><thead><tr><th>Matricule</th><th>Nom &amp; Prénom(s)</th><th>Sexe</th><th>Emploi</th><th>Fonction</th><th>École / Structure</th><th>Classe tenue</th><th>Contact</th></tr></thead><tbody>${rows.map(p => { const female = agentGender(p) === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${esc(p.matricule || '—')}</td><td><strong>${esc(p.full_name || [p.nom, p.prenom].filter(Boolean).join(' ') || '—')}</strong></td><td>${esc(agentGender(p))}</td><td>${esc(getAgentEmployment(p) || profilePostLabel(p) || '—')}</td><td>${esc(getAgentFunction(p))}</td><td>${esc(profileSchoolName(p))}</td><td>${esc(profileClassName(p))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="8">Aucun agent correspondant.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="7">TOTAL DES AGENTS AFFICHÉS</td><td>${rows.length}</td></tr></tfoot></table></div></section>`;
   }
   function exportAgentsExcel() {
     const rows = filteredStaff();
@@ -458,7 +459,7 @@ export function setupChefCEB(container, state, render, supabase) {
             p.matricule || '',
             p.full_name || [p.nom, p.prenom].filter(Boolean).join(' '),
             agentGender(p),
-            getAgentEmployment(p),
+            getAgentEmployment(p) || profilePostLabel(p),
             getAgentFunction(p),
             profileSchoolName(p),
             profileClassName(p),

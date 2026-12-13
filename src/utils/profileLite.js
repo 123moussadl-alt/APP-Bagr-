@@ -13,7 +13,30 @@ export const PROFILE_LITE_COLUMNS = 'id,nom,prenom,sexe,matricule,emploi,fonctio
 export const PROFILE_LITE_WITH_NAME_COLUMNS = `${PROFILE_LITE_COLUMNS},full_name`;
 
 /** Colonnes utilisées par les annuaires du personnel. */
-export const PROFILE_DIRECTORY_COLUMNS = `${PROFILE_LITE_WITH_NAME_COLUMNS},gender,ecole_id,ecole_nom,whatsapp,whatsapp_phone,date_naissance,niveau_etude,date_prise_service_ceb,lieu_travail,class_id,classe_id,classe_tenue,classe_niveau,structure,poste,division_classe,est_actif`;
+export const PROFILE_DIRECTORY_COLUMNS = `${PROFILE_LITE_WITH_NAME_COLUMNS},gender,ecole_id,ecole_nom,whatsapp,whatsapp_phone,date_naissance,niveau_etude,date_prise_service_ceb,lieu_travail,class_id,classe_id,classe_tenue,classe_niveau,structure,division_classe,est_actif`;
+
+/**
+ * Annuaire du personnel : charge les colonnes riches, puis dégrade
+ * automatiquement si une colonne manque en base (jamais d'erreur SQL
+ * « column profiles.xxx does not exist » remontée à l'écran).
+ */
+export async function loadDirectoryProfiles(supabase, orderBy = 'full_name') {
+  const attempts = [PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS, '*'];
+  let lastError = null;
+  for (const columns of attempts) {
+    const { data, error } = await supabase.from('profiles').select(columns).order(orderBy);
+    if (!error) return { data: data || [], error: null };
+    lastError = error;
+  }
+  return { data: [], error: lastError };
+}
+
+/** Emploi / corps / poste lu sans jamais supposer une colonne précise. */
+export function profilePostLabel(profile) {
+  if (!profile) return '';
+  const value = profile.poste || profile.post || profile.emploi || profile.fonction || profile.grade || profile.role || '';
+  return String(value).trim();
+}
 
 export function profileLiteKey(schoolId) {
   return cacheKeys.profilesLite(schoolId);

@@ -16,7 +16,7 @@ import {
   readLocalAgentRecordsForPeriod
 } from '../utils/agents.js';
 import { swrQuery, cacheKey } from '../utils/fastCache.js';
-import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
+import { loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
 
 export function renderChefPersonnel(state, render, supabase) {
   const profile = state.profile;
@@ -60,6 +60,22 @@ export function renderChefPersonnel(state, render, supabase) {
   `;
 }
 
+const PERSONNEL_VIEWS = [
+  { id: 'complete', label: '📋 Vue complète' },
+  { id: 'niveau', label: "🎓 Par niveau d'étude" },
+  { id: 'emploi', label: '🧩 Par emploi / corps' },
+  { id: 'age', label: '🎂 Par date de naissance / âge' },
+  { id: 'classe', label: '🏫 Par classe tenue & école' }
+];
+
+const PERSONNEL_COLUMNS = {
+  complete: ['N°', 'Matricule', 'Nom', 'Prénom(s)', 'Sexe (M/F)', 'Date de naissance', "Niveau d'étude", 'Emploi / Corps', 'Fonction', 'Date prise de service CEB', 'École', 'Classe tenue', 'Contact WhatsApp'],
+  niveau: ['Matricule', 'Nom', 'Prénom(s)', 'Sexe', "Niveau d'étude"],
+  emploi: ['Matricule', 'Nom', 'Prénom(s)', 'Sexe', 'Emploi / Corps'],
+  age: ['Matricule', 'Nom', 'Prénom(s)', 'Sexe', 'Date de naissance'],
+  classe: ['Matricule', 'Nom', 'Prénom(s)', 'Sexe', 'École', 'Classe tenue']
+};
+
 function personNames(p) {
   let nom = p.nom || '';
   let prenom = p.prenom || '';
@@ -89,6 +105,12 @@ export function setupChefPersonnel(container, state, render, supabase) {
   let allClasses = [];
   let currentFilter = 'all';
   let activeView = 'personnel';
+  let personnelView = 'complete';
+  let niveauFilter = 'all';
+  let emploiFilter = 'all';
+  let birthFrom = '';
+  let birthTo = '';
+  let classFilter = 'all';
   const currentFrenchMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long' }).format(new Date()).toLowerCase();
   let agentReportMonth = agentMonths.find(month => month.toLowerCase() === currentFrenchMonth) || 'Octobre';
   let agentReportSchool = 'all';
@@ -125,6 +147,85 @@ export function setupChefPersonnel(container, state, render, supabase) {
     return base;
   }
 
+  function sexLabel(p) {
+    const value = p.sexe || p.gender;
+    return value === 'M' ? 'M' : value === 'F' ? 'F' : '—';
+  }
+
+  function emploiLabel(p) {
+    return getAgentEmployment(p) || profilePostLabel(p) || '—';
+  }
+
+  function niveauLabel(p) {
+    return p.niveau_etude || '—';
+  }
+
+  function personnelCells(p, index, view) {
+    const { nom, prenom } = personNames(p);
+    const matricule = esc(p.matricule || '—');
+    const nomCell = `<strong>${esc(nom || '—')}</strong>`;
+    const prenomCell = esc(prenom || '—');
+    const sexeCell = esc(sexLabel(p));
+    if (view === 'niveau') return [matricule, nomCell, prenomCell, sexeCell, esc(niveauLabel(p))];
+    if (view === 'emploi') return [matricule, nomCell, prenomCell, sexeCell, esc(emploiLabel(p))];
+    if (view === 'age') return [matricule, nomCell, prenomCell, sexeCell, esc(formatProfileDate(p.date_naissance))];
+    if (view === 'classe') return [matricule, nomCell, prenomCell, sexeCell, esc(schoolName(p.school_id) || '—'), esc(classeTenue(p))];
+    const phone = String(p.whatsapp || p.whatsapp_phone || '').replace('+', '');
+    const contact = phone
+      ? `<a href="https://wa.me/${esc(phone)}" target="_blank" rel="noopener">${esc(p.whatsapp || p.whatsapp_phone)}</a>`
+      : '—';
+    return [
+      index + 1, matricule, nomCell, prenomCell, sexeCell,
+      esc(formatProfileDate(p.date_naissance)), esc(niveauLabel(p)), esc(emploiLabel(p)),
+      esc(personnelFunctionLabel(p)), esc(formatProfileDate(p.date_prise_service_ceb)),
+      esc(schoolName(p.school_id) || '—'), esc(classeTenue(p)), contact
+    ];
+  }
+
+  function personnelCSVRow(p, index, view) {
+    const { nom, prenom } = personNames(p);
+    const base = [p.matricule || '', nom, prenom, sexLabel(p)];
+    if (view === 'niveau') return [...base, p.niveau_etude || ''];
+    if (view === 'emploi') return [...base, emploiLabel(p)];
+    if (view === 'age') return [...base, p.date_naissance ? formatProfileDate(p.date_naissance) : ''];
+    if (view === 'classe') return [...base, schoolName(p.school_id), classeTenue(p)];
+    return [
+      index + 1, p.matricule || '', nom, prenom, sexLabel(p),
+      p.date_naissance ? formatProfileDate(p.date_naissance) : '',
+      p.niveau_etude || '', emploiLabel(p), getAgentFunction(p),
+      p.date_prise_service_ceb ? formatProfileDate(p.date_prise_service_ceb) : '',
+      schoolName(p.school_id), classeTenue(p), p.whatsapp || p.whatsapp_phone || ''
+    ];
+  }
+
+  function uniqueValues(values) {
+    return Array.from(new Set(values.map(value => String(value || '').trim()).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+  }
+
+  function filterOptionsHTML(values, selected, allLabel) {
+    return `<option value="all"${selected === 'all' ? ' selected' : ''}>${esc(allLabel)}</option>`
+      + values.map(value => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(value)}</option>`).join('');
+  }
+
+  function personnelRows() {
+    let rows = allProfiles.slice();
+    if (currentFilter !== 'all') rows = rows.filter(p => p.school_id === currentFilter);
+    if (personnelView === 'niveau' && niveauFilter !== 'all') rows = rows.filter(p => niveauLabel(p) === niveauFilter);
+    if (personnelView === 'emploi' && emploiFilter !== 'all') rows = rows.filter(p => emploiLabel(p) === emploiFilter);
+    if (personnelView === 'age') {
+      rows = rows.filter(p => {
+        const year = String(p.date_naissance || '').slice(0, 4);
+        if (!year) return !birthFrom && !birthTo;
+        if (birthFrom && year < birthFrom) return false;
+        if (birthTo && year > birthTo) return false;
+        return true;
+      });
+    }
+    if (personnelView === 'classe' && classFilter !== 'all') rows = rows.filter(p => classeTenue(p) === classFilter);
+    return rows;
+  }
+
   function personnelCounts(rows) {
     return {
       hommes: rows.filter(p => (p.sexe || p.gender) === 'M').length,
@@ -142,40 +243,17 @@ export function setupChefPersonnel(container, state, render, supabase) {
       </div>`;
   }
 
-  function personnelTableHTML(rows) {
+  function personnelTableHTML(rows, view = 'complete') {
+    const columns = PERSONNEL_COLUMNS[view] || PERSONNEL_COLUMNS.complete;
     return `
       <div class="personnel-directory-wrap">
         <table class="personnel-directory-table">
           <thead>
-            <tr>
-              <th>N°</th><th>Matricule</th><th>Nom</th><th>Prénom</th><th>Sexe (M/F)</th>
-              <th>Date de naissance</th><th>Niveau d'étude</th><th>Emploi</th><th>Fonction</th>
-              <th>Date prise de service CEB</th><th>École</th><th>Classe tenue</th><th>Contact WhatsApp</th>
-            </tr>
+            <tr>${columns.map(title => `<th>${esc(title)}</th>`).join('')}</tr>
           </thead>
           <tbody>
-            ${rows.map((p, i) => {
-              const { nom, prenom } = personNames(p);
-              const phone = (p.whatsapp || p.whatsapp_phone || '').replace('+', '');
-              const link = phone ? `<a href="https://wa.me/${esc(phone)}" target="_blank" rel="noopener">${esc(p.whatsapp || p.whatsapp_phone)}</a>` : '—';
-              return `
-                <tr>
-                  <td>${i + 1}</td>
-                  <td>${esc(p.matricule || '—')}</td>
-                  <td><strong>${esc(nom)}</strong></td>
-                  <td>${esc(prenom)}</td>
-                  <td>${(p.sexe || p.gender) === 'M' ? 'M' : ((p.sexe || p.gender) === 'F' ? 'F' : '—')}</td>
-                  <td>${esc(formatProfileDate(p.date_naissance))}</td>
-                  <td>${esc(p.niveau_etude || '—')}</td>
-                  <td>${esc(getAgentEmployment(p))}</td>
-                  <td>${personnelFunctionLabel(p)}</td>
-                  <td>${esc(formatProfileDate(p.date_prise_service_ceb))}</td>
-                  <td>${esc(schoolName(p.school_id) || '—')}</td>
-                  <td>${esc(classeTenue(p))}</td>
-                  <td>${link}</td>
-                </tr>
-              `;
-            }).join('') || `<tr><td colspan="13">Aucun agent</td></tr>`}
+            ${rows.map((p, i) => `<tr>${personnelCells(p, i, view).map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')
+              || `<tr><td colspan="${columns.length}">Aucun agent</td></tr>`}
           </tbody>
         </table>
       </div>`;
@@ -184,7 +262,7 @@ export function setupChefPersonnel(container, state, render, supabase) {
   async function load() {
     await swrQuery(cacheKey('chef_personnel', { scope: 'annuaire' }), async () => {
       const [p, s, c] = await Promise.all([
-        supabase.from('profiles').select(PROFILE_DIRECTORY_COLUMNS).order('full_name'),
+        loadDirectoryProfiles(supabase),
         supabase.from('schools').select('*').order('name'),
         supabase.from('classes').select('*')
       ]);
@@ -200,14 +278,9 @@ export function setupChefPersonnel(container, state, render, supabase) {
   }
 
   function renderView(selectedSchool) {
-    currentFilter = selectedSchool || 'all';
-    const filtered = currentFilter === 'all'
-      ? allProfiles
-      : allProfiles.filter(p => p.school_id === currentFilter);
-
-    const men = filtered.filter(p => (p.sexe || p.gender) === 'M').length;
-    const women = filtered.filter(p => (p.sexe || p.gender) === 'F').length;
-    const total = filtered.length;
+    if (selectedSchool !== undefined) currentFilter = selectedSchool || 'all';
+    const filtered = personnelRows();
+    const { hommes: men, femmes: women, total } = personnelCounts(filtered);
 
     const lieuDeTravail = (profile) => {
       const raw = String(profile.lieu_travail || '').trim().toLowerCase();
@@ -218,36 +291,75 @@ export function setupChefPersonnel(container, state, render, supabase) {
     const enseignants = filtered.filter(p => lieuDeTravail(p) === 'Ecole');
     const agents = filtered.filter(p => lieuDeTravail(p) === 'CEB');
 
+    const tabs = PERSONNEL_VIEWS.map(entry =>
+      `<button type="button" class="btn ${personnelView === entry.id ? '' : 'secondary'}" data-personnel-view="${entry.id}">${esc(entry.label)}</button>`
+    ).join('');
+    const schoolSelect = `<div class="form-group" style="margin:0;min-width:240px">
+        <label for="schoolFilter">École</label>
+        <select id="schoolFilter">
+          <option value="all"${currentFilter === 'all' ? ' selected' : ''}>Toute la CEB</option>
+          ${allSchools.map(s => `<option value="${esc(s.id)}"${currentFilter === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}
+        </select></div>`;
+    const niveauOptions = uniqueValues(allProfiles.map(p => niveauLabel(p)));
+    const emploiOptions = uniqueValues(allProfiles.map(p => emploiLabel(p)));
+    const birthYears = uniqueValues(allProfiles.map(p => String(p.date_naissance || '').slice(0, 4)))
+      .filter(year => /^\d{4}$/.test(year));
+    const classeOptions = uniqueValues(allProfiles.map(p => classeTenue(p)));
+    let filters = schoolSelect;
+    if (personnelView === 'niveau') {
+      filters = `<div class="form-group" style="margin:0;min-width:240px">
+        <label for="niveauFilter">Niveau d'étude</label>
+        <select id="niveauFilter">${filterOptionsHTML(niveauOptions, niveauFilter, "Tous les niveaux d'étude")}</select></div>`;
+    } else if (personnelView === 'emploi') {
+      filters = `<div class="form-group" style="margin:0;min-width:240px">
+        <label for="emploiFilter">Emploi / Corps</label>
+        <select id="emploiFilter">${filterOptionsHTML(emploiOptions, emploiFilter, 'Tous les emplois / corps')}</select></div>`;
+    } else if (personnelView === 'age') {
+      filters = `<div class="form-group" style="margin:0;min-width:180px">
+        <label for="birthFrom">Né(e) à partir de</label>
+        <select id="birthFrom">
+          <option value="">Toutes les années</option>
+          ${birthYears.map(year => `<option value="${year}"${birthFrom === year ? ' selected' : ''}>${year}</option>`).join('')}
+        </select></div>
+        <div class="form-group" style="margin:0;min-width:180px">
+        <label for="birthTo">Né(e) jusqu'à</label>
+        <select id="birthTo">
+          <option value="">Toutes les années</option>
+          ${birthYears.map(year => `<option value="${year}"${birthTo === year ? ' selected' : ''}>${year}</option>`).join('')}
+        </select></div>`;
+    } else if (personnelView === 'classe') {
+      filters = `${schoolSelect}<div class="form-group" style="margin:0;min-width:240px">
+        <label for="classFilter">Classe tenue</label>
+        <select id="classFilter">${filterOptionsHTML(classeOptions, classFilter, 'Toutes les classes')}</select></div>`;
+    }
+
+    const currentViewLabel = (PERSONNEL_VIEWS.find(entry => entry.id === personnelView) || PERSONNEL_VIEWS[0]).label;
+    const title = personnelView === 'complete'
+      ? 'Annuaire du personnel'
+      : `Annuaire du personnel — ${currentViewLabel.replace(/^\S+\s/, '')}`;
+    const documentBody = personnelView === 'complete'
+      ? `<h4 style="margin:4px 0 6px;font-size:15px">🏢 Agents de bureau de la CEB</h4>
+         ${personnelSummaryHTML(personnelCounts(agents))}
+         ${personnelTableHTML(agents, 'complete')}
+         <h4 style="margin:24px 0 6px;font-size:15px">🏫 Enseignants &amp; Directeurs des Écoles</h4>
+         ${personnelSummaryHTML(personnelCounts(enseignants))}
+         ${personnelTableHTML(enseignants, 'complete')}`
+      : personnelTableHTML(filtered, personnelView);
+
     viewContainer.innerHTML = `
-      <div class="card">
-        <h3>Statistiques du personnel</h3>
-        <div class="stat-row">
-          <div class="stat-box"><strong>${men}</strong><span>Hommes</span></div>
-          <div class="stat-box"><strong>${women}</strong><span>Femmes</span></div>
-          <div class="stat-box"><strong>${total}</strong><span>Total</span></div>
-        </div>
+      <div class="card no-print">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">${tabs}</div>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">${filters}</div>
       </div>
 
       <div class="card landscape-sheet personnel-directory-sheet wide-sheet" style="margin-top:16px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
-          <h3 style="margin:0">Annuaire du personnel</h3>
-          <div class="form-group no-print" style="margin:0;min-width:240px">
-            <label>École</label>
-            <select id="schoolFilter">
-              <option value="all">Toute la CEB</option>
-              ${allSchools.map(s => `<option value="${esc(s.id)}" ${currentFilter === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-            </select>
-          </div>
+        <h3 style="margin:0 0 10px">${esc(title)}</h3>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-weight:700">
+          <span class="hommes">Hommes : ${men}</span>
+          <span class="femmes">Femmes : ${women}</span>
+          <span class="total">Total : ${total}</span>
         </div>
-
-        <h4 style="margin:18px 0 6px;font-size:15px">🏢 Agents de bureau de la CEB</h4>
-        ${personnelSummaryHTML(personnelCounts(agents))}
-        ${personnelTableHTML(agents)}
-
-        <h4 style="margin:24px 0 6px;font-size:15px">🏫 Enseignants &amp; Directeurs des Écoles</h4>
-        ${personnelSummaryHTML(personnelCounts(enseignants))}
-        ${personnelTableHTML(enseignants)}
-
+        ${documentBody}
         <div style="display:flex;justify-content:flex-end;margin-top:24px">${signatureBlockHTML('Le Chef du Personnel', personnelSigners)}</div>
       </div>
     `;
@@ -270,29 +382,12 @@ export function setupChefPersonnel(container, state, render, supabase) {
   });
 
   function exportPersonnelCSV() {
-    const filtered = currentFilter === 'all'
-      ? allProfiles
-      : allProfiles.filter(p => p.school_id === currentFilter);
-    const rows = [['N°', 'Matricule', 'Nom', 'Prénom', 'Sexe (M/F)', 'Date de naissance', "Niveau d'étude", 'Emploi', 'Fonction', 'Date prise de service CEB', 'École', 'Classe tenue', 'Contact WhatsApp']];
-    filtered.forEach((p, i) => {
-      const { nom, prenom } = personNames(p);
-      rows.push([
-        i + 1,
-        p.matricule || '',
-        nom,
-        prenom,
-        (p.sexe || p.gender) === 'M' ? 'M' : ((p.sexe || p.gender) === 'F' ? 'F' : ''),
-        p.date_naissance ? formatProfileDate(p.date_naissance) : '',
-        p.niveau_etude || '',
-        getAgentEmployment(p),
-        getAgentFunction(p),
-        p.date_prise_service_ceb ? formatProfileDate(p.date_prise_service_ceb) : '',
-        schoolName(p.school_id),
-        classeTenue(p),
-        p.whatsapp || p.whatsapp_phone || ''
-      ]);
-    });
-    downloadCSV('personnel_ceb.csv', rows);
+    // L'export reprend exactement la vue filtrée affichée à l'écran.
+    const filtered = personnelRows();
+    const rows = [PERSONNEL_COLUMNS[personnelView] || PERSONNEL_COLUMNS.complete];
+    filtered.forEach((p, index) => rows.push(personnelCSVRow(p, index, personnelView)));
+    const suffix = personnelView === 'complete' ? '' : `_${personnelView}`;
+    downloadCSV(`personnel_ceb${suffix}.csv`, rows);
   }
 
   function renderAgentReports() {
@@ -477,6 +572,11 @@ export function setupChefPersonnel(container, state, render, supabase) {
 
   viewContainer.addEventListener('change', (e) => {
     if (e.target.id === 'schoolFilter') renderView(e.target.value);
+    else if (e.target.id === 'niveauFilter') { niveauFilter = e.target.value; renderView(); }
+    else if (e.target.id === 'emploiFilter') { emploiFilter = e.target.value; renderView(); }
+    else if (e.target.id === 'birthFrom') { birthFrom = e.target.value; renderView(); }
+    else if (e.target.id === 'birthTo') { birthTo = e.target.value; renderView(); }
+    else if (e.target.id === 'classFilter') { classFilter = e.target.value; renderView(); }
     else if (e.target.id === 'agentReportMonth') {
       agentReportMonth = e.target.value;
       loadAgentReportData();
@@ -487,6 +587,12 @@ export function setupChefPersonnel(container, state, render, supabase) {
   });
 
   viewContainer.addEventListener('click', (e) => {
+    const viewButton = e.target.closest('[data-personnel-view]');
+    if (viewButton) {
+      personnelView = viewButton.dataset.personnelView;
+      renderView();
+      return;
+    }
     if (e.target.closest('[data-action="agent-report-preview"]')) {
       const document = viewContainer.querySelector('#agentReportsDocument');
       if (document) openPreview({

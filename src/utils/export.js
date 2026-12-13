@@ -270,6 +270,83 @@ export async function exportBulletinsPDF(element, filename, options = {}) {
   }
 }
 
+/**
+ * Force chaque tableau exporté à tenir dans 100 % de la largeur imprimable :
+ * largeur fixe à 100 %, cellules qui se replient, puis réduction progressive
+ * de la police tant qu'un débordement horizontal subsiste.
+ */
+function fitTablesToPageWidth(clone, pageWidthPx) {
+  const tables = Array.from(clone.querySelectorAll('table'));
+  if (!tables.length) return;
+  tables.forEach(table => {
+    table.style.width = '100%';
+    table.style.maxWidth = '100%';
+    table.style.tableLayout = 'fixed';
+    table.querySelectorAll('th, td').forEach(cell => {
+      cell.style.whiteSpace = 'normal';
+      cell.style.wordBreak = 'break-word';
+      cell.style.overflowWrap = 'anywhere';
+    });
+  });
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;';
+  host.style.width = `${pageWidthPx}px`;
+  document.body.appendChild(host);
+  const holder = document.createElement('div');
+  holder.style.width = `${pageWidthPx}px`;
+  holder.appendChild(clone);
+  host.appendChild(holder);
+  try {
+    let overflow = clone.scrollWidth - pageWidthPx;
+    let guard = 0;
+    while (overflow > 2 && guard < 8) {
+      tables.forEach(table => {
+        const tableSize = parseFloat(window.getComputedStyle(table).fontSize) || 9;
+        table.style.fontSize = `${Math.max(5.5, tableSize * 0.9).toFixed(2)}px`;
+        table.querySelectorAll('th, td').forEach(cell => {
+          const cellSize = parseFloat(window.getComputedStyle(cell).fontSize) || tableSize;
+          cell.style.fontSize = `${Math.max(5.5, cellSize * 0.9).toFixed(2)}px`;
+          cell.style.padding = '2px';
+          cell.style.lineHeight = '1.15';
+        });
+      });
+      overflow = clone.scrollWidth - pageWidthPx;
+      guard += 1;
+    }
+  } finally {
+    holder.removeChild(clone);
+    host.remove();
+  }
+}
+
+/**
+ * En-têtes verticaux dans les tableaux très larges (11 colonnes et plus).
+ * html2canvas ignore `writing-mode` : on empile donc les caractères, rendu
+ * identique à l'écran et dans le PDF.
+ */
+function prepareWideTableHeaders(clone) {
+  clone.querySelectorAll('table').forEach(table => {
+    const headRow = table.querySelector('thead tr');
+    if (!headRow) return;
+    const headers = Array.from(headRow.children);
+    if (headers.length < 11) return;
+    table.classList.add('pdf-wide-table');
+    headers.forEach(cell => {
+      const text = String(cell.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text) return;
+      cell.style.verticalAlign = 'bottom';
+      cell.style.textAlign = 'center';
+      cell.style.padding = '2px';
+      cell.style.fontSize = '7px';
+      const chunks = splitVerticalChunks(text, 12);
+      cell.innerHTML = chunks.map(chunk => `<span style="display:inline-block;vertical-align:bottom;">${[...chunk]
+        .map(character => `<span style="display:block;line-height:1;">${character === ' ' ? '&nbsp;' : esc(character)}</span>`)
+        .join('')}</span>`).join('');
+    });
+  });
+}
+
 export async function exportPDF(element, filename, options = {}) {
   // Les bulletins sont capturés page par page pour éviter les canvas géants
   // qui reviennent blancs sur téléphone.
@@ -278,6 +355,7 @@ export async function exportPDF(element, filename, options = {}) {
   }
   const clone = cloneForExport(element);
   prepareCahierVerticalHeaders(clone);
+  prepareWideTableHeaders(clone);
   const hasSyntheseSheet = element.matches('.synthese-sheet') || element.querySelector('.synthese-sheet');
   const hasCahierSheet = element.matches('.cahier-notes-sheet') || element.querySelector('.cahier-notes-sheet');
   const hasTrimesterBulletins = element.matches('.bulletin-trimestre-grid') || element.querySelector('.bulletin-trimestre-grid');
@@ -407,8 +485,17 @@ export async function exportPDF(element, filename, options = {}) {
     .cahier-notes-sheet .print-paginated-tables { width: 100% !important; }
     .cahier-notes-sheet .paginated-page-card { width: 100% !important; margin: 0 !important; box-shadow: none !important; page-break-after: always !important; break-after: page !important; page-break-inside: avoid !important; break-inside: avoid !important; }
     .cahier-notes-sheet .paginated-page-card:last-child { page-break-after: auto !important; break-after: auto !important; }
+    /* Largeur unique : aucun tableau ne dépasse la page A4. */
+    table { width: 100% !important; max-width: 100% !important; table-layout: fixed !important; }
+    th, td { word-break: break-word !important; overflow-wrap: anywhere !important; white-space: normal !important; }
+    table tr { page-break-inside: avoid !important; break-inside: avoid !important; }
+    thead { display: table-header-group !important; }
+    .pdf-wide-table th, .pdf-wide-table td { font-size: 7px !important; padding: 2px !important; line-height: 1.15 !important; }
   `;
   clone.prepend(exportStyles);
+  // Mesure puis ajustement : 100 % de la largeur A4 imprimable, jamais de
+  // troncature à droite.
+  fitTablesToPageWidth(clone, contentPx);
 
   const {
     orientation: requestedOrientation,
