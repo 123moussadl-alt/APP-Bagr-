@@ -139,7 +139,7 @@ export function renderTitulaire(state, render, supabase) {
           <div>
             <h1 id="pageTitle">Ma classe</h1>
             <p id="pageSubtitle">Gestion de votre classe</p>
-            <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
+            <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">1er Trimestre</span></span>
             <p class="mobile-hint" id="pageHint"></p>
           </div>
           <div class="top-actions">
@@ -158,6 +158,14 @@ export function renderTitulaire(state, render, supabase) {
 
 export function setupTitulaire(container, state, render, supabase) {
   const viewContainer = container.querySelector('#viewContainer');
+  // Trimestre choisi dans un menu déroulant → badge mis à jour tout de suite.
+  viewContainer.addEventListener('change', (event) => {
+    const select = event.target;
+    if (!select || select.tagName !== 'SELECT') return;
+    if (!/(term|trimestre)/i.test(select.id || '')) return;
+    if (!/^[123]$/.test(String(select.value))) return;
+    setHeaderTerm(select.value);
+  });
   const navItems = Array.from(container.querySelectorAll('.nav-item'));
   mountQuickActions(container.querySelector('.role-main'), [
     { view: 'notes', label: '✍️ Notes' },
@@ -279,6 +287,7 @@ export function setupTitulaire(container, state, render, supabase) {
   let evalStudents = [];
   let evalSubjectId = null;
   let evalTerm = 1;
+  let activeTerm = 1;
   const REG_MONTHS = [
     { name: 'Octobre', yearOff: 0, month: 9 },
     { name: 'Novembre', yearOff: 0, month: 10 },
@@ -327,15 +336,27 @@ export function setupTitulaire(container, state, render, supabase) {
     registre: 'Astuce : l’appel se fait d’un pouce, ligne par ligne.'
   };
 
-  /** Bandeau compact « Année | Trimestre » du header collant. */
-  function setHeaderTerm(term) {
-    const badge = container.querySelector('#yearTermBadge');
-    if (!badge) return;
+  /** Libellé complet du trimestre : « 1er Trimestre » / « 2e Trimestre » / « 3e Trimestre ». */
+  function termLabel(term) {
     const value = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
-    badge.classList.remove('term-1', 'term-2', 'term-3');
-    badge.classList.add(`term-${value}`);
-    const label = badge.querySelector('.yt-term');
-    if (label) label.textContent = `T${value}`;
+    return value === 1 ? '1er Trimestre' : value === 2 ? '2e Trimestre' : '3e Trimestre';
+  }
+
+  /** Bandeau compact « Année | Trimestre » du header collant + badges de l'espace de travail. */
+  function setHeaderTerm(term) {
+    activeTerm = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
+    const badge = container.querySelector('#yearTermBadge');
+    if (badge) {
+      badge.classList.remove('term-1', 'term-2', 'term-3');
+      badge.classList.add(`term-${activeTerm}`);
+      const label = badge.querySelector('.yt-term');
+      if (label) label.textContent = termLabel(activeTerm);
+    }
+    viewContainer.querySelectorAll('[data-active-term]').forEach(node => {
+      node.classList.remove('term-1', 'term-2', 'term-3');
+      node.classList.add(`term-${activeTerm}`);
+      node.textContent = termLabel(activeTerm);
+    });
   }
 
   /** Partage mobile du document visible (WhatsApp en un geste). */
@@ -610,15 +631,15 @@ export function setupTitulaire(container, state, render, supabase) {
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">${esc(formatClassName(cls))}</h3>
+          <span class="year-term-badge term-${activeTerm}" data-active-term>${termLabel(activeTerm)}</span>
           <button class="btn" data-action="add-student">+ Ajouter un élève</button>
         </div>
         <p>Année : ${esc(cls.year || '')}</p>
         ${coTeachers.length > 0 ? `<p style="color:#0f3d23"><strong>👥 Titulaires :</strong> ${coTeachers.map(n => esc(n)).join(' / ')}</p>` : ''}
         ${kpiCardsHTML([
-          { icon: '👥', label: 'Effectif', value: boys + girls, tone: 'green' },
+          { icon: '👥', label: 'Effectif total', value: boys + girls, tone: 'green' },
           { icon: '👦', label: 'Garçons', value: boys, tone: 'sky' },
-          { icon: '👧', label: 'Filles', value: girls, tone: 'green' },
-          { icon: '🏫', label: 'Classe', value: esc(formatClassName(cls)), tone: 'sky' }
+          { icon: '👧', label: 'Filles', value: girls, tone: 'green' }
         ])}
       </div>
       <div class="card" style="margin-top:16px">
@@ -893,14 +914,17 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       <div class="card">
         ${guideBannerHTML({ key: 'notes', text: 'entrez une note puis « Suivant » : le curseur passe seul à l’élève suivant.' })}
-        <h3>Cahier de notes — ${esc(formatClassName(cls))}</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 style="margin:0">Cahier de notes — ${esc(formatClassName(cls))}</h3>
+          <span class="year-term-badge term-${activeTerm}" data-active-term>${termLabel(activeTerm)}</span>
+        </div>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:180px">
             <label>Trimestre</label>
             <select id="termSelect">
-              <option value="1">1er Trimestre</option>
-              <option value="2">2e Trimestre</option>
-              <option value="3">3e Trimestre</option>
+              <option value="1"${activeTerm === 1 ? ' selected' : ''}>1er Trimestre</option>
+              <option value="2"${activeTerm === 2 ? ' selected' : ''}>2e Trimestre</option>
+              <option value="3"${activeTerm === 3 ? ' selected' : ''}>3e Trimestre</option>
             </select>
           </div>
           <div class="form-group" style="margin:0;min-width:240px">
@@ -2260,7 +2284,7 @@ export function setupTitulaire(container, state, render, supabase) {
     }
     if (!teacherSigners.length && titularSigners.length && String(teacherName || '').includes(titularSigners[0].full_name)) teacherSigners = titularSigners;
     const prevTerm = viewContainer.querySelector('#bulletinTerm');
-    const term = parseInt((prevTerm && prevTerm.value) || '1', 10);
+    const term = parseInt((prevTerm && prevTerm.value) || String(activeTerm), 10);
 
     viewContainer.innerHTML = `
       <div class="card">
