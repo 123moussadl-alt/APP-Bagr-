@@ -79,8 +79,13 @@ import {
   writeGradeDraft
 } from '../utils/gradeDirty.js';
 import { upsertInChunks } from '../utils/supabaseBatch.js';
-import { isSchoolYearLocked, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
+import { isSchoolYearLocked, nextSchoolYear, schoolYearChoices } from '../utils/school-year.js';
 import { rolloverStudents } from '../utils/rollover.js';
+import {
+  computeFinAnneeStats, exportPropositionXLSX, finAnneeNextClass,
+  loadFinAnneeSignatureContext, loadPropositionRows,
+  renderFinAnneeClosingSheetHTML, renderPropositionListHTML
+} from '../utils/fin-annee.js';
 
 installNumberInputGuards();
 
@@ -116,6 +121,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
+          <button class="nav-item" data-view="proposition">🎓 Proposition de fin d'année</button>
           <button class="nav-item" data-view="annee-scolaire">🗓️ Année scolaire & Report</button>
           <button class="nav-item" data-view="examens-blancs" id="navExamensBlancs">📝 Créer un examen blanc</button>
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
@@ -207,6 +213,7 @@ export function setupDirecteur(container, state, render, supabase) {
   let dirVisaDirecteurByMonth = {};
   let dirVisaEncadreurByMonth = {};
   let dirVisaDirectorStamps = {};
+  let dirPropClassId = '';
   let dirEvalClassId = '';
   let dirEvalTerm = 1;
   let dirEvalSubjectId = '';
@@ -385,6 +392,8 @@ export function setupDirecteur(container, state, render, supabase) {
         'fiche-synthese': 'Fiche Synthèse',
         'school-synthese': "Tableau Synoptique de l'École",
         registre: "Registre d'appel",
+        proposition: "Proposition de fin d'année",
+        'annee-scolaire': 'Année scolaire & Report',
         'examens-blancs': 'Créer un examen blanc',
         agents: 'Présence des agents',
         evaluer: 'Évaluer une classe',
@@ -1574,7 +1583,7 @@ export function setupDirecteur(container, state, render, supabase) {
     if (view !== 'evaluer') setUnsavedGradesGuard({ active: false });
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
-      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'proposition', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
         await ensureSchoolId();
       }
       switch (view) {
@@ -1586,6 +1595,7 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'school-synthese':
           return await renderSchoolTermSynthesis();
         case 'registre': return await renderDirRegistre();
+        case 'proposition': return await renderDirProposition();
         case 'annee-scolaire': return await renderDirAnneeScolaire();
         case 'examens-blancs': return await renderDirExamensBlancs();
         case 'agents': return await renderAgentAttendance();
@@ -3606,31 +3616,83 @@ const synScopeKey = 'dir';
     });
   }
 
+  async function renderDirProposition() {
+    const sid = await ensureSchoolId();
+    if (!sid) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école associée à votre compte.</div>';
+      return;
+    }
+    const classes = await getClasses();
+    if (!classes.length) {
+      viewContainer.innerHTML = '<div class="empty">Aucune classe enregistrée dans votre école.</div>';
+      return;
+    }
+    if (!classes.some(cls => String(cls.id) === String(dirPropClassId))) dirPropClassId = classes[0].id;
+    const cls = classes.find(row => String(row.id) === String(dirPropClassId)) || classes[0];
+    const school = (state.schools || []).find(row => String(row.id) === String(sid)) || null;
+    const schoolName = school?.name || actualProfile.ecole_nom || actualProfile.school_name || '';
+    const cebName = school?.ceb || actualProfile.ceb || 'BAGRÉ';
+    const schoolYear = cls.year || state.activeSchoolYear || '';
+    const { rows } = await loadPropositionRows(supabase, cls, schoolYear);
+    const signatureContext = await loadFinAnneeSignatureContext(supabase, {
+      cls, schoolName, cebName, actualProfile,
+      chefTitle: 'Le Chef de la Circonscription (CEB de Bagré)'
+    });
+    const stats = computeFinAnneeStats(rows);
+    const className = formatClassName(cls);
+    const listeHTML = renderPropositionListHTML({
+      rows, cls, schoolName, cebName, schoolYear,
+      editable: false, passLabel: finAnneeNextClass(cls) === '6e' ? 'Admis au CEPD' : 'Passe'
+    });
+    const statsHTML = renderFinAnneeClosingSheetHTML({
+      rows, stats, schoolName, className, schoolYear,
+      ...signatureContext,
+      editable: false, idPrefix: 'dirProp', pageBreakBefore: true
+    });
+    viewContainer.innerHTML = `
+      <div class="card no-print">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;min-width:260px">
+            <label for="dirPropClass">Classe</label>
+            <select id="dirPropClass">${classes.map(row => `<option value="${esc(row.id)}"${String(row.id) === String(cls.id) ? ' selected' : ''}>${esc(formatClassName(row))}</option>`).join('')}</select>
+          </div>
+          <button type="button" class="btn" id="dirPropPreviewBtn">👁 Aperçu</button>
+          <button type="button" class="btn secondary" id="dirPropPdfBtn">📄 Exporter en PDF</button>
+          <button type="button" class="btn secondary" id="dirPropExcelBtn">📥 Exporter en Excel</button>
+        </div>
+      </div>
+      <div id="dirPropSheet" style="margin-top:16px">${listeHTML}${statsHTML}</div>`;
+    const filenameBase = `proposition_fin_annee_${String(schoolName || 'ecole').replace(/\s+/g, '_')}_${String(className || 'classe').replace(/\s+/g, '_')}`;
+    wirePDFExportButton(
+      viewContainer.querySelector('#dirPropPdfBtn'),
+      () => viewContainer.querySelector('#dirPropSheet'),
+      `${filenameBase}.pdf`,
+      { orientation: 'landscape', format: 'a4', margin: 5 }
+    );
+    viewContainer.querySelector('#dirPropExcelBtn')?.addEventListener('click', () => {
+      exportPropositionXLSX({ rows, schoolName, className, schoolYear, filename: `${filenameBase}.xlsx` });
+    });
+    viewContainer.querySelector('#dirPropPreviewBtn')?.addEventListener('click', () => {
+      openPreview({
+        title: 'Proposition de fin d’année',
+        html: viewContainer.querySelector('#dirPropSheet')?.innerHTML || '',
+        onPrint: printPage,
+        pdfFilename: `${filenameBase}.pdf`
+      });
+    });
+    viewContainer.querySelector('#dirPropClass')?.addEventListener('change', event => {
+      dirPropClassId = event.target.value;
+      renderDirProposition();
+    });
+  }
+
   async function renderDirAnneeScolaire() {
     const activeYear = state.activeSchoolYear || '2026-2027';
-    const locks = await loadSchoolYearLocks(supabase);
-    const years = schoolYearChoices(activeYear, Object.keys(locks || {}));
+    const years = schoolYearChoices(activeYear);
     const fromYear = activeYear;
     const toYear = nextSchoolYear(activeYear) || '';
     viewContainer.innerHTML = `
-      <div class="card">
-        <h3>🗓️ Gestion de l'année scolaire</h3>
-        <p>Année active : <strong>${esc(activeYear)}</strong> — les comptes existants travaillent automatiquement sur cette année.</p>
-        <p style="color:#475569">Une année verrouillée reste consultable et exportable (bulletins, synthèses, tableaux synoptiques). Toute modification de notes, d'élèves ou de présences est bloquée jusqu'au déverrouillage.</p>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          ${years.map(year => {
-            const locked = !!(locks && locks[year]);
-            return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 10px;border:1px solid ${locked ? '#fecaca' : '#bbf7d0'};border-radius:10px;background:${locked ? '#fff1f2' : '#f0fdf4'}">
-              <span style="font-weight:700">${esc(year)}${year === activeYear ? ' <small style="color:#15803d">— année active</small>' : ''}</span>
-              <span style="font-weight:700;color:${locked ? '#b91c1c' : '#15803d'}">${locked ? '🔒 Verrouillée' : '🔓 Déverrouillée'}</span>
-              <button type="button" class="btn secondary" data-dir-year-lock="${esc(year)}" data-locked="${locked ? '1' : '0'}" style="${locked ? 'color:#15803d' : 'color:#b91c1c'}">${locked ? '🔓 Déverrouiller l’année' : '🔒 Verrouiller l’année'}</button>
-            </div>`;
-          }).join('')}
-        </div>
-        <p id="dirYearLockStatus" role="status" aria-live="polite" style="font-weight:700;margin-top:10px"></p>
-      </div>
-
-      <div class="card" style="margin-top:16px">
+      <div class="card" style="margin-top:0">
         <h3>🎓 Reporter automatiquement les élèves</h3>
         <p style="color:#475569">Lit la <strong>Proposition de fin d'année</strong> de votre école. Les <strong>Passants</strong> montent d'un niveau (statut <strong>N</strong>). Les <strong>Redoublants</strong> restent au même niveau (statut <strong>R</strong>). Les CM2 admis au CEPD et les Abandon / Transféré / Décédé ne sont pas réinscrits. Les archives de l'année précédente restent intactes.</p>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -3649,23 +3711,6 @@ const synScopeKey = 'dir';
         <p id="dirAddStudentStatus" role="status" aria-live="polite" style="font-weight:700;margin-top:10px"></p>
       </div>
     `;
-
-    const lockStatus = viewContainer.querySelector('#dirYearLockStatus');
-    viewContainer.querySelectorAll('[data-dir-year-lock]').forEach(button => {
-      button.addEventListener('click', async () => {
-        const year = button.dataset.dirYearLock;
-        const locked = button.dataset.locked === '1';
-        button.disabled = true;
-        const result = await setSchoolYearLock(supabase, year, !locked);
-        if (lockStatus) {
-          lockStatus.textContent = result.locked
-            ? `🔒 Année ${year} verrouillée : consultation et export seulement.`
-            : `🔓 Année ${year} déverrouillée : modifications de nouveau possibles.`;
-          lockStatus.style.color = result.locked ? '#b91c1c' : '#15803d';
-        }
-        await renderSubView('annee-scolaire');
-      });
-    });
 
     const fromSelect = viewContainer.querySelector('#dirRolloverFrom');
     const toSelect = viewContainer.querySelector('#dirRolloverTo');

@@ -48,6 +48,10 @@ import {
   renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
   computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
+import {
+  computeFinAnneeStats, exportPropositionXLSX, loadFinAnneeSignatureContext,
+  loadPropositionRows, renderFinAnneeClosingSheetHTML, renderPropositionListHTML
+} from '../utils/fin-annee.js';
 
 export function renderEncadreur(state, render, supabase) {
   const profile = state.profile;
@@ -67,6 +71,7 @@ export function renderEncadreur(state, render, supabase) {
           <button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button>
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
+          <button class="nav-item" data-view="proposition">🎓 Proposition de fin d'année</button>
           <button class="nav-item" data-view="synthese">📊 Synthèse Examens Blancs</button>
         </nav>
         <div class="role-footer">
@@ -112,6 +117,9 @@ export function setupEncadreur(container, state, render, supabase) {
   let activeEncView = 'ecoles';
   let encSynTerm = 1;
   let encSynSchoolId = '';
+  let encPropSchoolId = '';
+  let encPropClassId = '';
+  let encPropositionContext = null;
 
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
@@ -131,6 +139,13 @@ export function setupEncadreur(container, state, render, supabase) {
     } else if (e.target.id === 'encRegMonth') {
       encSelectedMonth = e.target.value || null;
       renderEncRegSheet();
+    } else if (e.target.id === 'encPropSchool') {
+      encPropSchoolId = e.target.value;
+      encPropClassId = '';
+      renderEncProposition();
+    } else if (e.target.id === 'encPropClass') {
+      encPropClassId = e.target.value;
+      renderEncPropositionSheet();
     }
   });
 
@@ -233,6 +248,7 @@ export function setupEncadreur(container, state, render, supabase) {
         'bilan-examens-blancs': ['Bilan Examens Blancs CEB', 'Une ligne par école — TOTAL CEB'],
         'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Résultats de la classe par trimestre'],
         'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées'],
+        proposition: ["Proposition de fin d'année", 'Liste nominative puis fiche statistique officielle - 3 signatures'],
         synthese: ['Synthèse Examens Blancs', 'Résultats consolidés']
       };
       const [title, subtitle] = titles[item.dataset.view] || titles.ecoles;
@@ -303,6 +319,107 @@ export function setupEncadreur(container, state, render, supabase) {
     return matieres;
   }
 
+  async function renderEncProposition() {
+    const followedSchools = await getFollowedSchools();
+    if (!followedSchools.length) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école suivie. Contactez l’Administrateur pour vous affecter des écoles.</div>';
+      return;
+    }
+    if (!followedSchools.some(school => String(school.id) === String(encPropSchoolId))) {
+      encPropSchoolId = followedSchools[0].id;
+      encPropClassId = '';
+    }
+    const classes = await loadSchoolClasses(encPropSchoolId);
+    if (!classes.some(cls => String(cls.id) === String(encPropClassId))) encPropClassId = classes[0]?.id || '';
+    viewContainer.innerHTML = `
+      <div class="card no-print">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;min-width:250px"><label for="encPropSchool">École</label>
+            <select id="encPropSchool">${followedSchools.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(encPropSchoolId) ? ' selected' : ''}>${esc(school.name)}</option>`).join('')}</select>
+          </div>
+          <div class="form-group" style="margin:0;min-width:220px"><label for="encPropClass">Classe</label>
+            <select id="encPropClass">${classes.length ? classes.map(cls => `<option value="${esc(cls.id)}"${String(cls.id) === String(encPropClassId) ? ' selected' : ''}>${esc(formatClassName(cls))}</option>`).join('') : '<option value="">Aucune classe enregistrée</option>'}</select>
+          </div>
+          <button type="button" class="btn" id="encPropPreviewBtn">👁 Aperçu</button>
+          <button type="button" class="btn secondary" id="encPropPdfBtn">📄 Exporter en PDF</button>
+          <button type="button" class="btn secondary" id="encPropExcelBtn">📥 Exporter en Excel</button>
+        </div>
+        <p style="color:#64748b;margin:10px 0 0">Liste nominative (CP1 à CM2) puis fiche statistique officielle avec les signatures des titulaires, du directeur et de l’Inspecteur / Encadreur.</p>
+      </div>
+      <div id="encPropWrap" style="margin-top:16px"><div class="card"><p style="color:#64748b">Chargement…</p></div></div>`;
+    await renderEncPropositionSheet();
+    const filenameBase = `proposition_fin_annee_${encPropSchoolId}_${encPropClassId}`;
+    wirePDFExportButton(
+      viewContainer.querySelector('#encPropPdfBtn'),
+      () => viewContainer.querySelector('#encPropWrap'),
+      `${filenameBase}.pdf`,
+      { orientation: 'landscape', format: 'a4', margin: 5 }
+    );
+    viewContainer.querySelector('#encPropPreviewBtn')?.addEventListener('click', () => {
+      openPreview({
+        title: 'Proposition de fin d’année',
+        html: viewContainer.querySelector('#encPropWrap')?.innerHTML || '',
+        onPrint: printPage,
+        pdfFilename: `${filenameBase}.pdf`
+      });
+    });
+    viewContainer.querySelector('#encPropExcelBtn')?.addEventListener('click', () => {
+      if (encPropositionContext) {
+        exportPropositionXLSX({ ...encPropositionContext, filename: `${filenameBase}.xlsx` });
+      }
+    });
+  }
+
+  async function renderEncPropositionSheet() {
+    const wrap = viewContainer.querySelector('#encPropWrap');
+    if (!wrap) return;
+    const classes = await loadSchoolClasses(encPropSchoolId);
+    const cls = classes.find(row => String(row.id) === String(encPropClassId)) || classes[0];
+    if (!cls) {
+      encPropositionContext = null;
+      wrap.innerHTML = '<div class="empty">Aucune classe enregistrée dans cette école.</div>';
+      return;
+    }
+    encPropClassId = cls.id;
+    const followedSchools = await getFollowedSchools();
+    const school = followedSchools.find(row => String(row.id) === String(encPropSchoolId)) || {};
+    const schoolName = school.name || '';
+    const cebName = school.ceb || state.profile?.ceb || 'BAGRÉ';
+    const schoolYear = cls.year || state.activeSchoolYear || '';
+    const { rows } = await loadPropositionRows(supabase, cls, schoolYear);
+    const signatureContext = await loadFinAnneeSignatureContext(supabase, {
+      cls, schoolName, cebName,
+      actualProfile: state.realProfile || state.profile,
+      chefProfile: state.profile,
+      chefTitle: 'Le Chef de la Circonscription (CEB de Bagré) / Inspecteur par ordre'
+    });
+    const stats = computeFinAnneeStats(rows);
+    const className = formatClassName(cls);
+    const listeHTML = renderPropositionListHTML({
+      rows, cls, schoolName, cebName, schoolYear, editable: false
+    });
+    const statsHTML = renderFinAnneeClosingSheetHTML({
+      rows, stats, schoolName, className, schoolYear,
+      ...signatureContext,
+      editable: false, idPrefix: 'encProp', pageBreakBefore: true
+    });
+    wrap.innerHTML = `${listeHTML}${statsHTML}`;
+    encPropositionContext = { rows, schoolName, className, schoolYear };
+  }
+
+  async function loadSchoolClasses(schoolId) {
+    let rows = [];
+    if (!schoolId) return rows;
+    const key = cacheKeys.classes(schoolId);
+    await swrQuery(key, async () => {
+      const { data, error } = await supabase.from('classes').select('*')
+        .eq('school_id', schoolId).order('name');
+      if (error) throw error;
+      return data || [];
+    }, data => { rows = data || []; });
+    return rows;
+  }
+
   async function renderSubView(view) {
     if (!viewContainer) return;
     activeEncView = view;
@@ -314,6 +431,7 @@ export function setupEncadreur(container, state, render, supabase) {
         case 'bilan-examens-blancs': return await renderEncBilanExamensBlancs();
         case 'fiche-synthese': return await renderEncFicheSynthese();
         case 'school-synthese': return await renderEncSynoptique();
+        case 'proposition': return await renderEncProposition();
         case 'synthese': return await renderSynthese();
         default: return await renderEcoles();
       }

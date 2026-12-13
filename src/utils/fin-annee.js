@@ -10,6 +10,7 @@ import { sortStudents } from './students.js';
 import { getStudentAnnual, rankSuffix } from './stats.js';
 import { downloadXLSX } from './export.js';
 import { signatureImageHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
+import { directorStampContext, stampHTMLForProfile } from './stamp.js';
 import { cacheKey, cacheKeys, getCached, setCached, swrQuery } from './fastCache.js';
 
 export const FIN_ANNEE_DECISIONS = [
@@ -64,6 +65,30 @@ export function computeStudentScolarite(student, classLevelOrName = '') {
   const computed = base + (isRepeater ? 1 : 0);
   const existing = Number(student?.annees_scolarite ?? student?.scolarite ?? student?.annee_scolarite ?? 0) || 0;
   return Math.max(computed, existing);
+}
+
+/** Âge entier calculé uniquement depuis la date de naissance. */
+export function ageFromBirthDate(student) {
+  const raw = String(student?.date_naissance || student?.dateNaissance || '').slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const now = new Date();
+  let age = now.getFullYear() - year;
+  if (now.getMonth() + 1 < month || (now.getMonth() + 1 === month && now.getDate() < day)) age -= 1;
+  return age >= 0 ? String(age) : '';
+}
+
+/** Classe de destination d'une promotion (CP1 → CM2 → 6e). */
+export function finAnneeNextClass(cls) {
+  const order = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
+  const level = String(cls?.level || cls?.niveau || cls?.name || '').toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/)?.[1] || '';
+  const idx = order.indexOf(level);
+  if (idx < 0) return '';
+  if (level === 'CM2') return '6e';
+  return order[idx + 1] || '';
 }
 
 function storageKey(classId) {
@@ -269,6 +294,94 @@ export function buildFinAnneeRows(annualRows, state, options = {}) {
   });
 }
 
+/**
+ * Charge la liste nominative annuelle d'une classe et fusionne les décisions
+ * du conseil (Supabase + secours local) avec les décisions enregistrées.
+ */
+export async function loadPropositionRows(supabase, cls, schoolYear = '') {
+  const { data: students, error } = await supabase
+    .from('students')
+    .select('*')
+    .eq('class_id', cls.id)
+    .order('full_name');
+  if (error) throw error;
+  const annual = await getStudentAnnual(supabase, cls, students || []);
+  let state = loadFinAnneeState(cls.id);
+  const council = await loadCouncilDecisions(supabase, cls.id, schoolYear || cls.year || '');
+  if (council && Object.keys(council).length) {
+    state = { ...state, decisions: { ...state.decisions, ...council } };
+  }
+  const rows = buildFinAnneeRows(annual, state, { nextClass: finAnneeNextClass(cls) });
+  return { annual, state, rows };
+}
+
+/**
+ * Rassemble les trois blocs de signature officiels d'une fiche de fin
+ * d'année : titulaires de l'école, directeur (avec cachet) et Chef CEB.
+ */
+export async function loadFinAnneeSignatureContext(supabase, {
+  cls = {},
+  schoolName = '',
+  cebName = 'BAGRÉ',
+  actualProfile = null,
+  chefProfile = null,
+  chefTitle = 'Le Chef de la Circonscription (CEB de Bagré)'
+} = {}) {
+  const schoolId = cls?.school_id || cls?.ecole_id || '';
+  let teacherSigners = [];
+  if (schoolId) {
+    try {
+      let result = await supabase.from('profiles')
+        .select('id,full_name,signature_url,role')
+        .eq('school_id', schoolId).eq('role', 'titulaire').order('full_name');
+      if (result.error) {
+        result = await supabase.from('profiles')
+          .select('id,full_name,signature_url,role')
+          .eq('ecole_id', schoolId).eq('role', 'titulaire').order('full_name');
+      }
+      if (!result.error) teacherSigners = result.data || [];
+    } catch (_) { teacherSigners = []; }
+  }
+
+  let directorContext = {};
+  if (schoolId) {
+    try {
+      directorContext = await directorStampContext(supabase, { schoolId, schoolName }) || {};
+    } catch (_) { directorContext = {}; }
+  }
+  const directorProfile = directorContext.profile
+    || (actualProfile && actualProfile.role === 'directeur' ? actualProfile : null);
+
+  let chef = chefProfile || null;
+  if (!chef) {
+    try {
+      let result = await supabase.from('profiles')
+        .select('id,full_name,signature_url,sexe,role')
+        .eq('role', 'chef_ceb').order('full_name').limit(1).maybeSingle();
+      chef = result.data || null;
+      if (!chef) {
+        result = await supabase.from('profiles')
+          .select('id,full_name,signature_url,sexe,role')
+          .eq('role', 'encadreur').order('full_name').limit(1).maybeSingle();
+        chef = result.data || null;
+      }
+    } catch (_) { chef = null; }
+  }
+
+  return {
+    teacherSigners,
+    directorName: directorProfile?.full_name || '',
+    directorStampHTML: directorContext.stampHTML
+      || (directorProfile ? stampHTMLForProfile(directorProfile, schoolName) : ''),
+    directorSignatureUrl: directorContext.signatureUrl
+      || (directorProfile ? signatureUrlForProfile(directorProfile) : ''),
+    chefName: chef?.full_name || '',
+    chefStampHTML: '',
+    chefSignatureUrl: chef ? signatureUrlForProfile(chef) : '',
+    chefTitle
+  };
+}
+
 function gftCounts(list, predicate) {
   const matched = (list || []).filter(predicate);
   const g = matched.filter(r => r.s?.gender === 'M').length;
@@ -377,13 +490,224 @@ function blockRows(block, isGrand = false) {
   </tr>`;
 }
 
+/**
+ * Feuille 1 « Liste nominative » de la Proposition de fin d'année.
+ * Partagée par le Titulaire, le Directeur, l'Encadreur et le Chef de la CEB
+ * afin que tous les profils voient exactement le même document.
+ */
+export function renderPropositionListHTML({
+  rows = [], cls = {}, schoolName = '', cebName = 'BAGRÉ', schoolYear = '',
+  editable = false, showChecks = false, passLabel = '', closingHTML = ''
+} = {}) {
+  const list = rows || [];
+  const nextClass = finAnneeNextClass(cls);
+  const pass = passLabel || (nextClass === '6e' ? 'Admis au CEPD' : 'Passe');
+  const colCount = 13;
+  const firstPageRows = 20;
+  const firstChunk = list.slice(0, firstPageRows);
+  const continuationChunk = list.slice(firstPageRows);
+  const yearLabel = schoolYear || cls?.year || '—';
+  const cebLabel = cebName || 'BAGRÉ';
+
+  const decisionStyle = decision => {
+    const value = String(decision || '');
+    if (/redoubl/i.test(value)) return 'color:#dc2626;font-weight:700;';
+    if (/passe|promu|admis/i.test(value)) return 'color:#15803d;font-weight:700;';
+    return 'color:#0f172a;font-weight:700;';
+  };
+
+  const renderRow = (r, globalIndex) => {
+    const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
+    const genderColor = r.isGirl ? '#dc2626' : '#0f172a';
+    const genderTextStyle = `color:${genderColor};`;
+    const genderBoldStyle = `color:${genderColor};font-weight:700;`;
+    const nameStyle = `color:${genderColor};font-weight:700;`;
+    const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
+    const decision = String(r.decision || (editable ? pass : ''));
+    const ageLabel = ageFromBirthDate(r.s) || '—';
+    const scolarite = computeStudentScolarite(r.s, cls?.level || cls?.niveau || cls?.name || '');
+    const handicapType = (r.s?.is_handicap || String(r.s?.handicap || '').trim() || getHandicapCode(r.s)) ? getHandicapCode(r.s) : '';
+    const handicapStyle = handicapType ? 'color:#dc2626;font-weight:700;' : genderTextStyle;
+    const t1Style = 'color:#1d4ed8;background:#eff6ff;font-weight:700;';
+    const t2Style = 'color:#6d28d9;background:#f5f3ff;font-weight:700;';
+    const t3Style = 'color:#b45309;background:#fffbeb;font-weight:700;';
+    const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
+    const checked = /redoubl/i.test(decision) ? ' checked' : '';
+    const numberCell = showChecks
+      ? `<label class="prop-redoubler-cell"><input type="checkbox" class="prop-redoubler-check no-print" data-redoubler-id="${esc(r.s.id)}"${checked} aria-label="Redoubler ${esc(r.s.full_name || '')}"><span class="prop-row-number">${globalIndex + 1}</span></label>`
+      : `${globalIndex + 1}`;
+    return `<tr style="${genderTextStyle}">
+      <td class="prop-num-cell" style="${genderBoldStyle}">${numberCell}</td>
+      <td class="nom-cell" style="${nameStyle}">${esc(r.s.full_name || '')}</td>
+      <td class="prop-center-cell" style="${genderBoldStyle}">${r.s.gender === 'M' ? 'M' : (r.s.gender === 'F' ? 'F' : '—')}</td>
+      <td class="prop-center-cell" style="${genderTextStyle}">${esc(ageLabel)}</td>
+      <td class="prop-center-cell" style="${genderTextStyle}">${scolarite > 0 ? String(scolarite).padStart(2, '0') : '—'}</td>
+      <td class="prop-center-cell" style="${handicapStyle}">${esc(handicapType)}</td>
+      <td class="prop-center-cell" style="${t1Style}">${r.t1 != null ? Number(r.t1).toFixed(2) : '—'}</td>
+      <td class="prop-center-cell" style="${t2Style}">${r.t2 != null ? Number(r.t2).toFixed(2) : '—'}</td>
+      <td class="prop-center-cell" style="${t3Style}">${r.t3 != null ? Number(r.t3).toFixed(2) : '—'}</td>
+      <td class="prop-center-cell" style="${annualStyle}">${annualTxt}</td>
+      <td class="prop-center-cell" style="${genderBoldStyle}">${esc(rg)}</td>
+      <td class="prop-decision-cell" style="${decisionStyle(decision)}">${esc(decision)}</td>
+      <td class="prop-cceb-cell" style="${genderTextStyle}">${editable
+        ? `<input type="text" class="fin-annee-cceb no-print-input" data-id="${esc(r.s.id)}" value="${esc(r.ccebDecision || '')}" placeholder="" style="color:${genderColor}">`
+        : esc(r.ccebDecision || '')}</td>
+    </tr>`;
+  };
+
+  const tableHTML = (chunk, startIndex) => `
+    <table class="prop-list-table">
+      <colgroup>
+        <col class="col-num">
+        <col class="col-name">
+        <col class="col-narrow"><col class="col-narrow"><col class="col-narrow"><col class="col-narrow">
+        <col class="col-narrow"><col class="col-narrow"><col class="col-narrow">
+        <col class="col-narrow"><col class="col-narrow">
+        <col class="col-decision">
+        <col class="col-cceb">
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="prop-num-cell">N°</th>
+          <th class="prop-name-head">Nom et Prénom(s)</th>
+          <th class="vertical-header">Sexe</th>
+          <th class="vertical-header">Âge</th>
+          <th class="vertical-header">Scolarité</th>
+          <th class="vertical-header">Handicap</th>
+          <th class="vertical-header">Moy. T1</th>
+          <th class="vertical-header">Moy. T2</th>
+          <th class="vertical-header">Moy. T3</th>
+          <th class="vertical-header">Moy. Gén.</th>
+          <th class="vertical-header">Rang</th>
+          <th class="prop-decision-head">Proposition</th>
+          <th class="prop-cceb-head">Décision du CCEB</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${chunk.map((r, i) => renderRow(r, startIndex + i)).join('') || `<tr><td colspan="${colCount}" style="text-align:center;padding:8px">Aucun élève</td></tr>`}
+      </tbody>
+    </table>`;
+
+  const headerHTML = `
+    <div class="prop-list-header">
+      <div class="prop-list-header-left">
+        <div>Circonscription d'Éducation de Base de ${esc(cebLabel)}</div>
+        <div>École : ${esc(schoolName || '—')}</div>
+        <div>Classe : ${esc(formatClassName(cls))}</div>
+      </div>
+      <div class="prop-list-header-right">Année scolaire : ${esc(yearLabel)}</div>
+    </div>
+    <div class="prop-list-title">PROPOSITIONS DE FIN D'ANNÉE</div>`;
+
+  return `
+    <style>
+      @page { size: A4 landscape; margin: 5mm; }
+      @page finAnneeListe { size: A4 landscape; margin: 5mm; }
+      .fin-annee-liste-sheet { page: finAnneeListe; width:100%; max-width:297mm; box-sizing:border-box; background:#fff; border:2px solid #1e293b; outline:1px solid #1e293b; outline-offset:-4px; padding:6mm; margin:0 auto 16px; }
+      .proposition-pages { width:100%; overflow:visible; }
+      .prop-table-wrap { width:100%; overflow:visible; }
+      .prop-list-header { display:flex; justify-content:space-between; align-items:flex-start; gap:14px; border-bottom:2px solid #000; padding-bottom:6px; margin-bottom:10px; font-size:11px; line-height:1.4; font-weight:700; }
+      .prop-list-header-left { text-align:left; }
+      .prop-list-header-right { text-align:right; white-space:nowrap; }
+      .prop-list-title { margin:0 0 8px; text-align:center; font-size:16px; font-weight:800; text-transform:uppercase; }
+      .prop-list-table { width:100%; border-collapse:collapse; background:#fff; table-layout:fixed; font-size:9.5pt; }
+      .prop-list-table .col-num { width:38px; }
+      .prop-list-table .col-name { width:auto; min-width:190px; }
+      .prop-list-table .col-narrow { width:42px; }
+      .prop-list-table .col-decision { width:110px; min-width:95px; }
+      .prop-list-table .col-cceb { width:105px; }
+      .prop-list-table th, .prop-list-table td { border:1px solid #000; padding:5px 6px; font-size:9pt; line-height:1.15; vertical-align:middle; overflow-wrap:break-word; word-wrap:break-word; }
+      .prop-list-table th { background:#f1f5f9; font-weight:700; white-space:normal; }
+      .prop-list-table .vertical-header { width:42px; min-width:38px; max-width:46px; height:82px; padding:4px 2px; writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; text-align:center; vertical-align:middle; }
+      .prop-list-table .prop-num-cell { width:38px; text-align:center; padding-left:2px; padding-right:2px; }
+      .prop-list-table .prop-name-head { text-align:left; white-space:nowrap; }
+      .prop-list-table td.nom-cell { min-width:190px; text-align:left; padding:5px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .prop-list-table .prop-center-cell { text-align:center; }
+      .prop-list-table .prop-decision-head,
+      .prop-list-table .prop-decision-cell { min-width:95px; text-align:center; font-weight:700; }
+      .prop-list-table .prop-cceb-head,
+      .prop-list-table .prop-cceb-cell { text-align:center; }
+      .prop-list-table .no-print-input { width:100%; min-width:0; box-sizing:border-box; font-size:9pt; padding:2px; border:1px solid #94a3b8; background:#fff; }
+      .prop-redoubler-cell { display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; }
+      .prop-redoubler-cell input { width:13px; height:13px; margin:0; accent-color:#dc2626; }
+      .prop-row-number { font-weight:700; }
+      @media screen {
+        .prop-continued-wrap .prop-list-table thead { display:none; }
+        .prop-continued-wrap { margin-top:-1px; }
+      }
+      @media print {
+        .proposition-pages { overflow:visible !important; }
+        .fin-annee-liste-sheet { padding:3mm !important; border:2px solid #1e293b !important; outline:1px solid #1e293b !important; outline-offset:-4px !important; margin:0 !important; }
+        .prop-list-table { font-size:8pt !important; }
+        .prop-list-table th, .prop-list-table td { padding:4px 3px !important; font-size:8pt !important; line-height:1.05 !important; }
+        .prop-list-table .vertical-header { height:82px !important; padding:3px 2px !important; white-space:nowrap !important; }
+        .prop-list-table thead { display:table-header-group !important; }
+        .prop-list-table tr { break-inside:avoid !important; page-break-inside:avoid !important; }
+        .prop-continued-wrap { break-before:page !important; page-break-before:always !important; margin-top:0 !important; }
+        .prop-continued-wrap .prop-list-table thead { display:table-header-group !important; }
+        .prop-list-table .no-print { display:none !important; }
+        .prop-list-table .no-print-input { border:none !important; background:transparent !important; padding:0 !important; appearance:none; -webkit-appearance:none; }
+        .prop-list-table select.no-print-input { color:#000 !important; }
+      }
+    </style>
+    <div class="proposition-pages">
+      <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet">
+        ${headerHTML}
+        <div class="prop-table-wrap">${tableHTML(firstChunk, 0)}</div>
+        ${continuationChunk.length ? `<div class="prop-table-wrap prop-continued-wrap">${tableHTML(continuationChunk, firstPageRows)}</div>` : ''}
+      </div>
+      ${closingHTML || ''}
+    </div>`;
+}
+
+/** Export Excel de la Proposition : liste nominative + fiche statistique. */
+export function exportPropositionXLSX({
+  rows = [], schoolName = '', className = '', schoolYear = '', filename
+} = {}) {
+  const listHeader = ['N°', 'Nom et Prénom(s)', 'Sexe', 'Âge', 'Scolarité', 'Handicap', 'Moy. T1', 'Moy. T2', 'Moy. T3', 'Moy. Gén.', 'Rang', 'Proposition', 'Décision du CCEB'];
+  const listRows = (rows || []).map((r, i) => {
+    const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '');
+    const annual = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '');
+    const scolarite = computeStudentScolarite(r.s, '');
+    return [
+      i + 1,
+      r.s?.full_name || '',
+      r.s?.gender === 'M' ? 'M' : (r.s?.gender === 'F' ? 'F' : ''),
+      ageFromBirthDate(r.s),
+      scolarite > 0 ? String(scolarite).padStart(2, '0') : '',
+      getHandicapCode(r.s),
+      r.t1 ?? '', r.t2 ?? '', r.t3 ?? '', annual, rg,
+      r.decision || '', r.ccebDecision || ''
+    ];
+  });
+  const stats = computeFinAnneeStats(rows || []);
+  downloadXLSX(filename || `proposition_fin_annee_${String(className || 'classe').replace(/\s+/g, '_')}.xlsx`, [
+    {
+      name: 'Liste nominative',
+      rows: [
+        ['CEB de BAGRÉ'],
+        [`École : ${schoolName || ''}`],
+        [`Classe : ${className || ''}`, '', '', `Année scolaire : ${schoolYear || ''}`],
+        ["PROPOSITIONS DE FIN D'ANNÉE"],
+        [],
+        listHeader,
+        ...listRows
+      ]
+    },
+    { name: 'Fiche statistique', rows: finAnneeStatsToAOA({ stats, schoolName, className, schoolYear }) }
+  ]);
+}
+
 export function renderFinAnneeClosingSheetHTML({
   rows, stats: statsIn, schoolName = '', className = '', schoolYear = '',
   directorName = '', teacherName = '', directorStampHTML = '',
   directorSignatureUrl = '', teacherSignatureUrl = '',
   chefName = '', chefStampHTML = '', chefSignatureUrl = '',
   teacherSigners = [], editable = false, idPrefix = 'finstats',
-  titleScope = '', pageBreakBefore = false
+  titleScope = '', pageBreakBefore = false,
+  teachersTitle = "Les Titulaires de l'école",
+  directorTitle = 'Le / La Directeur / Directrice de l\'école',
+  chefTitle = 'Le Chef de la Circonscription (CEB de Bagré)'
 }) {
   const stats = statsIn || computeFinAnneeStats(rows || []);
   const rowsByGroup = [
@@ -481,10 +805,22 @@ export function renderFinAnneeClosingSheetHTML({
         .fin-annee-closing-sheet .blue-circular-stamp { width:130px !important;height:130px !important;min-width:130px !important;min-height:130px !important; }
       }
     </style>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px">
+      <div style="font-size:9px;line-height:1.4;font-weight:700;text-align:left">
+        <div>CEB de Bagré</div>
+        <div>École : ${esc(schoolName || '—')}</div>
+        <div>Classe : ${esc(className || '—')}</div>
+      </div>
+      <div style="text-align:center;flex:1">
+        <div style="font-size:16px;font-weight:900;letter-spacing:.3px">FICHE STATISTIQUE DE FIN D'ANNÉE</div>
+        <div style="margin-top:2px;font-weight:700;font-size:9px">Année scolaire : ${esc(schoolYear || '—')}</div>
+      </div>
+      <div style="min-width:130px"></div>
+    </div>
     <div style="text-align:right;font-size:8px;line-height:1.2;max-width:100%;margin-bottom:8px">
       DM : Déficience Motrice ; DA : Déficience Auditive ; DV : Déficience Visuelle ; TL : Trouble de Langage ; DI : Déficience Intellectuelle ; Al : Albinos ; P : Poly handicap ; N : Nanisme, petite taille ; E : Épilepsie ; D : Drépanocytose ; A : Autres
     </div>
-    <div style="text-align:center;font-size:18px;font-weight:900;letter-spacing:.3px;margin:0 0 10px">TABLEAU RÉCAPITULATIF</div>
+    <div style="text-align:center;font-size:14px;font-weight:800;letter-spacing:.3px;margin:0 0 8px">TABLEAU RÉCAPITULATIF</div>
     <div class="table-wrap" style="overflow:visible">
       <table>
         <thead>
@@ -499,9 +835,9 @@ export function renderFinAnneeClosingSheetHTML({
       </table>
     </div>
     <div class="fin-annee-signatures">
-      ${signBlock('Le conseil des enseignants', teacherSignatures)}
-      ${signBlock("Le Directeur d'école", directorSignature)}
-      ${signBlock("Le Chef de la Circonscription / L'Encadreur délégué", chefSignature)}
+      ${signBlock(teachersTitle, teacherSignatures)}
+      ${signBlock(directorTitle, directorSignature)}
+      ${signBlock(chefTitle, chefSignature)}
     </div>
   </div>`;
 }

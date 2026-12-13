@@ -28,18 +28,20 @@ export function nextSchoolYear(value) {
 }
 
 /**
- * Liste d'années proposées : de 2024-2025 jusqu'à deux ans après l'année
- * active, plus les années déjà verrouillées. Les doublons sont retirés.
+ * Liste d'années proposées : à partir de 2026-2027 jusqu'à deux ans après
+ * l'année active, plus les années déjà verrouillées. Les années antérieures à
+ * 2026-2027 ne sont plus proposées, les doublons sont retirés.
  */
 export function schoolYearChoices(activeYear, extraYears = []) {
+  const MIN_YEAR = 2026;
   const active = normalizeSchoolYear(activeYear) || DEFAULT_ACTIVE_SCHOOL_YEAR;
-  const start = parseInt(active.slice(0, 4), 10);
-  const first = Math.min(2024, start);
+  const start = Math.max(MIN_YEAR, parseInt(active.slice(0, 4), 10) || MIN_YEAR);
   const years = [];
-  for (let y = first; y <= start + 2; y += 1) years.push(`${y}-${y + 1}`);
+  for (let y = MIN_YEAR; y <= start + 2; y += 1) years.push(`${y}-${y + 1}`);
   [active, ...(extraYears || [])].forEach(year => {
     const clean = normalizeSchoolYear(year);
-    if (clean && !years.includes(clean)) years.push(clean);
+    const startYear = parseInt(clean.slice(0, 4), 10);
+    if (clean && startYear >= MIN_YEAR && !years.includes(clean)) years.push(clean);
   });
   return years.sort();
 }

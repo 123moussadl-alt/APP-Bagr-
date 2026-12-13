@@ -111,7 +111,6 @@ export function renderAdminPrincipal(state) {
                 <div class="form-group" style="margin:0;min-width:240px">
                   <label for="schoolYearSelect">Année scolaire</label>
                   <select id="schoolYearSelect">
-                    <option value="2025-2026">2025-2026</option>
                     <option value="2026-2027">2026-2027</option>
                     <option value="2027-2028">2027-2028</option>
                     <option value="2028-2029">2028-2029</option>
@@ -502,11 +501,12 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     if (schoolYearSelect) {
       const activeYear = activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
       const exists = Array.from(schoolYearSelect.options).some(option => option.value === activeYear);
-      if (!exists) {
+      const startYear = parseInt(String(activeYear).slice(0, 4), 10);
+      if (!exists && startYear >= 2026) {
         const opt = document.createElement('option'); opt.value = activeYear; opt.textContent = activeYear;
         schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]'));
       }
-      schoolYearSelect.value = activeYear;
+      schoolYearSelect.value = (exists || startYear >= 2026) ? activeYear : DEFAULT_ACTIVE_SCHOOL_YEAR;
     }
     state.activeSchoolYear = schoolYearSelect?.value !== '__custom__'
       ? schoolYearSelect.value
@@ -698,6 +698,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   async function saveActiveSchoolYear() {
     const year = schoolYearSelect && schoolYearSelect.value === '__custom__' ? (schoolYearCustom?.value.trim() || '') : (schoolYearSelect?.value || '');
     if (!/^\d{4}-\d{4}$/.test(year)) { schoolYearStatus.textContent = 'Format attendu : AAAA-AAAA (ex. 2026-2027).'; schoolYearStatus.style.color = '#b91c1c'; return; }
+    if (parseInt(year.slice(0, 4), 10) < 2026) { schoolYearStatus.textContent = 'Les années antérieures à 2026-2027 ne sont plus proposées.'; schoolYearStatus.style.color = '#b91c1c'; return; }
     schoolYearSave.disabled = true;
     const request = supabase.rpc('admin_set_school_year', { p_year: year });
     invalidateTable('annees_scolaires');
@@ -711,7 +712,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     schoolYearSave.disabled = false;
     if (schoolYearSelect) {
       const exists = Array.from(schoolYearSelect.options).some(option => option.value === activeYear);
-      if (!exists) { const opt = document.createElement('option'); opt.value = activeYear; opt.textContent = activeYear; schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]')); }
+      if (!exists && parseInt(String(activeYear).slice(0, 4), 10) >= 2026) { const opt = document.createElement('option'); opt.value = activeYear; opt.textContent = activeYear; schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]')); }
       schoolYearSelect.value = activeYear; syncSchoolYearCustom();
     }
     updateKpis();
