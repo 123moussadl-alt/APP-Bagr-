@@ -67,6 +67,7 @@ import {
   cacheKey, cacheKeys, getCached, invalidateTable, refreshCached, setCached, swrQuery
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
+import { persistSubjectOrder, sortSubjectsByOrder } from '../utils/matieres.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 import {
@@ -1594,8 +1595,10 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   async function loadMatieres(classId) {
-    return cachedRows(cacheKeys.matieres(classId), () => supabase
+    const rows = await cachedRows(cacheKeys.matieres(classId), () => supabase
       .from('matieres').select('*').eq('class_id', classId).order('created_at'), refreshActiveView);
+    // L'ordre choisi par le maître s'applique partout (notes, bulletins, synthèse).
+    return sortSubjectsByOrder(rows || [], classId);
   }
 
   async function getSubjectsForClass(cls) {
@@ -1604,15 +1607,17 @@ export function setupTitulaire(container, state, render, supabase) {
     // `public.matieres`. Aucune matière par défaut ni `classes.subjects` :
     // le Cahier de notes, les bulletins et la Fiche Synthèse reflètent
     // exactement les matières créées par le(s) maître(s) de la classe.
-    return (mat || [])
+    return sortSubjectsByOrder((mat || [])
       .filter(m => m && m.id && !String(m.id).startsWith('temp-'))
       .map(m => ({
         id: m.id,
         name: m.nom ?? m.name ?? '',
         max: m.bareme ?? m.max ?? 10,
-        coef: m.coefficient != null ? m.coefficient : 1
+        coef: m.coefficient != null ? m.coefficient : 1,
+        ordre: m.ordre != null ? m.ordre : null,
+        position: m.position != null ? m.position : null
       }))
-      .filter(subject => subject.name);
+      .filter(subject => subject.name), cls.id);
   }
 
   /** Normalise un nom de matière pour détecter les doublons entre co-titulaires. */
@@ -1805,21 +1810,26 @@ export function setupTitulaire(container, state, render, supabase) {
 
       <div class="card" style="margin-top:16px">
         <h3>Liste des matières (${matieres.length})</h3>
+        <p style="margin:0 0 8px;color:#475569;font-size:13px">Glissez la poignée ☰ ou utilisez ▲ / ▼ pour choisir l'ordre affiché dans le Cahier de notes, les Bulletins et la Fiche Synthèse. Les notes déjà saisies ne changent pas.</p>
         <div class="table-wrap">
+          <style>#matieresBody tr.dragging{opacity:.45;background:#f1f5f9}#matieresBody tr[data-id]:hover{background:#f8fafc}</style>
           <table>
-            <thead><tr><th>Matière</th><th>Barème</th><th>Coefficient</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${matieres.map(m => `
-                <tr>
+            <thead><tr><th style="width:36px">Ordre</th><th>Matière</th><th>Barème</th><th>Coefficient</th><th>Actions</th></tr></thead>
+            <tbody id="matieresBody" data-class-id="${esc(cls.id)}">
+              ${matieres.map((m, index) => `
+                <tr data-id="${esc(m.id)}" draggable="true" style="cursor:grab">
+                  <td data-drag-handle title="Glisser pour réordonner" style="text-align:center;user-select:none;touch-action:none;cursor:grab;font-size:18px;color:#64748b">☰</td>
                   <td><strong>${esc(m.nom)}</strong></td>
                   <td>${esc(m.bareme)}</td>
                   <td>${esc(m.coefficient != null ? m.coefficient : 1)}</td>
                   <td>
+                    <button class="btn small" data-action="move-matiere-up" data-id="${esc(m.id)}" title="Monter" ${index === 0 ? 'disabled' : ''}>▲</button>
+                    <button class="btn small" data-action="move-matiere-down" data-id="${esc(m.id)}" title="Descendre" ${index === matieres.length - 1 ? 'disabled' : ''}>▼</button>
                     <button class="btn small" data-action="edit-matiere" data-id="${esc(m.id)}" data-name="${esc(m.nom)}" data-max="${esc(m.bareme)}" data-coef="${esc(m.coefficient != null ? m.coefficient : 1)}">✏️ Modifier</button>
                     <button class="btn small danger" data-action="delete-matiere" data-id="${esc(m.id)}">🗑 Supprimer</button>
                   </td>
                 </tr>
-              `).join('') || '<tr><td colspan="4">Aucune matière. Ajoutez-en une ci-dessus.</td></tr>'}
+              `).join('') || '<tr><td colspan="5">Aucune matière. Ajoutez-en une ci-dessus.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -1828,6 +1838,114 @@ export function setupTitulaire(container, state, render, supabase) {
 
     const form = viewContainer.querySelector('#matiereForm');
     if (form) form.addEventListener('submit', addMatiere);
+    wireMatiereReorder();
+  }
+
+  /** Enregistre l'ordre visible de la liste, sans toucher aux notes. */
+  async function persistMatiereOrderFromDOM(tbody) {
+    const classId = tbody && tbody.dataset.classId;
+    if (!classId) return;
+    const ids = Array.from(tbody.querySelectorAll('tr[data-id]')).map(row => String(row.dataset.id));
+    const rawRows = getCached(cacheKeys.matieres(classId)) || [];
+    const ordered = ids
+      .map(id => rawRows.find(row => String(row.id) === id))
+      .filter(Boolean);
+    rawRows.forEach(row => {
+      if (!ids.includes(String(row.id))) ordered.push(row);
+    });
+    try {
+      await persistSubjectOrder(supabase, classId, ordered);
+      try { invalidateTable('matieres'); } catch (error) { /* ignore */ }
+      gradeToast('Ordre des matières enregistré.');
+    } catch (error) {
+      gradeToast('Ordre gardé sur cet appareil seulement.', true);
+    }
+    await renderMatieres();
+  }
+
+  /** Glisser-déposer (souris et tactile) + boutons ▲ / ▼. */
+  function wireMatiereReorder() {
+    const tbody = viewContainer.querySelector('#matieresBody');
+    if (!tbody) return;
+    let draggedId = null;
+    const rowFor = id => Array.from(tbody.querySelectorAll('tr[data-id]'))
+      .find(row => String(row.dataset.id) === String(id));
+
+    tbody.addEventListener('dragstart', event => {
+      const row = event.target.closest('tr[data-id]');
+      if (!row) return;
+      draggedId = row.dataset.id;
+      row.classList.add('dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        try { event.dataTransfer.setData('text/plain', String(draggedId)); } catch (error) { /* ignore */ }
+      }
+    });
+    tbody.addEventListener('dragend', () => {
+      draggedId = null;
+      tbody.querySelectorAll('tr.dragging').forEach(row => row.classList.remove('dragging'));
+    });
+    tbody.addEventListener('dragover', event => {
+      if (!draggedId) return;
+      event.preventDefault();
+      const target = event.target.closest('tr[data-id]');
+      const source = rowFor(draggedId);
+      if (!target || !source || target === source) return;
+      const rect = target.getBoundingClientRect();
+      const after = event.clientY > rect.top + rect.height / 2;
+      tbody.insertBefore(source, after ? target.nextElementSibling : target);
+    });
+    tbody.addEventListener('drop', event => {
+      if (!draggedId) return;
+      event.preventDefault();
+      draggedId = null;
+      persistMatiereOrderFromDOM(tbody);
+    });
+
+    // Sur téléphone, le doigt déplace la ligne depuis la poignée ☰.
+    tbody.querySelectorAll('[data-drag-handle]').forEach(handle => {
+      handle.addEventListener('touchstart', event => {
+        const row = handle.closest('tr[data-id]');
+        const touch = event.touches && event.touches[0];
+        if (!row || !touch) return;
+        let moved = false;
+        row.classList.add('dragging');
+        const onMove = moveEvent => {
+          const point = moveEvent.touches && moveEvent.touches[0];
+          if (!point) return;
+          moveEvent.preventDefault();
+          moved = true;
+          const element = document.elementFromPoint(point.clientX, point.clientY);
+          const target = element && element.closest ? element.closest('tr[data-id]') : null;
+          if (!target || target === row) return;
+          const rect = target.getBoundingClientRect();
+          const after = point.clientY > rect.top + rect.height / 2;
+          tbody.insertBefore(row, after ? target.nextElementSibling : target);
+        };
+        const onEnd = () => {
+          document.removeEventListener('touchmove', onMove);
+          document.removeEventListener('touchend', onEnd);
+          document.removeEventListener('touchcancel', onEnd);
+          row.classList.remove('dragging');
+          if (moved) persistMatiereOrderFromDOM(tbody);
+        };
+        document.addEventListener('touchmove', onMove, { passive: false });
+        document.addEventListener('touchend', onEnd);
+        document.addEventListener('touchcancel', onEnd);
+      }, { passive: true });
+    });
+  }
+
+  /** Monte ou descend une matière d'un cran. */
+  async function moveMatiere(btn, direction) {
+    const row = btn.closest('tr[data-id]');
+    const tbody = row && row.parentElement;
+    if (!row || !tbody) return;
+    const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (!sibling || !sibling.matches('tr[data-id]')) return;
+    if (direction < 0) tbody.insertBefore(row, sibling);
+    else tbody.insertBefore(sibling, row);
+    await persistMatiereOrderFromDOM(tbody);
   }
 
   /** Met à jour le cache immédiatement, puis rafraîchit la vue si utile. */
@@ -6057,6 +6175,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'choose-class') chooseExistingClass();
     else if (action === 'edit-matiere') editMatiere(btn);
     else if (action === 'delete-matiere') deleteMatiere(btn.dataset.id);
+    else if (action === 'move-matiere-up') moveMatiere(btn, -1);
+    else if (action === 'move-matiere-down') moveMatiere(btn, 1);
     else if (action === 'go-matieres') renderSubView('matieres');
     else if (action === 'save-all-notes') saveAllNotes();
     else if (action === 'preview-notes') {
