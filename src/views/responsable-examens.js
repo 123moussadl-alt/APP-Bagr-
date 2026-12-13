@@ -110,6 +110,8 @@ export function setupResponsableExamens(container, state, render, supabase) {
   const sportSheetEl = container.querySelector('#reSportSheet');
   const sportClassSelect = container.querySelector('#reSportClass');
   const session = state.activeSchoolYear || '';
+  // Année de session sur 4 chiffres : « 2026-2027 » => « 2027 ».
+  const sessionLabel = (String(session).match(/(\d{4})\D*$/) || [])[1] || '';
 
   let schools = [];
   let candidates = [];
@@ -205,14 +207,17 @@ export function setupResponsableExamens(container, state, render, supabase) {
   }
 
   function renderTable() {
-    const headerRows = [
-      '<div style="text-align:center;margin-bottom:8px">',
-      '<div style="font-weight:800;font-size:15px">BURKINA FASO</div>',
-      '<div style="font-weight:700">La Patrie ou la Mort, nous vaincrons</div>',
-      '<div style="font-weight:700">CEB de Bagré</div>',
-      `<div style="font-weight:800;font-size:15px;margin-top:4px">Liste des Candidats au CEP — Session ${esc(session)}</div>`,
-      '</div>'
-    ].join('');
+    const schoolId = schoolFilter ? schoolFilter.value : '';
+    const selectedSchool = schools.find(s => String(s.id) === String(schoolId)) || null;
+    const leftBlock = selectedSchool
+      ? `<div>Circonscription d'Éducation de Base de Bagré</div><div>École : ${esc(selectedSchool.name)}</div><div>Classe : CM2</div>`
+      : "<div>Circonscription d'Éducation de Base de Bagré</div>";
+    const headerRows = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px;font-size:13px;font-weight:700;line-height:1.4">
+        <div style="text-align:left">${leftBlock}</div>
+        <div style="text-align:right;white-space:nowrap"><div>Burkina Faso</div><div><em>La Patrie ou la Mort, nous vaincrons</em></div></div>
+      </div>
+      <h2 style="text-align:center;font-size:16px;font-weight:800;margin:6px 0 10px">LISTE DES CANDIDATS AU CEP — Session ${esc(sessionLabel)}</h2>`;
     sheetEl.innerHTML = headerRows + `
       <table style="border-collapse:collapse;width:100%;min-width:900px">
         <thead>
@@ -251,10 +256,13 @@ export function setupResponsableExamens(container, state, render, supabase) {
   function currentRows() {
     if (reTab === 'sport') return sportCSVRows(sportRows, sportContext);
     return [
-      ['BURKINA FASO', '', '', '', '', '', '', ''],
+      ["Circonscription d'Éducation de Base de Bagré", '', '', '', '', '', '', ''],
+      ...(schoolFilter && schoolFilter.value
+        ? [[`École : ${(schools.find(s => String(s.id) === String(schoolFilter.value)) || {}).name || ''}`, '', '', '', '', '', '', ''], ['Classe : CM2', '', '', '', '', '', '', '']]
+        : []),
+      ['Burkina Faso', '', '', '', '', '', '', ''],
       ['La Patrie ou la Mort, nous vaincrons', '', '', '', '', '', '', ''],
-      ['CEB de Bagré', '', '', '', '', '', '', ''],
-      [`Liste des Candidats au CEP — Session ${session}`, '', '', '', '', '', '', ''],
+      [`LISTE DES CANDIDATS AU CEP — Session ${sessionLabel}`, '', '', '', '', '', '', ''],
       ['N°', 'École', 'Nom', 'Prénom', 'Sexe', 'Date de naissance', 'Lieu de naissance', 'Option CEP'],
       ...filtered.map((c, i) => {
         const { nom, prenom } = splitName(c.full_name);
@@ -273,7 +281,7 @@ export function setupResponsableExamens(container, state, render, supabase) {
     downloadWord(
       target,
       reTab === 'sport' ? 'epreuve_sport_eps.doc' : 'liste_candidats_cep.doc',
-      reTab === 'sport' ? 'Épreuve de Sport — Vitesse & Saut' : 'Liste des Candidats au CEP — Session ' + session
+      reTab === 'sport' ? 'Épreuve de Sport — Vitesse & Saut' : 'LISTE DES CANDIDATS AU CEP — Session ' + sessionLabel
     );
   }
 

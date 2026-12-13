@@ -593,7 +593,8 @@ export function renderExamBilanCEBHTML({
   const number = (data && data.examNumber) || 1;
   const level = (data && data.classeLevel) || 'CM2';
   const border = 'border:1px solid #000;padding:4px 5px';
-  const title = `BILAN DE L'EXAMEN BLANC N° ${number} — Niveau : ${level} (CEB)`;
+  const classesLabel = /CM1/i.test(level) && !/CM2/i.test(level) ? 'CM1' : (/CM2/i.test(level) ? 'CM2' : level);
+  const title = `BILAN DE L'EXAMEN BLANC N° ${number}`;
 
   const bodyRow = (row, options = {}) => {
     const bold = options.bold ? 'font-weight:800;' : '';
@@ -618,12 +619,8 @@ export function renderExamBilanCEBHTML({
     <div class="landscape-sheet wide-sheet exam-bilan-ceb-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
         <div style="font-size:9.5pt;line-height:1.35;font-weight:700;text-align:left">
-          <div>MINISTÈRE DE L'ÉDUCATION NATIONALE,</div>
-          <div>DE L'ALPHABÉTISATION ET DE LA PROMOTION</div>
-          <div>DES LANGUES NATIONALES</div>
-          <div>Région du Nakambé</div>
-          <div>Province du Boulgou</div>
-          <div>CEB de Bagré</div>
+          <div>Circonscription d'Éducation de Base de Bagré</div>
+          <div>Classes : ${esc(classesLabel)}</div>
         </div>
         <div style="text-align:right;font-size:9.5pt;line-height:1.35;font-weight:700;white-space:nowrap">
           <div>Burkina Faso</div>
