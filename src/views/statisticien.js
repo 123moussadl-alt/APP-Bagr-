@@ -94,13 +94,38 @@ export function setupStatisticien(container, state, render, supabase) {
     if (event.target.id === 'statSchoolFilter') { selectedSchoolId = event.target.value; renderView(); }
   });
 
+  // Lecture tolérante : les colonnes ESH/EDF varient selon la version du
+  // formulaire d'ajout d'élève. Aucune colonne précise n'est supposée exister.
+  function truthyFlag(value) {
+    if (value === true || value === 1) return true;
+    if (typeof value === 'string') {
+      const text = value.trim().toLowerCase();
+      return ['true', '1', 'oui', 'yes', 'o'].includes(text);
+    }
+    return false;
+  }
+
+  function textFlag(row, names) {
+    return names.some(name => {
+      const value = row[name];
+      if (value === undefined || value === null) return false;
+      const text = String(value).trim().toUpperCase();
+      return !!text && !['NON', 'NO', 'FALSE', '0', 'AUCUN', 'AUCUNE', 'NEANT', 'NÉANT'].includes(text);
+    });
+  }
+
+  function isEshRow(row) {
+    if (['esh', 'handicape', 'handicapé', 'is_handicapped', 'is_handicap'].some(key => truthyFlag(row[key]))) return true;
+    return textFlag(row, ['type_handicap', 'handicap_type', 'handicap']);
+  }
+
+  function isEdfRow(row) {
+    if (['edf', 'is_edf', 'deplace', 'deplace_interne', 'statut_deplace', 'edi'].some(key => truthyFlag(row[key]))) return true;
+    return textFlag(row, ['edf', 'statut_deplace', 'deplacement', 'statut_deplacement']);
+  }
+
   function isSelectedCategory(student) {
-    if (activeCategory === 'edf') return student.edi === true || student.edi === 1 || student.edi === 'true';
-    const type = String(student.type_handicap || student.handicap_type || '').trim().toUpperCase();
-    if (['DV', 'M', 'L', 'E'].includes(type)) return true;
-    const legacy = String(student.handicap || '').trim().toUpperCase();
-    if (['DV', 'M', 'L', 'E'].includes(legacy)) return true;
-    return !!String(student.handicap || '').trim() || student.is_handicap === true;
+    return activeCategory === 'edf' ? isEdfRow(student) : isEshRow(student);
   }
 
   function categoryCounts(rows) {
@@ -256,7 +281,8 @@ export function setupStatisticien(container, state, render, supabase) {
     try {
       await swrQuery(key, async () => {
         const [studentsResult, schoolsResult, classesResult] = await Promise.all([
-          supabase.from('students').select('id,full_name,nom,prenom,gender,status,handicap,type_handicap,handicap_type,is_handicap,edi,class_id,school_id'),
+          // Aucune liste de colonnes explicite : zéro erreur « column does not exist ».
+          supabase.from('students').select('*'),
           supabase.from('schools').select('id,name,ceb').order('name'),
           supabase.from('classes').select('id,name,level,school_id').order('level').order('name')
         ]);

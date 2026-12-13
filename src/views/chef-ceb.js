@@ -33,7 +33,7 @@ import {
   computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
 import { swrQuery, cacheKey, cacheKeys, getCached } from '../utils/fastCache.js';
-import { loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
+import { isMainAdmin, loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
 
 const REGISTER_MONTHS = ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin'];
 
@@ -437,7 +437,8 @@ export function setupChefCEB(container, state, render, supabase) {
         const error = profilesR.error || schoolsR.error || classesR.error; if (error) throw error;
         return { profiles: profilesR.data || [], schools: schoolsR.data || [], classes: classesR.data || [] };
       }, data => {
-        staffProfiles = (data.profiles || []).filter(p => p.role !== 'super_admin');
+        // L'Administrateur principal ne figure jamais dans les agents de la CEB.
+        staffProfiles = (data.profiles || []).filter(p => !isMainAdmin(p));
         staffSchools = mergeSchoolChoices(data.schools || []);
         staffClasses = data.classes || [];
         if (activeView === 'agents') renderAgentTable();

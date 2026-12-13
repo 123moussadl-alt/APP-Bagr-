@@ -16,16 +16,29 @@ export const PROFILE_LITE_WITH_NAME_COLUMNS = `${PROFILE_LITE_COLUMNS},full_name
 export const PROFILE_DIRECTORY_COLUMNS = `${PROFILE_LITE_WITH_NAME_COLUMNS},gender,ecole_id,ecole_nom,whatsapp,whatsapp_phone,date_naissance,niveau_etude,date_prise_service_ceb,lieu_travail,class_id,classe_id,classe_tenue,classe_niveau,structure,division_classe,est_actif`;
 
 /**
+ * L'Administrateur principal n'est jamais un agent de la CEB, d'une province
+ * ni d'une école : il doit donc rester hors de tous les annuaires du personnel.
+ */
+export function isMainAdmin(profile) {
+  if (!profile) return false;
+  const role = String(profile.role || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'super_admin') return true;
+  const flag = profile.is_admin;
+  return flag === true || flag === 1 || flag === 'true' || flag === '1' || flag === 'oui';
+}
+
+/**
  * Annuaire du personnel : charge les colonnes riches, puis dégrade
  * automatiquement si une colonne manque en base (jamais d'erreur SQL
  * « column profiles.xxx does not exist » remontée à l'écran).
+ * L'Administrateur principal est toujours exclu.
  */
 export async function loadDirectoryProfiles(supabase, orderBy = 'full_name') {
   const attempts = [PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS, '*'];
   let lastError = null;
   for (const columns of attempts) {
     const { data, error } = await supabase.from('profiles').select(columns).order(orderBy);
-    if (!error) return { data: data || [], error: null };
+    if (!error) return { data: (data || []).filter(profile => !isMainAdmin(profile)), error: null };
     lastError = error;
   }
   return { data: [], error: lastError };

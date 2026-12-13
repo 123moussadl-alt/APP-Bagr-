@@ -16,7 +16,7 @@ import {
   readLocalAgentRecordsForPeriod
 } from '../utils/agents.js';
 import { swrQuery, cacheKey } from '../utils/fastCache.js';
-import { loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
+import { isMainAdmin, loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
 
 export function renderChefPersonnel(state, render, supabase) {
   const profile = state.profile;
@@ -209,7 +209,8 @@ export function setupChefPersonnel(container, state, render, supabase) {
   }
 
   function personnelRows() {
-    let rows = allProfiles.slice();
+    // L'Administrateur principal n'est jamais listé comme agent.
+    let rows = allProfiles.filter(p => !isMainAdmin(p));
     if (currentFilter !== 'all') rows = rows.filter(p => p.school_id === currentFilter);
     if (personnelView === 'niveau' && niveauFilter !== 'all') rows = rows.filter(p => niveauLabel(p) === niveauFilter);
     if (personnelView === 'emploi' && emploiFilter !== 'all') rows = rows.filter(p => emploiLabel(p) === emploiFilter);
@@ -269,7 +270,7 @@ export function setupChefPersonnel(container, state, render, supabase) {
       // Colonnes allégées : aucune signature base64 lors d'un simple remontage.
       return { profiles: p.data || [], schools: s.data || [], classes: c.data || [] };
     }, data => {
-      allProfiles = data.profiles || [];
+      allProfiles = (data.profiles || []).filter(p => !isMainAdmin(p));
       allSchools = mergeSchoolChoices(data.schools || []);
       allClasses = data.classes || [];
       if (activeView === 'personnel') renderView(currentFilter);
