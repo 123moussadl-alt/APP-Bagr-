@@ -264,6 +264,7 @@ export async function exportBulletinsPDF(element, filename, options = {}) {
       canvas.width = 0;
       canvas.height = 0;
     }
+    if (options.returnBlob) return pdf.output('blob');
     pdf.save(safeFilename(filename, 'pdf'));
   } finally {
     host.remove();
@@ -503,6 +504,7 @@ export async function exportPDF(element, filename, options = {}) {
     margin: requestedMargin,
     jsPDF: jsPdfOptions,
     onProgress: _onProgress,
+    returnBlob: returnBlobOnly,
     ...extraOptions
   } = options;
   const exportMargin = typeof requestedMargin === 'number' ? requestedMargin : margin;
@@ -526,11 +528,65 @@ export async function exportPDF(element, filename, options = {}) {
     blob = null;
   }
   if (blob && typeof blob.size === 'number' && blob.size > 0) {
+    if (returnBlobOnly) return blob;
     triggerPDFDownload(blob, pdfOptions.filename);
     return;
   }
+  if (returnBlobOnly) return null;
   // Repli : téléchargement géré directement par html2pdf.
   await html2pdf().set(pdfOptions).from(clone).save();
+}
+
+/**
+ * Partage du PDF généré (WhatsApp, e-mail, Drive…) via `navigator.share`.
+ * Sur ordinateur, ou quand le partage de fichiers n'existe pas, le PDF est
+ * simplement téléchargé. Le fichier est construit côté client, sans envoi
+ * vers Supabase.
+ */
+export async function sharePDF(element, filename, options = {}) {
+  const name = safeFilename(filename, 'pdf');
+  const blob = await exportPDF(element, filename, { ...options, returnBlob: true });
+  if (!blob || !blob.size) throw new Error('Le PDF est vide.');
+  let file = null;
+  try {
+    file = new File([blob], name, { type: 'application/pdf' });
+  } catch (_) {
+    file = null;
+  }
+  const canShareFiles = !!file
+    && typeof navigator !== 'undefined'
+    && typeof navigator.canShare === 'function'
+    && navigator.canShare({ files: [file] });
+  if (canShareFiles) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      return;
+    } catch (error) {
+      // Partage annulé par l'utilisateur : on ne télécharge pas dans son dos.
+      if (error && error.name === 'AbortError') return;
+    }
+  }
+  triggerPDFDownload(blob, name);
+}
+
+/** Branche un bouton « 📤 Partager le PDF » sur un document. */
+export function wirePDFShareButton(button, getElement, getFilename, options = {}) {
+  if (!button) return;
+  button.addEventListener('click', async () => {
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Préparation du partage...';
+    try {
+      const element = typeof getElement === 'function' ? getElement() : getElement;
+      const filename = typeof getFilename === 'function' ? getFilename() : getFilename;
+      await sharePDF(element, filename, options);
+    } catch (error) {
+      alert('Erreur lors du partage du PDF : ' + (error && error.message ? error.message : String(error)));
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  });
 }
 
 export function wirePDFExportButton(button, getElement, getFilename, options = {}) {

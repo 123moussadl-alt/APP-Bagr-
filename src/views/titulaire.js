@@ -16,7 +16,7 @@ import {
   computeStudentScolarite, getHandicapCode
 } from '../utils/fin-annee.js';
 import { openPreview } from '../utils/preview.js';
-import { downloadXLSX, exportPDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
+import { downloadXLSX, exportPDF, sharePDF, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPrintWindow } from '../utils/bilan-a4.js';
 import {
   renderSyntheseHTML, renderBilanTrimestrielHTML, computeSubjectRows, computeClassAverageSummary,
@@ -68,6 +68,7 @@ import {
 } from '../utils/fastCache.js';
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 import { persistSubjectOrder, sortSubjectsByOrder } from '../utils/matieres.js';
+import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 import {
@@ -87,6 +88,7 @@ import {
 } from '../utils/gradeDirty.js';
 
 installNumberInputGuards();
+installMobileGradeUX();
 
 function isFemaleStudent(student) {
   const gender = String(student && (student.gender || student.sexe) || '')
@@ -135,9 +137,12 @@ export function renderTitulaire(state, render, supabase) {
           <div>
             <h1 id="pageTitle">Ma classe</h1>
             <p id="pageSubtitle">Gestion de votre classe</p>
+            <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
+            <p class="mobile-hint" id="pageHint"></p>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="export-pdf">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="share-pdf">📤 Partager le PDF</button>
           </div>
         </header>
 
@@ -306,6 +311,72 @@ export function setupTitulaire(container, state, render, supabase) {
     export: ['Exports', 'Télécharger les données (CSV)']
   };
 
+  const viewHints = {
+    notes: 'Astuce : entrez une note puis « Suivant » pour passer à l’élève suivant.',
+    bulletins: 'Astuce : « Partager le PDF » envoie les bulletins sur WhatsApp.',
+    matieres: 'Astuce : utilisez ☰ ou ▲▼ pour changer l’ordre des matières.',
+    registre: 'Astuce : l’appel se fait d’un pouce, ligne par ligne.'
+  };
+
+  /** Bandeau compact « Année | Trimestre » du header collant. */
+  function setHeaderTerm(term) {
+    const badge = container.querySelector('#yearTermBadge');
+    if (!badge) return;
+    const value = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
+    badge.classList.remove('term-1', 'term-2', 'term-3');
+    badge.classList.add(`term-${value}`);
+    const label = badge.querySelector('.yt-term');
+    if (label) label.textContent = `T${value}`;
+  }
+
+  /** Partage mobile du document visible (WhatsApp en un geste). */
+  async function shareVisiblePDF(btn) {
+    if (!btn || btn.dataset.busy === '1') return;
+    const forced = btn.dataset.shareSelector ? viewContainer.querySelector(btn.dataset.shareSelector) : null;
+    const element = forced
+      || viewContainer.querySelector('#ficheSheet, #propSheet, .synthese-sheet, .cahier-notes-sheet, .bulletin-trimestre-grid, .monthly-register-sheet')
+      || viewContainer;
+    const filename = `${pageTitle ? pageTitle.textContent : 'Document'}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+    const original = btn.textContent;
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    btn.textContent = 'Préparation du partage...';
+    try {
+      await sharePDF(element, filename);
+    } catch (error) {
+      alert('Erreur lors du partage du PDF : ' + (error && error.message ? error.message : String(error)));
+    } finally {
+      delete btn.dataset.busy;
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  /** Pastilles de progression : saute au premier élève sans note. */
+  function focusFirstUngraded(subjectId, selector, rowSelector) {
+    const rows = Array.from(viewContainer.querySelectorAll(rowSelector));
+    const targetRow = rows.find(row => {
+      if (row.style.display === 'none') return false;
+      const input = row.querySelector(`${selector}[data-subject="${subjectId}"]`);
+      return input && String(input.value).trim() === '';
+    });
+    if (!targetRow) return;
+    try { targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) { targetRow.scrollIntoView(); }
+    const input = targetRow.querySelector(`${selector}[data-subject="${subjectId}"]`);
+    if (input) input.focus({ preventScroll: true });
+  }
+
+  function onGradeChipClick(chip) {
+    const subjectId = chip.dataset.subject || '';
+    const select = viewContainer.querySelector('#subjectSelect');
+    if (!subjectId || !select || !viewContainer.querySelector('#gradeEntryBody')) return;
+    if (select.value !== subjectId) {
+      select.value = subjectId;
+      select.dispatchEvent(new Event('change'));
+    }
+    window.setTimeout(() => focusFirstUngraded(subjectId, '.grade-input', '#gradeEntryBody [data-entry-row]'), 120);
+  }
+
   /** Ferme le tiroir mobile sans dépendre du gestionnaire de navigation global. */
   function closeMobileSidebar() {
     container.querySelectorAll('.app-drawer-overlay.open').forEach(overlay => {
@@ -327,6 +398,8 @@ export function setupTitulaire(container, state, render, supabase) {
       const t = titles[view] || ['', ''];
       if (pageTitle) pageTitle.textContent = t[0];
       if (pageSubtitle) pageSubtitle.textContent = t[1];
+      const hint = container.querySelector('#pageHint');
+      if (hint) hint.textContent = viewHints[view] || '';
       if (view === 'examblanc') {
         // Ouvre toujours la vue, même pour un enseignant hors CM1/CM2 : la
         // sélection de la classe d'examen se fait à l'intérieur de la vue.
@@ -778,7 +851,7 @@ export function setupTitulaire(container, state, render, supabase) {
             <td style="${st}">${esc(nom)}</td>
             <td style="${st}">${esc(prenom)}</td>
             <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
-            <td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"${inputStyle}></td>
+            <td style="${st}"><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(subject ? subject.id : '')}"${inputStyle}></td>
           </tr>`;
       }).join('');
       if (!rows) return '<tr id="notesEmptyRow" data-default-text="Aucun élève"><td colspan="5">Aucun élève</td></tr>';
@@ -806,6 +879,7 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <button class="btn secondary" data-action="go-matieres" style="margin-bottom:2px">📚 Gérer les matières</button>
           <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" data-action="share-pdf" style="margin-bottom:2px">📤 Partager le PDF</button>
           <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📥 Exporter en Excel</button>
           <button class="btn secondary" data-action="preview-notes-ranked" style="margin-bottom:2px">🏆 Cahier classé (1er → dernier)</button>
         </div>
@@ -818,6 +892,7 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <button class="btn" data-action="save-all-notes" id="saveNotesBtn" style="margin:0;white-space:nowrap">💾 Enregistrer les notes</button>
         </div>
+        <div id="gradeProgress" class="grade-progress no-print" aria-label="Progression des notes par matière"></div>
         <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
         <div class="table-wrap">
           <table id="gradeEntryTable">
@@ -860,7 +935,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td style="${st}">${s.gender === 'M' ? 'M' : 'F'}</td>
                   ${subjects.map(sub => {
                     const maxScale = gradeMaxScale(sub.max);
-                    return `<td style="${st}"><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`;
+                    return `<td style="${st}"><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`;
                   }).join('')}
                   <td class="total-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
                   <td class="moyenne-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
@@ -877,9 +952,15 @@ export function setupTitulaire(container, state, render, supabase) {
     const termSelect = viewContainer.querySelector('#termSelect');
     const subjectSelect = viewContainer.querySelector('#subjectSelect');
     if (termSelect) {
+      setHeaderTerm(termSelect.value);
       await loadGradesIntoInputs(list, subjects, termSelect.value);
-      termSelect.addEventListener('change', () => loadGradesIntoInputs(list, subjects, termSelect.value));
+      termSelect.addEventListener('change', async () => {
+        setHeaderTerm(termSelect.value);
+        await loadGradesIntoInputs(list, subjects, termSelect.value);
+        refreshNotesProgress();
+      });
     }
+    refreshNotesProgress();
     if (subjectSelect) {
       subjectSelect.addEventListener('change', () => {
         const sub = subjects.find(s => s.id === subjectSelect.value) || null;
@@ -894,6 +975,7 @@ export function setupTitulaire(container, state, render, supabase) {
         wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
         loadGradesIntoInputs(list, subjects, termSelect ? termSelect.value : '1');
         recomputeAverages();
+        refreshNotesProgress();
       });
     }
     wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
@@ -942,6 +1024,18 @@ export function setupTitulaire(container, state, render, supabase) {
       else pendingSavedGrades.delete(key);
     });
     savedGradesSnapshot = next;
+  }
+
+    /** Met à jour les pastilles « matière : notés/total ». */
+  function refreshNotesProgress() {
+    const host = viewContainer.querySelector('#gradeProgress');
+    if (!host) return;
+    const rows = Array.from(viewContainer.querySelectorAll('[data-student-row]'));
+    const progress = computeGradeProgress(currentSubjects || [], rows, (row, subjectId) => {
+      const input = row.querySelector(`.grade-input[data-subject="${subjectId}"]`);
+      return input ? input.value : '';
+    });
+    host.innerHTML = gradeProgressHTML(progress);
   }
 
   function refreshNotesDirtyState() {
@@ -2136,6 +2230,7 @@ export function setupTitulaire(container, state, render, supabase) {
             </select>
           </div>
           <button class="btn" id="bulletinPdfBtn" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" data-action="share-pdf" style="margin-bottom:2px">📤 Partager le PDF</button>
           <button class="btn secondary" id="bulletinXlsxBtn" style="margin-bottom:2px">📥 Exporter en Excel</button>
         </div>
       </div>
@@ -2949,6 +3044,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             </div>
             <button type="button" class="btn" id="titSynPreviewBtn">👁 Aperçu</button>
             <button type="button" class="btn secondary" id="titSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" data-action="share-pdf">📤 Partager le PDF</button>
             <button type="button" class="btn secondary" id="titSynExcelBtn">📥 Exporter en Excel</button>
           </div>
           ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
@@ -4123,7 +4219,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                   <td>${i + 1}</td>
                   <td>${isFemaleStudent(s) ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
                   <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td><input type="number" inputmode="decimal" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
+                  <td><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
                   <td class="moyenne-cell">—</td>
                 </tr>
               `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
@@ -6350,6 +6446,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (!valid) recomputeAverages();
       persistNotesDraftFromInput(input);
       refreshNotesDirtyState();
+      refreshNotesProgress();
     } else if (input.classList.contains('eval-grade-input')) {
       markEvalInputEdited(input);
       if (!valid) recomputeEvalAverages();
@@ -6419,6 +6516,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     }
     if (e.target.id === 'evalTermSelect') {
       evalTerm = parseInt(e.target.value, 10) || 1;
+      setHeaderTerm(evalTerm);
       renderEvalPanel();
       return;
     }
@@ -6441,10 +6539,19 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       recomputeAverages();
       persistNotesDraftFromInput(e.target);
       refreshNotesDirtyState();
+      refreshNotesProgress();
     } else if (e.target.id === 'stuHandicap') {
       const grp = viewContainer.querySelector('#handicapTypeGroup');
       if (grp) grp.style.display = e.target.checked ? 'flex' : 'none';
     }
+  });
+
+  // Boutons « Partager le PDF » et pastilles de progression (téléphone).
+  container.addEventListener('click', (event) => {
+    const shareBtn = event.target.closest && event.target.closest('[data-action="share-pdf"]');
+    if (shareBtn) { shareVisiblePDF(shareBtn); return; }
+    const chip = event.target.closest && event.target.closest('[data-action="grade-progress-chip"]');
+    if (chip) onGradeChipClick(chip);
   });
 
   renderSubView('maclasse').then(() => {

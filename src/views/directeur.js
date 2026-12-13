@@ -8,7 +8,8 @@ import { loadClassNotes } from '../utils/notes.js';
 import { sortStudents, studentStatusLabel } from '../utils/students.js';
 import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
-import { downloadCSV, downloadXLSX, exportPDF, printPage, wirePDFExportButton } from '../utils/export.js';
+import { downloadCSV, downloadXLSX, exportPDF, printPage, sharePDF, wirePDFExportButton } from '../utils/export.js';
+import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
 import { renderBulletinsHTML, bulletinTrimestreCSVRows } from '../utils/bulletin.js';
 import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -88,6 +89,7 @@ import {
 } from '../utils/fin-annee.js';
 
 installNumberInputGuards();
+installMobileGradeUX();
 
 /** Notification discrète réutilisant l'élément global #toast de l'application. */
 function showToast(message, duration = 4000) {
@@ -147,11 +149,14 @@ export function renderDirecteur(state, render, supabase) {
           <div>
             <h1 id="pageTitle">Mon école</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
+            <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
+            <p class="mobile-hint" id="pageHint"></p>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="preview-current">👁 Aperçu</button>
             <button class="btn" data-action="export-csv">📥 Exporter en Excel</button>
             <button class="btn secondary" data-action="export-pdf">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="share-pdf">📤 Partager le PDF</button>
           </div>
         </header>
 
@@ -198,6 +203,48 @@ export function setupDirecteur(container, state, render, supabase) {
     () => `${container.querySelector('#pageTitle')?.textContent || 'Document'}_directeur.pdf`,
     { format: 'a4' }
   );
+
+  // Boutons « Partager le PDF » et pastilles de progression (téléphone).
+  container.addEventListener('click', (event) => {
+    const shareBtn = event.target.closest && event.target.closest('[data-action="share-pdf"]');
+    if (shareBtn) { shareVisiblePDF(shareBtn); return; }
+    const chip = event.target.closest && event.target.closest('[data-action="grade-progress-chip"]');
+    if (chip) onDirGradeChip(chip);
+  });
+  /** Bandeau compact « Année | Trimestre » du header collant. */
+  function setHeaderTerm(term) {
+    const badge = container.querySelector('#yearTermBadge');
+    if (!badge) return;
+    const value = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
+    badge.classList.remove('term-1', 'term-2', 'term-3');
+    badge.classList.add(`term-${value}`);
+    const label = badge.querySelector('.yt-term');
+    if (label) label.textContent = `T${value}`;
+  }
+
+  /** Partage mobile du document visible (WhatsApp en un geste). */
+  async function shareVisiblePDF(btn) {
+    if (!btn || btn.dataset.busy === '1') return;
+    const forced = btn.dataset.shareSelector ? viewContainer.querySelector(btn.dataset.shareSelector) : null;
+    const element = forced
+      || viewContainer.querySelector('#dirRegSheet, #agentMonthlyDocument, #dirBulletinSheets, .synthese-sheet, .cahier-notes-sheet, .bulletin-trimestre-grid, .monthly-register-sheet')
+      || viewContainer;
+    const filename = `${pageTitle ? pageTitle.textContent : 'Document'}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+    const original = btn.textContent;
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    btn.textContent = 'Préparation du partage...';
+    try {
+      await sharePDF(element, filename);
+    } catch (error) {
+      window.alert('Erreur lors du partage du PDF : ' + (error && error.message ? error.message : String(error)));
+    } finally {
+      delete btn.dataset.busy;
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
   let activeView = 'ecole';
   let schoolTermClassId = '';
   let schoolTerm = 1;
@@ -694,6 +741,7 @@ export function setupDirecteur(container, state, render, supabase) {
       recomputeDirEvalAverages();
       persistDirEvalDraftFromInput(e.target);
       refreshDirEvalDirtyState();
+      refreshDirEvalProgress();
       return;
     }
     if (e.target.id === 'dirEvalClass') {
@@ -743,6 +791,7 @@ export function setupDirecteur(container, state, render, supabase) {
       recomputeDirEvalAverages();
       persistDirEvalDraftFromInput(e.target);
       refreshDirEvalDirtyState();
+      refreshDirEvalProgress();
       return;
     }
     if (e.target.matches('.fiche-heure, .fiche-jour')) {
@@ -2386,6 +2435,47 @@ export function setupDirecteur(container, state, render, supabase) {
     return snapshot;
   }
 
+  function dirEvalProgressItems() {
+    const term = dirEvalTerm || 1;
+    const inputs = Array.from(viewContainer.querySelectorAll('.dir-eval-grade'));
+    const valueFor = (studentId, subjectId) => {
+      const input = inputs.find(item => String(item.dataset.student) === String(studentId)
+        && String(item.dataset.subject) === String(subjectId));
+      if (input) return input.value;
+      const note = dirEvalNotes.find(item =>
+        String(item.eleve_id ?? item.student_id) === String(studentId)
+        && String(item.matiere_id ?? item.subject_id) === String(subjectId)
+        && (parseInt(item.trimestre ?? item.term, 10) || 1) === term
+      );
+      return note ? (note.note ?? note.valeur ?? note.score) : '';
+    };
+    return computeGradeProgress(dirEvalSubjects, dirEvalStudents, (student, subjectId) => valueFor(student.id, subjectId));
+  }
+
+  function refreshDirEvalProgress() {
+    const host = viewContainer.querySelector('#dirEvalProgress');
+    if (!host) return;
+    host.innerHTML = gradeProgressHTML(dirEvalProgressItems());
+  }
+
+  /** Pastille tactile : ouvre la matière et saute au premier élève sans note. */
+  async function onDirGradeChip(chip) {
+    const subjectId = chip.dataset.subject || '';
+    if (!subjectId) return;
+    if (String(dirEvalSubjectId) !== String(subjectId)) {
+      dirEvalSubjectId = subjectId;
+      await renderDirEvaluationPanel();
+    }
+    const target = Array.from(viewContainer.querySelectorAll('.dir-eval-grade'))
+      .find(input => String(input.value).trim() === '');
+    if (!target) return;
+    const row = target.closest('tr');
+    if (row) {
+      try { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) { row.scrollIntoView(); }
+    }
+    target.focus({ preventScroll: true });
+  }
+
   function recomputeDirEvalAverages() {
     viewContainer.querySelectorAll('.dir-eval-grade').forEach(input => {
       const max = Number(input.dataset.maxScale) || 10;
@@ -2496,6 +2586,7 @@ export function setupDirecteur(container, state, render, supabase) {
         <button type="button" class="btn secondary" data-action="dir-eval-cahier-ranked">🏆 Cahier classé (1er → dernier)</button>
         <button type="button" class="btn secondary" data-action="dir-eval-bulletins">📄 Bulletins trimestriels</button>
       </div>
+      <div id="dirEvalProgress" class="grade-progress no-print" aria-label="Progression des notes par matière"></div>
       <div class="no-print sticky-grade-toolbar" style="position:sticky;top:8px;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 2px 8px rgba(15,23,42,.08)">
         <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
         <span style="color:#64748b;font-size:12px">Seules les notes nouvelles ou modifiées sont envoyées.</span>
@@ -2512,7 +2603,7 @@ export function setupDirecteur(container, state, render, supabase) {
               <td>${index + 1}</td>
               <td><strong style="${female ? 'color:#dc2626' : ''}">${esc(student.full_name || student.nom || '')}</strong></td>
               <td>${female ? 'F' : 'M'}</td>
-              <td><input class="dir-eval-grade" type="number" inputmode="decimal" step="0.01" min="0" max="${max}" data-max-scale="${max}" data-student="${esc(student.id)}" data-subject="${subject ? esc(subject.id) : ''}" value="${esc(value)}"${female ? ' style="color:#dc2626;font-weight:600"' : ''}></td>
+              <td><input class="dir-eval-grade" type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${max}" data-max-scale="${max}" data-student="${esc(student.id)}" data-subject="${subject ? esc(subject.id) : ''}" value="${esc(value)}"${female ? ' style="color:#dc2626;font-weight:600"' : ''}></td>
               <td class="dir-eval-average">${value === '' ? '—' : (Number(value) / max * 10).toFixed(2)}</td>
             </tr>`;
           }).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}</tbody>
@@ -2530,6 +2621,8 @@ export function setupDirecteur(container, state, render, supabase) {
     showDirEvalDraftBanner(restored);
     if (restored > 0) recomputeDirEvalAverages();
     refreshDirEvalDirtyState();
+    setHeaderTerm(dirEvalTerm);
+    refreshDirEvalProgress();
   }
 
   async function addDirEvalSubject(event) {
@@ -2763,6 +2856,7 @@ export function setupDirecteur(container, state, render, supabase) {
             </select>
           </div>
           <button class="btn" id="dirBulletinPdfBtn" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" data-action="share-pdf" style="margin-bottom:2px">📤 Partager le PDF</button>
           <button class="btn secondary" id="dirBulletinXlsxBtn" style="margin-bottom:2px">📥 Exporter en Excel</button>
         </div>
         <div id="dirBulletinSheets" style="margin-top:12px">
