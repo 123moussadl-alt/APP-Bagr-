@@ -379,7 +379,10 @@ export function setupStatisticien(container, state, render, supabase) {
         <tbody>
           ${nominativeList.map((student, index) => {
             const classRecord = classes.find(cls => String(cls.id) === String(student.class_id || ''));
-            return `<tr>
+            const sex = String(student.gender || student.sexe || '').trim().toUpperCase();
+            const isGirl = ['F', 'FILLE', 'FILLES', 'FEMININ', 'FÉMININ', 'FEMALE'].includes(sex);
+            const rowStyle = isGirl ? ' style="color:#dc2626;font-weight:500"' : '';
+            return `<tr${rowStyle}>
               <td style="text-align:center">${index + 1}</td>
               <td>${esc(student.matricule || student.code || student.numero || '—')}</td>
               <td>${esc(student.nom || String(student.full_name || '').split(' ').slice(1).join(' ') || '—')}</td>
