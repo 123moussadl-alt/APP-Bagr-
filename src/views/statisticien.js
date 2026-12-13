@@ -1,5 +1,5 @@
 /**
- * Vue Statisticien — rapports ESH et EDF par école ou pour toute la CEB.
+ * Vue Statisticien — rapports ESH et EDF/EDI filtrés par école, classe et catégorie.
  */
 
 import { esc, formatClassName } from '../utils/format.js';
@@ -11,7 +11,13 @@ import { mergeSchoolChoices } from '../utils/schools.js';
 import { swrQuery, cacheKey } from '../utils/fastCache.js';
 
 const ALL_SCHOOLS_VALUE = '';
-const CLASS_LEVELS = new Set(['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2']);
+const ALL_CLASSES_VALUE = '';
+const CLASS_LEVELS = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
+const CATEGORY_OPTIONS = [
+  { id: 'all', label: 'Tous (EDF + ESH)' },
+  { id: 'edf', label: 'EDF / EDI uniquement' },
+  { id: 'esh', label: 'ESH uniquement' }
+];
 
 export function renderStatisticien(state) {
   const profile = state.profile;
@@ -36,7 +42,7 @@ export function renderStatisticien(state) {
         <header class="role-topbar">
           <div>
             <h1 id="pageTitle">Statistiques de la CEB</h1>
-            <p id="pageSubtitle">Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés (EDF)</p>
+            <p id="pageSubtitle">Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés / Internes (EDF / EDI)</p>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="preview-stats">👁 Aperçu</button>
@@ -61,18 +67,38 @@ export function setupStatisticien(container, state, render, supabase) {
   let students = [];
   let schools = [];
   let classes = [];
-  let activeCategory = 'esh';
   let selectedSchoolId = ALL_SCHOOLS_VALUE;
+  let selectedClassLevel = ALL_CLASSES_VALUE;
+  let selectedCategory = 'all';
+  let showNominative = false;
 
-  const categoryInfo = () => activeCategory === 'edf'
-    ? { key: 'edf', acronym: 'EDF', title: 'ÉLÈVES DÉPLACÉS FORCÉS (EDF)', label: 'Élèves déplacés forcés', description: 'Élèves Déplacés Forcés (EDF)' }
-    : { key: 'esh', acronym: 'ESH', title: 'ÉLÈVES EN SITUATION DE HANDICAP (ESH)', label: 'Élèves en situation de handicap', description: 'Élèves en Situation de Handicap (ESH)' };
+  const includeEdf = () => selectedCategory !== 'esh';
+  const includeEsh = () => selectedCategory !== 'edf';
+
+  function categoryTitle() {
+    if (selectedCategory === 'edf') return 'ÉLÈVES DÉPLACÉS FORCÉS / INTERNES (EDF / EDI)';
+    if (selectedCategory === 'esh') return 'ÉLÈVES EN SITUATION DE HANDICAP (ESH)';
+    return 'ÉLÈVES VULNÉRABLES (EDF + ESH)';
+  }
+
+  function categoryDescription() {
+    if (selectedCategory === 'edf') return 'Élèves Déplacés Forcés / Internes (EDF / EDI)';
+    if (selectedCategory === 'esh') return 'Élèves en Situation de Handicap (ESH)';
+    return 'Élèves vulnérables (EDF + ESH)';
+  }
+
+  function exportBaseName() {
+    const school = schools.find(item => String(item.id) === String(selectedSchoolId));
+    const parts = ['Statistiques', selectedCategory.toUpperCase(), school ? school.name : 'CEB_Bagre'];
+    if (selectedClassLevel) parts.push(selectedClassLevel);
+    return parts.join('_').replace(/[^\w.-]+/g, '_');
+  }
 
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
     () => viewContainer.querySelector('#statDocument'),
-    () => `Statistiques_${categoryInfo().acronym}_${selectedSchoolId || 'CEB_Bagre'}.pdf`,
-    { orientation: 'landscape', format: 'a4', margin: 10 }
+    () => `${exportBaseName()}.pdf`,
+    { orientation: 'landscape', format: 'a4', margin: 8 }
   );
   container.querySelector('[data-action="print-stats"]')?.addEventListener('click', () => {
     printPage();
@@ -84,14 +110,16 @@ export function setupStatisticien(container, state, render, supabase) {
     previewStats();
   });
 
-  viewContainer.addEventListener('click', event => {
-    const tab = event.target.closest('[data-category]');
-    if (!tab) return;
-    activeCategory = tab.dataset.category;
-    renderView();
-  });
   viewContainer.addEventListener('change', event => {
     if (event.target.id === 'statSchoolFilter') { selectedSchoolId = event.target.value; renderView(); }
+    else if (event.target.id === 'statClassFilter') { selectedClassLevel = event.target.value; renderView(); }
+    else if (event.target.id === 'statCategoryFilter') { selectedCategory = event.target.value; renderView(); }
+  });
+  viewContainer.addEventListener('click', event => {
+    const toggle = event.target.closest('[data-action="toggle-nominative"]');
+    if (!toggle) return;
+    showNominative = !showNominative;
+    renderView();
   });
 
   // Lecture tolérante : les colonnes ESH/EDF varient selon la version du
@@ -124,150 +152,346 @@ export function setupStatisticien(container, state, render, supabase) {
     return textFlag(row, ['edf', 'statut_deplace', 'deplacement', 'statut_deplacement']);
   }
 
-  function isSelectedCategory(student) {
-    return activeCategory === 'edf' ? isEdfRow(student) : isEshRow(student);
+  function isMatched(student) {
+    return (includeEdf() && isEdfRow(student)) || (includeEsh() && isEshRow(student));
   }
 
-  function categoryCounts(rows) {
-    const matched = (rows || []).filter(student => student.status !== 'A' && isSelectedCategory(student));
-    const boys = matched.filter(student => student.gender === 'M').length;
-    const girls = matched.filter(student => student.gender === 'F').length;
-    return { boys, girls, total: boys + girls };
+  function matchedStudents() {
+    return students.filter(student => student.status !== 'A' && isMatched(student));
   }
 
-  function schoolIdForStudent(student, classById) {
-    if (student.school_id) return String(student.school_id);
-    const studentClass = classById.get(String(student.class_id || ''));
-    return studentClass && studentClass.school_id ? String(studentClass.school_id) : '';
+  function studentLevel(student, classById) {
+    const record = classById.get(String(student.class_id || ''));
+    return record ? String(record.level || '').toUpperCase() : '';
+  }
+
+  function studentSchoolId(student, classById) {
+    const record = classById.get(String(student.class_id || ''));
+    if (record && record.school_id) return String(record.school_id);
+    return student.school_id ? String(student.school_id) : '';
+  }
+
+  function emptyStats() {
+    return {
+      edf: { boys: 0, girls: 0, total: 0 },
+      esh: { boys: 0, girls: 0, total: 0 },
+      total: { boys: 0, girls: 0, total: 0 }
+    };
+  }
+
+  function groupStats(rows) {
+    const stats = emptyStats();
+    rows.forEach(student => {
+      const gender = String(student.gender || student.sexe || '').toUpperCase();
+      if (gender !== 'M' && gender !== 'F') return;
+      const edf = includeEdf() && isEdfRow(student);
+      const esh = includeEsh() && isEshRow(student);
+      if (!edf && !esh) return;
+      const key = gender === 'F' ? 'girls' : 'boys';
+      if (edf) { stats.edf[key] += 1; stats.edf.total += 1; }
+      if (esh) { stats.esh[key] += 1; stats.esh.total += 1; }
+      stats.total[key] += 1;
+      stats.total.total += 1;
+    });
+    return stats;
+  }
+
+  function levelRank(level) {
+    const index = CLASS_LEVELS.indexOf(level);
+    return index === -1 ? CLASS_LEVELS.length : index;
   }
 
   function currentReport() {
     const classById = new Map(classes.map(cls => [String(cls.id), cls]));
-    const selectedSchool = schools.find(school => String(school.id) === String(selectedSchoolId)) || null;
-    if (!selectedSchool) {
-      const rows = schools.map(school => ({
-        id: school.id,
-        label: school.name,
-        stats: categoryCounts(students.filter(student => schoolIdForStudent(student, classById) === String(school.id)))
-      }));
+    const pool = matchedStudents().filter(student => !selectedClassLevel || studentLevel(student, classById) === selectedClassLevel);
+    const activeSchool = schools.find(school => String(school.id) === String(selectedSchoolId)) || null;
+
+    if (!activeSchool) {
+      const rows = schools.map(school => {
+        const schoolStudents = pool.filter(student => studentSchoolId(student, classById) === String(school.id));
+        const levels = Array.from(new Set(schoolStudents.map(student => studentLevel(student, classById)).filter(Boolean)))
+          .sort((a, b) => levelRank(a) - levelRank(b));
+        return {
+          id: school.id,
+          label: school.name,
+          detail: levels.length ? levels.join(', ') : '—',
+          stats: groupStats(schoolStudents)
+        };
+      });
       const schoolIds = new Set(schools.map(school => String(school.id)));
-      const totals = categoryCounts(students.filter(student => schoolIds.has(schoolIdForStudent(student, classById))));
-      return { rows, totals, scope: 'Toute la CEB de Bagré', rowLabel: 'École', totalLabel: 'TOTAL CEB DE BAGRÉ' };
+      const cebStudents = pool.filter(student => schoolIds.has(studentSchoolId(student, classById)));
+      return {
+        mode: 'schools',
+        rows,
+        totals: groupStats(cebStudents),
+        scope: selectedClassLevel ? `Toute la CEB de Bagré — ${selectedClassLevel}` : 'Toute la CEB de Bagré',
+        totalLabel: 'TOTAL CEB'
+      };
     }
 
-    const schoolClasses = classes
-      .filter(cls => String(cls.school_id) === String(selectedSchool.id) && CLASS_LEVELS.has(String(cls.level || '').toUpperCase()))
-      .sort((a, b) => {
-        const byLevel = String(a.level || '').localeCompare(String(b.level || ''), 'fr');
-        return byLevel || String(a.name || '').localeCompare(String(b.name || ''), 'fr');
-      });
-    const rows = schoolClasses.map(cls => ({
-      id: cls.id,
-      label: formatClassName(cls),
-      stats: categoryCounts(students.filter(student => String(student.class_id || '') === String(cls.id)))
+    const levels = selectedClassLevel ? [selectedClassLevel] : CLASS_LEVELS.slice();
+    const rows = levels.map(level => ({
+      id: level,
+      label: level,
+      detail: '',
+      stats: groupStats(pool.filter(student => (
+        studentSchoolId(student, classById) === String(activeSchool.id) && studentLevel(student, classById) === level
+      )))
     }));
-    const schoolStudents = students.filter(student => schoolIdForStudent(student, classById) === String(selectedSchool.id));
+    const otherStudents = pool.filter(student => (
+      studentSchoolId(student, classById) === String(activeSchool.id)
+      && !CLASS_LEVELS.includes(studentLevel(student, classById))
+    ));
+    if (otherStudents.length) {
+      rows.push({ id: 'autres', label: 'Autres / non précisé', detail: '', stats: groupStats(otherStudents) });
+    }
+    const schoolStudents = pool.filter(student => studentSchoolId(student, classById) === String(activeSchool.id));
     return {
+      mode: 'classes',
       rows,
-      totals: categoryCounts(schoolStudents),
-      scope: selectedSchool.name,
-      rowLabel: 'Classe',
-      totalLabel: 'TOTAL ÉCOLE'
+      totals: groupStats(schoolStudents),
+      scope: activeSchool.name,
+      totalLabel: 'TOTAL ÉCOLE',
+      activeSchool
     };
+  }
+
+  function studentName(student) {
+    if (student.full_name) return String(student.full_name);
+    return [student.nom, student.prenom].filter(Boolean).join(' ').trim() || '—';
+  }
+
+  function studentCategoryLabel(student) {
+    const edf = includeEdf() && isEdfRow(student);
+    const esh = includeEsh() && isEshRow(student);
+    if (edf && esh) return 'EDF + ESH';
+    return edf ? 'EDF / EDI' : 'ESH';
+  }
+
+  function nominativeStudents() {
+    const classById = new Map(classes.map(cls => [String(cls.id), cls]));
+    const report = currentReport();
+    const list = matchedStudents().filter(student => {
+      if (selectedClassLevel && studentLevel(student, classById) !== selectedClassLevel) return false;
+      const schoolId = studentSchoolId(student, classById);
+      if (report.mode === 'classes') return schoolId === String(report.activeSchool.id);
+      return schools.some(school => String(school.id) === schoolId);
+    });
+    return sortStudents(list.slice());
   }
 
   function statCell(value, color, bold = false) {
     return `<td style="text-align:center;${color ? `color:${color};` : ''}${bold ? 'font-weight:700;' : ''}">${value}</td>`;
   }
 
+  function statsCells(stats) {
+    return [
+      statCell(stats.edf.boys, '#1d4ed8'),
+      statCell(stats.edf.girls, '#1d4ed8'),
+      statCell(stats.edf.total, '#1d4ed8', true),
+      statCell(stats.esh.boys, '#b45309'),
+      statCell(stats.esh.girls, '#b45309'),
+      statCell(stats.esh.total, '#b45309', true),
+      statCell(stats.total.boys, '#111827'),
+      statCell(stats.total.girls, '#dc2626'),
+      statCell(stats.total.total, '#16a34a', true)
+    ].join('');
+  }
+
+  function emptyRow(colspan) {
+    return `<tr><td colspan="${colspan}" style="text-align:center">Aucune donnée ${esc(categoryDescription())} pour ce périmètre.</td></tr>`;
+  }
+
   function renderView(errorMessage = '') {
-    const info = categoryInfo();
     const selectedStillExists = schools.some(school => String(school.id) === String(selectedSchoolId));
     if (selectedSchoolId && !selectedStillExists) selectedSchoolId = ALL_SCHOOLS_VALUE;
     const report = currentReport();
-    const tabStyle = isActive => `padding:10px 14px;border:1px solid ${isActive ? '#166534' : '#cbd5e1'};border-radius:7px;background:${isActive ? '#166534' : '#fff'};color:${isActive ? '#fff' : '#111827'};font-weight:700;cursor:pointer`;
+    const nominativeList = showNominative ? nominativeStudents() : [];
+
+    const reportHead = report.mode === 'schools'
+      ? `<tr>
+          <th style="width:4%;text-align:center">N°</th>
+          <th style="width:22%">École</th>
+          <th style="width:10%">Classe(s)</th>
+          <th style="text-align:center">EDF G</th>
+          <th style="text-align:center">EDF F</th>
+          <th style="text-align:center">EDF T</th>
+          <th style="text-align:center">ESH G</th>
+          <th style="text-align:center">ESH F</th>
+          <th style="text-align:center">ESH T</th>
+          <th style="text-align:center">Total G</th>
+          <th style="text-align:center">Total F</th>
+          <th style="text-align:center">Total</th>
+        </tr>`
+      : `<tr>
+          <th style="text-align:center">Classe</th>
+          <th style="text-align:center">EDF Garçons</th>
+          <th style="text-align:center">EDF Filles</th>
+          <th style="text-align:center">EDF Total</th>
+          <th style="text-align:center">ESH Garçons</th>
+          <th style="text-align:center">ESH Filles</th>
+          <th style="text-align:center">ESH Total</th>
+          <th style="text-align:center">Total Garçons</th>
+          <th style="text-align:center">Total Filles</th>
+          <th style="text-align:center">Total</th>
+        </tr>`;
+
+    const bodyRows = report.rows.map((row, index) => {
+      if (report.mode === 'schools') {
+        return `<tr>
+          <td style="text-align:center">${index + 1}</td>
+          <td><strong>${esc(row.label)}</strong></td>
+          <td>${esc(row.detail)}</td>
+          ${statsCells(row.stats)}
+        </tr>`;
+      }
+      return `<tr>
+        <td><strong>${esc(row.label)}</strong></td>
+        ${statsCells(row.stats)}
+      </tr>`;
+    }).join('') || emptyRow(report.mode === 'schools' ? 12 : 10);
+
+    const totalRow = report.mode === 'schools'
+      ? `<tr style="background:#f1f5f9;font-weight:800">
+          <td></td>
+          <td colspan="2">${esc(report.totalLabel)}</td>
+          ${statsCells(report.totals)}
+        </tr>`
+      : `<tr style="background:#f1f5f9;font-weight:800">
+          <td>${esc(report.totalLabel)}</td>
+          ${statsCells(report.totals)}
+        </tr>`;
+
+    const nominativeHTML = showNominative ? `
+      <h3 style="margin:20px 0 8px;font-size:15px">Liste nominative (${nominativeList.length})</h3>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed">
+        <thead>
+          <tr>
+            <th style="width:5%;text-align:center">N°</th>
+            <th style="width:13%">Matricule</th>
+            <th style="width:20%">Nom</th>
+            <th style="width:20%">Prénom(s)</th>
+            <th style="width:7%;text-align:center">Sexe</th>
+            <th style="width:12%">Classe</th>
+            <th style="width:23%">Catégorie</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${nominativeList.map((student, index) => {
+            const classRecord = classes.find(cls => String(cls.id) === String(student.class_id || ''));
+            return `<tr>
+              <td style="text-align:center">${index + 1}</td>
+              <td>${esc(student.matricule || student.code || student.numero || '—')}</td>
+              <td>${esc(student.nom || String(student.full_name || '').split(' ').slice(1).join(' ') || '—')}</td>
+              <td>${esc(student.prenom || '—')}</td>
+              <td style="text-align:center">${esc(String(student.gender || student.sexe || '—').toUpperCase())}</td>
+              <td>${esc(classRecord ? formatClassName(classRecord) : '—')}</td>
+              <td>${esc(studentCategoryLabel(student))}</td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="7" style="text-align:center">Aucun élève correspondant.</td></tr>'}
+        </tbody>
+      </table>` : '';
 
     viewContainer.innerHTML = `
       <section class="card no-print" aria-label="Filtres du rapport statistique">
-        <div role="tablist" aria-label="Catégorie d'élèves" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-          <button type="button" role="tab" aria-selected="${activeCategory === 'esh'}" class="stat-category-tab" data-category="esh" style="${tabStyle(activeCategory === 'esh')}">Élèves en Situation de Handicap (ESH)</button>
-          <button type="button" role="tab" aria-selected="${activeCategory === 'edf'}" class="stat-category-tab" data-category="edf" style="${tabStyle(activeCategory === 'edf')}">Élèves Déplacés Forcés (EDF)</button>
-        </div>
-        <div class="form-group" style="margin:0;max-width:440px">
-          <label for="statSchoolFilter">École</label>
-          <select id="statSchoolFilter">
-            <option value="${ALL_SCHOOLS_VALUE}" ${selectedSchoolId === ALL_SCHOOLS_VALUE ? 'selected' : ''}>Toute la CEB de Bagré</option>
-            ${schools.map(school => `<option value="${esc(school.id)}" ${String(school.id) === String(selectedSchoolId) ? 'selected' : ''}>${esc(school.name)}</option>`).join('')}
-          </select>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+          <div class="form-group" style="margin:0;min-width:260px;flex:1">
+            <label for="statSchoolFilter">École</label>
+            <select id="statSchoolFilter">
+              <option value="${ALL_SCHOOLS_VALUE}" ${selectedSchoolId === ALL_SCHOOLS_VALUE ? 'selected' : ''}>Toutes les écoles de la CEB</option>
+              ${schools.map(school => `<option value="${esc(school.id)}" ${String(school.id) === String(selectedSchoolId) ? 'selected' : ''}>${esc(school.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;min-width:200px">
+            <label for="statClassFilter">Classe</label>
+            <select id="statClassFilter">
+              <option value="${ALL_CLASSES_VALUE}" ${selectedClassLevel === ALL_CLASSES_VALUE ? 'selected' : ''}>Toutes les classes</option>
+              ${CLASS_LEVELS.map(level => `<option value="${level}" ${selectedClassLevel === level ? 'selected' : ''}>${level}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;min-width:220px">
+            <label for="statCategoryFilter">Catégorie</label>
+            <select id="statCategoryFilter">
+              ${CATEGORY_OPTIONS.map(option => `<option value="${option.id}" ${selectedCategory === option.id ? 'selected' : ''}>${esc(option.label)}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" class="btn secondary" data-action="toggle-nominative">${showNominative ? '🙈 Masquer la liste nominative' : '👁 Afficher la liste nominative'}</button>
         </div>
       </section>
       ${errorMessage ? `<div class="card" role="alert" style="color:#b91c1c">${esc(errorMessage)}</div>` : ''}
       <article id="statDocument" class="card landscape-sheet statistician-wide-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827">
-        <style>@page statistician-landscape { size: A4 landscape; margin: 10mm; } .statistician-wide-sheet { page: statistician-landscape; }</style>
-        <header style="display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:16px;margin-bottom:16px">
+        <style>@page statistician-landscape { size: A4 landscape; margin: 8mm; } .statistician-wide-sheet { page: statistician-landscape; }</style>
+        <header style="display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:16px;margin-bottom:12px">
           <div><strong>CEB de Bagré</strong><br><span>École : ${esc(report.scope)}</span></div>
           <div class="official-motto"><strong>Burkina Faso</strong><span>La Patrie ou la Mort, nous vaincrons</span></div>
         </header>
-        <h2 style="margin:10px 0;text-align:center;font-size:20px">${info.title}</h2>
-        <p style="margin:0 0 16px;text-align:center"><strong>${info.label}</strong> — ${esc(report.scope)}</p>
-        <div class="stat-row" style="justify-content:center;margin:0 auto 16px">
-          <div class="stat-box"><strong>${report.totals.boys}</strong><span>Garçons</span></div>
-          <div class="stat-box"><strong style="color:#dc2626">${report.totals.girls}</strong><span style="color:#dc2626">Filles</span></div>
-          <div class="stat-box"><strong style="color:#16a34a">${report.totals.total}</strong><span style="color:#16a34a">Total</span></div>
+        <h2 style="margin:8px 0;text-align:center;font-size:18px">${esc(categoryTitle())}</h2>
+        <p style="margin:0 0 10px;text-align:center"><strong>${esc(categoryDescription())}</strong> — ${esc(report.scope)}</p>
+        <div class="stat-row" style="justify-content:center;margin:0 auto 12px">
+          <div class="stat-box"><strong>${report.totals.edf.total}</strong><span>EDF / EDI</span></div>
+          <div class="stat-box"><strong>${report.totals.esh.total}</strong><span>ESH</span></div>
+          <div class="stat-box"><strong style="color:#16a34a">${report.totals.total.total}</strong><span style="color:#16a34a">Total vulnérables</span></div>
         </div>
         <div class="table-wrap">
           <table style="width:100%;border-collapse:collapse;table-layout:fixed">
-            <thead><tr>
-              <th style="width:8%;text-align:center">N°</th>
-              <th>${report.rowLabel}</th>
-              <th style="text-align:center">Garçons</th>
-              <th style="text-align:center;color:#dc2626">Filles</th>
-              <th style="text-align:center;color:#16a34a">Total</th>
-            </tr></thead>
+            <thead>${reportHead}</thead>
             <tbody>
-              ${report.rows.map((row, index) => `<tr>
-                <td style="text-align:center">${index + 1}</td>
-                <td><strong>${esc(row.label)}</strong></td>
-                ${statCell(row.stats.boys, '')}
-                ${statCell(row.stats.girls, '#dc2626')}
-                ${statCell(row.stats.total, '#16a34a', true)}
-              </tr>`).join('') || `<tr><td colspan="5" style="text-align:center">Aucune donnée ${info.acronym} pour ce périmètre.</td></tr>`}
-              <tr style="background:#f8fafc;font-weight:700">
-                <td></td><td>${report.totalLabel}</td>
-                ${statCell(report.totals.boys, '')}
-                ${statCell(report.totals.girls, '#dc2626')}
-                ${statCell(report.totals.total, '#16a34a', true)}
-              </tr>
+              ${bodyRows}
+              ${totalRow}
             </tbody>
           </table>
         </div>
-        <div style="display:flex;justify-content:flex-end;margin-top:24px">${signatureBlockHTML('Le Statisticien', statisticienSigners)}</div>
+        ${nominativeHTML}
+        <div style="display:flex;justify-content:flex-end;margin-top:20px">${signatureBlockHTML('Le Statisticien', statisticienSigners)}</div>
       </article>
     `;
   }
 
   function exportStatsCSV() {
-    const info = categoryInfo();
     const report = currentReport();
     const rows = [
       ['CEB de Bagré'],
-      ['Rapport', info.description],
+      ['Rapport', categoryDescription()],
       ['Périmètre', report.scope],
+      ['Classe', selectedClassLevel || 'Toutes les classes'],
       [],
-      ['N°', report.rowLabel, 'Garçons', 'Filles', 'Total']
+      report.mode === 'schools'
+        ? ['N°', 'École', 'Classe(s)', 'EDF Garçons', 'EDF Filles', 'EDF Total', 'ESH Garçons', 'ESH Filles', 'ESH Total', 'Total Garçons', 'Total Filles', 'Total']
+        : ['Classe', 'EDF Garçons', 'EDF Filles', 'EDF Total', 'ESH Garçons', 'ESH Filles', 'ESH Total', 'Total Garçons', 'Total Filles', 'Total']
     ];
-    report.rows.forEach((row, index) => rows.push([
-      index + 1, row.label, row.stats.boys, row.stats.girls, row.stats.total
-    ]));
-    rows.push(['', report.totalLabel, report.totals.boys, report.totals.girls, report.totals.total]);
-    downloadCSV(`Statistiques_${info.acronym}_${selectedSchoolId || 'CEB_Bagre'}.csv`, rows);
+    report.rows.forEach((row, index) => {
+      rows.push(report.mode === 'schools'
+        ? [index + 1, row.label, row.detail, row.stats.edf.boys, row.stats.edf.girls, row.stats.edf.total, row.stats.esh.boys, row.stats.esh.girls, row.stats.esh.total, row.stats.total.boys, row.stats.total.girls, row.stats.total.total]
+        : [row.label, row.stats.edf.boys, row.stats.edf.girls, row.stats.edf.total, row.stats.esh.boys, row.stats.esh.girls, row.stats.esh.total, row.stats.total.boys, row.stats.total.girls, row.stats.total.total]);
+    });
+    rows.push(report.mode === 'schools'
+      ? ['', report.totalLabel, '', report.totals.edf.boys, report.totals.edf.girls, report.totals.edf.total, report.totals.esh.boys, report.totals.esh.girls, report.totals.esh.total, report.totals.total.boys, report.totals.total.girls, report.totals.total.total]
+      : [report.totalLabel, report.totals.edf.boys, report.totals.edf.girls, report.totals.edf.total, report.totals.esh.boys, report.totals.esh.girls, report.totals.esh.total, report.totals.total.boys, report.totals.total.girls, report.totals.total.total]);
+
+    if (showNominative) {
+      const classById = new Map(classes.map(cls => [String(cls.id), cls]));
+      rows.push([], ['Liste nominative'], ['N°', 'Matricule', 'Nom', 'Prénom(s)', 'Sexe', 'Classe', 'Catégorie']);
+      nominativeStudents().forEach((student, index) => {
+        const classRecord = classById.get(String(student.class_id || ''));
+        rows.push([
+          index + 1,
+          student.matricule || student.code || student.numero || '',
+          student.nom || '',
+          student.prenom || '',
+          String(student.gender || student.sexe || '').toUpperCase(),
+          classRecord ? formatClassName(classRecord) : '',
+          studentCategoryLabel(student)
+        ]);
+      });
+    }
+    downloadCSV(`${exportBaseName()}.csv`, rows);
   }
 
   function previewStats() {
     const documentElement = viewContainer.querySelector('#statDocument');
     if (!documentElement) return;
     openPreview({
-      title: `Aperçu — ${categoryInfo().description}`,
+      title: `Aperçu — ${categoryDescription()}`,
       html: documentElement.outerHTML,
       onPrint: printPage,
       onCSV: exportStatsCSV
