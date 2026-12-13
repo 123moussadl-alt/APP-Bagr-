@@ -1,5 +1,5 @@
 /**
- * Vue Statisticien — rapports ESH et EDF/EDI filtrés par école, classe et catégorie.
+ * Vue Statisticien — rapports ESH et EDF filtrés par école, classe et catégorie.
  */
 
 import { esc, formatClassName } from '../utils/format.js';
@@ -15,7 +15,7 @@ const ALL_CLASSES_VALUE = '';
 const CLASS_LEVELS = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
 const CATEGORY_OPTIONS = [
   { id: 'all', label: 'Tous (EDF + ESH)' },
-  { id: 'edf', label: 'EDF / EDI uniquement' },
+  { id: 'edf', label: 'EDF uniquement' },
   { id: 'esh', label: 'ESH uniquement' }
 ];
 
@@ -42,7 +42,7 @@ export function renderStatisticien(state) {
         <header class="role-topbar">
           <div>
             <h1 id="pageTitle">Statistiques de la CEB</h1>
-            <p id="pageSubtitle">Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés / Internes (EDF / EDI)</p>
+            <p id="pageSubtitle">Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés (EDF)</p>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="preview-stats">👁 Aperçu</button>
@@ -76,13 +76,13 @@ export function setupStatisticien(container, state, render, supabase) {
   const includeEsh = () => selectedCategory !== 'edf';
 
   function categoryTitle() {
-    if (selectedCategory === 'edf') return 'ÉLÈVES DÉPLACÉS FORCÉS / INTERNES (EDF / EDI)';
+    if (selectedCategory === 'edf') return 'ÉLÈVES DÉPLACÉS FORCÉS (EDF)';
     if (selectedCategory === 'esh') return 'ÉLÈVES EN SITUATION DE HANDICAP (ESH)';
     return 'ÉLÈVES VULNÉRABLES (EDF + ESH)';
   }
 
   function categoryDescription() {
-    if (selectedCategory === 'edf') return 'Élèves Déplacés Forcés / Internes (EDF / EDI)';
+    if (selectedCategory === 'edf') return 'Élèves Déplacés Forcés (EDF)';
     if (selectedCategory === 'esh') return 'Élèves en Situation de Handicap (ESH)';
     return 'Élèves vulnérables (EDF + ESH)';
   }
@@ -265,7 +265,7 @@ export function setupStatisticien(container, state, render, supabase) {
     const edf = includeEdf() && isEdfRow(student);
     const esh = includeEsh() && isEshRow(student);
     if (edf && esh) return 'EDF + ESH';
-    return edf ? 'EDF / EDI' : 'ESH';
+    return edf ? 'EDF' : 'ESH';
   }
 
   function nominativeStudents() {
@@ -280,22 +280,40 @@ export function setupStatisticien(container, state, render, supabase) {
     return sortStudents(list.slice());
   }
 
+  const GROUP_LABELS = { edf: 'EDF', esh: 'ESH', total: 'Total' };
+
+  // Colonnes réellement affichées : une seule catégorie = aucune colonne vide.
+  function activeGroups() {
+    if (selectedCategory === 'edf') return ['edf'];
+    if (selectedCategory === 'esh') return ['esh'];
+    return ['edf', 'esh', 'total'];
+  }
+
   function statCell(value, color, bold = false) {
     return `<td style="text-align:center;${color ? `color:${color};` : ''}${bold ? 'font-weight:700;' : ''}">${value}</td>`;
   }
 
-  function statsCells(stats) {
-    return [
-      statCell(stats.edf.boys, '#1d4ed8'),
-      statCell(stats.edf.girls, '#1d4ed8'),
-      statCell(stats.edf.total, '#1d4ed8', true),
-      statCell(stats.esh.boys, '#b45309'),
-      statCell(stats.esh.girls, '#b45309'),
-      statCell(stats.esh.total, '#b45309', true),
-      statCell(stats.total.boys, '#111827'),
-      statCell(stats.total.girls, '#dc2626'),
-      statCell(stats.total.total, '#16a34a', true)
-    ].join('');
+  function statsCells(stats, groups) {
+    return groups.map(group => {
+      const entry = stats[group] || { boys: 0, girls: 0, total: 0 };
+      return statCell(entry.boys, '#111827')
+        + statCell(entry.girls, '#dc2626')
+        + statCell(entry.total, '#15803d', true);
+    }).join('');
+  }
+
+  // En-tête groupé : libellé de groupe puis sous-colonnes G / F / T.
+  function groupHeaderRows(groups, leadCells) {
+    const firstRow = leadCells
+      .map(cell => `<th rowspan="2"${cell.style ? ` style="${cell.style}"` : ''}>${cell.label}</th>`)
+      .join('');
+    const groupRow = groups.map(group => `<th colspan="3" style="text-align:center">${GROUP_LABELS[group]}</th>`).join('');
+    const subRow = groups.map(() => (
+      '<th style="text-align:center;color:#111827">G</th>'
+      + '<th style="text-align:center;color:#dc2626">F</th>'
+      + '<th style="text-align:center;color:#15803d">T</th>'
+    )).join('');
+    return `<tr>${firstRow}${groupRow}</tr><tr>${subRow}</tr>`;
   }
 
   function emptyRow(colspan) {
@@ -308,33 +326,15 @@ export function setupStatisticien(container, state, render, supabase) {
     const report = currentReport();
     const nominativeList = showNominative ? nominativeStudents() : [];
 
-    const reportHead = report.mode === 'schools'
-      ? `<tr>
-          <th style="width:4%;text-align:center">N°</th>
-          <th style="width:22%">École</th>
-          <th style="width:10%">Classe(s)</th>
-          <th style="text-align:center">EDF G</th>
-          <th style="text-align:center">EDF F</th>
-          <th style="text-align:center">EDF T</th>
-          <th style="text-align:center">ESH G</th>
-          <th style="text-align:center">ESH F</th>
-          <th style="text-align:center">ESH T</th>
-          <th style="text-align:center">Total G</th>
-          <th style="text-align:center">Total F</th>
-          <th style="text-align:center">Total</th>
-        </tr>`
-      : `<tr>
-          <th style="text-align:center">Classe</th>
-          <th style="text-align:center">EDF Garçons</th>
-          <th style="text-align:center">EDF Filles</th>
-          <th style="text-align:center">EDF Total</th>
-          <th style="text-align:center">ESH Garçons</th>
-          <th style="text-align:center">ESH Filles</th>
-          <th style="text-align:center">ESH Total</th>
-          <th style="text-align:center">Total Garçons</th>
-          <th style="text-align:center">Total Filles</th>
-          <th style="text-align:center">Total</th>
-        </tr>`;
+    const groups = activeGroups();
+    const leadCells = report.mode === 'schools'
+      ? [
+          { label: 'N°', style: 'width:4%;text-align:center' },
+          { label: 'École', style: 'width:26%' },
+          { label: 'Classe(s)', style: 'width:10%' }
+        ]
+      : [{ label: 'Classe', style: 'text-align:center' }];
+    const reportHead = groupHeaderRows(groups, leadCells);
 
     const bodyRows = report.rows.map((row, index) => {
       if (report.mode === 'schools') {
@@ -342,24 +342,24 @@ export function setupStatisticien(container, state, render, supabase) {
           <td style="text-align:center">${index + 1}</td>
           <td><strong>${esc(row.label)}</strong></td>
           <td>${esc(row.detail)}</td>
-          ${statsCells(row.stats)}
+          ${statsCells(row.stats, groups)}
         </tr>`;
       }
       return `<tr>
         <td><strong>${esc(row.label)}</strong></td>
-        ${statsCells(row.stats)}
+        ${statsCells(row.stats, groups)}
       </tr>`;
-    }).join('') || emptyRow(report.mode === 'schools' ? 12 : 10);
+    }).join('') || emptyRow(leadCells.length + groups.length * 3);
 
     const totalRow = report.mode === 'schools'
       ? `<tr style="background:#f1f5f9;font-weight:800">
           <td></td>
           <td colspan="2">${esc(report.totalLabel)}</td>
-          ${statsCells(report.totals)}
+          ${statsCells(report.totals, groups)}
         </tr>`
       : `<tr style="background:#f1f5f9;font-weight:800">
           <td>${esc(report.totalLabel)}</td>
-          ${statsCells(report.totals)}
+          ${statsCells(report.totals, groups)}
         </tr>`;
 
     const nominativeHTML = showNominative ? `
@@ -428,9 +428,7 @@ export function setupStatisticien(container, state, render, supabase) {
         <h2 style="margin:8px 0;text-align:center;font-size:18px">${esc(categoryTitle())}</h2>
         <p style="margin:0 0 10px;text-align:center"><strong>${esc(categoryDescription())}</strong> — ${esc(report.scope)}</p>
         <div class="stat-row" style="justify-content:center;margin:0 auto 12px">
-          <div class="stat-box"><strong>${report.totals.edf.total}</strong><span>EDF / EDI</span></div>
-          <div class="stat-box"><strong>${report.totals.esh.total}</strong><span>ESH</span></div>
-          <div class="stat-box"><strong style="color:#16a34a">${report.totals.total.total}</strong><span style="color:#16a34a">Total vulnérables</span></div>
+          ${groups.map(group => `<div class="stat-box"><strong style="color:${group === 'total' ? '#15803d' : '#111827'}">${report.totals[group].total}</strong><span>${group === 'total' ? 'Total' : GROUP_LABELS[group]}</span></div>`).join('')}
         </div>
         <div class="table-wrap">
           <table style="width:100%;border-collapse:collapse;table-layout:fixed">
@@ -449,6 +447,12 @@ export function setupStatisticien(container, state, render, supabase) {
 
   function exportStatsCSV() {
     const report = currentReport();
+    const groups = activeGroups();
+    const groupTitles = groups.flatMap(group => [`${GROUP_LABELS[group]} G`, `${GROUP_LABELS[group]} F`, `${GROUP_LABELS[group]} T`]);
+    const statValues = stats => groups.flatMap(group => {
+      const entry = stats[group] || { boys: 0, girls: 0, total: 0 };
+      return [entry.boys, entry.girls, entry.total];
+    });
     const rows = [
       ['CEB de Bagré'],
       ['Rapport', categoryDescription()],
@@ -456,17 +460,17 @@ export function setupStatisticien(container, state, render, supabase) {
       ['Classe', selectedClassLevel || 'Toutes les classes'],
       [],
       report.mode === 'schools'
-        ? ['N°', 'École', 'Classe(s)', 'EDF Garçons', 'EDF Filles', 'EDF Total', 'ESH Garçons', 'ESH Filles', 'ESH Total', 'Total Garçons', 'Total Filles', 'Total']
-        : ['Classe', 'EDF Garçons', 'EDF Filles', 'EDF Total', 'ESH Garçons', 'ESH Filles', 'ESH Total', 'Total Garçons', 'Total Filles', 'Total']
+        ? ['N°', 'École', 'Classe(s)', ...groupTitles]
+        : ['Classe', ...groupTitles]
     ];
     report.rows.forEach((row, index) => {
       rows.push(report.mode === 'schools'
-        ? [index + 1, row.label, row.detail, row.stats.edf.boys, row.stats.edf.girls, row.stats.edf.total, row.stats.esh.boys, row.stats.esh.girls, row.stats.esh.total, row.stats.total.boys, row.stats.total.girls, row.stats.total.total]
-        : [row.label, row.stats.edf.boys, row.stats.edf.girls, row.stats.edf.total, row.stats.esh.boys, row.stats.esh.girls, row.stats.esh.total, row.stats.total.boys, row.stats.total.girls, row.stats.total.total]);
+        ? [index + 1, row.label, row.detail, ...statValues(row.stats)]
+        : [row.label, ...statValues(row.stats)]);
     });
     rows.push(report.mode === 'schools'
-      ? ['', report.totalLabel, '', report.totals.edf.boys, report.totals.edf.girls, report.totals.edf.total, report.totals.esh.boys, report.totals.esh.girls, report.totals.esh.total, report.totals.total.boys, report.totals.total.girls, report.totals.total.total]
-      : [report.totalLabel, report.totals.edf.boys, report.totals.edf.girls, report.totals.edf.total, report.totals.esh.boys, report.totals.esh.girls, report.totals.esh.total, report.totals.total.boys, report.totals.total.girls, report.totals.total.total]);
+      ? ['', report.totalLabel, '', ...statValues(report.totals)]
+      : [report.totalLabel, ...statValues(report.totals)]);
 
     if (showNominative) {
       const classById = new Map(classes.map(cls => [String(cls.id), cls]));
