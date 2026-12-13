@@ -52,6 +52,9 @@ import {
   computeFinAnneeStats, exportPropositionXLSX, loadFinAnneeSignatureContext,
   loadPropositionRows, renderFinAnneeClosingSheetHTML, renderPropositionListHTML
 } from '../utils/fin-annee.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
+
+installUIGuards();
 
 export function renderEncadreur(state, render, supabase) {
   const profile = state.profile;
@@ -84,6 +87,7 @@ export function renderEncadreur(state, render, supabase) {
           <div>
             <h1 id="pageTitle">Mes écoles suivies</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
+            <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="export-pdf">📄 Exporter en PDF</button>
@@ -102,6 +106,13 @@ export function renderEncadreur(state, render, supabase) {
 export function setupEncadreur(container, state, render, supabase) {
   const viewContainer = container.querySelector('#viewContainer');
   const navItems = Array.from(container.querySelectorAll('.nav-item'));
+  mountQuickActions(container.querySelector('.role-main'), [
+    { view: 'ecoles', label: '🏫 Écoles' },
+    { view: 'registre', label: "📅 Appel" },
+    { view: 'fiche-synthese', label: '📋 Synthèse' },
+    { view: 'school-synthese', label: '📊 Synoptique' },
+    { view: 'examens-blancs', label: '🎓 Examens' }
+  ]);
   const actualProfile = state.realProfile || state.profile || {};
   const encadreurSigners = actualProfile.role === 'encadreur' ? [actualProfile] : [];
   let encadreurSchools = [];
@@ -1237,6 +1248,7 @@ export function setupEncadreur(container, state, render, supabase) {
 
       viewContainer.innerHTML = `
         <div class="card">
+          ${guideBannerHTML({ key: 'enc-ecoles', text: 'choisissez une école puis une classe pour suivre ses effectifs en un coup d’œil.' })}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
             <h3 style="margin:0">Écoles de la CEB (${encadreurSchools.length})</h3>
             <div class="form-group" style="margin:0;min-width:240px">
@@ -1246,13 +1258,12 @@ export function setupEncadreur(container, state, render, supabase) {
               </select>
             </div>
           </div>
-          <div class="stat-row">
-            <div class="stat-box"><strong>${students.length}</strong><span>Élèves</span></div>
-            <div class="stat-box"><strong>${boys}</strong><span>Garçons</span></div>
-            <div class="stat-box"><strong>${girls}</strong><span>Filles</span></div>
-            <div class="stat-box"><strong>${classes.length}</strong><span>Classes</span></div>
-            <div class="stat-box"><strong>${titulaires.length}</strong><span>Titulaires</span></div>
-          </div>
+          ${kpiCardsHTML([
+            { icon: '👥', label: 'Élèves', value: students.length, tone: 'green' },
+            { icon: '📚', label: 'Classes', value: classes.length, tone: 'sky' },
+            { icon: '🧑‍🏫', label: 'Titulaires', value: titulaires.length, tone: 'green' },
+            { icon: '🏫', label: 'Écoles suivies', value: encadreurSchools.length, tone: 'sky' }
+          ])}
         </div>
 
         <div class="card" style="margin-top:16px">

@@ -69,6 +69,7 @@ import {
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 import { persistSubjectOrder, sortSubjectsByOrder } from '../utils/matieres.js';
 import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 import {
@@ -89,6 +90,7 @@ import {
 
 installNumberInputGuards();
 installMobileGradeUX();
+installUIGuards();
 
 function isFemaleStudent(student) {
   const gender = String(student && (student.gender || student.sexe) || '')
@@ -157,6 +159,13 @@ export function renderTitulaire(state, render, supabase) {
 export function setupTitulaire(container, state, render, supabase) {
   const viewContainer = container.querySelector('#viewContainer');
   const navItems = Array.from(container.querySelectorAll('.nav-item'));
+  mountQuickActions(container.querySelector('.role-main'), [
+    { view: 'notes', label: '✍️ Notes' },
+    { view: 'eleves', label: '👥 Élèves' },
+    { view: 'bulletins', label: '📄 Bulletins' },
+    { view: 'synthese', label: '📋 Synthèse' },
+    { view: 'registre', label: "📅 Appel" }
+  ]);
   const pageTitle = container.querySelector('#pageTitle');
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const actualProfile = state.realProfile || state.profile || {};
@@ -364,6 +373,27 @@ export function setupTitulaire(container, state, render, supabase) {
     try { targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) { targetRow.scrollIntoView(); }
     const input = targetRow.querySelector(`${selector}[data-subject="${subjectId}"]`);
     if (input) input.focus({ preventScroll: true });
+  }
+
+  /** Filtres tactiles de la saisie rapide : Tous / Garçons / Filles / Non notés. */
+  function wireNotesFilterPills() {
+    const pills = viewContainer.querySelector('#notesFilterPills');
+    if (!pills) return;
+    pills.addEventListener('click', event => {
+      const button = event.target.closest('[data-notes-filter]');
+      if (!button) return;
+      const mode = button.dataset.notesFilter || 'all';
+      pills.querySelectorAll('[data-notes-filter]').forEach(item => item.classList.toggle('active', item === button));
+      viewContainer.querySelectorAll('#gradeEntryBody [data-entry-row]').forEach(row => {
+        const gender = String(row.dataset.gender || '');
+        const input = row.querySelector('.grade-input');
+        const missing = !input || String(input.value).trim() === '';
+        const show = (mode === 'M' || mode === 'F')
+          ? gender === mode
+          : mode === 'missing' ? missing : true;
+        row.style.display = show ? '' : 'none';
+      });
+    });
   }
 
   function onGradeChipClick(chip) {
@@ -584,11 +614,12 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
         <p>Année : ${esc(cls.year || '')}</p>
         ${coTeachers.length > 0 ? `<p style="color:#0f3d23"><strong>👥 Titulaires :</strong> ${coTeachers.map(n => esc(n)).join(' / ')}</p>` : ''}
-        <div class="stat-row">
-          <div class="stat-box stat-neutral"><strong>${boys}</strong><span>Garçons</span></div>
-          <div class="stat-box stat-girls"><strong>${girls}</strong><span>Filles</span></div>
-          <div class="stat-box stat-total"><strong>${boys + girls}</strong><span>Total</span></div>
-        </div>
+        ${kpiCardsHTML([
+          { icon: '👥', label: 'Effectif', value: boys + girls, tone: 'green' },
+          { icon: '👦', label: 'Garçons', value: boys, tone: 'sky' },
+          { icon: '👧', label: 'Filles', value: girls, tone: 'green' },
+          { icon: '🏫', label: 'Classe', value: esc(formatClassName(cls)), tone: 'sky' }
+        ])}
       </div>
       <div class="card" style="margin-top:16px">
         <h3>Liste des élèves</h3>
@@ -861,6 +892,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const initialSubject = subjects[0] || null;
     viewContainer.innerHTML = `
       <div class="card">
+        ${guideBannerHTML({ key: 'notes', text: 'entrez une note puis « Suivant » : le curseur passe seul à l’élève suivant.' })}
         <h3>Cahier de notes — ${esc(formatClassName(cls))}</h3>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:180px">
@@ -891,6 +923,12 @@ export function setupTitulaire(container, state, render, supabase) {
             <button type="button" class="btn secondary small" data-clear-search="notesSearchInput" aria-label="Effacer la recherche" style="display:none">✕</button>
           </div>
           <button class="btn" data-action="save-all-notes" id="saveNotesBtn" style="margin:0;white-space:nowrap">💾 Enregistrer les notes</button>
+          <div class="filter-pills no-print" id="notesFilterPills" role="group" aria-label="Filtrer les élèves">
+            <button type="button" class="filter-pill active" data-notes-filter="all">Tous</button>
+            <button type="button" class="filter-pill" data-notes-filter="M">Garçons</button>
+            <button type="button" class="filter-pill" data-notes-filter="F">Filles</button>
+            <button type="button" class="filter-pill" data-notes-filter="missing">Non notés</button>
+          </div>
         </div>
         <div id="gradeProgress" class="grade-progress no-print" aria-label="Progression des notes par matière"></div>
         <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
@@ -973,12 +1011,18 @@ export function setupTitulaire(container, state, render, supabase) {
           body.innerHTML = entryRows(sub);
         }
         wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
+        const pills = viewContainer.querySelector('#notesFilterPills');
+        if (pills) {
+          pills.querySelectorAll('[data-notes-filter]').forEach((item, index) => item.classList.toggle('active', index === 0));
+        }
+        wireNotesFilterPills();
         loadGradesIntoInputs(list, subjects, termSelect ? termSelect.value : '1');
         recomputeAverages();
         refreshNotesProgress();
       });
     }
     wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
+    wireNotesFilterPills();
     recomputeAverages();
   }
 

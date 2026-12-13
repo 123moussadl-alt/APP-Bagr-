@@ -10,6 +10,7 @@ import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../ut
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, exportPDF, printPage, sharePDF, wirePDFExportButton } from '../utils/export.js';
 import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
 import { renderBulletinsHTML, bulletinTrimestreCSVRows } from '../utils/bulletin.js';
 import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -90,6 +91,7 @@ import {
 
 installNumberInputGuards();
 installMobileGradeUX();
+installUIGuards();
 
 /** Notification discrète réutilisant l'élément global #toast de l'application. */
 function showToast(message, duration = 4000) {
@@ -171,6 +173,13 @@ export function renderDirecteur(state, render, supabase) {
 export function setupDirecteur(container, state, render, supabase) {
   const viewContainer = container.querySelector('#viewContainer');
   const navItems = Array.from(container.querySelectorAll('.nav-item'));
+  mountQuickActions(container.querySelector('.role-main'), [
+    { view: 'ecole', label: '🏫 École' },
+    { view: 'evaluer', label: '✍️ Notes' },
+    { view: 'bulletins', label: '📄 Bulletins' },
+    { view: 'fiche-synthese', label: '📋 Synthèse' },
+    { view: 'registre', label: "📅 Appel" }
+  ]);
   const pageTitle = container.querySelector('#pageTitle');
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const actualProfile = state.realProfile || state.profile || {};
@@ -2458,6 +2467,40 @@ export function setupDirecteur(container, state, render, supabase) {
     host.innerHTML = gradeProgressHTML(dirEvalProgressItems());
   }
 
+  /** Filtre unique (recherche + pastilles) de la liste de notes du Directeur. */
+  function applyDirEvalFilters() {
+    const searchInput = viewContainer.querySelector('#dirEvalSearch');
+    const query = String(searchInput ? searchInput.value : '').trim().toLowerCase();
+    const pills = viewContainer.querySelector('#dirEvalPills');
+    const active = pills ? pills.querySelector('.filter-pill.active') : null;
+    const mode = active ? (active.dataset.dirEvalFilter || 'all') : 'all';
+    viewContainer.querySelectorAll('.dir-eval-grade').forEach(input => {
+      const row = input.closest('tr');
+      if (!row) return;
+      const student = dirEvalStudents.find(item => String(item.id) === String(input.dataset.student));
+      const name = String((student && (student.full_name || student.nom)) || '').toLowerCase();
+      const gender = String((student && (student.gender || student.sexe)) || '').toUpperCase().slice(0, 1);
+      const missing = String(input.value).trim() === '';
+      let show = !query || name.includes(query);
+      if (mode === 'M' || mode === 'F') show = show && gender === mode;
+      else if (mode === 'missing') show = show && missing;
+      row.style.display = show ? '' : 'none';
+    });
+  }
+
+  function wireDirEvalFilters() {
+    const input = viewContainer.querySelector('#dirEvalSearch');
+    if (input) input.addEventListener('input', applyDirEvalFilters);
+    const pills = viewContainer.querySelector('#dirEvalPills');
+    if (!pills) return;
+    pills.addEventListener('click', event => {
+      const button = event.target.closest('[data-dir-eval-filter]');
+      if (!button) return;
+      pills.querySelectorAll('[data-dir-eval-filter]').forEach(item => item.classList.toggle('active', item === button));
+      applyDirEvalFilters();
+    });
+  }
+
   /** Pastille tactile : ouvre la matière et saute au premier élève sans note. */
   async function onDirGradeChip(chip) {
     const subjectId = chip.dataset.subject || '';
@@ -2580,6 +2623,7 @@ export function setupDirecteur(container, state, render, supabase) {
         </div>
         <button type="submit" class="btn secondary">＋ Ajouter matière</button>
       </form>
+      ${guideBannerHTML({ key: 'dir-eval', text: 'choisissez une matière, saisissez les notes puis touchez « Suivant » pour passer à l’élève suivant.' })}
       <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <button type="button" class="btn secondary" data-action="dir-eval-cahier">📄 Cahier de notes</button>
         <button type="button" class="btn secondary" data-action="dir-eval-cahier-excel">📥 Exporter en Excel</button>
@@ -2590,6 +2634,15 @@ export function setupDirecteur(container, state, render, supabase) {
       <div class="no-print sticky-grade-toolbar" style="position:sticky;top:8px;z-index:20;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 2px 8px rgba(15,23,42,.08)">
         <button type="button" class="btn" data-action="dir-eval-save">💾 Enregistrer les notes</button>
         <span style="color:#64748b;font-size:12px">Seules les notes nouvelles ou modifiées sont envoyées.</span>
+      </div>
+      <div class="no-print" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <input type="search" id="dirEvalSearch" placeholder="🔍 Rechercher un élève..." aria-label="Rechercher un élève" style="flex:1 1 220px;min-width:0">
+        <div class="filter-pills" id="dirEvalPills" role="group" aria-label="Filtrer les élèves">
+          <button type="button" class="filter-pill active" data-dir-eval-filter="all">Tous</button>
+          <button type="button" class="filter-pill" data-dir-eval-filter="M">Garçons</button>
+          <button type="button" class="filter-pill" data-dir-eval-filter="F">Filles</button>
+          <button type="button" class="filter-pill" data-dir-eval-filter="missing">Non notés</button>
+        </div>
       </div>
       <div id="dirEvalDraftBanner" class="no-print" style="display:none;margin:8px 0 0;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
       <div class="table-wrap" style="margin-top:12px">
@@ -2623,6 +2676,7 @@ export function setupDirecteur(container, state, render, supabase) {
     refreshDirEvalDirtyState();
     setHeaderTerm(dirEvalTerm);
     refreshDirEvalProgress();
+    wireDirEvalFilters();
   }
 
   async function addDirEvalSubject(event) {
@@ -3467,13 +3521,12 @@ const synScopeKey = 'dir';
       <div class="card">
         <h3>${esc((school && school.name) || 'École')}</h3>
         <p>CEB : ${esc((school && school.ceb) || 'BAGRÉ')}</p>
-        <div class="stat-row">
-          <div class="stat-box stat-neutral"><strong>${boys}</strong><span>Garçons</span></div>
-          <div class="stat-box stat-girls"><strong>${girls}</strong><span>Filles</span></div>
-          <div class="stat-box stat-total"><strong>${studentList.length}</strong><span>Total</span></div>
-          <div class="stat-box"><strong>${classes.length}</strong><span>Classes</span></div>
-          <div class="stat-box"><strong>${(titulaires || []).length}</strong><span>Titulaires</span></div>
-        </div>
+        ${kpiCardsHTML([
+          { icon: '👥', label: 'Effectif', value: studentList.length, tone: 'green' },
+          { icon: '📚', label: 'Classes', value: classes.length, tone: 'sky' },
+          { icon: '🧑‍🏫', label: 'Titulaires', value: (titulaires || []).length, tone: 'green' },
+          { icon: '👧', label: 'Filles', value: girls, hint: `${boys} garçons`, tone: 'sky' }
+        ])}
         ${data.error ? `<p style="color:#b91c1c;margin:8px 0 0">${esc(data.error)}</p>` : ''}
       </div>
 

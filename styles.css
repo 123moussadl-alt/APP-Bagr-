@@ -2977,10 +2977,10 @@ body.bg-mint {
     gap: 4px;
     min-height: 64px;
     padding: 6px;
-    border: 1px solid rgba(226, 232, 240, 0.96);
+    border: 1px solid #d1fae5;
     border-radius: 18px;
     background: rgba(255, 255, 255, 0.96);
-    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+    box-shadow: 0 8px 24px rgba(16, 185, 129, .14), 0 16px 34px rgba(15, 23, 42, 0.12);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
@@ -3018,9 +3018,9 @@ body.bg-mint {
   }
 
   .mobile-primary-item.active {
-    background: #15803d;
+    background: linear-gradient(180deg, #10b981, #047857);
     color: #ffffff;
-    box-shadow: 0 4px 12px rgba(21, 128, 61, 0.24);
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.28);
   }
 
   .mobile-primary-item:active {
@@ -3143,4 +3143,206 @@ body.bg-mint {
     content: "Page " counter(page) " / " counter(pages);
     font-size: 9pt;
   }
+}
+
+/* ==========================================================================
+   SYSTÈME VISUEL — vert clair / bleu ciel, lumineux et tactile (mobile d'abord)
+   ========================================================================== */
+:root {
+  --ui-green: #10b981;
+  --ui-green-dark: #047857;
+  --ui-green-soft: #ecfdf5;
+  --ui-sky: #0ea5e9;
+  --ui-sky-dark: #0369a1;
+  --ui-sky-soft: #f0f9ff;
+  --ui-line: #e2e8f0;
+  --ui-shadow-1: 0 1px 2px rgba(15, 23, 42, .05), 0 6px 16px rgba(14, 165, 233, .07);
+  --ui-shadow-2: 0 2px 4px rgba(15, 23, 42, .04), 0 14px 34px rgba(16, 185, 129, .10), 0 24px 48px rgba(15, 23, 42, .05);
+}
+
+body {
+  background:
+    radial-gradient(1200px 500px at 8% -10%, #ecfdf5 0%, rgba(236, 253, 245, 0) 60%),
+    radial-gradient(1100px 480px at 100% 0%, #f0f9ff 0%, rgba(240, 249, 255, 0) 55%),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  background-attachment: fixed;
+}
+
+/* En-tête collant unique, sobre et lumineux. */
+.role-topbar {
+  background: rgba(255, 255, 255, .92);
+  backdrop-filter: saturate(140%) blur(10px);
+  -webkit-backdrop-filter: saturate(140%) blur(10px);
+  border-bottom: 1px solid var(--ui-line);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .05);
+  padding: 10px 18px;
+}
+.role-topbar h1 { color: var(--ui-green-dark); letter-spacing: -.01em; }
+.role-topbar p { color: #64748b; }
+
+/* Cartes nettes, élévation douce en couches. */
+.role-main .card,
+.card {
+  background: #fff;
+  border: 1px solid var(--ui-line);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow-1);
+  transition: box-shadow .22s cubic-bezier(.16, 1, .3, 1), transform .22s cubic-bezier(.16, 1, .3, 1), border-color .22s ease;
+}
+.role-main .card:hover { box-shadow: var(--ui-shadow-2); border-color: #cfe9e0; }
+.card h3 { color: #0f172a; letter-spacing: -.01em; }
+
+/* Boutons tactiles au relief net. */
+.btn {
+  min-height: 44px;
+  border-radius: 11px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  background: linear-gradient(180deg, #22c55e 0%, #10b981 55%, #059669 100%);
+  box-shadow: 0 3px 0 #047857, 0 8px 18px rgba(16, 185, 129, .22), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: transform .16s ease, box-shadow .16s ease, filter .16s ease;
+}
+.btn:hover { transform: translateY(-1px); box-shadow: 0 4px 0 #047857, 0 12px 22px rgba(16, 185, 129, .26), inset 0 1px 0 rgba(255, 255, 255, .45); }
+.btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #047857, 0 3px 8px rgba(16, 185, 129, .2); }
+.btn.secondary {
+  background: linear-gradient(180deg, #ffffff, #f0f9ff);
+  color: var(--ui-sky-dark);
+  border: 1px solid #bae6fd;
+  box-shadow: 0 3px 0 #bae6fd, 0 6px 14px rgba(14, 165, 233, .10);
+}
+.btn.secondary:hover { background: #e0f2fe; color: #075985; }
+.btn.accent { background: linear-gradient(180deg, #fde68a, #f59e0b); color: #422006; }
+
+/* KPI — cartes de synthèse. */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin: 0 0 16px;
+}
+.kpi-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ui-line);
+  background: #fff;
+  box-shadow: var(--ui-shadow-1);
+  overflow: hidden;
+}
+.kpi-card::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  border-radius: 14px 0 0 14px;
+  background: var(--ui-green);
+}
+.kpi-card.is-sky::after { background: var(--ui-sky); }
+.kpi-card.is-green { background: linear-gradient(180deg, #ffffff 0%, #f7fdfa 100%); }
+.kpi-card.is-sky { background: linear-gradient(180deg, #ffffff 0%, #f7fcff 100%); }
+.kpi-card__label { font-size: 11.5px; font-weight: 700; color: #64748b; text-transform: none; }
+.kpi-card__value { font-size: 22px; line-height: 1.15; color: #0f172a; font-weight: 800; letter-spacing: -.02em; }
+.kpi-card__hint { font-size: 11px; color: #64748b; }
+
+/* Accès rapide mobile — une seule barre par espace. */
+.quick-actions {
+  display: none;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  margin: 0 0 8px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.quick-actions::-webkit-scrollbar { display: none; }
+.quick-action {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid #bae6fd;
+  background: linear-gradient(180deg, #ffffff, #f0f9ff);
+  color: #0369a1;
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(14, 165, 233, .10);
+}
+.quick-action:active { transform: scale(.97); background: #e0f2fe; }
+
+/* Bandeau « 💡 Conseil ». */
+.guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid #a7f3d0;
+  background: linear-gradient(90deg, #ecfdf5, #f0f9ff);
+  color: #065f46;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.guide-banner__text { flex: 1 1 auto; min-width: 0; }
+.guide-banner__close {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 999px;
+  border: 1px solid #a7f3d0;
+  background: #ffffff;
+  color: #047857;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 0;
+}
+
+/* Pastilles de filtre (Tous / Garçons / Filles / Non notés). */
+.filter-pills {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.filter-pills::-webkit-scrollbar { display: none; }
+.filter-pill {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.filter-pill.active {
+  border-color: #10b981;
+  background: linear-gradient(180deg, #ecfdf5, #d1fae5);
+  color: #047857;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, .18);
+}
+
+@media (max-width: 820px) {
+  .quick-actions { display: flex; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .kpi-card { padding: 10px 12px; }
+  .kpi-card__value { font-size: 19px; }
+  .role-main { padding: 12px; }
+  .role-main .card { padding: 14px; }
+  .guide-banner { font-size: 12.5px; padding: 8px 10px; }
+}
+
+@media print {
+  .kpi-grid, .quick-actions, .guide-banner, .filter-pills, .grade-progress { display: none !important; }
 }
