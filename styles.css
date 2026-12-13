@@ -3346,3 +3346,89 @@ body {
 @media print {
   .kpi-grid, .quick-actions, .guide-banner, .filter-pills, .grade-progress { display: none !important; }
 }
+
+/* ==========================================================================
+   BARRE HAUTE — CONTRASTE ÉLEVÉ (lisibilité au soleil, sur téléphone)
+   Fond vert émeraude → bleu océan, texte et icônes blancs.
+   Aucun texte clair sur fond clair dans cette barre.
+   ========================================================================== */
+.role-topbar {
+  background: linear-gradient(135deg, #065f46 0%, #0369a1 100%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 10px rgba(6, 95, 70, 0.28) !important;
+}
+
+/* Titre de la plateforme (Educ'CEB Bagré) + nom de l'utilisateur connecté. */
+.role-topbar h1,
+.role-topbar .role-header-brand strong {
+  color: #ffffff !important;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.22);
+}
+.role-topbar p,
+.role-topbar .role-header-brand span,
+.role-topbar .mobile-hint {
+  color: #d1fae5 !important;
+}
+
+/* Badge « Année : … | Trimestre » — pastille blanche, texte vert foncé. */
+.role-topbar .year-term-badge,
+.role-topbar .year-term-badge.term-1,
+.role-topbar .year-term-badge.term-2,
+.role-topbar .year-term-badge.term-3 {
+  background: #ffffff !important;
+  border: 1px solid #ffffff !important;
+  color: #065f46 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22) !important;
+}
+.role-topbar .year-term-badge .yt-sep { opacity: 0.55; }
+
+/* Bouton menu ☰ — blanc sur fond sombre, bordure blanche nette. */
+.role-topbar .app-menu-btn,
+.role-topbar .app-menu-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border: 1px solid rgba(255, 255, 255, 0.55) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18) !important;
+}
+.role-topbar .app-menu-btn:hover { background: rgba(255, 255, 255, 0.28) !important; }
+
+/* Boutons d'actions de la barre haute : fond clair, texte sombre. */
+.role-topbar .btn-settings,
+.role-topbar .account-header-actions .btn-settings {
+  background: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.65) !important;
+  color: #065f46 !important;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18) !important;
+}
+.role-topbar .btn-settings:hover,
+.role-topbar .account-header-actions .btn-settings:hover {
+  background: #ecfdf5 !important;
+  color: #064e3b !important;
+}
+.role-topbar .btn-logout,
+.role-topbar .account-header-actions .btn-logout {
+  background: #b91c1c !important;
+  border: 1px solid rgba(255, 255, 255, 0.55) !important;
+  color: #ffffff !important;
+}
+.role-topbar .btn-logout:hover,
+.role-topbar .account-header-actions .btn-logout:hover {
+  background: #991b1b !important;
+  color: #ffffff !important;
+}
+/* Boutons éventuels restés dans la barre haute (avant déplacement dans le corps). */
+.role-topbar .top-actions .btn {
+  background: #ffffff !important;
+  color: #065f46 !important;
+  border: 1px solid rgba(255, 255, 255, 0.65) !important;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18) !important;
+}
+.role-topbar .top-actions .btn.secondary {
+  background: #f0f9ff !important;
+  color: #075985 !important;
+  border: 1px solid #bae6fd !important;
+}
+@media print {
+  .role-topbar { background: #ffffff !important; color: #000000 !important; box-shadow: none !important; }
+}
