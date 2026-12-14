@@ -5,6 +5,7 @@ import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
 import { rolloverStudents } from '../utils/rollover.js';
+import { downloadXLSX, exportPDF } from '../utils/export.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
 // son rôle authentifié. Cette vérification unique évite les écrans vides quand
@@ -100,6 +101,7 @@ export function renderAdminPrincipal(state) {
             <button type="button" class="admin-tab active btn-3d" data-admin-tab="year">📅 Année Scolaire & Clôture</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="users">👥 Comptes & Utilisateurs</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="schools">🏫 Écoles de la CEB</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="notes">📈 Suivi des notes saisies</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="code">🔐 Code de la CEB</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres de la plateforme</button>
           </div>
@@ -192,6 +194,30 @@ export function renderAdminPrincipal(state) {
             </div>
           </section>
 
+          <section class="admin-panel" id="panel-notes">
+            <div class="admin-card">
+              <h2>📈 Suivi des notes saisies (Par École &amp; Classe)</h2>
+              <p class="admin-muted" style="margin-top:-4px">Comptage des notes enregistrées pour l’année et le trimestre choisis. Cliquez sur une école pour afficher le détail de ses classes (CP1 à CM2).</p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+                <div class="form-group" style="margin:0;min-width:170px"><label for="notesYearSelect">Année scolaire</label><select id="notesYearSelect"></select></div>
+                <div class="form-group" style="margin:0;min-width:140px"><label for="notesTermSelect">Trimestre</label><select id="notesTermSelect"><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></div>
+                <div class="form-group" style="margin:0;min-width:160px"><label for="notesLevelFilter">Niveau</label><select id="notesLevelFilter"><option value="">Tous les niveaux</option><option value="CP1">CP1</option><option value="CP2">CP2</option><option value="CE1">CE1</option><option value="CE2">CE2</option><option value="CM1">CM1</option><option value="CM2">CM2</option></select></div>
+                <button type="button" class="btn secondary btn-3d" id="notesRefreshBtn">🔄 Actualiser</button>
+                <button type="button" class="btn btn-3d" id="notesPdfBtn">📄 Exporter en PDF</button>
+                <button type="button" class="btn btn-3d" id="notesXlsxBtn" style="background:#16a34a;color:#fff">📥 Exporter en Excel</button>
+              </div>
+              <p id="notesStatus" role="status" aria-live="polite" class="admin-muted"></p>
+              <div id="notesKpi" style="margin-bottom:14px"></div>
+              <div class="table-wrap">
+                <table class="admin-table">
+                  <thead><tr><th>École</th><th>Classes actives</th><th>Effectif total élèves</th><th>Notes saisies</th><th>Taux de complétion</th></tr></thead>
+                  <tbody id="notesSchoolsBody"><tr><td colspan="5">Ouvrez cet onglet pour charger les statistiques.</td></tr></tbody>
+                </table>
+              </div>
+              <p class="admin-muted" style="margin-top:8px;font-size:12px">Taux de complétion = notes saisies ÷ (effectif × nombre de matières de la classe), pour le trimestre choisi.</p>
+            </div>
+          </section>
+
           <section class="admin-panel" id="panel-code">
             <div class="admin-card">
               <h2>🔐 Code de la CEB</h2>
@@ -279,7 +305,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     render();
   });
 
-  const adminTabKeys = ['year', 'users', 'schools', 'code', 'settings'];
+  const adminTabKeys = ['year', 'users', 'schools', 'notes', 'code', 'settings'];
   function activateAdminTab(rawKey) {
     const key = adminTabKeys.includes(rawKey) ? rawKey : 'year';
     container.querySelectorAll('[data-admin-tab]').forEach(b => {
@@ -288,6 +314,11 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       b.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     container.querySelectorAll('.admin-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + key));
+    // Le suivi des notes se charge seulement à l'ouverture de son onglet.
+    if (key === 'notes') {
+      fillNotesYears();
+      if (!notesLoaded) loadNotesMonitoring();
+    }
   }
   container.addEventListener('click', event => {
     const btn = event.target.closest('[data-admin-tab]');
@@ -1156,6 +1187,356 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     container.querySelector('#schoolPhone').value = s.telephone || s.phone || s.directeur_telephone || '';
     container.querySelector('[data-admin-tab="schools"]').click();
   });
+
+  /* ------------------------------------------------------------------
+   * Suivi des notes saisies (par école et par classe)
+   * Comptage léger : seules les colonnes d'identification sont lues, jamais
+   * le détail complet des notes.
+   * ------------------------------------------------------------------ */
+  const notesYearSelect = container.querySelector('#notesYearSelect');
+  const notesTermSelect = container.querySelector('#notesTermSelect');
+  const notesLevelFilter = container.querySelector('#notesLevelFilter');
+  const notesStatus = container.querySelector('#notesStatus');
+  const notesKpi = container.querySelector('#notesKpi');
+  const notesSchoolsBody = container.querySelector('#notesSchoolsBody');
+  const NOTES_LEVELS = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
+  let notesSummary = [];
+  let notesLoaded = false;
+  let notesLoading = false;
+  const notesExpanded = new Set();
+
+  function notesYear() {
+    return notesYearSelect?.value || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
+  }
+
+  function notesTerm() {
+    return parseInt(notesTermSelect?.value || '1', 10) || 1;
+  }
+
+  function notesTermLabel() {
+    return `T${notesTerm()}`;
+  }
+
+  function fillNotesYears() {
+    if (!notesYearSelect) return;
+    const current = notesYearSelect.value || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
+    const years = schoolYearChoices(current, []);
+    notesYearSelect.innerHTML = years.map(year => `<option value="${esc(year)}">${esc(year)}</option>`).join('');
+    notesYearSelect.value = years.includes(current) ? current : (years[0] || current);
+  }
+
+  /** Statuts qui sortent un élève de l'effectif actif. */
+  function isInactiveRoster(status) {
+    const raw = String(status || '').trim();
+    if (!raw) return false;
+    if (raw.toUpperCase() === 'A') return true;
+    return /abandon|d[ée]c[ée]d|dece|deces|transf|archiv/i.test(raw);
+  }
+
+  async function adminRows(table, columns, fallback = '*') {
+    let result = await supabase.from(table).select(columns);
+    if (result.error && fallback) result = await supabase.from(table).select(fallback);
+    if (result.error) throw result.error;
+    return result.data || [];
+  }
+
+  /** Notes du trimestre, paginées, sans colonne de note détaillée si absente. */
+  async function fetchNotesForTerm(term) {
+    const columnSets = ['id,classe_id,eleve_id,note', 'id,classe_id,eleve_id', 'id,classe_id'];
+    const pageSize = 1000;
+    for (const columns of columnSets) {
+      for (const termFilter of [term, null]) {
+        try {
+          const rows = [];
+          for (let page = 0; page < 50; page++) {
+            let query = supabase.from('notes').select(columns);
+            if (termFilter != null) query = query.eq('trimestre', termFilter);
+            const { data, error } = await query.order('id').range(page * pageSize, page * pageSize + pageSize - 1);
+            if (error) throw error;
+            const batch = Array.isArray(data) ? data : [];
+            rows.push(...batch);
+            if (batch.length < pageSize) break;
+          }
+          return { rows, hasValue: columns.includes('note') };
+        } catch (_) {
+          if (termFilter == null) break;
+        }
+      }
+    }
+    return { rows: [], hasValue: false };
+  }
+
+  async function loadNotesMonitoring() {
+    if (notesLoading) return;
+    notesLoading = true;
+    if (notesStatus) { notesStatus.textContent = 'Comptage des notes en cours…'; notesStatus.style.color = ''; }
+    try {
+      const year = notesYear();
+      const [classesRaw, studentsRaw, subjectsRaw] = await Promise.all([
+        adminRows('classes', 'id,name,level,niveau,school_id,ecole_id,year'),
+        adminRows('students', 'id,class_id,classe_id,school_id,status,statut'),
+        adminRows('matieres', 'id,class_id')
+      ]);
+
+      const classYear = cls => String(cls.year || cls.annee_scolaire || '').trim();
+      const yearClasses = classesRaw.filter(cls => !classYear(cls) || classYear(cls) === year);
+      const classes = yearClasses.length ? yearClasses : classesRaw;
+      const classById = new Map(classes.map(cls => [String(cls.id), cls]));
+
+      const studentClass = new Map();
+      studentsRaw.forEach(student => {
+        const classId = String(student.class_id || student.classe_id || '');
+        if (classId) studentClass.set(String(student.id), classId);
+      });
+
+      const studentsByClass = new Map();
+      studentsRaw.forEach(student => {
+        if (isInactiveRoster(student.status ?? student.statut)) return;
+        const classId = studentClass.get(String(student.id));
+        if (!classId || !classById.has(classId)) return;
+        studentsByClass.set(classId, (studentsByClass.get(classId) || 0) + 1);
+      });
+
+      const subjectsByClass = new Map();
+      subjectsRaw.forEach(subject => {
+        const classId = String(subject.class_id || '');
+        if (!classId) return;
+        subjectsByClass.set(classId, (subjectsByClass.get(classId) || 0) + 1);
+      });
+
+      const { rows: notesRaw, hasValue } = await fetchNotesForTerm(notesTerm());
+      const notesByClass = new Map();
+      notesRaw.forEach(row => {
+        if (hasValue && (row.note === null || row.note === undefined || row.note === '')) return;
+        const classId = String(row.classe_id || '')
+          || studentClass.get(String(row.eleve_id || row.student_id || ''))
+          || '';
+        if (!classId || !classById.has(classId)) return;
+        notesByClass.set(classId, (notesByClass.get(classId) || 0) + 1);
+      });
+
+      const schoolNames = new Map((schools || []).map(school => [String(school.id), school.name || 'École']));
+      const schoolOrder = new Map((schools || []).map((school, index) => [String(school.id), index]));
+      const summaryMap = new Map();
+      classes.forEach(cls => {
+        const classId = String(cls.id);
+        const schoolId = String(cls.school_id || cls.ecole_id || '');
+        const schoolKey = schoolId || 'sans-ecole';
+        if (!summaryMap.has(schoolKey)) {
+          summaryMap.set(schoolKey, {
+            id: schoolKey,
+            name: schoolNames.get(schoolId) || (schoolId ? 'École non nommée' : 'Sans école'),
+            classes: []
+          });
+        }
+        const students = studentsByClass.get(classId) || 0;
+        const notes = notesByClass.get(classId) || 0;
+        const expected = students * (subjectsByClass.get(classId) || 0);
+        summaryMap.get(schoolKey).classes.push({
+          id: classId,
+          name: String(cls.name || '').trim() || classLevelOf(cls) || 'Classe',
+          level: classLevelOf(cls),
+          students,
+          notes,
+          expected,
+          rate: expected > 0 ? Math.max(0, Math.min(100, Math.round((notes / expected) * 100))) : 0
+        });
+      });
+
+      notesSummary = Array.from(summaryMap.values()).map(school => {
+        school.classes.sort((a, b) =>
+          (NOTES_LEVELS.indexOf(a.level) - NOTES_LEVELS.indexOf(b.level))
+          || a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+        const students = school.classes.reduce((sum, item) => sum + item.students, 0);
+        const notes = school.classes.reduce((sum, item) => sum + item.notes, 0);
+        const expected = school.classes.reduce((sum, item) => sum + item.expected, 0);
+        return {
+          ...school,
+          classesCount: school.classes.length,
+          students,
+          notes,
+          expected,
+          rate: expected > 0 ? Math.max(0, Math.min(100, Math.round((notes / expected) * 100))) : 0
+        };
+      }).sort((a, b) =>
+        ((schoolOrder.get(a.id) ?? 999) - (schoolOrder.get(b.id) ?? 999))
+        || a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+
+      notesLoaded = true;
+      renderNotesMonitoring();
+      if (notesStatus) {
+        const classCount = notesSummary.reduce((sum, school) => sum + school.classesCount, 0);
+        notesStatus.textContent = `Année ${year} — ${notesTermLabel()} : ${classCount} classe(s) et ${notesSummary.length} école(s) comptées.`;
+        notesStatus.style.color = '#15803d';
+      }
+    } catch (error) {
+      notesSummary = [];
+      renderNotesMonitoring();
+      if (notesStatus) {
+        notesStatus.textContent = `Chargement impossible : ${error?.message || error}`;
+        notesStatus.style.color = '#b91c1c';
+      }
+    } finally {
+      notesLoading = false;
+    }
+  }
+
+  function notesRateBar(rate) {
+    const color = rate >= 80 ? '#16a34a' : rate >= 50 ? '#f59e0b' : '#dc2626';
+    const textColor = rate >= 80 ? '#15803d' : rate >= 50 ? '#b45309' : '#b91c1c';
+    const bg = rate >= 80 ? '#ecfdf5' : rate >= 50 ? '#fffbeb' : '#fff1f2';
+    return `<div style="display:flex;align-items:center;gap:8px">`
+      + `<div style="flex:1;max-width:130px;height:8px;border-radius:999px;background:#e2e8f0;overflow:hidden"><div style="width:${rate}%;height:100%;background:${color}"></div></div>`
+      + `<span style="display:inline-block;min-width:48px;text-align:center;padding:2px 8px;border-radius:999px;background:${bg};color:${textColor};font-weight:800">${rate}%</span>`
+      + `</div>`;
+  }
+
+  /** Applique le filtre de niveau (CP1 → CM2) sur la synthèse chargée. */
+  function filteredNotesSummary() {
+    const level = notesLevelFilter?.value || '';
+    return notesSummary.map(school => {
+      const classes = level ? school.classes.filter(item => item.level === level) : school.classes;
+      const students = classes.reduce((sum, item) => sum + item.students, 0);
+      const notes = classes.reduce((sum, item) => sum + item.notes, 0);
+      const expected = classes.reduce((sum, item) => sum + item.expected, 0);
+      return {
+        ...school,
+        classes,
+        classesCount: classes.length,
+        students,
+        notes,
+        expected,
+        rate: expected > 0 ? Math.max(0, Math.min(100, Math.round((notes / expected) * 100))) : 0
+      };
+    }).filter(school => !level || school.classes.length);
+  }
+
+  function renderNotesMonitoring() {
+    if (!notesKpi || !notesSchoolsBody) return;
+    const list = filteredNotesSummary();
+    const totalNotes = list.reduce((sum, school) => sum + school.notes, 0);
+    const totalClasses = list.reduce((sum, school) => sum + school.classesCount, 0);
+    const totalStudents = list.reduce((sum, school) => sum + school.students, 0);
+    notesKpi.innerHTML = `
+      <div class="admin-kpi" style="max-width:440px">
+        <div class="kpi-label">Total de notes enregistrées</div>
+        <div class="kpi-value">${totalNotes.toLocaleString('fr-FR')}</div>
+        <div class="kpi-sub">${esc(notesYear())} · ${notesTermLabel()} · ${list.length} école(s) · ${totalClasses} classe(s) · ${totalStudents.toLocaleString('fr-FR')} élève(s)</div>
+      </div>`;
+    if (!list.length) {
+      notesSchoolsBody.innerHTML = '<tr><td colspan="5">Aucune classe ou aucune note pour ce filtre.</td></tr>';
+      return;
+    }
+    notesSchoolsBody.innerHTML = list.map(school => {
+      const open = notesExpanded.has(school.id);
+      const detail = open ? school.classes.map(item => `
+        <tr style="background:#f8fafc">
+          <td style="padding-left:28px">↳ ${esc(item.name)}${item.level ? ` <small style="color:#64748b">(${esc(item.level)})</small>` : ''}</td>
+          <td>—</td>
+          <td>${item.students}</td>
+          <td><strong>${item.notes}</strong></td>
+          <td>${notesRateBar(item.rate)}</td>
+        </tr>`).join('') : '';
+      return `
+        <tr data-notes-school="${esc(school.id)}" style="cursor:pointer">
+          <td><strong>${open ? '▾' : '▸'} ${esc(school.name)}</strong></td>
+          <td>${school.classesCount}</td>
+          <td>${school.students}</td>
+          <td><strong>${school.notes}</strong></td>
+          <td>${notesRateBar(school.rate)}</td>
+        </tr>${detail}`;
+    }).join('');
+  }
+
+  function buildNotesSheetHTML() {
+    const list = filteredNotesSummary();
+    const totalNotes = list.reduce((sum, school) => sum + school.notes, 0);
+    const schoolRows = list.map(school => `
+      <tr>
+        <td style="border:1px solid #333;padding:4px">${esc(school.name)}</td>
+        <td style="border:1px solid #333;padding:4px;text-align:center">${school.classesCount}</td>
+        <td style="border:1px solid #333;padding:4px;text-align:center">${school.students}</td>
+        <td style="border:1px solid #333;padding:4px;text-align:center">${school.notes}</td>
+        <td style="border:1px solid #333;padding:4px;text-align:center">${school.rate}%</td>
+      </tr>`).join('');
+    const classRows = list.flatMap(school => school.classes.map(item => `
+      <tr>
+        <td style="border:1px solid #333;padding:3px">${esc(school.name)}</td>
+        <td style="border:1px solid #333;padding:3px">${esc(item.name)}</td>
+        <td style="border:1px solid #333;padding:3px;text-align:center">${esc(item.level || '—')}</td>
+        <td style="border:1px solid #333;padding:3px;text-align:center">${item.students}</td>
+        <td style="border:1px solid #333;padding:3px;text-align:center">${item.notes}</td>
+        <td style="border:1px solid #333;padding:3px;text-align:center">${item.rate}%</td>
+      </tr>`)).join('');
+    return `
+      <div class="portrait-sheet" style="padding:14px;background:#fff;color:#111;font-family:Arial,sans-serif">
+        <h2 style="margin:0 0 4px;font-size:16px;text-align:center">Suivi des notes saisies (Par École &amp; Classe)</h2>
+        <p style="margin:0 0 10px;text-align:center;font-size:12px">Année scolaire ${esc(notesYear())} — ${notesTermLabel()} — CEB de Bagré</p>
+        <p style="margin:0 0 10px;font-size:12px"><strong>Total de notes enregistrées : ${totalNotes.toLocaleString('fr-FR')}</strong></p>
+        <table style="width:100%;border-collapse:collapse;font-size:11px;margin-bottom:14px">
+          <thead><tr>${['École', 'Classes actives', 'Effectif total élèves', 'Notes saisies', 'Taux de complétion']
+            .map(label => `<th style="border:1px solid #333;padding:4px;background:#ecfdf5">${label}</th>`).join('')}</tr></thead>
+          <tbody>${schoolRows || '<tr><td colspan="5" style="border:1px solid #333;padding:4px">Aucune donnée</td></tr>'}</tbody>
+        </table>
+        <h3 style="font-size:13px;margin:0 0 6px">Détail par classe</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:10px">
+          <thead><tr>${['École', 'Classe', 'Niveau', 'Effectif', 'Notes saisies', 'Taux']
+            .map(label => `<th style="border:1px solid #333;padding:3px;background:#eff6ff">${label}</th>`).join('')}</tr></thead>
+          <tbody>${classRows || '<tr><td colspan="6" style="border:1px solid #333;padding:3px">Aucune donnée</td></tr>'}</tbody>
+        </table>
+      </div>`;
+  }
+
+  notesSchoolsBody?.addEventListener('click', event => {
+    const row = event.target.closest('[data-notes-school]');
+    if (!row) return;
+    const id = row.dataset.notesSchool || '';
+    if (notesExpanded.has(id)) notesExpanded.delete(id);
+    else notesExpanded.add(id);
+    renderNotesMonitoring();
+  });
+
+  notesYearSelect?.addEventListener('change', () => { notesExpanded.clear(); loadNotesMonitoring(); });
+  notesTermSelect?.addEventListener('change', () => { notesExpanded.clear(); loadNotesMonitoring(); });
+  notesLevelFilter?.addEventListener('change', () => { notesExpanded.clear(); renderNotesMonitoring(); });
+  container.querySelector('#notesRefreshBtn')?.addEventListener('click', () => loadNotesMonitoring());
+
+  container.querySelector('#notesXlsxBtn')?.addEventListener('click', () => {
+    const list = filteredNotesSummary();
+    const schoolRows = [['École', 'Classes actives', 'Effectif total élèves', 'Notes saisies', 'Taux de complétion (%)']]
+      .concat(list.map(school => [school.name, school.classesCount, school.students, school.notes, school.rate]));
+    const classRows = [['École', 'Classe', 'Niveau', 'Effectif', 'Notes saisies', 'Taux de complétion (%)']]
+      .concat(list.flatMap(school => school.classes.map(item => [school.name, item.name, item.level || '', item.students, item.notes, item.rate])));
+    downloadXLSX(`suivi_notes_${notesYear()}_${notesTermLabel()}.xlsx`, [
+      { name: 'Synthese ecoles', rows: schoolRows },
+      { name: 'Detail classes', rows: classRows }
+    ]);
+  });
+
+  container.querySelector('#notesPdfBtn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Génération du PDF…';
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-10000px;top:0;width:900px;background:#fff';
+    host.innerHTML = buildNotesSheetHTML();
+    document.body.appendChild(host);
+    try {
+      await exportPDF(host.firstElementChild, `suivi_notes_${notesYear()}_${notesTermLabel()}.pdf`, { orientation: 'portrait' });
+    } catch (error) {
+      if (notesStatus) {
+        notesStatus.textContent = `Export PDF impossible : ${error?.message || error}`;
+        notesStatus.style.color = '#b91c1c';
+      }
+    } finally {
+      host.remove();
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  });
+
+  fillNotesYears();
 
   // Settings (local)
   const regCodeInput = container.querySelector('#settingRegCode');
