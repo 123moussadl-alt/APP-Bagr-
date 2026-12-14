@@ -52,7 +52,7 @@ import {
   computeFinAnneeStats, exportPropositionXLSX, loadFinAnneeSignatureContext,
   loadPropositionRows, renderFinAnneeClosingSheetHTML, renderPropositionListHTML
 } from '../utils/fin-annee.js';
-import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
 
 installUIGuards();
 
@@ -85,6 +85,7 @@ export function renderEncadreur(state, render, supabase) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
+            <span class="role-topbar-brand">Educ'CEB Bagré</span>
             <h1 id="pageTitle">Mes écoles suivies</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
@@ -1259,10 +1260,17 @@ export function setupEncadreur(container, state, render, supabase) {
             </div>
           </div>
           ${kpiCardsHTML([
-            { icon: '👥', label: 'Élèves', value: students.length, tone: 'green', color: '#15803d' },
-            { icon: '📚', label: 'Classes', value: classes.length, tone: 'sky' },
-            { icon: '🧑‍🏫', label: 'Titulaires', value: titulaires.length, tone: 'green' },
-            { icon: '🏫', label: 'Écoles suivies', value: encadreurSchools.length, tone: 'sky' }
+            { icon: '👥', label: 'Effectif total', value: students.length, tone: 'green', color: '#15803d' },
+            { icon: '👦', label: 'Garçons', value: boys, tone: 'sky', color: '#0f172a' },
+            { icon: '👧', label: 'Filles', value: girls, tone: 'green', color: '#dc2626' }
+          ])}
+          ${roleHomeGridHTML([
+            { view: 'registre', icon: '📅', label: "Registre d'appel", hint: 'Arrêt mensuel' },
+            { view: 'fiche-synthese', icon: '📋', label: 'Fiche Synthèse', hint: 'Par classe' },
+            { view: 'school-synthese', icon: '📊', label: 'Tableau Synoptique', hint: 'Par école' },
+            { view: 'examens-blancs', icon: '🎓', label: 'Examens Blancs', hint: 'CM1 / CM2' },
+            { view: 'bilan-examens-blancs', icon: '📊', label: 'Bilan Examens Blancs', hint: 'CEB' },
+            { view: 'proposition', icon: '🎓', label: "Proposition fin d'année", hint: 'Conseil' }
           ])}
         </div>
 

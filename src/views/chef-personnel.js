@@ -41,6 +41,7 @@ export function renderChefPersonnel(state, render, supabase) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
+            <span class="role-topbar-brand">Educ'CEB Bagré</span>
             <h1 id="pageTitle">Personnel de la CEB</h1>
             <p id="pageSubtitle">Annuaire du personnel (lecture seule)</p>
           </div>

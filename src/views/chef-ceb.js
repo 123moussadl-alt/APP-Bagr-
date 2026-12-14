@@ -34,7 +34,7 @@ import {
 } from '../utils/tableau-synoptique.js';
 import { swrQuery, cacheKey, cacheKeys, getCached } from '../utils/fastCache.js';
 import { isMainAdmin, loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
-import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
 
 installUIGuards();
 
@@ -43,7 +43,7 @@ const REGISTER_MONTHS = ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Févrie
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="examens-blancs">📝 Examens Blancs</button><button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button><button class="nav-item" data-view="synoptique">📊 Tableau Synoptique de l'École</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Proposition de fin d'année</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p><span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="examens-blancs">📝 Examens Blancs</button><button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button><button class="nav-item" data-view="synoptique">📊 Tableau Synoptique de l'École</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Proposition de fin d'année</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><span class="role-topbar-brand">Educ'CEB Bagré</span><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p><span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
@@ -206,7 +206,14 @@ export function setupChefCEB(container, state, render, supabase) {
       if (!schoolOptions.some(school => String(school.id) === String(selectedSchoolId))) selectedSchoolId = schoolOptions[0].id;
       const classes = await loadClasses();
       const teacherNamesByClass = await fetchClassTeacherNames(supabase, classes);
-      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>${guideBannerHTML({ key: 'chef-fiches', text: 'choisissez une école, une classe et un trimestre : la fiche se met à jour seule.' })}${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
+      viewContainer.innerHTML = `<style>${BILAN_FIXED_SHEET_CSS}@media print{.fiche-synthese-a4 .synthese-sheet .synthese-header{height:55px!important;min-height:55px!important;max-height:55px!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table{table-layout:fixed!important;width:100%!important}.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td{font-size:7.5px!important;line-height:1.1!important;padding:1.5px 2px!important}.fiche-synthese-a4 .synthese-sheet .synthese-signatures{margin-top:6px!important}}</style>${guideBannerHTML({ key: 'chef-fiches', text: 'choisissez une école, une classe et un trimestre : la fiche se met à jour seule.' })}${roleHomeGridHTML([
+        { view: 'synoptique', icon: '📊', label: "Tableau Synoptique", hint: 'Par sous-cycle' },
+        { view: 'registres', icon: '📅', label: "Registre d'appel", hint: 'Arrêt mensuel' },
+        { view: 'examens-blancs', icon: '📝', label: 'Examens Blancs', hint: 'CM1 / CM2' },
+        { view: 'bilan-examens-blancs', icon: '📊', label: 'Bilan Examens Blancs', hint: 'TOTAL CEB' },
+        { view: 'agents', icon: '👥', label: 'Agents de la CEB', hint: 'Annuaire' },
+        { view: 'fin-annee', icon: '🎓', label: "Proposition fin d'année", hint: '3 signatures' }
+      ])}${selectionControls({ term: true, schoolOptions })}<div id="chefFicheSheet" class="card" style="margin-top:16px"></div>`;
       fillClasses(classes, teacherNamesByClass);
       await renderFicheSynthese();
     } catch (error) { viewContainer.innerHTML = errorCard(error, 'charger la Fiche Synthèse'); }
@@ -275,10 +282,9 @@ export function setupChefCEB(container, state, render, supabase) {
       const directorStampSVG = directorContext?.stampHTML || '';
       currentFiche = { schoolName, cls, students, subjects, notes, term, pai, teachers, effectifs };
       target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📥 Exporter en Excel</button><button class="btn secondary" data-action="fiche-print">📄 Exporter en PDF</button><button class="btn secondary" data-action="fiche-share-pdf">📤 Partager le PDF</button></div>${kpiCardsHTML([
-        { icon: '👥', label: 'Effectif', value: students.length, tone: 'green', color: '#15803d' },
-        { icon: '👧', label: 'Filles', value: students.filter(s => String(s.gender || '').toUpperCase().startsWith('F')).length, tone: 'sky', color: '#dc2626' },
-        { icon: '📚', label: 'Matières', value: subjects.length, tone: 'green' },
-        { icon: '🏫', label: 'École', value: esc(schoolName), tone: 'sky' }
+        { icon: '👥', label: 'Effectif total', value: students.length, tone: 'green', color: '#15803d' },
+        { icon: '👦', label: 'Garçons', value: students.filter(s => String(s.gender || '').toUpperCase().startsWith('M')).length, tone: 'sky', color: '#0f172a' },
+        { icon: '👧', label: 'Filles', value: students.filter(s => String(s.gender || '').toUpperCase().startsWith('F')).length, tone: 'green', color: '#dc2626' }
       ])}${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: directorContext?.signatureUrl || (director ? signatureUrlForProfile(director) : ''), directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;
       centerBilanClassHeading(target);
       wirePDFShareButton(

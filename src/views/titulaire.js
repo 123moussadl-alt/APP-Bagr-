@@ -69,7 +69,7 @@ import {
 import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/profileLite.js';
 import { persistSubjectOrder, sortSubjectsByOrder } from '../utils/matieres.js';
 import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
-import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 import {
@@ -137,6 +137,7 @@ export function renderTitulaire(state, render, supabase) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
+            <span class="role-topbar-brand">Educ'CEB Bagré</span>
             <h1 id="pageTitle">Ma classe</h1>
             <p id="pageSubtitle">Gestion de votre classe</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">1er Trimestre</span></span>
@@ -628,6 +629,7 @@ export function setupTitulaire(container, state, render, supabase) {
     viewContainer.innerHTML = `
       ${isTitulaireYearLocked() ? `<div class="card" style="border-left:5px solid #b91c1c;background:#fff1f2;color:#991b1b"><strong>🔒 Année scolaire ${esc(titulaireYear())} verrouillée.</strong> Consultation et export seulement : les notes, les élèves et les présences ne peuvent pas être modifiés. Contactez l’Administrateur pour déverrouiller l’année.</div>` : ''}
       <div class="card">
+        ${guideBannerHTML({ key: 'titulaire-accueil', text: 'touchez une carte pour ouvrir un module. Vos notes restent dans la même fiche, même entre deux modes de saisie.' })}
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">${esc(formatClassName(cls))}</h3>
           <span class="year-term-badge term-${activeTerm}" data-active-term>${termLabel(activeTerm)}</span>
@@ -639,6 +641,14 @@ export function setupTitulaire(container, state, render, supabase) {
           { icon: '👥', label: 'Effectif total', value: boys + girls, tone: 'green', color: '#15803d' },
           { icon: '👦', label: 'Garçons', value: boys, tone: 'sky', color: '#0f172a' },
           { icon: '👧', label: 'Filles', value: girls, tone: 'green', color: '#dc2626' }
+        ])}
+        ${roleHomeGridHTML([
+          { view: 'notes', icon: '✍️', label: 'Saisir les notes', hint: 'Cahier de notes' },
+          { view: 'registre', icon: '📅', label: 'Appel du jour', hint: 'Présences' },
+          { view: 'bulletins', icon: '📄', label: 'Bulletins trimestriels', hint: 'Par élève' },
+          { view: 'synthese', icon: '📋', label: 'Fiche Synthèse', hint: '3 signatures' },
+          { view: 'annuel', icon: '📊', label: 'Moyennes annuelles', hint: 'T1 → T3' },
+          { view: 'proposition', icon: '🎓', label: "Proposition fin d'année", hint: 'Conseil' }
         ])}
       </div>
       <div class="card" style="margin-top:16px">

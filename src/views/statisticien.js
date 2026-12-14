@@ -41,6 +41,7 @@ export function renderStatisticien(state) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
+            <span class="role-topbar-brand">Educ'CEB Bagré</span>
             <h1 id="pageTitle">Statistiques de la CEB</h1>
             <p id="pageSubtitle">Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés (EDF)</p>
           </div>

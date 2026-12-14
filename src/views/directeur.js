@@ -10,7 +10,7 @@ import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../ut
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, exportPDF, printPage, sharePDF, wirePDFExportButton } from '../utils/export.js';
 import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
-import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions } from '../utils/ui.js';
+import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
 import { renderBulletinsHTML, bulletinTrimestreCSVRows } from '../utils/bulletin.js';
 import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -149,6 +149,7 @@ export function renderDirecteur(state, render, supabase) {
         </div>` : ''}
         <header class="role-topbar">
           <div>
+            <span class="role-topbar-brand">Educ'CEB Bagré</span>
             <h1 id="pageTitle">Mon école</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
@@ -3522,10 +3523,17 @@ const synScopeKey = 'dir';
         <h3>${esc((school && school.name) || 'École')}</h3>
         <p>CEB : ${esc((school && school.ceb) || 'BAGRÉ')}</p>
         ${kpiCardsHTML([
-          { icon: '👥', label: 'Effectif', value: studentList.length, tone: 'green', color: '#15803d' },
-          { icon: '📚', label: 'Classes', value: classes.length, tone: 'sky' },
-          { icon: '🧑‍🏫', label: 'Titulaires', value: (titulaires || []).length, tone: 'green' },
-          { icon: '👧', label: 'Filles', value: girls, hint: `${boys} garçons`, tone: 'sky', color: '#dc2626' }
+          { icon: '👥', label: 'Effectif total', value: studentList.length, tone: 'green', color: '#15803d' },
+          { icon: '👦', label: 'Garçons', value: boys, tone: 'sky', color: '#0f172a' },
+          { icon: '👧', label: 'Filles', value: girls, tone: 'green', color: '#dc2626' }
+        ])}
+        ${roleHomeGridHTML([
+          { view: 'classes', icon: '📚', label: 'Toutes les classes', hint: `${classes.length} classe(s)` },
+          { view: 'fiche-synthese', icon: '📋', label: 'Fiche Synthèse', hint: 'Par classe' },
+          { view: 'registre', icon: '📅', label: "Registre d'appel", hint: 'Arrêt mensuel' },
+          { view: 'school-synthese', icon: '📊', label: 'Tableau Synoptique', hint: 'École entière' },
+          { view: 'bulletins', icon: '📄', label: 'Bulletins', hint: 'Toutes classes' },
+          { view: 'proposition', icon: '🎓', label: "Proposition fin d'année", hint: 'Conseil' }
         ])}
         ${data.error ? `<p style="color:#b91c1c;margin:8px 0 0">${esc(data.error)}</p>` : ''}
       </div>
