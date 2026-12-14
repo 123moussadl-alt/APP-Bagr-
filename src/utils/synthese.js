@@ -46,13 +46,18 @@ function studentId(student) {
   const id = student && (student.id ?? student.eleve_id ?? student.student_id);
   return id == null ? '' : String(id);
 }
+/**
+ * Seuls les abandons, décès et transferts sortants explicites sont écartés.
+ * Les statuts 'R' (redoublant), 'T' (transféré) ou vides restent comptés :
+ * un élève noté ne doit jamais disparaître de la synthèse ni des bulletins.
+ */
 function isActiveStudent(student) {
-  const status = String(student && student.status || '')
+  const status = String(student && (student.status ?? student.statut) || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toUpperCase();
-  return !['A', 'ABSENT', 'ABSENTE', 'ABANDON', 'ABANDONNE', 'ABANDONNEE'].includes(status);
+  return !['A', 'ABANDON', 'ABANDONNE', 'ABANDONNEE', 'DECEDE', 'DECES', 'TRANSFERE SORTANT'].includes(status);
 }
 function uniqueStudentsById(students) {
   const seen = new Set();
@@ -72,7 +77,9 @@ function dedupeNotesByStudentSubjectTerm(notes, term) {
   const map = new Map();
   (normalizeNotes(notes) || []).forEach(n => {
     const noteTerm = n.trimestre != null ? n.trimestre : n.term;
-    if (String(noteTerm) !== String(term)) return;
+    // Note sans trimestre enregistré : on la rattache au trimestre demandé.
+    if (noteTerm != null && noteTerm !== '' && String(noteTerm) !== String(term)) return;
+    // parseGrade accepte 0 : une note nulle reste une note valide.
     if (parseGrade(n.note) == null) return;
     const sid = n.eleve_id ?? n.student_id;
     const mid = n.matiere_id ?? n.subject_id;
@@ -89,13 +96,26 @@ function dedupeNotesByStudentSubjectTerm(notes, term) {
   return Array.from(map.values());
 }
 
+/**
+ * Effectif utile pour les notes : tous les élèves actifs, plus tout élève
+ * qui possède au moins une note du trimestre (même avec un statut ambigu).
+ */
+function rosterForNotes(students, notes, term) {
+  const roster = sortStudents(uniqueStudentsById(students || []));
+  const composedIds = new Set(dedupeNotesByStudentSubjectTerm(notes, term)
+    .map(note => String(note.eleve_id ?? note.student_id)));
+  return roster.filter(student => isActiveStudent(student) || composedIds.has(studentId(student)));
+}
+
 function computeComposedCounts(students, notes, term) {
-  const active = sortStudents(uniqueStudentsById(students || [])).filter(isActiveStudent);
-  const activeById = new Map(active.map(student => [studentId(student), student]).filter(([id]) => id));
+  // « Ayant composé » = tout élève de l'effectif qui a au moins une note
+  // valide (un 0 compte). Un statut 'R', 'T' ou vide ne retire personne.
+  const roster = rosterForNotes(students, notes, term);
+  const activeById = new Map(roster.map(student => [studentId(student), student]).filter(([id]) => id));
   const composedIds = new Set(dedupeNotesByStudentSubjectTerm(notes, term)
     .map(note => String(note.eleve_id ?? note.student_id))
     .filter(id => activeById.has(id)));
-  const composedStudents = Array.from(composedIds, id => activeById.get(id));
+  const composedStudents = Array.from(composedIds, id => activeById.get(id)).filter(Boolean);
   return {
     boys: composedStudents.filter(student => studentGender(student) === 'M').length,
     girls: composedStudents.filter(student => studentGender(student) === 'F').length,
@@ -104,7 +124,7 @@ function computeComposedCounts(students, notes, term) {
 }
 
 export function computeSubjectRows(students, subjects, notes, term, _effectifs) {
-  const list = sortStudents(uniqueStudentsById(students || [])).filter(isActiveStudent);
+  const list = rosterForNotes(students, notes, term);
   const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const composed = computeComposedCounts(list, dedupedNotes, term);
   const activeIds = new Set(list.map(studentId).filter(Boolean));
@@ -154,7 +174,7 @@ export function computeSubjectRows(students, subjects, notes, term, _effectifs) 
 function computeStudentAverages(list, subjects, notes, term) {
   const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const averages = [];
-  uniqueStudentsById(list || []).filter(isActiveStudent).forEach(student => {
+  rosterForNotes(list, notes, term).forEach(student => {
     let weighted = 0;
     let coefs = 0;
     let count = 0;
@@ -219,7 +239,7 @@ export function computeBilanNumbers({ students, subjects, notes, term, effectifs
 }
 
 export function computeClassAverageSummary(students, subjects, notes, term) {
-  const activeStudents = sortStudents(uniqueStudentsById(students || [])).filter(student => student.status !== 'A');
+  const activeStudents = rosterForNotes(students, notes, term);
   const dedupedNotes = dedupeNotesByStudentSubjectTerm(notes, term);
   const averages = [];
 

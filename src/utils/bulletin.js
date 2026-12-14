@@ -17,9 +17,13 @@ function findNote(notes, eleveId, matiereId, term) {
       : (n.trimester != null && n.trimester !== '' ? n.trimester : n.term);
     // Comparaison texte : un UUID lu comme chaîne ne doit jamais être ignoré
     // parce qu'un identifiant local était numérique.
+    // Une note sans trimestre enregistré reste la note du trimestre demandé :
+    // elle ne doit jamais faire disparaître l'élève du bulletin.
+    const noteTerm = (nt == null || String(nt).trim() === '') ? term : parseInt(nt, 10);
+    const sameTerm = Number.isNaN(noteTerm) || noteTerm === term;
     return String(ne) === String(eleveId)
       && String(nm) === String(matiereId)
-      && parseInt(nt, 10) === term;
+      && sameTerm;
   }) || null;
 }
 
@@ -29,6 +33,41 @@ function noteVal(n) {
   if (n.valeur != null && n.valeur !== '') return n.valeur;
   if (n.score != null && n.score !== '') return n.score;
   return null;
+}
+
+/**
+ * Note numérique utilisable. `0` est une vraie note : elle ne doit jamais être
+ * traitée comme une note absente (filtres sur 0, chaîne vide, null, NaN).
+ */
+function gradeNumber(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const number = Number(String(value).trim().replace(',', '.'));
+  return Number.isFinite(number) ? number : null;
+}
+
+function studentStatusKey(student) {
+  return String(student && (student.status ?? student.statut) || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+}
+
+/** Abandon explicite seulement ('A' ou « abandon »). */
+function isAbandonStudent(student) {
+  const status = studentStatusKey(student);
+  return status === 'A' || status === 'ABANDON' || status === 'ABANDONNE' || status === 'ABANDONNEE';
+}
+
+/**
+ * Un élève n'est retiré des bulletins que s'il est explicitement abandon,
+ * décédé ou « transféré sortant ». Les statuts 'R', 'T' ou vides restent inclus.
+ */
+function isExcludedStudent(student) {
+  if (isAbandonStudent(student)) return true;
+  const status = studentStatusKey(student);
+  return status === 'DECEDE' || status === 'DECES' || status === 'TRANSFERE SORTANT';
 }
 
 function rankSuffix(rank, isGirl, tie) {
@@ -145,12 +184,17 @@ export function renderBulletinsHTML({
     .map(person => String(person.full_name || '').trim())
     .filter(Boolean)
     .join(', ') || String(teacherName || '').trim();
-  const stats = sortStudents(students).filter(s => s.status !== 'A').map(s => {
+  // Tout l'effectif de la classe reçoit un bulletin (sauf abandon / décès /
+  // transfert sortant explicites). Un statut 'R', 'T' ou vide n'exclut jamais,
+  // et un élève qui a au moins une note garde toujours son bulletin.
+  const roster = sortStudents(students || []);
+  const stats = roster.map(s => {
     let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
     const rows = subjects.map(sub => {
       const n = findNote(notes, s.id, sub.id, term);
-      const note = noteVal(n);
-      if (note != null && !isNaN(note)) {
+      const raw = noteVal(n);
+      const note = gradeNumber(raw);
+      if (note != null) {
         const max = parseFloat(sub.max) || 10;
         const coef = parseFloat(sub.coef) || 1;
         sumPoints += note;
@@ -158,11 +202,11 @@ export function renderBulletinsHTML({
         sumCoef += coef;
         count++;
       }
-      return { sub, note };
+      return { sub, note: raw };
     });
     const moy = (count > 0 && sumCoef > 0) ? (sumPN / sumCoef * 10) : null;
     return { s, rows, sumPoints, moy, count, isGirl: isFemaleStudent(s) };
-  });
+  }).filter(x => !isExcludedStudent(x.s) || x.count > 0);
 
   const graded = stats.filter(x => x.moy != null);
   const composedCount = graded.length;
@@ -181,12 +225,13 @@ export function renderBulletinsHTML({
 
   const cards = stats.map(x => {
     const r = rankMap[x.s.id];
-    const rang = x.s.status === 'A' ? 'A' : (r ? rankSuffix(r.rank, x.isGirl, r.tie) : '—');
-    const abandon = x.s.status === 'A';
+    const abandon = isAbandonStudent(x.s);
+    const rang = abandon ? 'A' : (r ? rankSuffix(r.rank, x.isGirl, r.tie) : '—');
     const nameStyle = x.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
     const sumMax = subjects.reduce((a, s) => a + (parseFloat(s.max) || 10), 0);
     const rowsHtml = x.rows.map(row => {
-      const noteTxt = row.note != null ? (esc(row.note) + ' / ' + esc(row.sub.max)) : '—';
+      const shown = gradeNumber(row.note);
+      const noteTxt = shown != null ? (esc(shown) + ' / ' + esc(row.sub.max)) : '—';
       return '<tr>' +
         '<td style="border:1px solid #333;padding:6px">' + esc(row.sub.name) + '</td>' +
         '<td style="border:1px solid #333;padding:6px;text-align:center;font-weight:700">' + noteTxt + '</td>' +
@@ -416,8 +461,7 @@ export function bulletinTrimestreCSVRows({ students, subjects, notes, term, clas
     let sumPoints = 0, sumPN = 0, sumCoef = 0, count = 0;
     const values = subjectList.map(sub => {
       const n = findNote(notes, student.id, sub.id, term);
-      const raw = noteVal(n);
-      const note = raw != null && raw !== '' && !isNaN(raw) ? Number(raw) : null;
+      const note = gradeNumber(noteVal(n));
       if (note != null) {
         const max = parseFloat(sub.max) || 10;
         const coef = parseFloat(sub.coef) || 1;
@@ -432,7 +476,7 @@ export function bulletinTrimestreCSVRows({ students, subjects, notes, term, clas
     return { s: student, values, sumPoints, moy, count, isGirl: isFemaleStudent(student) };
   });
 
-  const graded = stats.filter(x => x.moy != null && x.s.status !== 'A');
+  const graded = stats.filter(x => x.moy != null && !isAbandonStudent(x.s));
   const composedCount = graded.length;
   const sorted = [...graded].sort((a, b) => b.moy - a.moy);
   const rankMap = {};

@@ -611,8 +611,7 @@ export function setupTitulaire(container, state, render, supabase) {
     // Élèves et co-titulaires sont indépendants : une seule attente réseau,
     // avec rendu immédiat depuis le cache lors des clics suivants.
     const [students, teacherResult] = await Promise.all([
-      cachedRows(cacheKeys.students(cls.id), () => supabase
-        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
+      cachedRows(cacheKeys.students(cls.id), () => loadAllClassStudents(cls), refreshActiveView),
       fetchClassTeacherProfiles(supabase, cls.id, cls)
     ]);
     const links = teacherResult.data || [];
@@ -875,8 +874,7 @@ export function setupTitulaire(container, state, render, supabase) {
     currentClass = cls;
     const [subjects, students] = await Promise.all([
       getSubjectsForClass(cls),
-      cachedRows(cacheKeys.students(cls.id), () => supabase
-        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView)
+      cachedRows(cacheKeys.students(cls.id), () => loadAllClassStudents(cls), refreshActiveView)
     ]);
     currentSubjects = subjects;
 
@@ -1927,6 +1925,44 @@ export function setupTitulaire(container, state, render, supabase) {
    * Cahier de notes et la Fiche Synthèse). Les bulletins et synthèses ne doivent
    * jamais ignorer une note écrite sous un autre alias de colonne.
    */
+  /**
+   * Charge TOUS les élèves de la classe page par page (jamais de troncature),
+   * puis applique le tri partagé (nom, prénom). Aucun filtre de statut ici.
+   */
+  async function loadAllClassStudents(cls) {
+    const classId = cls && cls.id;
+    if (classId == null) return [];
+    const rows = new Map();
+    const pageSize = 1000;
+    for (let from = 0; from < 20000; from += pageSize) {
+      let data = null;
+      try {
+        const result = await supabase.from('students').select('*')
+          .eq('class_id', classId)
+          .order('full_name', { ascending: true })
+          .range(from, from + pageSize - 1);
+        data = result && !result.error ? result.data : null;
+      } catch (error) {
+        data = null;
+      }
+      if (!Array.isArray(data)) {
+        if (from > 0) break;
+        try {
+          const retry = await supabase.from('students').select('*').eq('class_id', classId);
+          data = retry && !retry.error && Array.isArray(retry.data) ? retry.data : [];
+        } catch (error) {
+          data = [];
+        }
+      }
+      (data || []).forEach((row, index) => {
+        if (!row) return;
+        rows.set(String(row.id ?? row.eleve_id ?? `row-${from + index}`), row);
+      });
+      if (data.length < pageSize) break;
+    }
+    return sortStudents(Array.from(rows.values()));
+  }
+
   async function loadClassNotesRows(classId, students) {
     if (classId == null) return [];
     let roster = students;
@@ -2249,8 +2285,7 @@ export function setupTitulaire(container, state, render, supabase) {
     updateExamBlancNav();
     const [subjects, students, school, teacherResult] = await Promise.all([
       getSubjectsForClass(cls),
-      cachedRows(cacheKeys.students(cls.id), () => supabase
-        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
+      cachedRows(cacheKeys.students(cls.id), () => loadAllClassStudents(cls), refreshActiveView),
       cls.school_id
         ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
           .from('schools').select('name').eq('id', cls.school_id).single())
@@ -2845,8 +2880,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
 
   async function loadAnnualData(cls) {
-    const students = await cachedRows(cacheKeys.students(cls.id), () => supabase
-      .from('students').select('*').eq('class_id', cls.id).order('full_name'));
+    const students = await cachedRows(cacheKeys.students(cls.id), () => loadAllClassStudents(cls));
     const list = sortStudents(students || []);
     const cacheKeyAnnual = cacheKey('annual', { class_id: cls.id, year: cls.year || state.activeSchoolYear || '' });
     const cached = getCached(cacheKeyAnnual);
@@ -3147,8 +3181,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     updateExamBlancNav();
     const [subjects, students, school, teacherResult, conseilResult, visaResult] = await Promise.all([
       getSubjectsForClass(cls),
-      cachedRows(cacheKeys.students(cls.id), () => supabase
-        .from('students').select('*').eq('class_id', cls.id).order('full_name'), refreshActiveView),
+      cachedRows(cacheKeys.students(cls.id), () => loadAllClassStudents(cls), refreshActiveView),
       cls.school_id
         ? cachedRows(cacheKey('schools', { id: cls.school_id }), () => supabase
           .from('schools').select('name').eq('id', cls.school_id).single())
@@ -3732,8 +3765,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const isFullDay = (wd !== 3);
     const needPresences = !pendingDayAttendance || pendingDayAttendance.date !== dateStr;
     const [students, presences, cfgRows] = await Promise.all([
-      cachedRows(cacheKeys.students(cls.id), () => supabase
-        .from('students').select('*').eq('class_id', cls.id).order('full_name')),
+      cachedRows(cacheKeys.students(cls.id), () => loadAllClassStudents(cls)),
       needPresences
         ? cachedRows(cacheKeys.presences(cls.id, { date: dateStr }), () => supabase
           .from('presences').select('*').eq('classe_id', cls.id).eq('date_jour', dateStr))
@@ -6249,7 +6281,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   async function exportStudentsCSV() {
     const cls = await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return; }
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
+    const students = await loadAllClassStudents(cls);
     const rows = [['N°', 'Nom et prénoms', 'Sexe', 'Statut']];
     sortStudents(students || []).forEach((s, i) => rows.push([i + 1, studentFullName(s), s.gender, studentStatusLabel(s)]));
     downloadCSV(`eleves_${cls.name || 'classe'}.csv`, rows);
@@ -6259,7 +6291,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const cls = await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return; }
     const subjects = await getSubjectsForClass(cls);
-    const { data: students } = await supabase.from('students').select('*').eq('class_id', cls.id).order('full_name');
+    const students = await loadAllClassStudents(cls);
     const notes = await loadClassNotesRows(cls.id, students);
     const map = {};
     (notes || []).forEach(n => {
