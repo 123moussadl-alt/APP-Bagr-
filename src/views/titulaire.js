@@ -6563,6 +6563,130 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       delete input.dataset.gradeRejected;
       input.style.border = '';
     }
+    // Saisie type Excel : la valeur existante est sélectionnée dès l'arrivée
+    // dans la case, donc taper une nouvelle note la remplace directement.
+    if (input.matches('.grade-input')) {
+      try { input.select(); } catch (_) { /* champ sans sélection */ }
+    }
+  });
+
+  /* ------------------------------------------------------------------
+   * Navigation clavier type Excel dans la grille de notes (ordinateur).
+   * - Tab / Shift+Tab : matière suivante / précédente du même élève, puis
+   *   première matière de l'élève suivant en fin de ligne (ordre naturel).
+   * - Entrée, flèche bas, flèche haut : même matière, élève suivant /
+   *   précédent.
+   * - Flèche droite / gauche : matière voisine quand le curseur est au bord.
+   * ------------------------------------------------------------------ */
+  function isVisibleGradeInput(input) {
+    if (!input || input.disabled) return false;
+    const row = input.closest('tr');
+    if (row && row.style.display === 'none') return false;
+    return input.offsetParent !== null;
+  }
+
+  function gradeCellKey(input) {
+    return `${input.dataset.student || ''}::${input.dataset.subject || ''}`;
+  }
+
+  /** Cases uniques (élève + matière), dans l'ordre de lecture de l'écran. */
+  function orderedGradeCells() {
+    const seen = new Set();
+    const cells = [];
+    viewContainer.querySelectorAll('.grade-input').forEach(input => {
+      if (!isVisibleGradeInput(input)) return;
+      const key = gradeCellKey(input);
+      if (seen.has(key)) return;
+      seen.add(key);
+      cells.push(input);
+    });
+    return cells;
+  }
+
+  function focusGradeInput(input) {
+    if (!input) return;
+    try { input.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) { /* navigateur ancien */ }
+    input.focus({ preventScroll: true });
+    try { input.select(); } catch (_) { /* champ sans sélection */ }
+  }
+
+  function moveGradeFocusVertical(input, step) {
+    const body = input.closest('tbody');
+    const currentRow = input.closest('tr');
+    if (!body || !currentRow) return false;
+    const subject = input.dataset.subject || '';
+    const rows = Array.from(body.querySelectorAll('tr')).filter(row => {
+      if (row.style.display === 'none') return false;
+      const cell = row.querySelector('.grade-input');
+      return !!cell && isVisibleGradeInput(cell);
+    });
+    const index = rows.indexOf(currentRow);
+    if (index === -1) return false;
+    const targetRow = rows[index + step];
+    if (!targetRow) return false;
+    const target = Array.from(targetRow.querySelectorAll('.grade-input'))
+      .find(cell => cell.dataset.subject === subject && isVisibleGradeInput(cell));
+    if (!target) return false;
+    focusGradeInput(target);
+    return true;
+  }
+
+  function moveGradeFocusHorizontal(input, step) {
+    const row = input.closest('tr');
+    if (!row) return false;
+    const cells = Array.from(row.querySelectorAll('.grade-input')).filter(isVisibleGradeInput);
+    const index = cells.indexOf(input);
+    if (index === -1) return false;
+    const target = cells[index + step];
+    if (!target) return false;
+    focusGradeInput(target);
+    return true;
+  }
+
+  /** Vrai quand le curseur est au bord du texte (ou champ sans curseur). */
+  function caretAtEdge(input, edge) {
+    try {
+      const start = input.selectionStart;
+      const end = input.selectionEnd;
+      if (start == null || end == null) return true;
+      if (start !== end) return false;
+      const length = String(input.value == null ? '' : input.value).length;
+      return edge === 'end' ? end === length : start === 0;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  viewContainer.addEventListener('keydown', (e) => {
+    const input = e.target;
+    if (!input || !input.matches || !input.matches('.grade-input')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Tab') {
+      const cells = orderedGradeCells();
+      const key = gradeCellKey(input);
+      const index = cells.findIndex(cell => gradeCellKey(cell) === key);
+      if (index === -1) return;
+      const target = cells[index + (e.shiftKey ? -1 : 1)];
+      if (!target) return;
+      e.preventDefault();
+      focusGradeInput(target);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      if (moveGradeFocusVertical(input, 1)) e.preventDefault();
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      if (moveGradeFocusVertical(input, -1)) e.preventDefault();
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      if (caretAtEdge(input, 'end') && moveGradeFocusHorizontal(input, 1)) e.preventDefault();
+      return;
+    }
+    if (e.key === 'ArrowLeft') {
+      if (caretAtEdge(input, 'start') && moveGradeFocusHorizontal(input, -1)) e.preventDefault();
+    }
   });
 
   viewContainer.addEventListener('change', (e) => {
