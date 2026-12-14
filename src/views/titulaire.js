@@ -636,9 +636,9 @@ export function setupTitulaire(container, state, render, supabase) {
         <p>Année : ${esc(cls.year || '')}</p>
         ${coTeachers.length > 0 ? `<p style="color:#0f3d23"><strong>👥 Titulaires :</strong> ${coTeachers.map(n => esc(n)).join(' / ')}</p>` : ''}
         ${kpiCardsHTML([
-          { icon: '👥', label: 'Effectif total', value: boys + girls, tone: 'green' },
-          { icon: '👦', label: 'Garçons', value: boys, tone: 'sky' },
-          { icon: '👧', label: 'Filles', value: girls, tone: 'green' }
+          { icon: '👥', label: 'Effectif total', value: boys + girls, tone: 'green', color: '#15803d' },
+          { icon: '👦', label: 'Garçons', value: boys, tone: 'sky', color: '#0f172a' },
+          { icon: '👧', label: 'Filles', value: girls, tone: 'green', color: '#dc2626' }
         ])}
       </div>
       <div class="card" style="margin-top:16px">
@@ -864,6 +864,254 @@ export function setupTitulaire(container, state, render, supabase) {
     wireStudentSearch(viewContainer, '#elevesSearchInput', '[data-student-search-row]', '#elevesEmptyRow, #elevesEmptyRowSearch', 7 + extraColumnCount, 'Aucun élève ne correspond à la recherche.');
   }
 
+  /* ------------------------------------------------------------------
+   * Saisie élève par élève (mobile first)
+   * Une seule carte à l'écran : navigation Précédent / Suivant, choix direct
+   * de l'élève, liste verticale des matières et enregistrement immédiat dans
+   * la même table `notes` que « Par matière » et « Tableau général ».
+   * ------------------------------------------------------------------ */
+  let notesMode = 'student';
+  let studentCardIndex = 0;
+
+  function currentCardStudents() {
+    return Array.isArray(currentStudents) ? currentStudents : [];
+  }
+
+  /** Case de la grille récapitulative (source de vérité des valeurs). */
+  function findCardGradeInput(studentId, subjectId) {
+    const recap = viewContainer.querySelector(`[data-student-row="${studentId}"] .grade-input[data-subject="${subjectId}"]`);
+    if (recap) return recap;
+    return viewContainer.querySelector(`.grade-input[data-student="${studentId}"][data-subject="${subjectId}"]`);
+  }
+
+  /** Total, barème cumulé et moyenne /10 d'un élève. */
+  function studentCardTotals(studentId) {
+    const subjects = Array.isArray(currentSubjects) ? currentSubjects : [];
+    let points = 0;
+    let max = 0;
+    let graded = 0;
+    subjects.forEach(sub => {
+      const input = findCardGradeInput(studentId, sub.id);
+      const raw = input ? String(input.value == null ? '' : input.value).trim() : '';
+      const subMax = Number(gradeMaxScale(sub.max)) || 10;
+      max += subMax;
+      const num = parseFloat(raw.replace(',', '.'));
+      if (raw !== '' && Number.isFinite(num)) {
+        points += num;
+        graded += 1;
+      }
+    });
+    const avg = max > 0 ? (points / max) * 10 : 0;
+    return { points, max, graded, avg };
+  }
+
+  function formatCardNumber(value) {
+    const num = Number(value) || 0;
+    return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+  }
+
+  function updateStudentCardSummary() {
+    const pill = viewContainer.querySelector('[data-student-summary]');
+    const student = currentCardStudents()[studentCardIndex];
+    if (!pill || !student) return;
+    const totals = studentCardTotals(student.id);
+    pill.textContent = `Total : ${formatCardNumber(totals.points)} / ${formatCardNumber(totals.max)} • Moyenne : ${totals.avg.toFixed(2)} / 10`;
+  }
+
+  function updateStudentCardProgress() {
+    const node = viewContainer.querySelector('[data-student-progress]');
+    if (!node) return;
+    const list = currentCardStudents();
+    const done = list.filter(student => studentCardTotals(student.id).graded > 0).length;
+    node.textContent = `Progression : ${done} / ${list.length} élèves saisis`;
+  }
+
+  /** Recopie les notes de la carte dans les deux autres modes (même note). */
+  function syncStudentCardToCopies() {
+    viewContainer.querySelectorAll('.student-subject-input').forEach(cardInput => {
+      const studentId = cardInput.dataset.student;
+      const subjectId = cardInput.dataset.subject;
+      if (!studentId || !subjectId) return;
+      viewContainer
+        .querySelectorAll(`.grade-input[data-student="${studentId}"][data-subject="${subjectId}"]:not(.student-subject-input)`)
+        .forEach(other => {
+          if (other.value !== cardInput.value) other.value = cardInput.value;
+        });
+    });
+  }
+
+  function renderStudentCard(index = studentCardIndex) {
+    const panel = viewContainer.querySelector('#notesStudentPanel');
+    if (!panel) return;
+    const list = currentCardStudents();
+    if (!list.length) {
+      panel.innerHTML = '<div class="student-card"><p style="margin:0;color:#64748b">Aucun élève dans cette classe.</p></div>';
+      return;
+    }
+    const total = list.length;
+    const position = Math.max(0, Math.min(Number(index) || 0, total - 1));
+    studentCardIndex = position;
+    const student = list[position];
+    const subjects = Array.isArray(currentSubjects) ? currentSubjects : [];
+    const isGirl = isFemaleStudent(student);
+    const fullName = student.full_name || `${student.nom || ''} ${student.prenom || ''}`.trim();
+
+    const subjectRows = subjects.map((sub, i) => {
+      const source = findCardGradeInput(student.id, sub.id);
+      const value = source ? String(source.value == null ? '' : source.value) : '';
+      const maxScale = gradeMaxScale(sub.max);
+      const girlStyle = isGirl ? ' style="color:#dc2626"' : '';
+      return `<div class="student-subject-row">
+        <span>${i + 1}. ${esc(sub.name)}<small>Note sur /${esc(maxScale)}</small></span>
+        <input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="${esc(value)}" class="grade-input student-subject-input" data-student="${esc(student.id)}" data-subject="${esc(sub.id)}"${girlStyle}>
+      </div>`;
+    }).join('');
+
+    panel.innerHTML = `
+      <div class="student-card">
+        <div class="student-card__nav">
+          <button type="button" class="btn secondary student-card__navbtn" data-action="student-card-prev"${position === 0 ? ' disabled' : ''}>‹ Précédent</button>
+          <span class="student-card__pill">Élève ${position + 1} / ${total}</span>
+          <button type="button" class="btn secondary student-card__navbtn" data-action="student-card-next"${position === total - 1 ? ' disabled' : ''}>Suivant ›</button>
+        </div>
+        <div class="student-card__head">
+          <div class="student-card__identity">
+            <strong class="student-card__name">${esc(fullName)}</strong>
+            <span class="student-card__gender ${isGirl ? 'is-f' : 'is-m'}">${isGirl ? 'F' : 'M'}</span>
+          </div>
+          <select class="student-card__select" data-student-jump aria-label="Choisir un élève">
+            ${list.map((s, i) => `<option value="${i}"${i === position ? ' selected' : ''}>${i + 1}. ${esc(s.full_name || '')}</option>`).join('')}
+          </select>
+          <span class="student-card__summary" data-student-summary>Total : 0 / 0 • Moyenne : 0.00 / 10</span>
+        </div>
+        <div class="student-card__subjects">
+          ${subjectRows || '<p style="margin:0;color:#64748b">Aucune matière. Ajoutez d’abord les matières de la classe.</p>'}
+        </div>
+        <button type="button" class="student-save-btn" data-action="save-student-next">Enregistrer &amp; Élève suivant →</button>
+        <div class="student-card__progress" data-student-progress></div>
+      </div>`;
+    updateStudentCardSummary();
+    updateStudentCardProgress();
+  }
+
+  function setNotesMode(mode) {
+    const nextMode = mode === 'table' ? 'table' : (mode === 'subject' ? 'subject' : 'student');
+    if (notesMode === 'student' && nextMode !== 'student') {
+      // Une seule copie des notes à la fois : la carte est retirée du DOM pour
+      // qu'une ancienne valeur ne masque jamais la saisie du tableau général.
+      syncStudentCardToCopies();
+      const previousPanel = viewContainer.querySelector('#notesStudentPanel');
+      if (previousPanel) previousPanel.innerHTML = '';
+    }
+    notesMode = nextMode;
+    viewContainer.querySelectorAll('[data-notes-mode]').forEach(button => {
+      const on = button.dataset.notesMode === notesMode;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const panels = {
+      student: viewContainer.querySelector('#notesStudentPanel'),
+      subject: viewContainer.querySelector('#notesSubjectPanel'),
+      table: viewContainer.querySelector('#notesTablePanel')
+    };
+    Object.keys(panels).forEach(key => {
+      if (panels[key]) panels[key].style.display = key === notesMode ? '' : 'none';
+    });
+    if (notesMode === 'student') renderStudentCard(studentCardIndex);
+    refreshNotesProgress();
+  }
+
+  function moveStudentCard(step) {
+    const list = currentCardStudents();
+    if (!list.length) return;
+    syncStudentCardToCopies();
+    const target = Math.max(0, Math.min(studentCardIndex + step, list.length - 1));
+    if (target === studentCardIndex) return;
+    recomputeAverages();
+    refreshNotesDirtyState();
+    renderStudentCard(target);
+    refreshNotesProgress();
+  }
+
+  /** Enregistre les notes de l'élève affiché puis passe à l'élève suivant. */
+  async function saveStudentCardAndNext() {
+    const student = currentCardStudents()[studentCardIndex];
+    if (!student) return;
+    if (isSaving) return;
+    if (blockLockedYear('les notes')) return;
+    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const button = viewContainer.querySelector('[data-action="save-student-next"]');
+    const cardInputs = Array.from(viewContainer.querySelectorAll(`.student-subject-input[data-student="${student.id}"]`));
+
+    for (const input of cardInputs) {
+      if (String(input.value).trim() === '') continue;
+      if (!gradeWithinScale(input.value, input.dataset.maxScale)) {
+        gradeToast(`⛔ Saisie refusée : la note de ${input.dataset.subjectName || 'Matière'} doit être comprise entre 0 et ${gradeMaxScale(input.dataset.maxScale)} !`, true);
+        input.focus();
+        return;
+      }
+    }
+
+    const entries = [];
+    cardInputs.forEach(input => {
+      const raw = String(input.value == null ? '' : input.value).trim();
+      if (raw === '') return;
+      const sub = (currentSubjects || []).find(s => String(s.id) === String(input.dataset.subject));
+      entries.push({
+        eleveId: student.id,
+        matiereId: input.dataset.subject,
+        note: parseFloat(raw.replace(',', '.')),
+        bareme: sub ? sub.max : input.dataset.maxScale,
+        subjectName: sub ? sub.name : (input.dataset.subjectName || 'Matière')
+      });
+    });
+
+    syncStudentCardToCopies();
+    if (!entries.length) {
+      gradeToast('Aucune note à enregistrer pour cet élève.');
+      moveStudentCard(1);
+      return;
+    }
+
+    isSaving = true;
+    if (button) { button.disabled = true; button.textContent = 'Enregistrement…'; }
+    try {
+      // La matière doit exister dans Supabase avant la note (même règle que
+      // l'enregistrement global). L'identifiant local est remplacé par l'UUID.
+      try {
+        await ensureSubjectsPersistedForEntries(entries, term, '.student-subject-input', editedNotesKeys);
+      } catch (subjectError) {
+        gradeErrorBanner(subjectError);
+        return;
+      }
+      const result = await saveNotesBatch(entries, {
+        classeId: currentClass ? currentClass.id : null,
+        trimestre: term
+      });
+      if (result && result.ok) {
+        applySavedNotesToInputs(entries, term);
+        clearGradeDraft(notesDraftKeyFor(term));
+        showNotesDraftBanner(0);
+        const saved = result.saved || entries.length;
+        gradeToast(`✅ ${saved} note(s) enregistrée(s) pour ${student.full_name || 'cet élève'}.`);
+        moveStudentCard(1);
+      } else {
+        const message = result && result.error ? (result.error.message || String(result.error)) : 'Échec de l’enregistrement';
+        gradeErrorBanner(message);
+      }
+    } catch (error) {
+      gradeErrorBanner(error);
+    } finally {
+      isSaving = false;
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'Enregistrer & Élève suivant →';
+      }
+      refreshNotesDirtyState();
+      refreshNotesProgress();
+    }
+  }
+
   async function renderNotes() {
     const cls = await getMyClass();
     if (!cls) {
@@ -916,6 +1164,12 @@ export function setupTitulaire(container, state, render, supabase) {
           <h3 style="margin:0">Cahier de notes — ${esc(formatClassName(cls))}</h3>
           <span class="year-term-badge term-${activeTerm}" data-active-term>${termLabel(activeTerm)}</span>
         </div>
+        <div class="notes-mode-bar no-print" role="tablist" aria-label="Mode de saisie des notes">
+          <button type="button" class="notes-mode-btn active" role="tab" aria-selected="true" data-notes-mode="student">👤 Saisie par élève</button>
+          <button type="button" class="notes-mode-btn" role="tab" aria-selected="false" data-notes-mode="subject">Par matière</button>
+          <button type="button" class="notes-mode-btn" role="tab" aria-selected="false" data-notes-mode="table">Tableau général</button>
+        </div>
+        <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:180px">
             <label>Trimestre</label>
@@ -938,6 +1192,8 @@ export function setupTitulaire(container, state, render, supabase) {
           <button class="btn secondary" data-action="preview-notes-ranked" style="margin-bottom:2px">🏆 Cahier classé (1er → dernier)</button>
         </div>
 
+        <div id="notesStudentPanel" style="display:none"></div>
+        <div id="notesSubjectPanel" style="display:none">
         <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — <span id="entrySubjectLabel">${esc(initialSubject ? initialSubject.name + ' (/ ' + initialSubject.max + ')' : '')}</span></h4>
         <div class="no-print sticky-grade-toolbar" style="position:sticky;top:8px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 10px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;box-shadow:0 2px 8px rgba(15,23,42,.08)">
           <div style="display:flex;gap:8px;align-items:center;flex:1 1 320px;max-width:520px;min-width:0">
@@ -953,7 +1209,6 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
         </div>
         <div id="gradeProgress" class="grade-progress no-print" aria-label="Progression des notes par matière"></div>
-        <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
         <div class="table-wrap">
           <table id="gradeEntryTable">
             <thead>
@@ -969,6 +1224,8 @@ export function setupTitulaire(container, state, render, supabase) {
           </table>
         </div>
 
+        </div>
+        <div id="notesTablePanel" style="display:none">
         <h4 style="margin:22px 0 6px;font-size:15px">📊 Tableau récapitulatif des notes</h4>
         <div class="table-wrap" style="margin-top:6px">
           <table>
@@ -1006,6 +1263,7 @@ export function setupTitulaire(container, state, render, supabase) {
             </tbody>
           </table>
         </div>
+        </div>
       </div>
     `;
 
@@ -1017,6 +1275,7 @@ export function setupTitulaire(container, state, render, supabase) {
       termSelect.addEventListener('change', async () => {
         setHeaderTerm(termSelect.value);
         await loadGradesIntoInputs(list, subjects, termSelect.value);
+        renderStudentCard(studentCardIndex);
         refreshNotesProgress();
       });
     }
@@ -1046,6 +1305,8 @@ export function setupTitulaire(container, state, render, supabase) {
     wireStudentSearch(viewContainer, '#notesSearchInput', '#gradeEntryBody [data-student-search-row], [data-student-row]', '#notesEmptyRow, #notesSummaryEmptyRow', null, 'Aucun élève ne correspond à la recherche.');
     wireNotesFilterPills();
     recomputeAverages();
+    studentCardIndex = 0;
+    setNotesMode('student');
   }
 
   function rebuildNotesSnapshot(allNotes, eleveKey, matKey, noteKey, termKey) {
@@ -1372,6 +1633,8 @@ export function setupTitulaire(container, state, render, supabase) {
     showNotesDraftBanner(restored);
     recomputeAverages();
     refreshNotesDirtyState();
+    // La carte « Saisie par élève » relit les valeurs fraîchement chargées.
+    if (viewContainer.querySelector('#notesStudentPanel')) renderStudentCard(studentCardIndex);
   }
 
   function normalizeSearchText(value) {
@@ -6375,6 +6638,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'move-matiere-down') moveMatiere(btn, 1);
     else if (action === 'go-matieres') renderSubView('matieres');
     else if (action === 'save-all-notes') saveAllNotes();
+    else if (action === 'save-student-next') saveStudentCardAndNext();
+    else if (action === 'student-card-prev') moveStudentCard(-1);
+    else if (action === 'student-card-next') moveStudentCard(1);
     else if (action === 'preview-notes') {
       const doc = await buildCahierNotesDocument();
       if (doc) openPreview({
@@ -6661,6 +6927,18 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const input = e.target;
     if (!input || !input.matches || !input.matches('.grade-input')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Carte « Saisie par élève » : Entrée / « Next » passe à la matière
+    // suivante du même élève, puis enregistre et va à l'élève suivant.
+    if (input.matches('.student-subject-input')) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const cards = Array.from(viewContainer.querySelectorAll('.student-subject-input'));
+        const next = cards[cards.indexOf(input) + 1];
+        if (next) focusGradeInput(next);
+        else saveStudentCardAndNext();
+      }
+      return;
+    }
     if (e.key === 'Tab') {
       const cells = orderedGradeCells();
       const key = gradeCellKey(input);
@@ -6687,6 +6965,25 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (e.key === 'ArrowLeft') {
       if (caretAtEdge(input, 'start') && moveGradeFocusHorizontal(input, -1)) e.preventDefault();
     }
+  });
+
+  viewContainer.addEventListener('click', (e) => {
+    const modeButton = e.target.closest && e.target.closest('[data-notes-mode]');
+    if (modeButton) setNotesMode(modeButton.dataset.notesMode);
+  });
+
+  viewContainer.addEventListener('input', (e) => {
+    const input = e.target;
+    if (!input || !input.matches || !input.matches('.student-subject-input')) return;
+    updateStudentCardSummary();
+    updateStudentCardProgress();
+  });
+
+  viewContainer.addEventListener('change', (e) => {
+    const select = e.target;
+    if (!select || !select.matches || !select.matches('[data-student-jump]')) return;
+    syncStudentCardToCopies();
+    renderStudentCard(parseInt(select.value, 10) || 0);
   });
 
   viewContainer.addEventListener('change', (e) => {

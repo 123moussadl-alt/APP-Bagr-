@@ -1259,7 +1259,7 @@ export function setupEncadreur(container, state, render, supabase) {
             </div>
           </div>
           ${kpiCardsHTML([
-            { icon: '👥', label: 'Élèves', value: students.length, tone: 'green' },
+            { icon: '👥', label: 'Élèves', value: students.length, tone: 'green', color: '#15803d' },
             { icon: '📚', label: 'Classes', value: classes.length, tone: 'sky' },
             { icon: '🧑‍🏫', label: 'Titulaires', value: titulaires.length, tone: 'green' },
             { icon: '🏫', label: 'Écoles suivies', value: encadreurSchools.length, tone: 'sky' }

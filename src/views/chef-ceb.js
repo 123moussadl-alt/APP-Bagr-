@@ -275,8 +275,8 @@ export function setupChefCEB(container, state, render, supabase) {
       const directorStampSVG = directorContext?.stampHTML || '';
       currentFiche = { schoolName, cls, students, subjects, notes, term, pai, teachers, effectifs };
       target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="fiche-excel">📥 Exporter en Excel</button><button class="btn secondary" data-action="fiche-print">📄 Exporter en PDF</button><button class="btn secondary" data-action="fiche-share-pdf">📤 Partager le PDF</button></div>${kpiCardsHTML([
-        { icon: '👥', label: 'Effectif', value: students.length, tone: 'green' },
-        { icon: '👧', label: 'Filles', value: students.filter(s => String(s.gender || '').toUpperCase().startsWith('F')).length, tone: 'sky' },
+        { icon: '👥', label: 'Effectif', value: students.length, tone: 'green', color: '#15803d' },
+        { icon: '👧', label: 'Filles', value: students.filter(s => String(s.gender || '').toUpperCase().startsWith('F')).length, tone: 'sky', color: '#dc2626' },
         { icon: '📚', label: 'Matières', value: subjects.length, tone: 'green' },
         { icon: '🏫', label: 'École', value: esc(schoolName), tone: 'sky' }
       ])}${renderEffectifsToolbarHTML({ effectifs, term, pai, subjects })}<div class="fiche-synthese-preview"><div id="syntheseSheet" class="fiche-synthese-a4">${renderBilanTrimestrielHTML({ schoolName, cls, students, subjects, notes, term, pai, teacherNames: teachers.map(p => p.full_name), teacherSigners: teachers, conseilByClass, visaDirecteur: visa, visaDirecteurSignatureUrl: directorContext?.signatureUrl || (director ? signatureUrlForProfile(director) : ''), directorStampSVG, directorName: director ? director.full_name : '', effectifs, editable: false, activeSchoolYear: scope.year, attendanceRate })}</div></div>`;

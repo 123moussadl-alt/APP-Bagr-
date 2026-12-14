@@ -3522,10 +3522,10 @@ const synScopeKey = 'dir';
         <h3>${esc((school && school.name) || 'École')}</h3>
         <p>CEB : ${esc((school && school.ceb) || 'BAGRÉ')}</p>
         ${kpiCardsHTML([
-          { icon: '👥', label: 'Effectif', value: studentList.length, tone: 'green' },
+          { icon: '👥', label: 'Effectif', value: studentList.length, tone: 'green', color: '#15803d' },
           { icon: '📚', label: 'Classes', value: classes.length, tone: 'sky' },
           { icon: '🧑‍🏫', label: 'Titulaires', value: (titulaires || []).length, tone: 'green' },
-          { icon: '👧', label: 'Filles', value: girls, hint: `${boys} garçons`, tone: 'sky' }
+          { icon: '👧', label: 'Filles', value: girls, hint: `${boys} garçons`, tone: 'sky', color: '#dc2626' }
         ])}
         ${data.error ? `<p style="color:#b91c1c;margin:8px 0 0">${esc(data.error)}</p>` : ''}
       </div>

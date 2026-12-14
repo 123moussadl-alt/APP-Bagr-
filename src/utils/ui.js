@@ -13,7 +13,10 @@ export function kpiCardsHTML(items) {
   return `<div class="kpi-grid" data-kpi-grid>${list.map(item => {
     const tone = item.tone === 'sky' ? 'is-sky' : 'is-green';
     const hint = item.hint ? `<span class="kpi-card__hint">${item.hint}</span>` : '';
-    return `<div class="kpi-card ${tone}"><span class="kpi-card__label">${item.icon ? `${item.icon} ` : ''}${item.label}</span><strong class="kpi-card__value">${item.value}</strong>${hint}</div>`;
+    // Couleur officielle de la valeur : vert = effectif total, noir = garçons,
+    // rouge = filles. Sans `color`, la valeur garde sa couleur habituelle.
+    const valueStyle = item.color ? ` style="color:${item.color}"` : '';
+    return `<div class="kpi-card ${tone}"><span class="kpi-card__label">${item.icon ? `${item.icon} ` : ''}${item.label}</span><strong class="kpi-card__value"${valueStyle}>${item.value}</strong>${hint}</div>`;
   }).join('')}</div>`;
 }
 
@@ -31,25 +34,9 @@ export function guideBannerHTML({ key, text }) {
  */
 export function mountQuickActions(roleMain, items) {
   if (!roleMain || !Array.isArray(items) || !items.length) return;
-  // La barre mobile existante (bas d'écran) sert déjà d'accès rapide :
-  // on ne crée jamais une deuxième navigation sur téléphone.
-  const layout = roleMain.closest('.role-layout');
-  if (layout && layout.querySelector('.mobile-primary-nav')) return;
-  if (roleMain.querySelector('[data-quick-actions]')) return;
-  const bar = document.createElement('div');
-  bar.className = 'quick-actions no-print';
-  bar.setAttribute('data-quick-actions', '1');
-  bar.setAttribute('aria-label', 'Accès rapide');
-  bar.innerHTML = items
-    .map(item => `<button type="button" class="quick-action" data-quick-view="${item.view}">${item.label}</button>`)
-    .join('');
-  roleMain.insertBefore(bar, roleMain.firstChild);
-  bar.addEventListener('click', event => {
-    const button = event.target.closest('[data-quick-view]');
-    if (!button) return;
-    const navItem = document.querySelector(`.role-nav .nav-item[data-view="${button.dataset.quickView}"]`);
-    if (navItem) navItem.click();
-  });
+  // Aucune barre d'accès rapide en doublon : la navigation passe par le menu
+  // principal (tiroir mobile). Les écrans restent ainsi dégagés.
+  roleMain.querySelectorAll('[data-quick-actions]').forEach(bar => bar.remove());
 }
 
 /** Installe une seule fois les garde-fous anti-doublon et le fermeture des conseils. */
