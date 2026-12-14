@@ -3735,3 +3735,53 @@ body {
   .table-wrap { border-radius: 12px; }
   .role-main .card { padding: 14px; }
 }
+
+/* LOGO OFFICIEL — remplace l'ancien drapeau du Burkina Faso */
+.app-topbar-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.auth-logo {
+  display: block;
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+  object-fit: cover;
+  box-shadow: 0 6px 16px rgba(4, 120, 87, 0.22);
+}
+.landing-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* Guide d'installation PWA (navigateur sans beforeinstallprompt) */
+.install-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(15, 23, 42, 0.55);
+}
+.install-guide-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 20px;
+  border-radius: 16px;
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+}
+.install-guide-card h3 { margin: 0 0 8px; font-size: 17px; color: #047857; }
+.install-guide-card p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.5; color: #334155; }
+.install-guide-card ol { margin: 0 0 14px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: #0f172a; }
+.install-guide-card li { margin-bottom: 8px; }

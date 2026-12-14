@@ -12,11 +12,7 @@ export function renderLogin({ adminAccess = false } = {}) {
       <div class="auth-card auth-card--welcome">
         <div class="auth-header">
           <div class="auth-welcome-badge">🌿 Plateforme éducative de la CEB de Bagré</div>
-          <div class="auth-flag">
-            <div class="flag-stripe red"></div>
-            <div class="flag-stripe green"></div>
-            <div class="flag-star">★</div>
-          </div>
+          <img src="/logo.png" alt="Logo" class="auth-logo" />
           <h1>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : `${greeting} sur Educ'CEB Bagré`}</h1>
           <p class="auth-welcome-sub">${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : "Un espace chaleureux, simple et sécurisé pour accompagner les éducateurs de la Circonscription d'Éducation de Base de Bagré."}</p>
           <p class="auth-welcome-quote">« La rigueur pédagogique et l’innovation numérique au cœur de chaque classe. »</p>
@@ -43,6 +39,8 @@ export function renderLogin({ adminAccess = false } = {}) {
             `}
           <button type="submit" class="btn-primary">${adminAccess ? 'Accéder au panneau Admin' : 'Se connecter'}</button>
         </form>
+
+        <button type="button" class="btn-install" data-install-app>📲 Installer l'application</button>
 
         ${adminAccess
           ? '<p class="auth-footer"><a class="auth-link" href="/">Retour à la connexion</a></p>'
@@ -73,12 +71,13 @@ export function renderLanding() {
     <div class="landing-page">
       <header class="landing-header">
         <div class="landing-brand">
-          <span class="landing-logo">🎓</span>
+          <img src="/logo.png" alt="Logo" class="landing-logo" />
           <strong>Educ'CEB Bagré</strong>
         </div>
         <div class="landing-actions">
           <button type="button" class="btn landing-btn" data-action="go-login">🔐 Se connecter</button>
           <button type="button" class="btn landing-btn secondary" data-action="go-register">✨ Créer un compte</button>
+          <button type="button" class="btn-install" data-install-app>📲 Installer l'application</button>
         </div>
       </header>
 
@@ -154,11 +153,7 @@ export function renderForgotPassword({ prefillIdentifiant = '' } = {}) {
     <div class="auth-container">
       <div class="auth-card">
         <div class="auth-header">
-          <div class="auth-flag">
-            <div class="flag-stripe red"></div>
-            <div class="flag-stripe green"></div>
-            <div class="flag-star">★</div>
-          </div>
+          <img src="/logo.png" alt="Logo" class="auth-logo" />
           <h1>Mot de passe oublié</h1>
           <p>Vérifiez votre identité pour réinitialiser votre mot de passe.</p>
         </div>

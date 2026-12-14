@@ -248,6 +248,20 @@ function getRoleLabel(container) {
   return brand ? brand.textContent.trim() : 'Espace';
 }
 
+/** Logo officiel dans la barre supérieure collante (une seule fois). */
+function ensureTopbarLogo(topbar) {
+  if (!topbar || topbar.querySelector('.app-topbar-logo')) return;
+  const img = document.createElement('img');
+  img.src = '/logo.png';
+  img.alt = 'Logo';
+  img.className = 'app-topbar-logo';
+  img.width = 34;
+  img.height = 34;
+  const menuBtn = topbar.querySelector('[data-action="toggle-drawer"]');
+  if (menuBtn && menuBtn.parentElement === topbar) topbar.insertBefore(img, menuBtn.nextSibling);
+  else topbar.insertBefore(img, topbar.firstChild);
+}
+
 export function enhanceRoleShell(container, options = {}) {
   if (!container) return;
   const layout = container.querySelector('.role-layout') || container;
@@ -255,6 +269,7 @@ export function enhanceRoleShell(container, options = {}) {
     const existingItems = Array.from(container.querySelectorAll('.role-nav .nav-item[data-view]'));
     syncDrawerActive(container);
     ensureRetourButton(container);
+    ensureTopbarLogo(container.querySelector('.role-topbar'));
     return;
   }
   layout.dataset.shellEnhanced = 'true';
@@ -277,6 +292,7 @@ export function enhanceRoleShell(container, options = {}) {
     // Insert as first child of topbar
     topbar.insertBefore(menuBtn, topbar.firstChild);
   }
+  ensureTopbarLogo(topbar);
 
   const sourceItems = nav ? Array.from(nav.querySelectorAll('.nav-item[data-view]')) : Array.from(container.querySelectorAll('[data-admin-tab]'));
   const hasNav = sourceItems.length > 0;

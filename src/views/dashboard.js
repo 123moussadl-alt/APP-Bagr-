@@ -21,6 +21,7 @@ export function renderDashboard(state, render) {
     <div class="dashboard">
       <div class="topbar">
         <div class="topbar-brand">
+          <img src="/logo.png" alt="Logo" class="app-topbar-logo" style="width:34px;height:34px;border-radius:9px;object-fit:cover;flex-shrink:0" />
           <strong>Educ'CEB Bagré</strong>
           <span>${fullName} — ${label}</span>
         </div>

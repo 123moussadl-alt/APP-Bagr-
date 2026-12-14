@@ -21,6 +21,7 @@ import {
 import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
+import { initPwaInstall } from './utils/pwaInstall.js';
 import { mountWelcomeHero } from './utils/welcome.js';
 import {
   DEACTIVATION_MESSAGE,
@@ -31,6 +32,8 @@ import {
   markLocalAccountDeactivated,
   normalizePhone
 } from './utils/account-status.js';
+
+initPwaInstall();
 
 const viewModules = {
   login: () => import('./views/login.js'),
