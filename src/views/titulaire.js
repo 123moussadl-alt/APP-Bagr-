@@ -4518,6 +4518,127 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     await renderEvalPanel();
   }
 
+  /* ------------------------------------------------------------------
+   * Évaluer une classe — mêmes 3 modes mobiles que « Ma Classe » :
+   * Saisie par élève (carte), Par matière, Tableau général.
+   * Les matières sont celles configurées par le titulaire : cet espace
+   * d'évaluation ne permet jamais d'en ajouter.
+   * ------------------------------------------------------------------ */
+  let evalMode = 'student';
+  let evalCardIndex = 0;
+
+  /** Case de note existante pour un élève et une matière (source de vérité). */
+  function findEvalInput(studentId, subjectId) {
+    return viewContainer.querySelector(`#evalTablePanel [data-eval-student-row="${studentId}"] .eval-grade-input[data-subject="${subjectId}"]`)
+      || viewContainer.querySelector(`#evalSubjectTable .eval-grade-input[data-student="${studentId}"][data-subject="${subjectId}"]`)
+      || viewContainer.querySelector(`.eval-grade-input[data-student="${studentId}"][data-subject="${subjectId}"]`);
+  }
+
+  /** Total, barème cumulé et moyenne /10 d'un élève évalué. */
+  function evalStudentTotals(studentId) {
+    const subjects = Array.isArray(evalSubjects) ? evalSubjects : [];
+    let points = 0;
+    let max = 0;
+    let graded = 0;
+    subjects.forEach(sub => {
+      const input = findEvalInput(studentId, sub.id);
+      const raw = input ? String(input.value == null ? '' : input.value).trim() : '';
+      const subMax = Number(gradeMaxScale(sub.max)) || 10;
+      max += subMax;
+      const num = parseFloat(raw.replace(',', '.'));
+      if (raw !== '' && Number.isFinite(num)) {
+        points += num;
+        graded += 1;
+      }
+    });
+    return { points, max, graded, avg: max > 0 ? (points / max) * 10 : 0 };
+  }
+
+  function evalCardNumber(value) {
+    const num = Number(value) || 0;
+    return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+  }
+
+  function updateEvalCardSummary() {
+    const pill = viewContainer.querySelector('[data-eval-summary]');
+    const student = evalStudents[evalCardIndex];
+    if (!pill || !student) return;
+    const totals = evalStudentTotals(student.id);
+    pill.textContent = `Total : ${evalCardNumber(totals.points)} / ${evalCardNumber(totals.max)} • Moyenne : ${totals.avg.toFixed(2)} / 10`;
+  }
+
+  function updateEvalCardProgress() {
+    const node = viewContainer.querySelector('[data-eval-progress]');
+    if (!node) return;
+    const done = evalStudents.filter(student => evalStudentTotals(student.id).graded > 0).length;
+    node.textContent = `Progression : ${done} / ${evalStudents.length} élèves saisis`;
+  }
+
+  /** Recopie les notes de la carte dans les deux autres modes (même note). */
+  function syncEvalCardToCopies() {
+    viewContainer.querySelectorAll('#evalStudentPanel .student-subject-input').forEach(cardInput => {
+      const studentId = cardInput.dataset.student;
+      const subjectId = cardInput.dataset.subject;
+      if (!studentId || !subjectId) return;
+      viewContainer
+        .querySelectorAll(`.eval-grade-input[data-student="${studentId}"][data-subject="${subjectId}"]:not(.student-subject-input)`)
+        .forEach(other => { if (other.value !== cardInput.value) other.value = cardInput.value; });
+    });
+  }
+
+  function renderEvalStudentCard(index = evalCardIndex) {
+    const panel = viewContainer.querySelector('#evalStudentPanel');
+    if (!panel) return;
+    const list = Array.isArray(evalStudents) ? evalStudents : [];
+    if (!list.length) {
+      panel.innerHTML = '<div class="student-card"><p style="margin:0;color:#64748b">Aucun élève dans cette classe.</p></div>';
+      return;
+    }
+    const total = list.length;
+    const position = Math.max(0, Math.min(Number(index) || 0, total - 1));
+    evalCardIndex = position;
+    const student = list[position];
+    const subjects = Array.isArray(evalSubjects) ? evalSubjects : [];
+    const isGirl = isFemaleStudent(student);
+    const fullName = student.full_name || `${student.nom || ''} ${student.prenom || ''}`.trim();
+
+    const subjectRows = subjects.map((sub, i) => {
+      const source = findEvalInput(student.id, sub.id);
+      const value = source ? String(source.value == null ? '' : source.value) : '';
+      const maxScale = gradeMaxScale(sub.max);
+      return `<div class="student-subject-row">
+        <span>${i + 1}. ${esc(sub.name)}<small>Note sur /${esc(maxScale)}</small></span>
+        <input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="${esc(value)}" class="eval-grade-input student-subject-input" data-student="${esc(student.id)}" data-subject="${esc(sub.id)}"${isGirl ? ' style="color:#dc2626"' : ''}>
+      </div>`;
+    }).join('');
+
+    panel.innerHTML = `
+      <div class="student-card">
+        <div class="student-card__nav">
+          <button type="button" class="btn secondary student-card__navbtn" data-eval-action="card-prev"${position === 0 ? ' disabled' : ''}>‹ Précédent</button>
+          <span class="student-card__pill">Élève ${position + 1} / ${total}</span>
+          <button type="button" class="btn secondary student-card__navbtn" data-eval-action="card-next"${position === total - 1 ? ' disabled' : ''}>Suivant ›</button>
+        </div>
+        <div class="student-card__head">
+          <div class="student-card__identity">
+            <strong class="student-card__name">${esc(fullName)}</strong>
+            <span class="student-card__gender ${isGirl ? 'is-f' : 'is-m'}">${isGirl ? 'F' : 'M'}</span>
+          </div>
+          <select class="student-card__select" data-eval-student-jump aria-label="Choisir un élève">
+            ${list.map((s, i) => `<option value="${i}"${i === position ? ' selected' : ''}>${i + 1}. ${esc(s.full_name || '')}</option>`).join('')}
+          </select>
+          <span class="student-card__summary" data-eval-summary>Total : 0 / 0 • Moyenne : 0.00 / 10</span>
+        </div>
+        <div class="student-card__subjects">
+          ${subjectRows || '<p style="margin:0;color:#64748b">Aucune matière configurée pour cette classe.</p>'}
+        </div>
+        <button type="button" class="student-save-btn" data-eval-action="save-next">Enregistrer &amp; Élève suivant →</button>
+        <div class="student-card__progress" data-eval-progress></div>
+      </div>`;
+    updateEvalCardSummary();
+    updateEvalCardProgress();
+  }
+
   async function renderEvalPanel() {
     const panel = viewContainer.querySelector('#evalPanel');
     if (!panel) return;
@@ -4532,19 +4653,19 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const term = evalTerm || 1;
     const maxScale = gradeMaxScale(subject && subject.max);
     const rows = evalStudents;
+    const subjects = Array.isArray(evalSubjects) ? evalSubjects : [];
     panel.innerHTML = `
       <div class="card" style="margin-top:16px">
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <h3 style="margin:0;flex:1">Saisie des notes — ${esc(formatClassName(evalClass))}</h3>
-          <button class="btn" data-action="eval-save-notes" id="evalSaveNotesBtn" style="margin-bottom:2px">💾 Enregistrer les notes</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 style="margin:0">Évaluer — ${esc(formatClassName(evalClass))}</h3>
+          <span class="year-term-badge term-${term}" data-active-term>${termLabel(term)}</span>
         </div>
-        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
-          <div class="form-group" style="margin:0;min-width:220px">
-            <label>Matière</label>
-            <select id="evalSubjectSelect">
-              ${evalSubjects.map(s => `<option value="${esc(s.id)}" ${subject && String(s.id) === String(evalSubjectId) ? 'selected' : ''}>${esc(s.name)} (/${esc(s.max)})</option>`).join('') || '<option value="">Aucune matière</option>'}
-            </select>
-          </div>
+        <div class="notes-mode-bar no-print" role="tablist" aria-label="Mode de saisie des notes">
+          <button type="button" class="notes-mode-btn" role="tab" aria-selected="false" data-eval-mode="student">👤 Saisie par élève</button>
+          <button type="button" class="notes-mode-btn" role="tab" aria-selected="false" data-eval-mode="subject">Par matière</button>
+          <button type="button" class="notes-mode-btn" role="tab" aria-selected="false" data-eval-mode="table">Tableau général</button>
+        </div>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:160px">
             <label>Trimestre</label>
             <select id="evalTermSelect">
@@ -4553,66 +4674,231 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
               <option value="3" ${term === 3 ? 'selected' : ''}>3e Trimestre (T3)</option>
             </select>
           </div>
+          <div class="form-group" style="margin:0;min-width:220px">
+            <label>Matière (saisie rapide)</label>
+            <select id="evalSubjectSelect">
+              ${subjects.map(s => `<option value="${esc(s.id)}" ${subject && String(s.id) === String(evalSubjectId) ? 'selected' : ''}>${esc(s.name)} (/${esc(s.max)})</option>`).join('') || '<option value="">Aucune matière</option>'}
+            </select>
+          </div>
+          <button class="btn" data-action="eval-save-notes" id="evalSaveNotesBtn" style="margin-bottom:2px">💾 Enregistrer les notes</button>
         </div>
-        <form id="evalSubjectForm" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
-          <div class="form-group" style="margin:0;min-width:180px">
-            <label for="evalSubjectName">Ajouter une matière</label>
-            <input id="evalSubjectName" type="text" required placeholder="Nom de la matière">
-          </div>
-          <div class="form-group" style="margin:0;width:105px">
-            <label for="evalSubjectMax">Barème</label>
-            <input id="evalSubjectMax" type="number" min="1" step="0.5" value="10" required>
-          </div>
-          <div class="form-group" style="margin:0;width:105px">
-            <label for="evalSubjectCoef">Coefficient</label>
-            <input id="evalSubjectCoef" type="number" min="0.5" step="0.5" value="1">
-          </div>
-          <button type="submit" class="btn secondary">＋ Ajouter matière</button>
-        </form>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button type="button" class="btn secondary" data-action="eval-cahier-preview">📄 Cahier de notes</button>
           <button type="button" class="btn secondary" data-action="eval-cahier-excel">📥 Exporter en Excel</button>
           <button type="button" class="btn secondary" data-action="eval-cahier-ranked">🏆 Cahier classé (1er → dernier)</button>
           <button type="button" class="btn secondary" data-action="eval-bulletins-preview">📄 Bulletins trimestriels</button>
         </div>
-        <div class="table-wrap" style="margin-top:12px">
-          <table id="evalGradeTable">
-            <thead>
-              <tr>
-                <th>N°</th>
-                <th>Élève</th>
-                <th>Sexe</th>
-                <th>${subject ? esc(subject.name) + ` <span style="font-weight:400;color:#64748b">(/${maxScale})</span>` : 'Note'}</th>
-                <th>Note /${maxScale}</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.map((s, i) => `
-                <tr data-eval-row="${esc(s.id)}">
-                  <td>${i + 1}</td>
-                  <td>${isFemaleStudent(s) ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
-                  <td>${s.gender === 'M' ? 'M' : 'F'}</td>
-                  <td><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
-                  <td class="moyenne-cell">—</td>
+        <div id="evalStudentPanel"></div>
+        <div id="evalSubjectPanel" style="display:none">
+          <h4 style="margin:18px 0 6px;font-size:15px">✍️ Saisie rapide — ${subject ? esc(subject.name) + ' (/ ' + esc(subject.max) + ')' : 'Aucune matière'}</h4>
+          <div class="table-wrap" style="margin-top:6px">
+            <table id="evalSubjectTable">
+              <thead>
+                <tr>
+                  <th>N°</th>
+                  <th>Élève</th>
+                  <th>Sexe</th>
+                  <th>${subject ? esc(subject.name) + ` <span style="font-weight:400;color:#64748b">(/${maxScale})</span>` : 'Note'}</th>
+                  <th>Note /${maxScale}</th>
                 </tr>
-              `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                ${rows.map((s, i) => `
+                  <tr data-eval-row="${esc(s.id)}">
+                    <td>${i + 1}</td>
+                    <td>${isFemaleStudent(s) ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
+                    <td>${s.gender === 'M' ? 'M' : 'F'}</td>
+                    <td><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(subject ? subject.name : 'Matière')}" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${subject ? esc(subject.id) : ''}" value=""${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>
+                    <td class="moyenne-cell">—</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="5">Aucun élève</td></tr>'}
+              </tbody>
+            </table>
+          </div>
         </div>
+        <div id="evalTablePanel" style="display:none">
+          <h4 style="margin:22px 0 6px;font-size:15px">📊 Tableau général des notes</h4>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>N°</th>
+                  <th>Élève</th>
+                  <th>Sexe</th>
+                  ${subjects.map(s => `<th>${esc(s.name)} <span style="font-weight:400;color:#64748b">(/${esc(s.max)})</span></th>`).join('')}
+                  <th style="color:#1d4ed8;background-color:#eff6ff;font-weight:700">Total</th>
+                  <th style="color:#15803d;background-color:#f0fdf4;font-weight:700">Moyenne /10</th>
+                  <th style="color:#7e22ce;background-color:#faf5ff;font-weight:700">Rang</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map((s, i) => `
+                  <tr data-eval-student-row="${esc(s.id)}">
+                    <td>${i + 1}</td>
+                    <td>${isFemaleStudent(s) ? `<strong style="color:#dc2626">${esc(s.full_name)}</strong>` : `<strong>${esc(s.full_name)}</strong>`}${s.status === 'A' ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
+                    <td>${s.gender === 'M' ? 'M' : 'F'}</td>
+                    ${subjects.map(sub => {
+                      const subMax = gradeMaxScale(sub.max);
+                      return `<td><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${subMax}" data-max-scale="${subMax}" data-subject-name="${esc(sub.name)}" value="" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>`;
+                    }).join('')}
+                    <td class="total-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700">—</td>
+                    <td class="moyenne-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700">—</td>
+                    <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700">—</td>
+                  </tr>
+                `).join('') || `<tr><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <p style="margin:12px 0 0;color:#64748b;font-size:13px">Les matières sont celles configurées par le titulaire de la classe. Vous ne pouvez pas en ajouter ici.</p>
       </div>
     `;
     await loadEvalGrades();
-    viewContainer.querySelector('#evalSubjectForm')?.addEventListener('submit', addEvalSubject);
+    wireEvalPanelEvents();
+    setEvalMode(evalMode);
   }
 
+  function wireEvalPanelEvents() {
+    const panel = viewContainer.querySelector('#evalPanel');
+    if (!panel || panel.dataset.evalWired === '1') return;
+    panel.dataset.evalWired = '1';
+    panel.addEventListener('click', event => {
+      const modeButton = event.target.closest && event.target.closest('[data-eval-mode]');
+      if (modeButton) { setEvalMode(modeButton.dataset.evalMode); return; }
+      const actionButton = event.target.closest && event.target.closest('[data-eval-action]');
+      if (!actionButton) return;
+      const action = actionButton.dataset.evalAction;
+      if (action === 'card-prev') moveEvalCard(-1);
+      else if (action === 'card-next') moveEvalCard(1);
+      else if (action === 'save-next') saveEvalCardAndNext();
+    });
+    panel.addEventListener('change', event => {
+      const select = event.target.closest && event.target.closest('[data-eval-student-jump]');
+      if (!select) return;
+      syncEvalCardToCopies();
+      renderEvalStudentCard(parseInt(select.value, 10) || 0);
+    });
+  }
+
+  function setEvalMode(mode) {
+    const nextMode = mode === 'table' ? 'table' : (mode === 'subject' ? 'subject' : 'student');
+    if (evalMode === 'student' && nextMode !== 'student') {
+      // La carte est retirée du DOM pour qu'une ancienne valeur ne masque
+      // jamais la saisie des deux autres modes.
+      syncEvalCardToCopies();
+      const previousPanel = viewContainer.querySelector('#evalStudentPanel');
+      if (previousPanel) previousPanel.innerHTML = '';
+    }
+    evalMode = nextMode;
+    viewContainer.querySelectorAll('[data-eval-mode]').forEach(button => {
+      const on = button.dataset.evalMode === evalMode;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const panels = {
+      student: viewContainer.querySelector('#evalStudentPanel'),
+      subject: viewContainer.querySelector('#evalSubjectPanel'),
+      table: viewContainer.querySelector('#evalTablePanel')
+    };
+    Object.keys(panels).forEach(key => {
+      if (panels[key]) panels[key].style.display = key === evalMode ? '' : 'none';
+    });
+    if (evalMode === 'student') renderEvalStudentCard(evalCardIndex);
+    refreshEvalDirtyState();
+  }
+
+  function moveEvalCard(step) {
+    const list = Array.isArray(evalStudents) ? evalStudents : [];
+    if (!list.length) return;
+    syncEvalCardToCopies();
+    const target = Math.max(0, Math.min(evalCardIndex + step, list.length - 1));
+    if (target === evalCardIndex) return;
+    recomputeEvalAverages();
+    refreshEvalDirtyState();
+    renderEvalStudentCard(target);
+  }
+
+  /** Enregistre les notes de l'élève affiché puis passe à l'élève suivant. */
+  async function saveEvalCardAndNext() {
+    const student = evalStudents[evalCardIndex];
+    if (!student) return;
+    if (isSaving) return;
+    if (blockLockedYear('les notes')) return;
+    const term = evalTerm || 1;
+    const button = viewContainer.querySelector('[data-eval-action="save-next"]');
+    const cardInputs = Array.from(viewContainer.querySelectorAll(`#evalStudentPanel .student-subject-input[data-student="${student.id}"]`));
+
+    for (const input of cardInputs) {
+      if (String(input.value).trim() === '') continue;
+      if (!gradeWithinScale(input.value, input.dataset.maxScale)) {
+        gradeToast(`⛔ Saisie refusée : la note de ${input.dataset.subjectName || 'Matière'} doit être comprise entre 0 et ${gradeMaxScale(input.dataset.maxScale)} !`, true);
+        input.focus();
+        return;
+      }
+    }
+
+    const entries = [];
+    cardInputs.forEach(input => {
+      const raw = String(input.value == null ? '' : input.value).trim();
+      if (raw === '') return;
+      const sub = (evalSubjects || []).find(s => String(s.id) === String(input.dataset.subject));
+      entries.push({
+        eleveId: student.id,
+        matiereId: input.dataset.subject,
+        note: parseFloat(raw.replace(',', '.')),
+        bareme: sub ? sub.max : input.dataset.maxScale,
+        subjectName: sub ? sub.name : (input.dataset.subjectName || 'Matière')
+      });
+    });
+
+    syncEvalCardToCopies();
+    if (!entries.length) {
+      gradeToast('Aucune note à enregistrer pour cet élève.');
+      moveEvalCard(1);
+      return;
+    }
+
+    isSaving = true;
+    if (button) { button.disabled = true; button.textContent = 'Enregistrement…'; }
+    try {
+      try {
+        await ensureSubjectsPersistedForEntries(entries, term, '.eval-grade-input', editedEvalKeys, evalClass);
+      } catch (subjectError) {
+        gradeErrorBanner(subjectError);
+        return;
+      }
+      const result = await saveNotesBatch(entries, { classeId: evalClass ? evalClass.id : null, trimestre: term });
+      if (result && result.ok) {
+        applySavedNotesToInputs(entries, term, '.eval-grade-input', editedEvalKeys);
+        const saved = result.saved || entries.length;
+        gradeToast(`✅ ${saved} note(s) enregistrée(s) pour ${student.full_name || 'cet élève'}.`);
+        recomputeEvalAverages();
+        moveEvalCard(1);
+      } else {
+        const message = result && result.error ? (result.error.message || String(result.error)) : 'Échec de l’enregistrement';
+        gradeErrorBanner(message);
+      }
+    } catch (error) {
+      gradeErrorBanner(error);
+    } finally {
+      isSaving = false;
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'Enregistrer & Élève suivant →';
+      }
+      refreshEvalDirtyState();
+    }
+  }
   function evalPendingUpdates() {
-    return Array.from(viewContainer.querySelectorAll('.eval-grade-input'))
-      .filter(input => input.value !== '')
-      .map(input => ({
-        studentId: input.dataset.student,
-        subjectId: input.dataset.subject,
-        value: input.value
-      }));
+    const map = new Map();
+    viewContainer.querySelectorAll('.eval-grade-input').forEach(input => {
+      if (input.value === '') return;
+      const key = gradeSnapshotKey(input.dataset.student, input.dataset.subject, evalTerm || 1);
+      if (!map.has(key)) {
+        map.set(key, { studentId: input.dataset.student, subjectId: input.dataset.subject, value: input.value });
+      }
+    });
+    return Array.from(map.values());
   }
 
   async function openEvalCahier(exportExcel = false, ranked = false) {
@@ -4683,70 +4969,62 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     });
   }
 
-  async function addEvalSubject(event) {
-    event.preventDefault();
-    if (!evalClass) return;
-    const name = (viewContainer.querySelector('#evalSubjectName')?.value || '').trim();
-    const max = Number(viewContainer.querySelector('#evalSubjectMax')?.value) || 10;
-    const coefficient = Number(viewContainer.querySelector('#evalSubjectCoef')?.value) || 1;
-    if (!name) return;
-    // Réutilise une matière existante de la classe (même nom normalisé) afin
-    // que les co-titulaires saisissent les notes sur le même subject_id.
-    let existingSubject = null;
-    try {
-      existingSubject = await findClassSubjectByName(evalClass.id, name);
-    } catch (error) {
-      alert(`Impossible de vérifier les matières existantes : ${error && error.message ? error.message : String(error)}`);
-      return;
-    }
-    if (existingSubject) {
-      const shared = {
-        id: existingSubject.id,
-        name: existingSubject.nom,
-        max: existingSubject.bareme,
-        coef: existingSubject.coefficient != null ? existingSubject.coefficient : 1
-      };
-      if (!evalSubjects.some(subject => String(subject.id) === String(shared.id))) {
-        evalSubjects = [...evalSubjects, shared];
-      }
-      evalSubjectId = shared.id;
-      try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
-      await renderEvalPanel();
-      return;
-    }
-    const { data, error } = await supabase.from('matieres').insert({
-      class_id: evalClass.id,
-      ecole_id: evalClass.school_id || null,
-      nom: name,
-      bareme: max,
-      coefficient
-    }).select('*').single();
-    if (error) {
-      alert(`Impossible d'ajouter la matière : ${error.message}`);
-      return;
-    }
-    invalidateTable('matieres');
-    evalSubjects = [...evalSubjects, {
-      id: data.id,
-      name: data.nom,
-      max: data.bareme,
-      coef: data.coefficient != null ? data.coefficient : 1
-    }];
-    evalSubjectId = data.id;
-    await renderEvalPanel();
-  }
-
   function recomputeEvalAverages() {
     const subject = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId)) || null;
-    const max = subject ? (parseFloat(subject.max) || 10) : 10;
-    viewContainer.querySelectorAll('#evalGradeTable [data-eval-row]').forEach(row => {
-      const inp = row.querySelector('.eval-grade-input');
+    const subjectMax = subject ? gradeMaxScale(subject.max) : 10;
+    viewContainer.querySelectorAll('#evalSubjectTable [data-eval-row]').forEach(row => {
+      const input = row.querySelector('.eval-grade-input');
       const cell = row.querySelector('.moyenne-cell');
       if (!cell) return;
-      if (!inp || inp.value === '' || inp.value == null) { cell.textContent = '—'; return; }
-      const num = parseFloat(inp.value);
-      if (isNaN(num)) { cell.textContent = '—'; return; }
-      cell.textContent = ((num / max) * 10).toFixed(2);
+      const raw = input ? String(input.value == null ? '' : input.value).trim() : '';
+      const num = parseFloat(raw.replace(',', '.'));
+      cell.textContent = raw !== '' && Number.isFinite(num) ? ((num / subjectMax) * 10).toFixed(2) : '—';
+    });
+
+    const generalRows = Array.from(viewContainer.querySelectorAll('[data-eval-student-row]'));
+    if (!generalRows.length) return;
+    const subjects = Array.isArray(evalSubjects) ? evalSubjects : [];
+    const stats = generalRows.map(row => {
+      let points = 0;
+      let sumPN = 0;
+      let sumCoef = 0;
+      let count = 0;
+      row.querySelectorAll('.eval-grade-input').forEach(input => {
+        const sub = subjects.find(s => String(s.id) === String(input.dataset.subject));
+        const raw = String(input.value == null ? '' : input.value).trim();
+        const num = parseFloat(raw.replace(',', '.'));
+        if (raw === '' || !sub || !Number.isFinite(num)) return;
+        const max = gradeMaxScale(sub.max);
+        const coef = parseFloat(sub.coef) || 1;
+        points += num;
+        sumPN += (num / max) * coef;
+        sumCoef += coef;
+        count += 1;
+      });
+      return { row, points, count, moy: count > 0 && sumCoef > 0 ? (sumPN / sumCoef) * 10 : null };
+    });
+
+    const graded = stats.filter(item => item.moy != null && !(item.row.children[1] && item.row.children[1].textContent.includes('(A)')));
+    const sorted = [...graded].sort((a, b) => b.moy - a.moy);
+    const moyCount = {};
+    graded.forEach(item => { const key = item.moy.toFixed(4); moyCount[key] = (moyCount[key] || 0) + 1; });
+    const rankMap = {};
+    let lastMoy = null;
+    let lastRank = 0;
+    sorted.forEach((item, i) => {
+      const key = item.moy.toFixed(4);
+      if (lastMoy === null || key !== lastMoy) { lastRank = i + 1; lastMoy = key; }
+      rankMap[item.row.dataset.evalStudentRow] = { rank: lastRank, tie: (moyCount[key] || 0) > 1 };
+    });
+
+    stats.forEach(item => {
+      const totalCell = item.row.querySelector('.total-cell');
+      const moyCell = item.row.querySelector('.moyenne-cell');
+      const rangCell = item.row.querySelector('.rang-cell');
+      if (totalCell) totalCell.textContent = item.count > 0 ? String(Number(item.points.toFixed(2))) : '—';
+      if (moyCell) moyCell.textContent = item.moy != null ? item.moy.toFixed(2) : '—';
+      const info = rankMap[item.row.dataset.evalStudentRow];
+      if (rangCell) rangCell.textContent = info ? `${info.rank}${info.rank === 1 ? 'er' : 'e'}${info.tie ? ' ex' : ''}` : '—';
     });
   }
 
@@ -4764,23 +5042,19 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
   }
 
   async function loadEvalGrades() {
-    const inputs = viewContainer.querySelectorAll('.eval-grade-input');
-    const clearAll = () => {
-      editedEvalKeys = new Set();
-      inputs.forEach(i => {
-        i.value = '';
-        i.style.border = '';
-        delete i.dataset.gradeRejected;
-        delete i.dataset.dirty;
+    const inputs = Array.from(viewContainer.querySelectorAll('.eval-grade-input'));
+    const term = parseInt(evalTerm, 10) || 1;
+    if (!evalClass || !inputs.length) {
+      inputs.forEach(input => {
+        input.value = '';
+        input.style.border = '';
+        delete input.dataset.gradeRejected;
+        delete input.dataset.dirty;
       });
       recomputeEvalAverages();
       refreshEvalDirtyState();
-    };
-    if (!evalClass || !evalSubjectId || !inputs.length) {
-      clearAll();
       return;
     }
-    const term = parseInt(evalTerm, 10) || 1;
 
     let notes = [];
     try {
@@ -4792,11 +5066,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return;
     }
 
-    const subjectKey = String(evalSubjectId);
     const map = new Map();
     notes.forEach(n => {
-      if (String(n.matiere_id) !== subjectKey) return;
-      map.set(String(n.eleve_id), n);
+      const studentId = n.eleve_id != null ? n.eleve_id : n.student_id;
+      const subjectId = n.matiere_id != null ? n.matiere_id : n.subject_id;
+      if (studentId == null || subjectId == null) return;
+      if (!map.has(`${studentId}:${subjectId}`)) map.set(`${studentId}:${subjectId}`, n);
     });
     const noteValue = n => {
       if (!n) return null;
@@ -4809,7 +5084,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       input.style.border = '';
       delete input.dataset.gradeRejected;
       delete input.dataset.dirty;
-      const row = map.get(String(input.dataset.student));
+      const row = map.get(`${input.dataset.student}:${input.dataset.subject}`);
       let v = noteValue(row);
       if (v === undefined || v === null) {
         const recent = pendingSavedGrades.get(
@@ -4872,7 +5147,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!evalClass || !evalSubjectId) { alert('Sélectionnez une classe et une matière.'); return; }
     const term = evalTerm || 1;
     const sub = (evalSubjects || []).find(s => String(s.id) === String(evalSubjectId));
-    const gradeInputs = viewContainer.querySelectorAll('#evalGradeTable .eval-grade-input');
+    const gradeInputs = viewContainer.querySelectorAll('.eval-grade-input');
     if (!validateGradeInputs(gradeInputs)) return;
     const btn = viewContainer.querySelector('#evalSaveNotesBtn');
     const dirty = refreshEvalDirtyState();
@@ -6827,6 +7102,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       markEvalInputEdited(input);
       if (!valid) recomputeEvalAverages();
       refreshEvalDirtyState();
+      if (input.classList.contains('student-subject-input')) {
+        updateEvalCardSummary();
+        updateEvalCardProgress();
+      }
     } else {
       if (!valid) recomputeExamAverages();
       refreshExamDirtyState();
@@ -6935,8 +7214,20 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   viewContainer.addEventListener('keydown', (e) => {
     const input = e.target;
-    if (!input || !input.matches || !input.matches('.grade-input')) return;
+    if (!input || !input.matches || !input.matches('.grade-input, .eval-grade-input')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Carte « Saisie par élève » de l'évaluation : Entrée passe à la matière
+    // suivante du même élève, puis enregistre et va à l'élève suivant.
+    if (input.matches('.eval-grade-input.student-subject-input')) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const cards = Array.from(viewContainer.querySelectorAll('#evalStudentPanel .student-subject-input'));
+        const next = cards[cards.indexOf(input) + 1];
+        if (next) focusGradeInput(next);
+        else saveEvalCardAndNext();
+      }
+      return;
+    }
     // Carte « Saisie par élève » : Entrée / « Next » passe à la matière
     // suivante du même élève, puis enregistre et va à l'élève suivant.
     if (input.matches('.student-subject-input')) {

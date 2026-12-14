@@ -3513,7 +3513,8 @@ body {
   font-size: 11.5px;
   font-weight: 600;
 }
-.grade-input.student-subject-input {
+.grade-input.student-subject-input,
+.eval-grade-input.student-subject-input {
   width: 96px;
   min-width: 96px;
   min-height: 44px;
@@ -3524,7 +3525,8 @@ body {
   border: 1px solid #cbd5e1;
   border-radius: 12px;
 }
-.grade-input.student-subject-input:focus {
+.grade-input.student-subject-input:focus,
+.eval-grade-input.student-subject-input:focus {
   border-color: #10b981;
   background: #f0fdf4;
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
