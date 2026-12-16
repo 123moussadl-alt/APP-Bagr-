@@ -208,8 +208,11 @@ function createDrawer(container) {
     <aside class="app-drawer" role="dialog" aria-modal="true" aria-label="Menu de navigation">
       <div class="app-drawer-header">
         <div class="app-drawer-brand">
-          <strong>Educ'CEB Bagré</strong>
-          <span class="app-drawer-subtitle"></span>
+          <img src="/logo.png" alt="Logo" style="width: 34px; height: 34px; border-radius: 9px; object-fit: cover; flex-shrink: 0;" />
+          <div class="app-drawer-brand-text">
+            <strong>Educ'CEB Bagré</strong>
+            <span class="app-drawer-subtitle"></span>
+          </div>
         </div>
         <button type="button" class="app-drawer-close" aria-label="Fermer le menu">✕</button>
       </div>
@@ -257,6 +260,7 @@ function ensureTopbarLogo(topbar) {
   img.className = 'app-topbar-logo';
   img.width = 34;
   img.height = 34;
+  img.setAttribute('style', 'width: 34px; height: 34px; border-radius: 9px; object-fit: cover; flex-shrink: 0;');
   const menuBtn = topbar.querySelector('[data-action="toggle-drawer"]');
   if (menuBtn && menuBtn.parentElement === topbar) topbar.insertBefore(img, menuBtn.nextSibling);
   else topbar.insertBefore(img, topbar.firstChild);

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#047857"/>
+      <stop offset="1" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="board" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d2b25"/>
+      <stop offset="1" stop-color="#123d33"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdf5"/>
+      <stop offset="1" stop-color="#fef3c7"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#bg)"/>
+  <rect x="18" y="18" width="476" height="476" rx="102" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="4"/>
+
+  <!-- Golden star with rays -->
+  <g stroke="#facc15" stroke-width="6" stroke-linecap="round">
+    <line x1="219.6" y1="59" x2="208.4" y2="52.5"/>
+    <line x1="235" y1="43.6" x2="228.5" y2="32.4"/>
+    <line x1="256" y1="38" x2="256" y2="25"/>
+    <line x1="277" y1="43.6" x2="283.5" y2="32.4"/>
+    <line x1="292.4" y1="59" x2="303.6" y2="52.5"/>
+  </g>
+  <polygon points="256,49 264.5,70.3 287.4,71.8 269.8,86.5 275.4,108.7 256,96.5 236.6,108.7 242.2,86.5 224.6,71.8 247.5,70.3" fill="#facc15"/>
+
+  <!-- Golden-framed blackboard -->
+  <rect x="92" y="138" width="328" height="192" rx="24" fill="#fbbf24"/>
+  <rect x="108" y="154" width="296" height="160" rx="12" fill="url(#board)"/>
+  <rect x="150" y="327" width="212" height="10" rx="5" fill="#f59e0b"/>
+  <text x="256" y="204" text-anchor="middle" fill="#ffffff" fill-opacity="0.86" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800" letter-spacing="10">ABC</text>
+  <path d="M196 221 H318" fill="none" stroke="#fde68a" stroke-opacity="0.6" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Girl backpack -->
+  <rect x="80" y="352" width="46" height="86" rx="16" fill="#065f46" stroke="#ffffff" stroke-width="6"/>
+  <path d="M90 398 H116" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+  <!-- Boy backpack -->
+  <rect x="386" y="350" width="46" height="88" rx="16" fill="#065f46" stroke="#ffffff" stroke-width="6"/>
+  <path d="M396 398 H422" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Girl torso -->
+  <path d="M138 346 Q160 336 182 346 L202 434 Q160 452 118 434 Z" fill="#0b5d45" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M148 350 L160 363 L172 350" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Girl head + buns + hair -->
+  <circle cx="123" cy="298" r="13" fill="#064e3b" stroke="#ffffff" stroke-width="6"/>
+  <circle cx="197" cy="298" r="13" fill="#064e3b" stroke="#ffffff" stroke-width="6"/>
+  <circle cx="160" cy="304" r="34" fill="#0a513d" stroke="#ffffff" stroke-width="7"/>
+  <path d="M128 295 Q131 269 160 268 Q189 269 192 295 Q180 281 160 281 Q140 281 128 295 Z" fill="#064e3b" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="148" cy="303" r="3.6" fill="#ffffff"/>
+  <circle cx="172" cy="303" r="3.6" fill="#ffffff"/>
+  <path d="M145 318 Q160 331 175 318" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Boy torso -->
+  <path d="M334 346 Q356 336 378 346 L398 434 Q356 452 314 434 Z" fill="#0b5d45" stroke="#ffffff" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M344 350 L356 363 L368 350" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Boy head + short hair -->
+  <circle cx="356" cy="304" r="34" fill="#0a513d" stroke="#ffffff" stroke-width="7"/>
+  <path d="M323 301 Q324 268 356 267 Q388 268 389 301 Q378 284 356 282 Q334 284 323 301 Z" fill="#064e3b" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="344" cy="303" r="3.6" fill="#ffffff"/>
+  <circle cx="368" cy="303" r="3.6" fill="#ffffff"/>
+  <path d="M341 318 Q356 331 371 318" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Open book with golden trim -->
+  <path d="M256 410 C222 392 174 388 118 400 L118 462 C174 450 222 454 256 472 Z" fill="#fbbf24"/>
+  <path d="M256 410 C290 392 338 388 394 400 L394 462 C338 450 290 454 256 472 Z" fill="#fbbf24"/>
+  <path d="M256 416 C224 400 180 396 126 407 L126 452 C180 441 224 445 256 462 Z" fill="url(#page)"/>
+  <path d="M256 416 C288 400 332 396 386 407 L386 452 C332 441 288 445 256 462 Z" fill="url(#page)"/>
+  <path d="M256 413 V465" fill="none" stroke="#f59e0b" stroke-width="7" stroke-linecap="round"/>
+  <g fill="none" stroke="#d97706" stroke-opacity="0.38" stroke-width="3" stroke-linecap="round">
+    <path d="M150 423 Q190 419 232 431"/>
+    <path d="M150 437 Q190 433 232 445"/>
+    <path d="M280 431 Q322 419 362 423"/>
+    <path d="M280 445 Q322 433 362 437"/>
+  </g>
+</svg>

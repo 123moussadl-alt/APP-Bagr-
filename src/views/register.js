@@ -14,7 +14,7 @@ export function renderRegister({ onLogin, onRegister }) {
       <div class="auth-card">
         <div class="auth-header">
           <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de Bagré</div>
-          <img src="/logo.png" alt="Logo" class="auth-logo" />
+          <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
           <h1>Créer votre compte</h1>
           <p class="auth-welcome-sub">Inscription simple et sécurisée pour les éducateurs de la Circonscription d'Éducation de Base de Bagré.</p>
           <p class="auth-welcome-quote">« Ensemble, faisons grandir chaque élève avec rigueur et bienveillance. »</p>

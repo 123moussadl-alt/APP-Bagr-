@@ -1302,6 +1302,8 @@ th {
   padding: 16px;
   border-bottom: 1px solid rgba(255,255,255,.14);
 }
+.app-drawer-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.app-drawer-brand-text { min-width: 0; }
 .app-drawer-brand strong { display: block; font-size: 18px; color: #fff; }
 .app-drawer-brand span { display: block; font-size: 12px; color: #c7f0d8; margin-top: 2px; line-height: 1.35; }
 .app-drawer-close {

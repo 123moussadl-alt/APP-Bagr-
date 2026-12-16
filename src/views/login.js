@@ -12,7 +12,7 @@ export function renderLogin({ adminAccess = false } = {}) {
       <div class="auth-card auth-card--welcome">
         <div class="auth-header">
           <div class="auth-welcome-badge">🌿 Plateforme éducative de la CEB de Bagré</div>
-          <img src="/logo.png" alt="Logo" class="auth-logo" />
+          <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
           <h1>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : `${greeting} sur Educ'CEB Bagré`}</h1>
           <p class="auth-welcome-sub">${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : "Un espace chaleureux, simple et sécurisé pour accompagner les éducateurs de la Circonscription d'Éducation de Base de Bagré."}</p>
           <p class="auth-welcome-quote">« La rigueur pédagogique et l’innovation numérique au cœur de chaque classe. »</p>
@@ -153,7 +153,7 @@ export function renderForgotPassword({ prefillIdentifiant = '' } = {}) {
     <div class="auth-container">
       <div class="auth-card">
         <div class="auth-header">
-          <img src="/logo.png" alt="Logo" class="auth-logo" />
+          <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
           <h1>Mot de passe oublié</h1>
           <p>Vérifiez votre identité pour réinitialiser votre mot de passe.</p>
         </div>

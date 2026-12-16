@@ -8,17 +8,17 @@
  * - NetworkFirst + Cache API pour les GET uniquement (consultation en cache).
  */
 
-const SHELL_CACHE = "educ-ceb-bagre-shell-v8";
-const DATA_CACHE = "educ-ceb-bagre-data-v8";
+const SHELL_CACHE = "educ-ceb-bagre-shell-v9";
+const DATA_CACHE = "educ-ceb-bagre-data-v9";
 const CURRENT_CACHES = [SHELL_CACHE, DATA_CACHE];
 const APP_SHELL = [
   "/",
   "/index.html",
+  "/manifest.webmanifest",
   "/manifest.json",
   "/logo.png",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/icon.svg"
+  "/logo.png?v=3",
+  "/logo.svg"
 ];
 const NETWORK_TIMEOUT_MS = 4000;
 

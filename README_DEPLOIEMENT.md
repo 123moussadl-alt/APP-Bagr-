@@ -131,7 +131,7 @@ Installable sur Android (Chrome) et PC (Chrome/Edge) depuis le bouton d'installa
 ├── supabase/migrations/001_initial_schema.sql
 ├── src/main.js, supabaseClient.js, db.js, utils/format.js
 ├── src/views/{login,register,dashboard,titulaire,directeur,encadreur,chef-ceb}.js
-└── public/{icon-192.png,icon-512.png,manifest.json,sw.js}
+└── public/{logo.png,logo.svg,manifest.webmanifest,manifest.json,sw.js}
 ```
 
 **Bonne gestion scolaire avec Educ CEB Bagré !**

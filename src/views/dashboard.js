@@ -21,7 +21,7 @@ export function renderDashboard(state, render) {
     <div class="dashboard">
       <div class="topbar">
         <div class="topbar-brand">
-          <img src="/logo.png" alt="Logo" class="app-topbar-logo" style="width:34px;height:34px;border-radius:9px;object-fit:cover;flex-shrink:0" />
+          <img src="/logo.png" alt="Logo" style="width: 34px; height: 34px; border-radius: 9px; object-fit: cover; flex-shrink: 0;" />
           <strong>Educ'CEB Bagré</strong>
           <span>${fullName} — ${label}</span>
         </div>
@@ -77,7 +77,7 @@ export function renderDashboard(state, render) {
     <style>
       .dashboard { padding: 24px; max-width: 1000px; margin: 0 auto; }
       .dashboard .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; padding: 12px 16px; border-radius: 8px; background: linear-gradient(135deg, #06b6d4 0%, #22c55e 100%); color: #fff; }
-      .dashboard .topbar-brand { display: flex; flex-direction: column; min-width: 0; }
+      .dashboard .topbar-brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
       .dashboard .topbar-brand strong { font-size: 16px; }
       .dashboard .topbar-brand span { overflow: hidden; color: #e0f2fe; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
       .dashboard .topbar-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
