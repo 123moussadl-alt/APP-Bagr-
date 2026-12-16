@@ -1141,24 +1141,11 @@ export function renderTableauSynoptiqueHTML({
       return `<tr><th style="${border};text-align:left;background:#f8fafc;white-space:nowrap;font-size:10px">${esc(rowLabel)}</th>${cells}</tr>`;
     };
 
-    const composedRow = (() => {
-      const cells = visibleDiscs.map(d => {
-        const st = sc.disciplineStats[d.id] || {};
-        const g = (Number(st.gLow) || 0) + (Number(st.gHigh) || 0);
-        const f = (Number(st.fLow) || 0) + (Number(st.fHigh) || 0);
-        const t = (Number(st.tLow) || 0) + (Number(st.tHigh) || 0);
-        return `<td style="${border};text-align:center;color:#111827">${esc(g)}</td>` +
-               `<td style="${border};text-align:center;color:#dc2626">${esc(f)}</td>` +
-               `<td style="${border};text-align:center;color:#15803d;font-weight:700">${esc(t)}</td>`;
-      }).join('') || `<td style="${border};text-align:center">—</td><td style="${border};text-align:center">—</td><td style="${border};text-align:center">—</td>`;
-      return `<tr><th style="${border};text-align:left;background:#f8fafc;white-space:nowrap;font-size:10px">Ayant composé</th>${cells}</tr>`;
-    })();
-
     return `
       <section class="synoptique-subcycle-block" style="margin-bottom:10px;break-inside:avoid">
         <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:4px;font-size:11px">
           <strong style="color:#0f3d23">${esc(sc.label)} (${esc(levelsText)} — ${sc.existingClassCount} classe${sc.existingClassCount > 1 ? 's' : ''})</strong>
-          <span>Ayant composé : <strong style="color:#111827">G : ${sc.composedBoys}</strong> | <strong style="color:#dc2626">F : ${sc.composedGirls}</strong> | <strong style="color:#15803d">Total : ${sc.composedTotal}</strong></span>
+          <span>Ayant composé : <strong style="color:#111827">Garçons : ${sc.composedBoys}</strong> · <strong style="color:#dc2626">Filles : ${sc.composedGirls}</strong> · <strong style="color:#15803d">Total : ${sc.composedTotal}</strong></span>
         </div>
         <div class="table-wrap">
           <table style="width:100%;border-collapse:collapse;font-size:10px">
@@ -1170,10 +1157,9 @@ export function renderTableauSynoptiqueHTML({
               <tr>${fgtHeadCols}</tr>
             </thead>
             <tbody>
-              ${composedRow}
-              ${buildRow('Ayant eu la moyenne (≥ 5)', 'fHigh', 'gHigh', 'tHigh', false)}
-              ${buildRow('% Ayant eu la moyenne', 'fPct', 'gPct', 'tPct', true)}
-              ${buildRow("N'ayant pas eu la moyenne (< 5)", 'fLow', 'gLow', 'tLow', false)}
+              ${buildRow('De 0 à 4,99', 'fLow', 'gLow', 'tLow', false)}
+              ${buildRow('De 5 à 10', 'fHigh', 'gHigh', 'tHigh', false)}
+              ${buildRow('Taux de réussite (%)', 'fPct', 'gPct', 'tPct', true)}
             </tbody>
           </table>
         </div>
@@ -1424,26 +1410,13 @@ export function exportTableauSynoptiqueXLSX({
       return r;
     };
 
-    const composedData = label => {
-      const r = [label];
-      visibleDiscs.forEach(d => {
-        const st = sc.disciplineStats[d.id] || {};
-        const g = (Number(st.gLow) || 0) + (Number(st.gHigh) || 0);
-        const f = (Number(st.fLow) || 0) + (Number(st.fHigh) || 0);
-        const t = (Number(st.tLow) || 0) + (Number(st.tHigh) || 0);
-        r.push(g, f, t);
-      });
-      return r;
-    };
-
     const block = [
       [`${sc.label} (${sc.existingLevels.join(' + ') || sc.key} — ${sc.existingClassCount} classes | G:${sc.composedBoys} F:${sc.composedGirls} T:${sc.composedTotal})`],
       discHeaders,
       fgtHeaders,
-      composedData('Ayant composé'),
-      rowData('Ayant eu la moyenne (≥ 5)', 'fHigh', 'gHigh', 'tHigh'),
-      rowData('% Ayant eu la moyenne', 'fPct', 'gPct', 'tPct'),
-      rowData("N'ayant pas eu la moyenne (< 5)", 'fLow', 'gLow', 'tLow'),
+      rowData('De 0 à 4,99', 'fLow', 'gLow', 'tLow'),
+      rowData('De 5 à 10', 'fHigh', 'gHigh', 'tHigh'),
+      rowData('Taux de réussite (%)', 'fPct', 'gPct', 'tPct'),
       ['Commentaires', comments[sc.key] || ''],
       []
     ];
