@@ -97,29 +97,6 @@ button, input, select, textarea { font: inherit; }
   border-bottom: 1px solid rgba(255, 255, 255, 0.15);
 }
 
-.brand-flag {
-  width: 32px;
-  height: 22px;
-  border-radius: 3px;
-  overflow: hidden;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-}
-
-.flag-top { height: 50%; background: #dc2626; }
-.flag-bottom { height: 50%; background: #16a34a; }
-.flag-star {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: #fbbf24;
-  font-size: 12px;
-  line-height: 1;
-}
-
 .brand-text strong { display: block; font-size: 14px; }
 .brand-text span { display: block; font-size: 10.5px; color: #cbd5e1; }
 .brand, .brand-text, .role-brand, .auth-header h1 {
@@ -1073,11 +1050,6 @@ th {
   box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.1), 0 20px 40px -10px rgba(15, 23, 42, 0.15);
 }
 .auth-header { text-align: center; margin-bottom: 24px; }
-.auth-flag { display: flex; justify-content: center; gap: 2px; margin-bottom: 12px; }
-.flag-stripe { width: 26px; height: 18px; }
-.flag-stripe.red { background: var(--bf-red); }
-.flag-stripe.green { background: var(--bf-green); }
-.flag-star { color: var(--bf-yellow); font-size: 14px; line-height: 18px; }
 .auth-header h1 { margin: 0 0 8px 0; color: var(--bf-green-dark); font-size: 22px; }
 .auth-header p { color: var(--ink-muted); font-size: 13px; margin: 0; }
 .btn-install {
@@ -3736,7 +3708,7 @@ body {
   .role-main .card { padding: 14px; }
 }
 
-/* LOGO OFFICIEL — remplace l'ancien drapeau du Burkina Faso */
+/* LOGO OFFICIEL DE L'APPLICATION */
 .app-topbar-logo {
   width: 34px;
   height: 34px;
@@ -3746,8 +3718,8 @@ body {
 }
 .auth-logo {
   display: block;
-  width: 68px;
-  height: 68px;
+  width: 72px;
+  height: 72px;
   margin: 0 auto 12px;
   border-radius: 16px;
   object-fit: cover;

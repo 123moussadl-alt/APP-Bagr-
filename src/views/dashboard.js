@@ -90,11 +90,6 @@ export function renderDashboard(state, render) {
       .auth-container { display: flex; justify-content: center; align-items: center; min-height: 60vh; }
       .auth-card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 32px; width: 100%; max-width: 400px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
       .auth-header { text-align: center; margin-bottom: 24px; }
-      .auth-flag { display: flex; justify-content: center; gap: 2px; margin-bottom: 12px; }
-      .flag-stripe { width: 24px; height: 16px; }
-      .flag-stripe.red { background: #dc2626; }
-      .flag-stripe.green { background: #16a34a; }
-      .flag-star { color: #fbbf24; font-size: 14px; line-height: 1; }
       .auth-header h1 { margin: 0 0 8px 0; color: #0f3d23; font-size: 20px; }
       .auth-header p { color: #64748b; font-size: 13px; margin: 0; }
       .auth-form { display: flex; flex-direction: column; gap: 12px; }

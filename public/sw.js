@@ -8,8 +8,8 @@
  * - NetworkFirst + Cache API pour les GET uniquement (consultation en cache).
  */
 
-const SHELL_CACHE = "educ-ceb-bagre-shell-v7";
-const DATA_CACHE = "educ-ceb-bagre-data-v7";
+const SHELL_CACHE = "educ-ceb-bagre-shell-v8";
+const DATA_CACHE = "educ-ceb-bagre-data-v8";
 const CURRENT_CACHES = [SHELL_CACHE, DATA_CACHE];
 const APP_SHELL = [
   "/",

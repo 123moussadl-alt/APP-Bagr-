@@ -134,4 +134,4 @@ Installable sur Android (Chrome) et PC (Chrome/Edge) depuis le bouton d'installa
 └── public/{icon-192.png,icon-512.png,manifest.json,sw.js}
 ```
 
-**Bonne gestion scolaire avec Educ CEB Bagré ! 🇧🇫**
+**Bonne gestion scolaire avec Educ CEB Bagré !**
