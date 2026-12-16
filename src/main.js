@@ -7,7 +7,7 @@ import { setupOnlineSync } from './db.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
-import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices } from './utils/schools.js';
+import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey } from './utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from './utils/school-year.js';
 import { compressSignatureCanvas, isSignatureDataUrl, OFFICIAL_BLUE, signatureImageHTML, signatureStorageKey, signatureUrlForProfile } from './utils/signature.js';
 import { defaultStampConfig, loadStampConfig, saveStampConfig, STAMP_COLORS, stampHTML, stampSVG } from './utils/stamp.js';
@@ -329,6 +329,17 @@ async function loadProfile() {
   if (error) throw error;
   if (data) {
     state.profile = data;
+    // Affiche toujours le nom officiel de l'école (même si la ligne en base est ancienne).
+    if (state.profile.ecole_nom) {
+      const canonicalSchoolName = resolveOfficialSchoolName(state.profile.ecole_nom);
+      if (canonicalSchoolName && canonicalSchoolName !== state.profile.ecole_nom) {
+        state.profile.ecole_nom = canonicalSchoolName;
+        supabase.from('profiles').update({ ecole_nom: canonicalSchoolName }).eq('id', state.user.id).then(() => {}, () => {});
+      }
+    }
+    if (state.profile.structure && state.profile.structure !== 'CEB de Bagré') {
+      state.profile.structure = resolveOfficialSchoolName(state.profile.structure);
+    }
     state.authenticatedRole = data.role;
     // Le rôle Super Admin peut être porté par le profil (et pas seulement par
     // app_metadata). Sans cela, un rechargement de page perdait l'accès admin.
@@ -2093,15 +2104,24 @@ async function verifyPrincipalAdminAccess() {
 }
 
 async function ensureSchoolId(schoolName) {
-  const name = (schoolName || '').trim();
+  const name = resolveOfficialSchoolName((schoolName || '').trim());
   if (!name) return null;
-  const { data: existing, error: findError } = await supabase
+  const { data: allSchools, error: findError } = await supabase
     .from('schools')
-    .select('id')
-    .eq('name', name)
-    .limit(1);
+    .select('id,name');
   if (findError) throw findError;
-  if (existing && existing.length > 0) return existing[0].id;
+  const targetKey = schoolNameKey(name);
+  const rows = allSchools || [];
+  const match = rows.find(row => String(row.name || '').trim() === name)
+    || rows.find(row => schoolNameKey(resolveOfficialSchoolName(row.name)) === targetKey);
+  if (match) {
+    if (String(match.name || '').trim() !== name) {
+      let { error: renameError } = await supabase.from('schools').update({ name, ceb: 'BAGRÉ' }).eq('id', match.id);
+      if (renameError) ({ error: renameError } = await supabase.from('schools').update({ name }).eq('id', match.id));
+      if (renameError) throw renameError;
+    }
+    return match.id;
+  }
 
   const { data: created, error: createError } = await supabase
     .from('schools')
@@ -2177,7 +2197,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   const email = toInternalEmail(cleanId);
   const isSchoolRole = role === 'titulaire' || role === 'directeur';
   const isEncadreur = role === 'encadreur';
-  const cleanSchoolName = isSchoolRole ? ((schoolName || '').trim() || null) : null;
+  const cleanSchoolName = isSchoolRole ? (resolveOfficialSchoolName((schoolName || '').trim()) || null) : null;
   const finalFollowed = isEncadreur && Array.isArray(followedSchools) ? [...new Set(followedSchools.map(String))] : [];
   const cleanNom = (nom || '').trim();
   const cleanPrenom = (prenom || '').trim();
@@ -2331,7 +2351,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   let schoolId = null;
   if (cleanSchoolName) {
     try {
-      schoolId = isUuid(selectedSchoolId) ? selectedSchoolId : await ensureSchoolId(cleanSchoolName);
+      schoolId = await ensureSchoolId(cleanSchoolName);
     } catch (schoolError) {
       showToast('Impossible d’affecter l’école : ' + schoolError.message);
       throw schoolError;

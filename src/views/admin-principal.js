@@ -1,5 +1,6 @@
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
+import { mergeSchoolChoices, normalizeLegacySchools, resolveOfficialSchoolName, isOfficialSchoolName } from '../utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
@@ -184,7 +185,7 @@ export function renderAdminPrincipal(state) {
               <h2>🏫 Écoles de la CEB</h2>
               <form id="schoolForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin-bottom:14px">
                 <input type="hidden" id="schoolId">
-                <div class="form-group" style="margin:0"><label for="schoolName">Nom de l’école</label><input id="schoolName" required placeholder="Ex: École A de Bagré"></div>
+                <div class="form-group" style="margin:0"><label for="schoolName">Nom de l’école</label><input id="schoolName" required placeholder='Ex: Bagré Périmètre "A"'></div>
                 <div class="form-group" style="margin:0"><label for="schoolDirector">Directeur (contact)</label><input id="schoolDirector" placeholder="Nom du directeur"></div>
                 <div class="form-group" style="margin:0"><label for="schoolPhone">Téléphone</label><input id="schoolPhone" placeholder="Téléphone"></div>
                 <div style="display:flex;gap:8px"><button type="submit" class="btn btn-3d" id="schoolSaveBtn">💾 Enregistrer</button><button type="button" class="btn secondary btn-3d" id="schoolResetBtn">Annuler</button></div>
@@ -292,6 +293,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   const userRoleFilter = container.querySelector('#userRoleFilter');
   const userSchoolFilter = container.querySelector('#userSchoolFilter');
   let schools = [];
+  let rawSchools = [];
   let profiles = [];
   let classesCount = 0;
   let studentsCount = 0;
@@ -457,13 +459,19 @@ export function setupAdminPrincipal(container, state, render, supabase) {
 
   function renderSchools() {
     if (!schoolsBody) return;
-    schoolsBody.innerHTML = schools.map(s => `
+    schoolsBody.innerHTML = rawSchools.map(s => {
+      const rawName = String(s.name || '').trim();
+      const canonical = resolveOfficialSchoolName(rawName);
+      const exactOfficial = isOfficialSchoolName(rawName) && rawName === canonical;
+      const legacy = canonical && canonical !== rawName;
+      return `
       <tr data-school-id="${esc(s.id)}">
-        <td><strong>${esc(s.name || '')}</strong></td>
+        <td><strong>${esc(canonical || rawName)}</strong>${legacy ? ` <small style="color:#b45309">(ancienne dénomination : ${esc(rawName)})</small>` : ''}${!exactOfficial && !legacy ? ' <small style="color:#64748b">(école personnalisée)</small>' : ''}</td>
         <td>${esc(s.directeur_nom || s.director_name || '—')}</td>
         <td>${esc(s.telephone || s.phone || s.directeur_telephone || '—')}</td>
-        <td><button type="button" class="btn secondary btn-3d" data-action="edit-school">✏️ Modifier</button></td>
-      </tr>`).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
+        <td><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn secondary btn-3d" data-action="edit-school">✏️ Modifier</button>${exactOfficial ? '' : '<button type="button" class="btn secondary btn-3d" data-action="delete-school" style="color:#b91c1c">🗑️ Supprimer</button>'}</div></td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
   }
 
   function countOf(result) {
@@ -476,6 +484,10 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     if (accountStatus) {
       accountStatus.textContent = 'Chargement des comptes…';
       accountStatus.style.color = '';
+    }
+    // Normalise automatiquement les anciens noms d'écoles (sans supprimer aucun compte ni aucune note).
+    try { await normalizeLegacySchools(supabase); } catch (normalizeError) {
+      console.warn('Normalisation des écoles indisponible :', normalizeError);
     }
 
     const [profilesSettled, schoolsSettled, classesSettled, studentsSettled, yearSettled] = await Promise.allSettled([
@@ -512,7 +524,8 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     }
 
     profiles = profilesData;
-    schools = schoolsData;
+    rawSchools = schoolsData;
+    schools = mergeSchoolChoices(schoolsData).filter(school => !school.isFallback);
     classesCount = countOf(classesResult);
     studentsCount = countOf(studentsResult);
     // Fallback : certains RLS refusent head+count mais autorisent la lecture des ids.
@@ -1157,10 +1170,16 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   container.querySelector('#schoolForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = container.querySelector('#schoolId').value.trim();
-    const name = container.querySelector('#schoolName').value.trim();
+    const name = resolveOfficialSchoolName(container.querySelector('#schoolName').value.trim());
     const directeur_nom = container.querySelector('#schoolDirector').value.trim();
     const telephone = container.querySelector('#schoolPhone').value.trim();
     if (!name) return;
+    const duplicate = (rawSchools || []).find(row => String(row.id) !== String(id) && resolveOfficialSchoolName(row.name).toLocaleLowerCase('fr-FR') === name.toLocaleLowerCase('fr-FR'));
+    if (duplicate) {
+      schoolsStatus.textContent = `Cette école existe déjà : ${duplicate.name}`;
+      schoolsStatus.style.color = '#b91c1c';
+      return;
+    }
     const payload = { name, directeur_nom, telephone, ceb: 'CEB de Bagré' };
     const btn = container.querySelector('#schoolSaveBtn'); btn.disabled = true;
     let error;
@@ -1177,15 +1196,64 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     container.querySelector('#schoolResetBtn').click();
     invalidateTable('schools'); await loadAdminData();
   });
-  schoolsBody.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="edit-school"]'); if (!btn) return;
-    const id = btn.closest('tr').dataset.schoolId;
-    const s = schools.find(x => String(x.id) === String(id)); if (!s) return;
-    container.querySelector('#schoolId').value = s.id;
-    container.querySelector('#schoolName').value = s.name || '';
-    container.querySelector('#schoolDirector').value = s.directeur_nom || s.director_name || '';
-    container.querySelector('#schoolPhone').value = s.telephone || s.phone || s.directeur_telephone || '';
-    container.querySelector('[data-admin-tab="schools"]').click();
+  schoolsBody.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-action="edit-school"]');
+    if (editBtn) {
+      const id = editBtn.closest('tr').dataset.schoolId;
+      const s = rawSchools.find(x => String(x.id) === String(id)); if (!s) return;
+      container.querySelector('#schoolId').value = s.id;
+      container.querySelector('#schoolName').value = resolveOfficialSchoolName(s.name || '');
+      container.querySelector('#schoolDirector').value = s.directeur_nom || s.director_name || '';
+      container.querySelector('#schoolPhone').value = s.telephone || s.phone || s.directeur_telephone || '';
+      container.querySelector('[data-admin-tab="schools"]').click();
+      return;
+    }
+    const deleteBtn = e.target.closest('[data-action="delete-school"]');
+    if (!deleteBtn) return;
+    const id = deleteBtn.closest('tr').dataset.schoolId;
+    const target = rawSchools.find(x => String(x.id) === String(id));
+    if (!target) return;
+    const canonical = resolveOfficialSchoolName(target.name);
+    if (isOfficialSchoolName(target.name) && String(target.name || '').trim() === canonical) {
+      schoolsStatus.textContent = 'Les 26 écoles officielles de la CEB ne peuvent pas être supprimées.';
+      schoolsStatus.style.color = '#b91c1c';
+      return;
+    }
+    deleteBtn.disabled = true;
+    try {
+      const checks = await Promise.allSettled([
+        supabase.from('classes').select('id').eq('school_id', id).limit(1),
+        supabase.from('profiles').select('id').or(`school_id.eq.${id},ecole_id.eq.${id}`).limit(1),
+        supabase.from('students').select('id').eq('school_id', id).limit(1)
+      ]);
+      const linked = checks.some(result => result.status === 'fulfilled'
+        && !result.value?.error && Array.isArray(result.value?.data) && result.value.data.length > 0);
+      if (linked) {
+        schoolsStatus.textContent = 'Suppression refusée : des classes, élèves ou comptes sont encore rattachés à cette école. Réaffectez-les d’abord vers une école officielle.';
+        schoolsStatus.style.color = '#b91c1c';
+        deleteBtn.disabled = false;
+        return;
+      }
+      if (!window.confirm(`Supprimer définitivement l’ancienne école « ${target.name} » ?`)) {
+        deleteBtn.disabled = false;
+        return;
+      }
+      const { error } = await supabase.from('schools').delete().eq('id', id);
+      if (error) {
+        schoolsStatus.textContent = `Échec de la suppression : ${error.message}`;
+        schoolsStatus.style.color = '#b91c1c';
+        deleteBtn.disabled = false;
+        return;
+      }
+      schoolsStatus.textContent = `Ancienne école supprimée : ${target.name}`;
+      schoolsStatus.style.color = '#15803d';
+      invalidateTable('schools');
+      await loadAdminData();
+    } catch (error) {
+      schoolsStatus.textContent = `Échec de la suppression : ${error?.message || error}`;
+      schoolsStatus.style.color = '#b91c1c';
+      deleteBtn.disabled = false;
+    }
   });
 
   /* ------------------------------------------------------------------
@@ -1315,7 +1383,11 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         notesByClass.set(classId, (notesByClass.get(classId) || 0) + 1);
       });
 
-      const schoolNames = new Map((schools || []).map(school => [String(school.id), school.name || 'École']));
+      const schoolNames = new Map();
+      [...(rawSchools || []), ...(schools || [])].forEach(school => {
+        const label = resolveOfficialSchoolName(school.name) || school.name || 'École';
+        schoolNames.set(String(school.id), label);
+      });
       const schoolOrder = new Map((schools || []).map((school, index) => [String(school.id), index]));
       const summaryMap = new Map();
       classes.forEach(cls => {

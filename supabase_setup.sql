@@ -74,69 +74,141 @@ set emploi = case
 where role::text in ('titulaire', 'directeur', 'encadreur', 'chef_personnel', 'chef-personnel', 'statisticien', 'chef_ceb')
    or upper(trim(coalesce(fonction, ''))) in ('PE', 'PCE', 'IC', 'IAC', 'IEPNF');
 
+-- Anciennes dénominations -> 26 écoles officielles de la CEB de Bagré.
 update public.schools as legacy
 set name = official.name, ceb = 'BAGRÉ'
 from (values
   ('École A de Bagré', 'Bagré Périmètre "A"'),
+  ('École A', 'Bagré Périmètre "A"'),
   ('Bagré Centre A', 'Bagré Périmètre "A"'),
   ('École B de Bagré', 'Bagré Périmètre "B"'),
+  ('École B', 'Bagré Périmètre "B"'),
   ('Bagré Centre B', 'Bagré Périmètre "B"'),
-  ('École C de Bagré', 'Bagré Peulh'),
-  ('École de Dirlakou', 'Sanga Boulé'),
+  ('École C de Bagré', 'Bagré Périmètre "C"'),
+  ('École C', 'Bagré Périmètre "C"'),
+  ('Bagré Centre C', 'Bagré Périmètre "C"'),
+  ('École D de Bagré', 'Bagré Périmètre "D"'),
+  ('École D', 'Bagré Périmètre "D"'),
+  ('Bagré Centre D', 'Bagré Périmètre "D"'),
   ('École de Goudayéré', 'Goudayéré'),
-  ('Boakla', 'Bouakla')
+  ('Boakla', 'Bouakla'),
+  ('Saint Bénoît Abbé', 'Saint-Benoît-Abbé'),
+  ('Saint Benoit Abbe', 'Saint-Benoît-Abbé'),
+  ('Sanga Boulé', 'Sangaboulé'),
+  ('Sangabouli', 'Sangaboulé'),
+  ('École de Dirlakou', 'Sangaboulé'),
+  ('École de Dirlakoula', 'Sangaboulé'),
+  ('Dirlakou', 'Sangaboulé'),
+  ('Dirlakoula', 'Sangaboulé'),
+  ('Dirakou', 'Sangaboulé')
 ) as official(legacy_name, name)
 where lower(trim(legacy.name)) = lower(trim(official.legacy_name))
   and not exists (
     select 1
     from public.schools existing
     where existing.id <> legacy.id
-      and lower(trim(existing.name)) = lower(trim(official.name))
+      and existing.name = official.name
   );
 
-update public.schools
-set ceb = 'BAGRÉ'
-where lower(trim(name)) = 'sanga boulé';
+-- Fusionne les références des anciennes lignes vers l'école officielle.
+update public.classes c
+set school_id = official.id
+from public.schools legacy
+join (values
+  ('École A de Bagré', 'Bagré Périmètre "A"'), ('École A', 'Bagré Périmètre "A"'), ('Bagré Centre A', 'Bagré Périmètre "A"'),
+  ('École B de Bagré', 'Bagré Périmètre "B"'), ('École B', 'Bagré Périmètre "B"'), ('Bagré Centre B', 'Bagré Périmètre "B"'),
+  ('École C de Bagré', 'Bagré Périmètre "C"'), ('École C', 'Bagré Périmètre "C"'), ('Bagré Centre C', 'Bagré Périmètre "C"'),
+  ('École D de Bagré', 'Bagré Périmètre "D"'), ('École D', 'Bagré Périmètre "D"'), ('Bagré Centre D', 'Bagré Périmètre "D"'),
+  ('École de Goudayéré', 'Goudayéré'), ('Boakla', 'Bouakla'),
+  ('Saint Bénoît Abbé', 'Saint-Benoît-Abbé'), ('Saint Benoit Abbe', 'Saint-Benoît-Abbé'),
+  ('Sanga Boulé', 'Sangaboulé'), ('Sangabouli', 'Sangaboulé'),
+  ('École de Dirlakou', 'Sangaboulé'), ('École de Dirlakoula', 'Sangaboulé'),
+  ('Dirlakou', 'Sangaboulé'), ('Dirlakoula', 'Sangaboulé'), ('Dirakou', 'Sangaboulé')
+) as map(legacy_name, official_name) on lower(trim(legacy.name)) = lower(trim(map.legacy_name))
+join public.schools official on official.name = map.official_name
+where c.school_id = legacy.id
+  and legacy.id <> official.id;
 
-with legacy_school as (
-  select id,
-    row_number() over (
-      order by case lower(trim(name))
-        when 'école de dirlakou' then 1
-        when 'école de dirlakoula' then 2
-        when 'dirlakou' then 3
-        when 'dirlakoula' then 4
-        when 'sangabouli' then 5
-        when 'sangaboulé' then 6
-        else 7
-      end, id
-    ) as position
-  from public.schools
-  where lower(trim(name)) in (
-    'école de dirlakou', 'école de dirlakoula',
-    'dirlakou', 'dirlakoula', 'sangabouli', 'sangaboulé'
-  )
-)
-update public.schools as legacy
-set name = 'Sanga Boulé', ceb = 'BAGRÉ'
-from legacy_school
-where legacy.id = legacy_school.id
-  and legacy_school.position = 1
-  and not exists (
-    select 1
-    from public.schools existing
-    where existing.id <> legacy.id
-      and lower(trim(existing.name)) = 'sanga boulé'
-  );
+update public.students st
+set school_id = official.id
+from public.schools legacy
+join (values
+  ('École A de Bagré', 'Bagré Périmètre "A"'), ('École A', 'Bagré Périmètre "A"'), ('Bagré Centre A', 'Bagré Périmètre "A"'),
+  ('École B de Bagré', 'Bagré Périmètre "B"'), ('École B', 'Bagré Périmètre "B"'), ('Bagré Centre B', 'Bagré Périmètre "B"'),
+  ('École C de Bagré', 'Bagré Périmètre "C"'), ('École C', 'Bagré Périmètre "C"'), ('Bagré Centre C', 'Bagré Périmètre "C"'),
+  ('École D de Bagré', 'Bagré Périmètre "D"'), ('École D', 'Bagré Périmètre "D"'), ('Bagré Centre D', 'Bagré Périmètre "D"'),
+  ('École de Goudayéré', 'Goudayéré'), ('Boakla', 'Bouakla'),
+  ('Saint Bénoît Abbé', 'Saint-Benoît-Abbé'), ('Saint Benoit Abbe', 'Saint-Benoît-Abbé'),
+  ('Sanga Boulé', 'Sangaboulé'), ('Sangabouli', 'Sangaboulé'),
+  ('École de Dirlakou', 'Sangaboulé'), ('École de Dirlakoula', 'Sangaboulé'),
+  ('Dirlakou', 'Sangaboulé'), ('Dirlakoula', 'Sangaboulé'), ('Dirakou', 'Sangaboulé')
+) as map(legacy_name, official_name) on lower(trim(legacy.name)) = lower(trim(map.legacy_name))
+join public.schools official on official.name = map.official_name
+where st.school_id = legacy.id
+  and legacy.id <> official.id;
 
+update public.profiles p
+set school_id = official.id, ecole_id = official.id, ecole_nom = official.name
+from public.schools legacy
+join (values
+  ('École A de Bagré', 'Bagré Périmètre "A"'), ('École A', 'Bagré Périmètre "A"'), ('Bagré Centre A', 'Bagré Périmètre "A"'),
+  ('École B de Bagré', 'Bagré Périmètre "B"'), ('École B', 'Bagré Périmètre "B"'), ('Bagré Centre B', 'Bagré Périmètre "B"'),
+  ('École C de Bagré', 'Bagré Périmètre "C"'), ('École C', 'Bagré Périmètre "C"'), ('Bagré Centre C', 'Bagré Périmètre "C"'),
+  ('École D de Bagré', 'Bagré Périmètre "D"'), ('École D', 'Bagré Périmètre "D"'), ('Bagré Centre D', 'Bagré Périmètre "D"'),
+  ('École de Goudayéré', 'Goudayéré'), ('Boakla', 'Bouakla'),
+  ('Saint Bénoît Abbé', 'Saint-Benoît-Abbé'), ('Saint Benoit Abbe', 'Saint-Benoît-Abbé'),
+  ('Sanga Boulé', 'Sangaboulé'), ('Sangabouli', 'Sangaboulé'),
+  ('École de Dirlakou', 'Sangaboulé'), ('École de Dirlakoula', 'Sangaboulé'),
+  ('Dirlakou', 'Sangaboulé'), ('Dirlakoula', 'Sangaboulé'), ('Dirakou', 'Sangaboulé')
+) as map(legacy_name, official_name) on lower(trim(legacy.name)) = lower(trim(map.legacy_name))
+join public.schools official on official.name = map.official_name
+where legacy.id <> official.id
+  and (p.school_id = legacy.id or p.ecole_id = legacy.id);
+
+update public.profiles p
+set ecole_nom = map.official_name
+from (values
+  ('École A de Bagré', 'Bagré Périmètre "A"'), ('École A', 'Bagré Périmètre "A"'), ('Bagré Centre A', 'Bagré Périmètre "A"'),
+  ('École B de Bagré', 'Bagré Périmètre "B"'), ('École B', 'Bagré Périmètre "B"'), ('Bagré Centre B', 'Bagré Périmètre "B"'),
+  ('École C de Bagré', 'Bagré Périmètre "C"'), ('École C', 'Bagré Périmètre "C"'), ('Bagré Centre C', 'Bagré Périmètre "C"'),
+  ('École D de Bagré', 'Bagré Périmètre "D"'), ('École D', 'Bagré Périmètre "D"'), ('Bagré Centre D', 'Bagré Périmètre "D"'),
+  ('École de Goudayéré', 'Goudayéré'), ('Boakla', 'Bouakla'),
+  ('Saint Bénoît Abbé', 'Saint-Benoît-Abbé'), ('Saint Benoit Abbe', 'Saint-Benoît-Abbé'),
+  ('Sanga Boulé', 'Sangaboulé'), ('Sangabouli', 'Sangaboulé')
+) as map(legacy_name, official_name)
+where lower(trim(coalesce(p.ecole_nom, ''))) = lower(trim(map.legacy_name));
+
+-- Supprime les anciennes lignes devenues inutiles (aucune classe, aucun élève, aucun compte lié).
+delete from public.schools legacy
+using public.schools official,
+  (values
+    ('École A de Bagré', 'Bagré Périmètre "A"'), ('École A', 'Bagré Périmètre "A"'), ('Bagré Centre A', 'Bagré Périmètre "A"'),
+    ('École B de Bagré', 'Bagré Périmètre "B"'), ('École B', 'Bagré Périmètre "B"'), ('Bagré Centre B', 'Bagré Périmètre "B"'),
+    ('École C de Bagré', 'Bagré Périmètre "C"'), ('École C', 'Bagré Périmètre "C"'), ('Bagré Centre C', 'Bagré Périmètre "C"'),
+    ('École D de Bagré', 'Bagré Périmètre "D"'), ('École D', 'Bagré Périmètre "D"'), ('Bagré Centre D', 'Bagré Périmètre "D"'),
+    ('École de Goudayéré', 'Goudayéré'), ('Boakla', 'Bouakla'),
+    ('Saint Bénoît Abbé', 'Saint-Benoît-Abbé'), ('Saint Benoit Abbe', 'Saint-Benoît-Abbé'),
+    ('Sanga Boulé', 'Sangaboulé'), ('Sangabouli', 'Sangaboulé'),
+    ('École de Dirlakou', 'Sangaboulé'), ('École de Dirlakoula', 'Sangaboulé'),
+    ('Dirlakou', 'Sangaboulé'), ('Dirlakoula', 'Sangaboulé'), ('Dirakou', 'Sangaboulé')
+  ) as map(legacy_name, official_name)
+where lower(trim(legacy.name)) = lower(trim(map.legacy_name))
+  and official.name = map.official_name
+  and legacy.id <> official.id
+  and not exists (select 1 from public.classes c where c.school_id = legacy.id)
+  and not exists (select 1 from public.students s where s.school_id = legacy.id)
+  and not exists (select 1 from public.profiles p where p.school_id = legacy.id or p.ecole_id = legacy.id);
+
+-- Masque les éventuelles lignes fantômes restantes.
 update public.schools
 set ceb = 'ARCHIVE'
 where upper(trim(coalesce(ceb, ''))) = 'BAGRÉ'
   and lower(trim(name)) in (
-    'dirlakou', 'dirlakoula', 'école de dirlakou', 'école de dirlakoula',
-    'sangabouli', 'sangaboulé', 'zabo'
+    'dirakou', 'dirlakou', 'dirlakoula', 'école de dirlakou', 'école de dirlakoula',
+    'sangabouli', 'sangaboulé', 'sanga boulé', 'zabo'
   );
 
+-- Les 26 écoles officielles de la CEB de Bagré (orthographe exacte).
 insert into public.schools (name, ceb)
 select official.name, 'BAGRÉ'
 from (values
@@ -161,8 +233,8 @@ from (values
   ('Patta Publique'),
   ('Poussouwaka'),
   ('Kalakoudi'),
-  ('Saint Bénoît Abbé'),
-  ('Sanga Boulé'),
+  ('Saint-Benoît-Abbé'),
+  ('Sangaboulé'),
   ('Sabiloul Falah'),
   ('Sabiloul Houda'),
   ('Sabiloul Raçad')
@@ -170,8 +242,14 @@ from (values
 where not exists (
   select 1
   from public.schools school
-  where lower(trim(school.name)) = lower(trim(official.name))
+  where school.name = official.name
 );
+
+update public.profiles p
+set ecole_nom = s.name
+from public.schools s
+where (p.school_id = s.id or p.ecole_id = s.id)
+  and coalesce(p.ecole_nom, '') <> s.name;
 
 create table if not exists public.class_teachers (
   class_id uuid not null references public.classes(id) on delete cascade,
