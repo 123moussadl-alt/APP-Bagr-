@@ -1001,6 +1001,7 @@ export async function mountCebSynoptiqueView({
   supabase,
   state,
   term = 1,
+  activeCycle = 'CP',
   signerTitle = 'Le Chef de la CEB',
   signerName = '',
   signatureUrl = '',
@@ -1012,56 +1013,82 @@ export async function mountCebSynoptiqueView({
   if (typeof isActive === 'function' && !isActive()) return null;
   const { schools, classesData } = await loadSynoptiqueSchoolsData(supabase, cebSchools.map(school => school.id));
   if (typeof isActive === 'function' && !isActive()) return null;
-  const computed = computeTableauSynoptiqueCEB({
+  const fullComputed = computeTableauSynoptiqueCEB({
     schools: (schools && schools.length ? schools : cebSchools),
     classesData: classesData || [],
     term: Number(term) || 1
   });
   const activeSchoolYear = state?.activeSchoolYear || '';
   const safeYear = String(activeSchoolYear || '').replace(/[^0-9A-Za-z]+/g, '_');
-  const baseName = `tableau_synoptique_ceb_T${Number(term) || 1}${safeYear ? `_${safeYear}` : ''}`;
+  let activeCycleKey = SYNOPTIC_SUBCYCLES.some(sc => sc.key === activeCycle) ? activeCycle : 'CP';
 
-  container.innerHTML = `
-    <div class="card no-print">
-      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-        <div class="form-group" style="margin:0;min-width:170px">
-          <label for="cebSynTerm">Trimestre</label>
-          <select id="cebSynTerm">
-            <option value="1"${Number(term) === 1 ? ' selected' : ''}>T1</option>
-            <option value="2"${Number(term) === 2 ? ' selected' : ''}>T2</option>
-            <option value="3"${Number(term) === 3 ? ' selected' : ''}>T3</option>
-          </select>
+  function computedForCycle() {
+    const cycle = (fullComputed.cycles || []).find(row => row.key === activeCycleKey)
+      || (fullComputed.cycles || [])[0] || null;
+    return { ...fullComputed, cycles: cycle ? [cycle] : [] };
+  }
+
+  function paint() {
+    const computed = computedForCycle();
+    const baseName = `synthese_ceb_${activeCycleKey}_T${Number(term) || 1}${safeYear ? `_${safeYear}` : ''}`;
+    container.innerHTML = `
+      <div class="card no-print">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;min-width:170px">
+            <label for="cebSynTerm">Trimestre</label>
+            <select id="cebSynTerm">
+              <option value="1"${Number(term) === 1 ? ' selected' : ''}>T1</option>
+              <option value="2"${Number(term) === 2 ? ' selected' : ''}>T2</option>
+              <option value="3"${Number(term) === 3 ? ' selected' : ''}>T3</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0">
+            <label>Division</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${SYNOPTIC_SUBCYCLES.map(sc => `<button type="button" class="btn ${sc.key === activeCycleKey ? '' : 'secondary'}" data-ceb-cycle="${esc(sc.key)}">${esc(sc.key)}</button>`).join('')}
+            </div>
+          </div>
+          <button type="button" class="btn secondary" id="cebSynPdfBtn">📄 Exporter en PDF</button>
+          <button type="button" class="btn secondary" id="cebSynExcelBtn">📥 Exporter en Excel</button>
+          <span style="margin-left:auto;font-size:12px;color:#64748b">
+            ${fullComputed.schoolCount} école(s) · ${fullComputed.existingClassesCount} classe(s) existante(s)
+          </span>
         </div>
-        <button type="button" class="btn secondary" id="cebSynPdfBtn">📄 Exporter en PDF</button>
-        <button type="button" class="btn secondary" id="cebSynExcelBtn">📥 Exporter en Excel</button>
-        <span style="margin-left:auto;font-size:12px;color:#64748b">
-          ${computed.schoolCount} école(s) · ${computed.existingClassesCount} classe(s) existante(s)
-        </span>
       </div>
-    </div>
-    <div id="cebSynSheet" style="margin-top:16px">
-      ${renderTableauSynoptiqueCEBHTML({
-        computed,
-        activeSchoolYear,
-        signerTitle,
-        signerName,
-        signatureUrl
-      })}
-    </div>`;
+      <div id="cebSynSheet" style="margin-top:16px">
+        ${renderTableauSynoptiqueCEBHTML({
+          computed,
+          activeSchoolYear,
+          signerTitle,
+          signerName,
+          signatureUrl
+        })}
+      </div>`;
 
-  wirePDFExportButton(
-    container.querySelector('#cebSynPdfBtn'),
-    () => container.querySelector('#cebSynSheet'),
-    `${baseName}.pdf`,
-    { orientation: 'landscape', format: 'a4', margin: 6 }
-  );
-  container.querySelector('#cebSynExcelBtn')?.addEventListener('click', () => {
-    exportTableauSynoptiqueCEBXLSX({ computed, activeSchoolYear, filename: `${baseName}.xlsx` });
-  });
-  container.querySelector('#cebSynTerm')?.addEventListener('change', event => {
-    if (typeof onTermChange === 'function') onTermChange(Number(event.target.value) || 1);
-  });
-  return computed;
+    wirePDFExportButton(
+      container.querySelector('#cebSynPdfBtn'),
+      () => container.querySelector('#cebSynSheet'),
+      `${baseName}.pdf`,
+      { orientation: 'landscape', format: 'a4', margin: 6 }
+    );
+    container.querySelector('#cebSynExcelBtn')?.addEventListener('click', () => {
+      exportTableauSynoptiqueCEBXLSX({ computed, activeSchoolYear, filename: `${baseName}.xlsx` });
+    });
+    container.querySelector('#cebSynTerm')?.addEventListener('change', event => {
+      if (typeof onTermChange === 'function') onTermChange(Number(event.target.value) || 1);
+    });
+    container.querySelectorAll('[data-ceb-cycle]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.cebCycle;
+        if (!next || next === activeCycleKey) return;
+        activeCycleKey = next;
+        paint();
+      });
+    });
+  }
+
+  paint();
+  return fullComputed;
 }
 
 export function renderTableauSynoptiqueHTML({
@@ -1071,6 +1098,7 @@ export function renderTableauSynoptiqueHTML({
   activeSchoolYear = '',
   isSingleSchool = true,
   schoolName = '',
+  className = '',
   signerTitle = "Le Directeur de l'École",
   signerName = '',
   signerProfile = null,
@@ -1098,26 +1126,39 @@ export function renderTableauSynoptiqueHTML({
     ).join('') || `<th colspan="3" style="${border};background:#f1f5f9;text-align:center">Aucune discipline cochée</th>`;
 
     const fgtHeadCols = visibleDiscs.map(() =>
-      `<th style="${border};background:#f8fafc;text-align:center;color:#dc2626;width:28px">F</th>` +
       `<th style="${border};background:#f8fafc;text-align:center;color:#111827;width:28px">G</th>` +
-      `<th style="${border};background:#f8fafc;text-align:center;color:#16a34a;font-weight:800;width:30px">T</th>`
-    ).join('') || `<th style="${border}">F</th><th style="${border}">G</th><th style="${border}">T</th>`;
+      `<th style="${border};background:#f8fafc;text-align:center;color:#dc2626;width:28px">F</th>` +
+      `<th style="${border};background:#f8fafc;text-align:center;color:#15803d;font-weight:800;width:30px">T</th>`
+    ).join('') || `<th style="${border}">G</th><th style="${border}">F</th><th style="${border}">T</th>`;
 
     const buildRow = (rowLabel, fKey, gKey, tKey, bold = false) => {
       const cells = visibleDiscs.map(d => {
         const st = sc.disciplineStats[d.id] || {};
-        return `<td style="${border};text-align:center;color:#dc2626;${bold ? 'font-weight:700' : ''}">${esc(st[fKey] ?? 0)}</td>` +
-               `<td style="${border};text-align:center;color:#111827;${bold ? 'font-weight:700' : ''}">${esc(st[gKey] ?? 0)}</td>` +
-               `<td style="${border};text-align:center;color:#16a34a;font-weight:700">${esc(st[tKey] ?? 0)}</td>`;
+        return `<td style="${border};text-align:center;color:#111827;${bold ? 'font-weight:700' : ''}">${esc(st[gKey] ?? 0)}</td>` +
+               `<td style="${border};text-align:center;color:#dc2626;${bold ? 'font-weight:700' : ''}">${esc(st[fKey] ?? 0)}</td>` +
+               `<td style="${border};text-align:center;color:#15803d;font-weight:700">${esc(st[tKey] ?? 0)}</td>`;
       }).join('') || `<td style="${border};text-align:center">—</td><td style="${border};text-align:center">—</td><td style="${border};text-align:center">—</td>`;
       return `<tr><th style="${border};text-align:left;background:#f8fafc;white-space:nowrap;font-size:10px">${esc(rowLabel)}</th>${cells}</tr>`;
     };
+
+    const composedRow = (() => {
+      const cells = visibleDiscs.map(d => {
+        const st = sc.disciplineStats[d.id] || {};
+        const g = (Number(st.gLow) || 0) + (Number(st.gHigh) || 0);
+        const f = (Number(st.fLow) || 0) + (Number(st.fHigh) || 0);
+        const t = (Number(st.tLow) || 0) + (Number(st.tHigh) || 0);
+        return `<td style="${border};text-align:center;color:#111827">${esc(g)}</td>` +
+               `<td style="${border};text-align:center;color:#dc2626">${esc(f)}</td>` +
+               `<td style="${border};text-align:center;color:#15803d;font-weight:700">${esc(t)}</td>`;
+      }).join('') || `<td style="${border};text-align:center">—</td><td style="${border};text-align:center">—</td><td style="${border};text-align:center">—</td>`;
+      return `<tr><th style="${border};text-align:left;background:#f8fafc;white-space:nowrap;font-size:10px">Ayant composé</th>${cells}</tr>`;
+    })();
 
     return `
       <section class="synoptique-subcycle-block" style="margin-bottom:10px;break-inside:avoid">
         <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:4px;font-size:11px">
           <strong style="color:#0f3d23">${esc(sc.label)} (${esc(levelsText)} — ${sc.existingClassCount} classe${sc.existingClassCount > 1 ? 's' : ''})</strong>
-          <span>Effectif composé : <strong style="color:#111827">G : ${sc.composedBoys}</strong> | <strong style="color:#dc2626">F : ${sc.composedGirls}</strong> | <strong style="color:#16a34a">Total : ${sc.composedTotal}</strong></span>
+          <span>Ayant composé : <strong style="color:#111827">G : ${sc.composedBoys}</strong> | <strong style="color:#dc2626">F : ${sc.composedGirls}</strong> | <strong style="color:#15803d">Total : ${sc.composedTotal}</strong></span>
         </div>
         <div class="table-wrap">
           <table style="width:100%;border-collapse:collapse;font-size:10px">
@@ -1129,9 +1170,10 @@ export function renderTableauSynoptiqueHTML({
               <tr>${fgtHeadCols}</tr>
             </thead>
             <tbody>
-              ${buildRow('(0 - 4,99)', 'fLow', 'gLow', 'tLow', false)}
-              ${buildRow('(5 - 10)', 'fHigh', 'gHigh', 'tHigh', false)}
-              ${buildRow('% 5 - 10', 'fPct', 'gPct', 'tPct', true)}
+              ${composedRow}
+              ${buildRow('Ayant eu la moyenne (≥ 5)', 'fHigh', 'gHigh', 'tHigh', false)}
+              ${buildRow('% Ayant eu la moyenne', 'fPct', 'gPct', 'tPct', true)}
+              ${buildRow("N'ayant pas eu la moyenne (< 5)", 'fLow', 'gLow', 'tLow', false)}
             </tbody>
           </table>
         </div>
@@ -1151,30 +1193,32 @@ export function renderTableauSynoptiqueHTML({
     <div class="landscape-sheet wide-sheet synoptique-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
         <div style="font-size:9.5pt;line-height:1.35;font-weight:700">
-          <div>CEB DE BAGRÉ</div>
+          <div>Circonscription d'Éducation de Base de Bagré</div>
           <div>${isSingleSchool ? `École : ${esc(schoolName || '—')}` : `Nombre d'écoles : ${esc(computed.schoolCount)}`}</div>
+          ${className ? `<div>Classe : ${esc(className)}</div>` : ''}
           <div>Année scolaire : ${esc(yearLabel || '—')}</div>
         </div>
         <div style="text-align:center;font-size:9.5pt;line-height:1.35;white-space:nowrap">
           <div style="font-weight:800">BURKINA FASO</div>
           <div><em>La Patrie ou la Mort, nous Vaincrons.</em></div>
-          <div style="margin-top:4px;font-weight:700;border:1px solid #000;padding:2px 8px;display:inline-block">Canevas niveau CEB</div>
+          <div style="margin-top:4px;font-weight:700;border:1px solid #000;padding:2px 8px;display:inline-block">${className ? 'Synoptique de la classe' : "Synoptique de l'école"}</div>
         </div>
       </div>
 
       <h2 style="text-align:center;font-size:12.5pt;font-weight:800;text-transform:uppercase;margin:6px 0 8px;text-decoration:underline">
-        TABLEAU SYNOPTIQUE DES RÉSULTATS DES ÉVALUATIONS HARMONISÉES DU ${esc(termOrdinal)} TRIMESTRE ${esc(yearLabel)}
+        ${className ? `SYNOPTIQUE DE LA CLASSE ${esc(className)} — ` : "SYNOPTIQUE DE L'ÉCOLE — "}RÉSULTATS DES ÉVALUATIONS HARMONISÉES DU ${esc(termOrdinal)} TRIMESTRE ${esc(yearLabel)}
       </h2>
 
       <div style="display:flex;justify-content:center;flex-wrap:wrap;gap:14px;border:1px solid #000;background:#f8fafc;padding:5px 10px;margin-bottom:10px;font-size:10pt">
         ${isSingleSchool
           ? `<span><strong>École :</strong> ${esc(schoolName || '—')}</span>`
           : `<span><strong>Nombre d'écoles :</strong> ${computed.schoolCount}</span>`}
+        ${className ? `<span>| <strong>Classe :</strong> ${esc(className)}</span>` : ''}
         <span>| <strong>Nombre de classes existantes :</strong> ${computed.existingClassesCount}</span>
         <span>| <strong>Effectif des élèves ayant composé :</strong>
           <span style="color:#111827;font-weight:700">Garçons : ${computed.composedBoys}</span> ·
           <span style="color:#dc2626;font-weight:700">Filles : ${computed.composedGirls}</span> ·
-          <span style="color:#16a34a;font-weight:800">TOTAL : ${computed.composedTotal}</span>
+          <span style="color:#15803d;font-weight:800">TOTAL : ${computed.composedTotal}</span>
         </span>
       </div>
 
@@ -1308,7 +1352,7 @@ export function wireSynoptiqueInteractiveControls({
         editable: false
       });
       openPreview({
-        title: 'Tableau Synoptique — Évaluations Harmonisées',
+        title: args.className ? 'Synoptique de la classe — Évaluations Harmonisées' : "Synoptique de l'école — Évaluations Harmonisées",
         html: staticHtml,
         onPrint: printPage,
         onCSV: () => exportTableauSynoptiqueXLSX({ ...args, selectedDisciplines, comments, filename: `${filenameBase}.xlsx` })
@@ -1335,16 +1379,20 @@ export function exportTableauSynoptiqueXLSX({
   activeSchoolYear = '',
   isSingleSchool = true,
   schoolName = '',
+  className = '',
   signerTitle = "Le Directeur de l'École",
   filename = 'tableau_synoptique.xlsx'
 }) {
   const termOrdinal = computed.term === 1 ? '1er' : computed.term === 2 ? '2e' : '3e';
   const sheets = [];
   const headerRows = [
-    ['CEB DE BAGRÉ'],
+    ["Circonscription d'Éducation de Base de Bagré"],
     [isSingleSchool ? `École : ${schoolName}` : `Nombre d'écoles : ${computed.schoolCount}`],
+    ...(className ? [[`Classe : ${className}`]] : []),
     [`Année scolaire : ${activeSchoolYear || ''}`],
-    [`TABLEAU SYNOPTIQUE DES RÉSULTATS DES ÉVALUATIONS HARMONISÉES DU ${termOrdinal} TRIMESTRE ${activeSchoolYear || ''}`],
+    [className
+      ? `SYNOPTIQUE DE LA CLASSE ${className} — RÉSULTATS DES ÉVALUATIONS HARMONISÉES DU ${termOrdinal} TRIMESTRE ${activeSchoolYear || ''}`
+      : `SYNOPTIQUE DE L'ÉCOLE — RÉSULTATS DES ÉVALUATIONS HARMONISÉES DU ${termOrdinal} TRIMESTRE ${activeSchoolYear || ''}`],
     [
       `Classes existantes : ${computed.existingClassesCount}`,
       `Composés G : ${computed.composedBoys}`,
@@ -1364,14 +1412,26 @@ export function exportTableauSynoptiqueXLSX({
     const fgtHeaders = [''];
     visibleDiscs.forEach(d => {
       discHeaders.push(d.name || d.label, '', '');
-      fgtHeaders.push('F', 'G', 'T');
+      fgtHeaders.push('G', 'F', 'T');
     });
 
     const rowData = (label, fk, gk, tk) => {
       const r = [label];
       visibleDiscs.forEach(d => {
         const st = sc.disciplineStats[d.id] || {};
-        r.push(st[fk] ?? 0, st[gk] ?? 0, st[tk] ?? 0);
+        r.push(st[gk] ?? 0, st[fk] ?? 0, st[tk] ?? 0);
+      });
+      return r;
+    };
+
+    const composedData = label => {
+      const r = [label];
+      visibleDiscs.forEach(d => {
+        const st = sc.disciplineStats[d.id] || {};
+        const g = (Number(st.gLow) || 0) + (Number(st.gHigh) || 0);
+        const f = (Number(st.fLow) || 0) + (Number(st.fHigh) || 0);
+        const t = (Number(st.tLow) || 0) + (Number(st.tHigh) || 0);
+        r.push(g, f, t);
       });
       return r;
     };
@@ -1380,9 +1440,10 @@ export function exportTableauSynoptiqueXLSX({
       [`${sc.label} (${sc.existingLevels.join(' + ') || sc.key} — ${sc.existingClassCount} classes | G:${sc.composedBoys} F:${sc.composedGirls} T:${sc.composedTotal})`],
       discHeaders,
       fgtHeaders,
-      rowData('(0 - 4,99)', 'fLow', 'gLow', 'tLow'),
-      rowData('(5 - 10)', 'fHigh', 'gHigh', 'tHigh'),
-      rowData('% 5 - 10', 'fPct', 'gPct', 'tPct'),
+      composedData('Ayant composé'),
+      rowData('Ayant eu la moyenne (≥ 5)', 'fHigh', 'gHigh', 'tHigh'),
+      rowData('% Ayant eu la moyenne', 'fPct', 'gPct', 'tPct'),
+      rowData("N'ayant pas eu la moyenne (< 5)", 'fLow', 'gLow', 'tLow'),
       ['Commentaires', comments[sc.key] || ''],
       []
     ];
@@ -1394,5 +1455,5 @@ export function exportTableauSynoptiqueXLSX({
   summaryRows.push([]);
   summaryRows.push([signerTitle]);
 
-  downloadXLSX(filename, [{ name: 'Tableau Synoptique', rows: summaryRows }, ...sheets]);
+  downloadXLSX(filename, [{ name: 'Synoptique', rows: summaryRows }, ...sheets]);
 }

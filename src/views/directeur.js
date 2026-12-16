@@ -57,7 +57,7 @@ import {
   schoolTermSynthesisCSVRows, filterExistingClasses
 } from '../utils/synthese-ecole.js';
 import {
-  computeTableauSynoptique, loadSelectedDisciplines, loadSynoptiqueComments,
+  computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
   renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
   exportTableauSynoptiqueXLSX, computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
@@ -123,7 +123,8 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="classes">📚 Toutes les classes</button>
           <button class="nav-item" data-view="effectifs">👥 Effectifs centralisés</button>
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
-          <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
+          <button class="nav-item" data-view="class-synthese">📊 Synoptique de la classe</button>
+          <button class="nav-item" data-view="school-synthese">📊 Synoptique de l'école</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition de fin d'année</button>
           <button class="nav-item" data-view="annee-scolaire">🗓️ Année scolaire & Report</button>
@@ -258,6 +259,8 @@ export function setupDirecteur(container, state, render, supabase) {
   let activeView = 'ecole';
   let schoolTermClassId = '';
   let schoolTerm = 1;
+  let dirClassSynClassId = '';
+  let dirClassSynTerm = 1;
   let schoolTermExport = null;
   let dirExamTab = 'notes';
   let dirExamSubjectId = '';
@@ -447,7 +450,8 @@ export function setupDirecteur(container, state, render, supabase) {
         classes: 'Toutes les classes',
         effectifs: 'Effectifs centralisés',
         'fiche-synthese': 'Fiche Synthèse',
-        'school-synthese': "Tableau Synoptique de l'École",
+        'class-synthese': "Synoptique de la classe",
+        'school-synthese': "Synoptique de l'école",
         registre: "Registre d'appel",
         proposition: "Proposition de fin d'année",
         'annee-scolaire': 'Année scolaire & Report',
@@ -506,7 +510,7 @@ export function setupDirecteur(container, state, render, supabase) {
     if (e.target.closest('[data-action="school-term-preview"]')) {
       const sheet = viewContainer.querySelector('#schoolTermSheet');
       if (sheet) openPreview({
-        title: activeView === 'fiche-synthese' ? 'Fiche Synthèse Trimestrielle' : 'Tableau Synoptique de l’École',
+        title: activeView === 'fiche-synthese' ? 'Fiche Synthèse Trimestrielle' : 'Synoptique de l’école',
         html: sheet.innerHTML,
         onPrint: activeView === 'fiche-synthese'
           ? () => openBilanTrimestrielPrintWindow(sheet, `Fiche Synthèse Trimestrielle T${schoolTerm}`)
@@ -774,6 +778,12 @@ export function setupDirecteur(container, state, render, supabase) {
     } else if (e.target.id === 'schoolTermClass') {
       schoolTermClassId = e.target.value;
       renderSchoolTermSynthesis();
+    } else if (e.target.id === 'dirClsSynTerm') {
+      dirClassSynTerm = parseInt(e.target.value, 10) || 1;
+      renderDirClassSynoptique();
+    } else if (e.target.id === 'dirClsSynClass') {
+      dirClassSynClassId = e.target.value;
+      renderDirClassSynoptique();
     } else if (e.target.id === 'agentAttendanceDate') {
       const selectedDate = e.target.value;
       if (!selectedDate) {
@@ -1642,7 +1652,7 @@ export function setupDirecteur(container, state, render, supabase) {
     if (view !== 'evaluer') setUnsavedGradesGuard({ active: false });
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
-      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'school-synthese', 'registre', 'proposition', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'class-synthese', 'school-synthese', 'registre', 'proposition', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
         await ensureSchoolId();
       }
       switch (view) {
@@ -1651,6 +1661,8 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'effectifs': return await renderEffectifs();
         case 'fiche-synthese':
           return await renderSchoolTermSynthesis();
+        case 'class-synthese':
+          return await renderDirClassSynoptique();
         case 'school-synthese':
           return await renderSchoolTermSynthesis();
         case 'registre': return await renderDirRegistre();
@@ -3021,6 +3033,90 @@ export function setupDirecteur(container, state, render, supabase) {
     downloadCSV('effectifs_cebe.csv', rows);
   }
 
+  async function renderDirClassSynoptique() {
+    const sid = schoolId();
+    if (!sid) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école assignée.</div>';
+      return;
+    }
+    const term = dirClassSynTerm;
+    try {
+      const { schools: loadedSchools, classesData } = await loadSynoptiqueSchoolsData(supabase, [sid]);
+      const schoolData = (loadedSchools || []).find(row => String(row.id) === String(sid)) || { id: sid, name: '' };
+      const existing = filterExistingClasses(classesData || []);
+      if (!existing.length) {
+        viewContainer.innerHTML = '<div class="empty">Aucune classe existante dans cette école.</div>';
+        return;
+      }
+      if (!existing.some(item => String(item.cls.id) === String(dirClassSynClassId))) {
+        dirClassSynClassId = existing[0].cls.id;
+      }
+      const classRow = existing.find(item => String(item.cls.id) === String(dirClassSynClassId)) || existing[0];
+      const scopedClasses = [classRow];
+      const className = formatClassName(classRow.cls);
+      const computed = computeTableauSynoptique({ schools: [schoolData], classesData: scopedClasses, term });
+      const scopeKey = 'dir_classe';
+      const commentScopeKey = `dir_classe_${classRow.cls.id}_T${term}_${state.activeSchoolYear || ''}`;
+      const selected = loadSelectedDisciplines(scopeKey);
+      const toList = (x) => Array.isArray(x) ? x : (x && Array.isArray(x.data)) ? x.data : (x instanceof Set) ? Array.from(x) : (x && typeof x === 'object') ? Object.values(x) : [];
+      const evaluatedSubjectNormIds = computeEvaluatedDisciplines(toList(scopedClasses), term);
+      const renderArgs = {
+        computed,
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolData.name,
+        className,
+        signerTitle: "Le Directeur de l'École",
+        signerName: directorSigners.length ? (actualProfile.full_name || '') : '',
+        signerProfile: directorSigners.length ? actualProfile : null,
+        stampHTML: directorStampSVG,
+        evaluatedSubjectNormIds
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label>École</label>
+              <input type="text" value="${esc(schoolData.name || '')}" readonly>
+            </div>
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label for="dirClsSynClass">Classe</label>
+              <select id="dirClsSynClass">
+                ${existing.map(item => `<option value="${esc(item.cls.id)}" ${String(item.cls.id) === String(dirClassSynClassId) ? 'selected' : ''}>${esc(formatClassName(item.cls))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:170px">
+              <label for="dirClsSynTerm">Trimestre</label>
+              <select id="dirClsSynTerm">
+                <option value="1"${term === 1 ? ' selected' : ''}>1er Trimestre</option>
+                <option value="2"${term === 2 ? ' selected' : ''}>2e Trimestre</option>
+                <option value="3"${term === 3 ? ' selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <button type="button" class="btn" id="dirClsSynPreviewBtn">👁 Aperçu</button>
+            <button type="button" class="btn secondary" id="dirClsSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="dirClsSynExcelBtn">📥 Exporter en Excel</button>
+          </div>
+          ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
+        </div>
+        <div id="dirClsSynSheet" style="margin-top:16px">${renderTableauSynoptiqueHTML({ ...renderArgs, selectedDisciplines: selected, comments: loadSynoptiqueComments(commentScopeKey), editable: true })}</div>
+      `;
+      wireSynoptiqueInteractiveControls({
+        container: viewContainer,
+        sheetSelector: '#dirClsSynSheet',
+        scopeKey,
+        commentScopeKey,
+        getRenderArgs: () => renderArgs,
+        pdfBtn: viewContainer.querySelector('#dirClsSynPdfBtn'),
+        excelBtn: viewContainer.querySelector('#dirClsSynExcelBtn'),
+        previewBtn: viewContainer.querySelector('#dirClsSynPreviewBtn'),
+        filenameBase: `synoptique_classe_${String(className || 'classe').replace(/\s+/g, '_')}_T${term}`
+      });
+    } catch (error) {
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le synoptique de la classe : ${esc(error.message || error)}</div>`;
+    }
+  }
+
   async function renderSchoolTermSynthesis() {
     const sid = schoolId();
     if (!sid) {
@@ -3531,7 +3627,8 @@ const synScopeKey = 'dir';
           { view: 'classes', icon: '📚', label: 'Toutes les classes', hint: `${classes.length} classe(s)` },
           { view: 'fiche-synthese', icon: '📋', label: 'Fiche Synthèse', hint: 'Par classe' },
           { view: 'registre', icon: '📅', label: "Registre d'appel", hint: 'Arrêt mensuel' },
-          { view: 'school-synthese', icon: '📊', label: 'Tableau Synoptique', hint: 'École entière' },
+          { view: 'class-synthese', icon: '📊', label: 'Synoptique de la classe', hint: 'Par classe' },
+          { view: 'school-synthese', icon: '📊', label: "Synoptique de l'école", hint: 'École entière' },
           { view: 'bulletins', icon: '📄', label: 'Bulletins', hint: 'Toutes classes' },
           { view: 'proposition', icon: '🎓', label: "Proposition fin d'année", hint: 'Conseil' }
         ])}

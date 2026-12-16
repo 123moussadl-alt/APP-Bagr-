@@ -46,7 +46,7 @@ import {
 import {
   computeTableauSynoptique, loadSynoptiqueSchoolsData, loadSelectedDisciplines, loadSynoptiqueComments,
   renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
-  computeEvaluatedDisciplines
+  computeEvaluatedDisciplines, mountCebSynoptiqueView, extractClassLevel
 } from '../utils/tableau-synoptique.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, loadFinAnneeSignatureContext,
@@ -73,7 +73,9 @@ export function renderEncadreur(state, render, supabase) {
           <button class="nav-item" data-view="examens-blancs">🎓 Examens Blancs</button>
           <button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button>
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
-          <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
+          <button class="nav-item" data-view="class-synthese">📊 Synoptique de la classe</button>
+          <button class="nav-item" data-view="school-synthese">📊 Synoptique de l'école</button>
+          <button class="nav-item" data-view="ceb-synthese">📊 Synthèse CEB</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition de fin d'année</button>
           <button class="nav-item" data-view="synthese">📊 Synthèse Examens Blancs</button>
         </nav>
@@ -111,7 +113,9 @@ export function setupEncadreur(container, state, render, supabase) {
     { view: 'ecoles', label: '🏫 Écoles' },
     { view: 'registre', label: "📅 Appel" },
     { view: 'fiche-synthese', label: '📋 Synthèse' },
-    { view: 'school-synthese', label: '📊 Synoptique' },
+    { view: 'class-synthese', label: '📊 Synoptique classe' },
+    { view: 'school-synthese', label: '📊 Synoptique école' },
+    { view: 'ceb-synthese', label: '📊 Synthèse CEB' },
     { view: 'examens-blancs', label: '🎓 Examens' }
   ]);
   const actualProfile = state.realProfile || state.profile || {};
@@ -129,6 +133,10 @@ export function setupEncadreur(container, state, render, supabase) {
   let activeEncView = 'ecoles';
   let encSynTerm = 1;
   let encSynSchoolId = '';
+  let encClsSynSchoolId = '';
+  let encClsSynClassId = '';
+  let encClsSynTerm = 1;
+  let encCebSynTerm = 1;
   let encPropSchoolId = '';
   let encPropClassId = '';
   let encPropositionContext = null;
@@ -259,7 +267,9 @@ export function setupEncadreur(container, state, render, supabase) {
         'examens-blancs': ['Examens Blancs', 'Saisie et résultats'],
         'bilan-examens-blancs': ['Bilan Examens Blancs CEB', 'Une ligne par école — TOTAL CEB'],
         'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Résultats de la classe par trimestre'],
-        'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées'],
+        'class-synthese': ['Synoptique de la classe', 'Résultats de la classe par trimestre'],
+        'school-synthese': ["Synoptique de l'école", 'Résultats des évaluations harmonisées'],
+        'ceb-synthese': ['Synthèse CEB', 'Synthèse consolidée par division CP / CE / CM — toutes les écoles de la CEB'],
         proposition: ["Proposition de fin d'année", 'Liste nominative puis fiche statistique officielle - 3 signatures'],
         synthese: ['Synthèse Examens Blancs', 'Résultats consolidés']
       };
@@ -442,7 +452,9 @@ export function setupEncadreur(container, state, render, supabase) {
         case 'examens-blancs': return await renderEncExamensBlancs();
         case 'bilan-examens-blancs': return await renderEncBilanExamensBlancs();
         case 'fiche-synthese': return await renderEncFicheSynthese();
+        case 'class-synthese': return await renderEncClassSynoptique();
         case 'school-synthese': return await renderEncSynoptique();
+        case 'ceb-synthese': return await renderEncCebSynthese();
         case 'proposition': return await renderEncProposition();
         case 'synthese': return await renderSynthese();
         default: return await renderEcoles();
@@ -1267,7 +1279,9 @@ export function setupEncadreur(container, state, render, supabase) {
           ${roleHomeGridHTML([
             { view: 'registre', icon: '📅', label: "Registre d'appel", hint: 'Arrêt mensuel' },
             { view: 'fiche-synthese', icon: '📋', label: 'Fiche Synthèse', hint: 'Par classe' },
-            { view: 'school-synthese', icon: '📊', label: 'Tableau Synoptique', hint: 'Par école' },
+            { view: 'class-synthese', icon: '📊', label: 'Synoptique de la classe', hint: 'Par classe' },
+            { view: 'school-synthese', icon: '📊', label: "Synoptique de l'école", hint: 'Par école' },
+            { view: 'ceb-synthese', icon: '📊', label: 'Synthèse CEB', hint: 'CP · CE · CM' },
             { view: 'examens-blancs', icon: '🎓', label: 'Examens Blancs', hint: 'CM1 / CM2' },
             { view: 'bilan-examens-blancs', icon: '📊', label: 'Bilan Examens Blancs', hint: 'CEB' },
             { view: 'proposition', icon: '🎓', label: "Proposition fin d'année", hint: 'Conseil' }
@@ -1348,6 +1362,133 @@ export function setupEncadreur(container, state, render, supabase) {
     });
   }
 
+  async function renderEncClassSynoptique() {
+    const followedSchools = await getFollowedSchools();
+    if (!followedSchools.length) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école attribuée à votre compte.</div>';
+      return;
+    }
+    if (!followedSchools.some(school => String(school.id) === String(encClsSynSchoolId))) {
+      encClsSynSchoolId = followedSchools[0].id;
+      encClsSynClassId = '';
+    }
+    const selectedSchool = followedSchools.find(school => String(school.id) === String(encClsSynSchoolId)) || followedSchools[0];
+    const allClasses = await loadSchoolClasses(selectedSchool.id);
+    const levelOrder = ['CP1', 'CP2', 'CE1', 'CE2', 'CM1', 'CM2'];
+    const orderedClasses = allClasses
+      .filter(cls => levelOrder.includes(extractClassLevel(cls)))
+      .sort((left, right) => levelOrder.indexOf(extractClassLevel(left)) - levelOrder.indexOf(extractClassLevel(right)));
+    const classes = orderedClasses.length ? orderedClasses : allClasses;
+    if (!classes.some(cls => String(cls.id) === String(encClsSynClassId))) {
+      encClsSynClassId = classes[0]?.id || '';
+    }
+    const selectedClass = classes.find(cls => String(cls.id) === String(encClsSynClassId)) || classes[0];
+    if (!selectedClass) {
+      viewContainer.innerHTML = '<div class="empty">Aucune classe enregistrée dans cette école.</div>';
+      return;
+    }
+    const term = encClsSynTerm;
+    try {
+      const { schools: loadedSchools, classesData } = await loadSynoptiqueSchoolsData(supabase, [selectedSchool.id]);
+      const schoolData = (loadedSchools || []).find(row => String(row.id) === String(selectedSchool.id)) || selectedSchool;
+      const classRow = (classesData || []).find(item => item && item.cls && String(item.cls.id) === String(selectedClass.id));
+      const scopedClasses = classRow ? [classRow] : [];
+      const className = formatClassName(selectedClass);
+      const computed = computeTableauSynoptique({ schools: [schoolData], classesData: scopedClasses, term });
+      const scopeKey = 'enc_classe';
+      const commentScopeKey = `enc_classe_${selectedClass.id}_T${term}_${state.activeSchoolYear || ''}`;
+      const selected = loadSelectedDisciplines(scopeKey);
+      const toList = (x) => Array.isArray(x) ? x : (x && Array.isArray(x.data)) ? x.data : (x instanceof Set) ? Array.from(x) : (x && typeof x === 'object') ? Object.values(x) : [];
+      const evaluatedSubjectNormIds = computeEvaluatedDisciplines(toList(scopedClasses), term);
+      const renderArgs = {
+        computed,
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolData.name,
+        className,
+        signerTitle: "L'Encadreur Pédagogique",
+        signerName: encadreurSigners.length ? (actualProfile.full_name || '') : '',
+        signerProfile: encadreurSigners.length ? actualProfile : null,
+        evaluatedSubjectNormIds
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:220px">
+              <label for="encClsSynSchool">École</label>
+              <select id="encClsSynSchool">
+                ${followedSchools.map(school => `<option value="${esc(school.id)}" ${String(school.id) === String(schoolData.id) ? 'selected' : ''}>${esc(school.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label for="encClsSynClass">Classe</label>
+              <select id="encClsSynClass">
+                ${classes.map(cls => `<option value="${esc(cls.id)}" ${String(cls.id) === String(selectedClass.id) ? 'selected' : ''}>${esc(formatClassName(cls))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:170px">
+              <label for="encClsSynTerm">Trimestre</label>
+              <select id="encClsSynTerm">
+                <option value="1" ${term === 1 ? 'selected' : ''}>1er Trimestre</option>
+                <option value="2" ${term === 2 ? 'selected' : ''}>2e Trimestre</option>
+                <option value="3" ${term === 3 ? 'selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <button type="button" class="btn" id="encClsSynPreviewBtn">👁 Aperçu</button>
+            <button type="button" class="btn secondary" id="encClsSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="encClsSynExcelBtn">📥 Exporter en Excel</button>
+          </div>
+          ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
+        </div>
+        <div id="encClsSynSheet" style="margin-top:16px">${renderTableauSynoptiqueHTML({ ...renderArgs, selectedDisciplines: selected, comments: loadSynoptiqueComments(commentScopeKey), editable: true })}</div>
+      `;
+      wireSynoptiqueInteractiveControls({
+        container: viewContainer,
+        sheetSelector: '#encClsSynSheet',
+        scopeKey,
+        commentScopeKey,
+        getRenderArgs: () => renderArgs,
+        pdfBtn: viewContainer.querySelector('#encClsSynPdfBtn'),
+        excelBtn: viewContainer.querySelector('#encClsSynExcelBtn'),
+        previewBtn: viewContainer.querySelector('#encClsSynPreviewBtn'),
+        filenameBase: `synoptique_classe_${String(className || 'classe').replace(/\s+/g, '_')}_T${term}`
+      });
+      viewContainer.querySelector('#encClsSynSchool')?.addEventListener('change', event => {
+        encClsSynSchoolId = event.target.value;
+        encClsSynClassId = '';
+        renderEncClassSynoptique();
+      });
+      viewContainer.querySelector('#encClsSynClass')?.addEventListener('change', event => {
+        encClsSynClassId = event.target.value;
+        renderEncClassSynoptique();
+      });
+      viewContainer.querySelector('#encClsSynTerm')?.addEventListener('change', event => {
+        encClsSynTerm = Number(event.target.value) || 1;
+        renderEncClassSynoptique();
+      });
+    } catch (error) {
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le synoptique de la classe : ${esc(error.message || error)}</div>`;
+    }
+  }
+
+  async function renderEncCebSynthese() {
+    try {
+      await mountCebSynoptiqueView({
+        container: viewContainer,
+        supabase,
+        state,
+        term: encCebSynTerm,
+        signerTitle: "L'Encadreur Pédagogique",
+        signerName: actualProfile.full_name || '',
+        signatureUrl: signatureUrlForProfile(actualProfile) || '',
+        isActive: () => activeEncView === 'ceb-synthese',
+        onTermChange: value => { encCebSynTerm = value; renderEncCebSynthese(); }
+      });
+    } catch (error) {
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger la Synthèse CEB : ${esc(error.message || error)}</div>`;
+    }
+  }
+
   async function renderEncSynoptique() {
     const followedSchools = await getFollowedSchools();
     if (!followedSchools.length) {
@@ -1365,7 +1506,7 @@ export function setupEncadreur(container, state, render, supabase) {
         const data = await loadSynoptiqueSchoolsData(supabase, [selectedSchool.id]);
         return { ...data, school: (data.schools || []).find(row => String(row.id) === String(selectedSchool.id)) || selectedSchool, term };
       } catch (error) {
-        return { error: `Impossible de charger le tableau synoptique : ${error.message || error}` };
+        return { error: `Impossible de charger le synoptique de l'école : ${error.message || error}` };
       }
     }, data => {
       if (activeEncView !== 'school-synthese') return;

@@ -121,7 +121,8 @@ export function renderTitulaire(state, render, supabase) {
           <button class="nav-item" data-view="bulletins">📄 Bulletins trimestriels</button>
           <button class="nav-item" data-view="bulletins-annuels">📘 Bulletins annuels</button>
           <button class="nav-item" data-view="synthese">📋 Fiche Synthèse</button>
-          <button class="nav-item" data-view="school-synthese">📊 Tableau Synoptique de l'École</button>
+          <button class="nav-item" data-view="class-synthese">📊 Synoptique de la classe</button>
+          <button class="nav-item" data-view="school-synthese">📊 Synoptique de l'école</button>
           <button class="nav-item" data-view="annuel">📊 Moyenne annuelle</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition fin d'année</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
@@ -268,6 +269,7 @@ export function setupTitulaire(container, state, render, supabase) {
   let conseilStatusMessage = '';
   let currentSynthese = null;
   let schoolSynTerm = 1;
+  let classSynTerm = 1;
   let registreMode = 'appel';
   let currentMonthRows = [];
   let currentClosedMonthRows = [];
@@ -322,7 +324,8 @@ export function setupTitulaire(container, state, render, supabase) {
     bulletins: ['Bulletins trimestriels', 'Bulletins trimestriels imprimables'],
     'bulletins-annuels': ['Bulletins Annuels', 'Bulletins annuels imprimables par élève'],
     synthese: ['Fiche Synthèse Trimestrielle', 'Synthèse officielle + PAI'],
-    'school-synthese': ["Tableau Synoptique de l'École", 'Résultats des évaluations harmonisées par sous-cycle'],
+    'class-synthese': ['Synoptique de la classe', 'Résultats de votre classe par trimestre'],
+    'school-synthese': ["Synoptique de l'école", 'Résultats des évaluations harmonisées par sous-cycle'],
     annuel: ['Moyenne annuelle', 'Récapitulatif annuel (T1 · T2 · T3)'],
     proposition: ["Propositions de fin d'année", 'Feuille 1 : Liste nominative · Feuille 2 : Tableau statistique'],
     evaluer: ['Évaluer une classe', 'Saisie de notes pour une autre classe'],
@@ -584,6 +587,7 @@ export function setupTitulaire(container, state, render, supabase) {
       case 'bulletins': return renderBulletins();
       case 'bulletins-annuels': return renderBulletinsAnnuels();
       case 'synthese': return renderSynthese();
+      case 'class-synthese': return renderClassSynoptique();
       case 'school-synthese': return renderSchoolSynoptique();
       case 'annuel': return renderAnnuel();
       case 'proposition': return renderProposition();
@@ -646,6 +650,7 @@ export function setupTitulaire(container, state, render, supabase) {
           { view: 'notes', icon: '✍️', label: 'Saisir les notes', hint: 'Cahier de notes' },
           { view: 'registre', icon: '📅', label: 'Appel du jour', hint: 'Présences' },
           { view: 'bulletins', icon: '📄', label: 'Bulletins trimestriels', hint: 'Par élève' },
+          { view: 'class-synthese', icon: '📊', label: 'Synoptique de la classe', hint: 'Ma classe' },
           { view: 'synthese', icon: '📋', label: 'Fiche Synthèse', hint: '3 signatures' },
           { view: 'annuel', icon: '📊', label: 'Moyennes annuelles', hint: 'T1 → T3' },
           { view: 'proposition', icon: '🎓', label: "Proposition fin d'année", hint: 'Conseil' }
@@ -3442,7 +3447,85 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         renderSchoolSynoptique();
       });
     } catch (error) {
-      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le tableau synoptique : ${esc(error.message || error)}</div>`;
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le synoptique de l'école : ${esc(error.message || error)}</div>`;
+    }
+  }
+
+  async function renderClassSynoptique() {
+    const cls = await getMyClass();
+    if (!cls) return renderClassSetup();
+    currentClass = cls;
+    if (!cls.school_id) {
+      viewContainer.innerHTML = '<div class="empty">Aucune école associée à votre classe.</div>';
+      return;
+    }
+    const term = classSynTerm;
+    try {
+      const { schools: loadedSchools, classesData } = await loadSynoptiqueSchoolsData(supabase, [cls.school_id]);
+      const schoolData = (loadedSchools || [])[0] || { id: cls.school_id, name: state.profile?.ecole_nom || 'École' };
+      const scopedClasses = (classesData || []).filter(item => item && item.cls && String(item.cls.id) === String(cls.id));
+      const computed = computeTableauSynoptique({ schools: [schoolData], classesData: scopedClasses, term });
+      const className = formatClassName(cls);
+      const scopeKey = 'titulaire_classe';
+      const commentScopeKey = `titulaire_classe_${cls.id}_T${term}_${state.activeSchoolYear || ''}`;
+      const selected = loadSelectedDisciplines(scopeKey);
+      const toList = (x) => Array.isArray(x) ? x : (x && Array.isArray(x.data)) ? x.data : (x instanceof Set) ? Array.from(x) : (x && typeof x === 'object') ? Object.values(x) : [];
+      const evaluatedSubjectNormIds = computeEvaluatedDisciplines(toList(scopedClasses), term);
+      const renderArgs = {
+        computed,
+        activeSchoolYear: state.activeSchoolYear || '',
+        isSingleSchool: true,
+        schoolName: schoolData.name,
+        className,
+        signerTitle: 'Le Titulaire',
+        signerName: actualProfile.full_name || '',
+        signerProfile: titularSigners[0] || actualProfile,
+        evaluatedSubjectNormIds
+      };
+      viewContainer.innerHTML = `
+        <div class="card">
+          <div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label>École</label>
+              <input type="text" value="${esc(schoolData.name || '')}" readonly>
+            </div>
+            <div class="form-group" style="margin:0;min-width:190px">
+              <label>Classe</label>
+              <input type="text" value="${esc(className)}" readonly>
+            </div>
+            <div class="form-group" style="margin:0;min-width:170px">
+              <label for="titClsSynTerm">Trimestre</label>
+              <select id="titClsSynTerm">
+                <option value="1"${term === 1 ? ' selected' : ''}>1er Trimestre</option>
+                <option value="2"${term === 2 ? ' selected' : ''}>2e Trimestre</option>
+                <option value="3"${term === 3 ? ' selected' : ''}>3e Trimestre</option>
+              </select>
+            </div>
+            <button type="button" class="btn" id="titClsSynPreviewBtn">👁 Aperçu</button>
+            <button type="button" class="btn secondary" id="titClsSynPdfBtn">📄 Exporter en PDF</button>
+            <button type="button" class="btn secondary" id="titClsSynExcelBtn">📥 Exporter en Excel</button>
+          </div>
+          ${renderDisciplinesFilterBar(selected, evaluatedSubjectNormIds)}
+        </div>
+        <div id="titClsSynSheet" style="margin-top:16px">${renderTableauSynoptiqueHTML({ ...renderArgs, selectedDisciplines: selected, comments: loadSynoptiqueComments(commentScopeKey), editable: true })}</div>
+      `;
+      wireSynoptiqueInteractiveControls({
+        container: viewContainer,
+        sheetSelector: '#titClsSynSheet',
+        scopeKey,
+        commentScopeKey,
+        getRenderArgs: () => renderArgs,
+        pdfBtn: viewContainer.querySelector('#titClsSynPdfBtn'),
+        excelBtn: viewContainer.querySelector('#titClsSynExcelBtn'),
+        previewBtn: viewContainer.querySelector('#titClsSynPreviewBtn'),
+        filenameBase: `synoptique_classe_${String(className || 'classe').replace(/\s+/g, '_')}_T${term}`
+      });
+      viewContainer.querySelector('#titClsSynTerm')?.addEventListener('change', event => {
+        classSynTerm = Number(event.target.value) || 1;
+        renderClassSynoptique();
+      });
+    } catch (error) {
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger le synoptique de la classe : ${esc(error.message || error)}</div>`;
     }
   }
 
