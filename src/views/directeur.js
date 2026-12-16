@@ -84,6 +84,7 @@ import {
 import { upsertInChunks } from '../utils/supabaseBatch.js';
 import { isSchoolYearLocked, nextSchoolYear, schoolYearChoices } from '../utils/school-year.js';
 import { rolloverStudents } from '../utils/rollover.js';
+import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML } from '../utils/carte-scolaire.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, finAnneeNextClass,
   loadFinAnneeSignatureContext, loadPropositionRows,
@@ -3817,6 +3818,7 @@ const synScopeKey = 'dir';
   function openDirStudentDialog(classId, className) {
     const existing = document.getElementById('dirStudentModalOverlay');
     if (existing) existing.remove();
+    const isCM2 = isCM2Text(className);
     const overlay = document.createElement('div');
     overlay.id = 'dirStudentModalOverlay';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:12000;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
@@ -3831,6 +3833,11 @@ const synScopeKey = 'dir';
         <div class="form-group"><label>Prénom</label><input id="dirStuPrenom" required></div>
         <div class="form-group"><label>Sexe</label><select id="dirStuGender"><option value="M">M</option><option value="F">F</option></select></div>
         <div class="form-group"><label>Statut</label><select id="dirStuStatus"><option value="N">N — Nouveau</option><option value="Transféré">Transféré</option><option value="R">R — Redoublant</option></select></div>
+        ${isCM2 ? `
+          ${studentPhotoFieldHTML({ photoUrl: '', inputId: 'dirStuPhotoUrl', buttonId: 'dirStuPhotoBtn', previewId: 'dirStuPhotoPreview', gridColumn: '1' })}
+          <div class="form-group"><label>Lieu de naissance (facultatif)</label><input id="dirStuLieu" placeholder="Ex: Bagré"></div>
+          <div class="form-group"><label>N° PV (facultatif)</label><input id="dirStuPv" placeholder="Ex: PV-2026-042"></div>
+          <div class="form-group"><label>Contact personne à prévenir (facultatif)</label><input id="dirStuContact" placeholder="Ex: Mme KOUASSI — 06 12 34 56 78"></div>` : ''}
         <p id="dirStuStatusMsg" role="status" aria-live="polite" style="font-weight:700"></p>
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button type="button" class="btn secondary" data-close>Annuler</button>
@@ -3841,6 +3848,9 @@ const synScopeKey = 'dir';
     const close = () => overlay.remove();
     overlay.querySelectorAll('[data-close]').forEach(btn => btn.addEventListener('click', close));
     overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+    if (isCM2) setupStudentPhotoField(overlay, {
+      inputId: 'dirStuPhotoUrl', buttonId: 'dirStuPhotoBtn', previewId: 'dirStuPhotoPreview'
+    });
     overlay.querySelector('#dirStuSubmit').addEventListener('click', async event => {
       const nom = (overlay.querySelector('#dirStuNom').value || '').trim();
       const prenom = (overlay.querySelector('#dirStuPrenom').value || '').trim();
@@ -3856,6 +3866,12 @@ const synScopeKey = 'dir';
       button.disabled = true;
       button.textContent = 'Enregistrement…';
       const payload = { class_id: classId, classe_id: classId, nom, prenom, full_name: `${nom} ${prenom}`, genre: gender, sexe: gender, gender, statut, status };
+      if (isCM2) {
+        payload.photo_url = (overlay.querySelector('#dirStuPhotoUrl')?.value || '').trim() || null;
+        payload.lieu_naissance = (overlay.querySelector('#dirStuLieu')?.value || '').trim() || null;
+        payload.numero_pv = (overlay.querySelector('#dirStuPv')?.value || '').trim() || null;
+        payload.contact_urgence = (overlay.querySelector('#dirStuContact')?.value || '').trim() || null;
+      }
       let { error } = await supabase.from('students').insert(payload);
       if (error) ({ error } = await supabase.from('students').insert({ class_id: classId, nom, prenom, full_name: `${nom} ${prenom}`, gender, statut, status }));
       if (error) {

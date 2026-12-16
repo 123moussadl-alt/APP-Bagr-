@@ -372,7 +372,7 @@ export async function loadFinAnneeSignatureContext(supabase, {
     teacherSigners,
     directorName: directorProfile?.full_name || '',
     directorStampHTML: directorContext.stampHTML
-      || (directorProfile ? stampHTMLForProfile(directorProfile, schoolName) : ''),
+      || (directorProfile ? stampHTMLForProfile({ ...directorProfile, role: 'directeur' }, schoolName) : ''),
     directorSignatureUrl: directorContext.signatureUrl
       || (directorProfile ? signatureUrlForProfile(directorProfile) : ''),
     chefName: chef?.full_name || '',

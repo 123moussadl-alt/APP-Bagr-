@@ -35,6 +35,7 @@ import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
+import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML } from '../utils/carte-scolaire.js';
 import {
   EXAM_LEVELS,
   computeExamRows,
@@ -3319,7 +3320,7 @@ export function setupTitulaire(container, state, render, supabase) {
       className: classLabel(cls),
       schoolYear,
       directorName: directorProfile?.full_name || '',
-      directorStampHTML: directorContext.stampHTML || (directorProfile ? stampHTMLForProfile(directorProfile, currentPropSchoolName) : ''),
+      directorStampHTML: directorContext.stampHTML || (directorProfile ? stampHTMLForProfile({ ...directorProfile, role: 'directeur' }, currentPropSchoolName) : ''),
       directorSignatureUrl: directorContext.signatureUrl || (directorProfile ? signatureUrlForProfile(directorProfile) : ''),
       chefName: chefProfile?.full_name || '',
       chefStampHTML: chefProfile
@@ -6180,6 +6181,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       date_naissance: values.date_naissance,
       lieu_naissance: values.lieu_naissance,
       option_cep: values.option_cep,
+      photo_url: values.photo_url,
+      numero_pv: values.numero_pv,
+      contact_urgence: values.contact_urgence,
       class_id: cls.id,
       school_id: schoolId,
       is_edf: values.is_edf,
@@ -6205,8 +6209,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     } else {
       const canonical = [
         'nom', 'prenom', 'sexe', 'statut', 'age', 'date_naissance',
-        'lieu_naissance', 'option_cep', 'class_id', 'school_id',
-        'is_edf', 'is_handicap', 'handicap', 'type_handicap'
+        'lieu_naissance', 'option_cep', 'photo_url', 'numero_pv', 'contact_urgence',
+        'class_id', 'school_id', 'is_edf', 'is_handicap', 'handicap', 'type_handicap'
       ];
       finalPayload = {};
       canonical.forEach(key => {
@@ -6264,7 +6268,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       || state.profile?.classe_nom || state.profile?.classe_tenue || ''
     ).toUpperCase();
     const clsName = String(currentClass?.name || localClass?.name || state.profile?.classe_nom || '').toUpperCase();
-    const isCM2Level = clsLevel.includes('CM2') || clsName.includes('CM2');
+    const isCM2Level = isCM2Class(currentClass || localClass) || clsLevel.includes('CM2') || clsName.includes('CM2');
     const isExamLevel = isExamClass({ level: clsLevel, name: clsName });
     const nameParts = isEdit ? studentNameParts(student) : { nom: '', prenom: '' };
     const studentStatus = String((student && (student.statut || student.status)) || 'Nouveau');
@@ -6287,6 +6291,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const dobValue = isEdit && student && student.date_naissance ? String(student.date_naissance) : '';
     const lieuValue = isEdit && student && student.lieu_naissance ? String(student.lieu_naissance) : '';
     const optionValue = isEdit && student && student.option_cep ? String(student.option_cep) : '';
+    const photoValue = isEdit && student && student.photo_url ? String(student.photo_url) : '';
+    const pvValue = isEdit && student && student.numero_pv ? String(student.numero_pv) : '';
+    const contactValue = isEdit && student && student.contact_urgence ? String(student.contact_urgence) : '';
 
     const overlay = document.createElement('div');
     overlay.id = 'studentModalOverlay';
@@ -6329,6 +6336,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           ${isCM2Level ? `
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Lieu de naissance (obligatoire en CM2)
             <input type="text" id="stuLieuNaissance" value="${esc(lieuValue)}" required placeholder="Ex: Bagré" style="width:100%;box-sizing:border-box">
+          </label>
+          ${studentPhotoFieldHTML({ photoUrl: photoValue })}
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">N° PV (facultatif)
+            <input type="text" id="stuNumeroPv" value="${esc(pvValue)}" placeholder="Ex: PV-2026-042" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Contact personne à prévenir (facultatif)
+            <input type="text" id="stuContactUrgence" value="${esc(contactValue)}" placeholder="Ex: Mme KOUASSI — 06 12 34 56 78" style="width:100%;box-sizing:border-box">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Option CEP
             <select id="stuOptionCep" required style="width:100%;box-sizing:border-box">
@@ -6374,6 +6388,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
     const form = overlay.querySelector('#studentForm');
     form.addEventListener('submit', saveStudentFromForm);
+    if (isCM2Level) setupStudentPhotoField(overlay);
 
     const ageInput = overlay.querySelector('#stuAge');
     const dobInput = overlay.querySelector('#stuDob');
@@ -6507,6 +6522,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (isCM2Level) {
         values.lieu_naissance = (query('#stuLieuNaissance')?.value || '').trim() || null;
         values.option_cep = (query('#stuOptionCep')?.value || '').trim() || null;
+        values.photo_url = (query('#stuPhotoUrl')?.value || '').trim() || null;
+        values.numero_pv = (query('#stuNumeroPv')?.value || '').trim() || null;
+        values.contact_urgence = (query('#stuContactUrgence')?.value || '').trim() || null;
       }
     }
 

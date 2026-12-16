@@ -22,6 +22,7 @@ export const STAMP_COLORS = [
 
 const STAMP_STORAGE_PREFIX = 'educ_ceb_stamp_';
 const DIRECTOR_TOP_TEXT = 'CEB DE BAGRÉ';
+const SCHOOL_TOP_TEXT = 'C.E.B. BAGRÉ';
 const CHEF_BOTTOM_TEXT = 'BAGRÉ';
 const CHEF_TOP_TEXT = "CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ";
 const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
@@ -59,10 +60,36 @@ export function normalizeStampColor(value) {
   return /^#[0-9a-f]{6}$/i.test(raw) ? raw : STAMP_BLUE;
 }
 
+function isFemaleValue(value) {
+  const raw = String(value || '').trim().toUpperCase();
+  return ['F', 'FEMME', 'FILLE', 'FÉMININ', 'FEMININ'].includes(raw) || raw.startsWith('FEM');
+}
+
 function defaultCenterLabel(role, sexe) {
-  const female = ['F', 'FEMME', 'FILLE', 'FÉMININ', 'FEMININ'].includes(String(sexe || '').trim().toUpperCase());
+  const female = isFemaleValue(sexe);
   if (role === 'chef_ceb') return female ? 'LA CHEFFE DE LA CEB' : 'LE CHEF DE LA CEB';
   return female ? 'LA DIRECTRICE' : 'LE DIRECTEUR';
+}
+
+/** Titre du Directeur : strictement LE DIRECTEUR (M) ou LA DIRECTRICE (F). */
+function directorCenterLabel(sexe) {
+  return isFemaleValue(sexe) ? 'LA DIRECTRICE' : 'LE DIRECTEUR';
+}
+
+/** Sexe absent : on garde « LA DIRECTRICE » seulement si l'ancien libellé le disait. */
+function resolveDirectorCenterLabel(source = {}, fallbackLabel = '') {
+  const sexe = source && (source.sexe || source.gender);
+  if (sexe != null && String(sexe).trim() !== '') return directorCenterLabel(sexe);
+  return String(fallbackLabel || '').trim().toUpperCase() === 'LA DIRECTRICE' ? 'LA DIRECTRICE' : 'LE DIRECTEUR';
+}
+
+/** Arc inférieur du cachet scolaire : ÉCOLE [Nom de l'école en majuscules]. */
+function schoolBottomText(schoolName) {
+  const raw = String(schoolName || '').trim().replace(/\s+/g, ' ');
+  if (!raw) return 'ÉCOLE';
+  const stripped = raw.replace(/^[ÉE]COLE\s+/i, '').trim();
+  if (!stripped) return 'ÉCOLE';
+  return `ÉCOLE ${stripped.toLocaleUpperCase('fr-FR')}`;
 }
 
 function normalizeCenterLabel(role, label, fallback) {
@@ -88,12 +115,16 @@ function defaultBottomText(role, schoolName) {
 }
 
 export function defaultStampConfig(role = '', profile = {}, schoolName = '') {
+  const isDirector = role === 'directeur';
+  const school = schoolName || profile.ecole_nom || profile.structure || '';
   return {
     enabled: true,
     role,
-    topText: defaultTopText(role, profile.ceb),
-    centerLabel: defaultCenterLabel(role, profile.sexe || profile.gender),
-    bottomText: defaultBottomText(role, schoolName),
+    topText: isDirector ? SCHOOL_TOP_TEXT : defaultTopText(role, profile.ceb),
+    centerLabel: isDirector
+      ? resolveDirectorCenterLabel(profile, '')
+      : defaultCenterLabel(role, profile.sexe || profile.gender),
+    bottomText: isDirector ? schoolBottomText(school) : defaultBottomText(role, schoolName),
     color: STAMP_BLUE
   };
 }
@@ -124,13 +155,24 @@ export function loadStampConfig(profile = {}, schoolName = '') {
   if (profile.stamp_center_label) merged.centerLabel = profile.stamp_center_label;
   if (profile.stamp_enabled != null) merged.enabled = profile.stamp_enabled;
 
-  const topText = String(merged.topText || '').trim() || fallback.topText;
-  const bottomText = String(merged.bottomText || '').trim() || fallback.bottomText;
+  const isDirector = role === 'directeur';
+  const school = schoolName || profile.ecole_nom || profile.structure || merged.bottomText || '';
+  // Cachet scolaire standardisé pour tous les documents officiels :
+  // dessus « C.E.B. BAGRÉ », dessous « ÉCOLE [Nom] », centre LE DIRECTEUR / LA DIRECTRICE.
+  const topText = isDirector
+    ? SCHOOL_TOP_TEXT
+    : (String(merged.topText || '').trim() || fallback.topText);
+  const bottomText = isDirector
+    ? schoolBottomText(school)
+    : (String(merged.bottomText || '').trim() || fallback.bottomText);
+  const centerLabel = isDirector
+    ? resolveDirectorCenterLabel(profile, merged.centerLabel)
+    : normalizeCenterLabel(role, merged.centerLabel, fallback.centerLabel);
   return {
     enabled: merged.enabled !== false,
     role,
     topText,
-    centerLabel: normalizeCenterLabel(role, merged.centerLabel, fallback.centerLabel),
+    centerLabel,
     bottomText,
     color: normalizeStampColor(merged.color)
   };
@@ -160,14 +202,24 @@ export function saveStampConfig(userId, config) {
 export function stampSVG(config = {}) {
   const role = config.role || '';
   const color = normalizeStampColor(config.color);
-  const fallback = defaultStampConfig(role, config, config.schoolName || '');
-  const topText = String(config.topText || '').trim() || fallback.topText;
-  const bottomText = String(config.bottomText || '').trim() || fallback.bottomText;
-  const centerLabel = normalizeCenterLabel(
-    role,
-    config.centerLabel,
-    defaultCenterLabel(role, config.sexe || config.gender)
-  );
+  const isDirector = role === 'directeur';
+  const rawSchool = config.schoolName || config.ecole_nom || config.structure
+    || (isDirector ? String(config.bottomText || '').replace(/^[ÉE]COLE\s+/i, '') : '');
+  const fallback = defaultStampConfig(role, config, rawSchool);
+  const topText = isDirector
+    ? SCHOOL_TOP_TEXT
+    : (String(config.topText || '').trim() || fallback.topText);
+  const bottomText = isDirector
+    ? schoolBottomText(rawSchool)
+    : (String(config.bottomText || '').trim() || fallback.bottomText);
+  const centerLabel = isDirector
+    ? resolveDirectorCenterLabel(config, config.centerLabel)
+    : normalizeCenterLabel(
+      role,
+      config.centerLabel,
+      defaultCenterLabel(role, config.sexe || config.gender)
+    );
+  const pxSize = Number(config.pxSize) > 0 ? Math.round(Number(config.pxSize)) : 118;
   // Les arcs sont centrés à r=62, entre le cercle extérieur (r=74) et intérieur (r=50).
   const topFontSize = Math.max(4.5, Math.min(10.5, 180 / Math.max(topText.length, 1)));
   const bottomFontSize = Math.max(4.5, Math.min(10.5, 170 / Math.max(bottomText.length * 0.58, 1)));
@@ -176,7 +228,7 @@ export function stampSVG(config = {}) {
   const bottomArcId = `stamp-bottom-arc-${arcIdCounter}`;
   const left = (STAMP_CENTER - ARC_RADIUS).toFixed(1);
   const right = (STAMP_CENTER + ARC_RADIUS).toFixed(1);
-  return `<svg class="blue-circular-stamp" width="118" height="118" viewBox="0 0 160 160" style="width:118px;height:118px;min-width:118px;min-height:118px" role="img" aria-label="Cachet numérique circulaire officiel" xmlns="http://www.w3.org/2000/svg">
+  return `<svg class="blue-circular-stamp" width="${pxSize}" height="${pxSize}" viewBox="0 0 160 160" style="width:${pxSize}px;height:${pxSize}px;min-width:${pxSize}px;min-height:${pxSize}px" role="img" aria-label="Cachet numérique circulaire officiel" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <path id="${topArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},${STAMP_CENTER}" />
       <path id="${bottomArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 0 ${right},${STAMP_CENTER}" />
@@ -242,7 +294,7 @@ export async function fetchDirectorProfile(supabase, { schoolId = '', name = '' 
     try {
       let query = supabase
         .from('profiles')
-        .select('id,full_name,signature_url,sexe,school_id,ecole_id')
+        .select('id,role,full_name,nom,prenom,signature_url,sexe,gender,school_id,ecole_id,ecole_nom,structure')
         .eq('role', 'directeur');
       if (field) query = query.eq(field, value);
       const { data, error } = await query.limit(5);
@@ -260,7 +312,10 @@ export async function fetchDirectorProfile(supabase, { schoolId = '', name = '' 
   let profile = null;
   if (rows.length) {
     const normalizedName = String(name || '').trim().toLowerCase();
-    profile = rows.find(row => !normalizedName || String(row.full_name || '').trim().toLowerCase() === normalizedName) || rows[0];
+    const profileName = row => String(
+      row.full_name || [row.prenom, row.nom].filter(Boolean).join(' ')
+    ).trim().toLowerCase();
+    profile = rows.find(row => !normalizedName || profileName(row) === normalizedName) || rows[0];
   }
   if (!profile && name) {
     const byName = await queryDirector('full_name', name);

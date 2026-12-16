@@ -6,6 +6,7 @@ import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
 import { rolloverStudents } from '../utils/rollover.js';
+import { exportCartesScolairesPDF, loadCartesScolairesData, renderCartesScolairesHTML } from '../utils/carte-scolaire.js';
 import { downloadXLSX, exportPDF } from '../utils/export.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
@@ -104,6 +105,7 @@ export function renderAdminPrincipal(state) {
             <button type="button" class="admin-tab btn-3d" data-admin-tab="schools">🏫 Écoles de la CEB</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="notes">📈 Suivi des notes saisies</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="code">🔐 Code de la CEB</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="cartes">🪪 Cartes d'Identité Scolaires (CM2)</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres de la plateforme</button>
           </div>
 
@@ -233,6 +235,20 @@ export function renderAdminPrincipal(state) {
             </div>
           </section>
 
+          <section class="admin-panel" id="panel-cartes">
+            <div class="admin-card">
+              <h2>🪪 Cartes d'Identité Scolaires — CM2</h2>
+              <p class="admin-muted">Feuille recto 85,6 × 54 mm, 8 cartes par page A4 avec traits de coupe pour plastification. Réservé à l'Administrateur Principal.</p>
+              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
+                <div class="form-group" style="margin:0;min-width:260px"><label for="carteSchoolFilter">École</label><select id="carteSchoolFilter"></select></div>
+                <button type="button" class="btn secondary btn-3d" id="cartesRefreshBtn">🔄 Actualiser</button>
+                <button type="button" class="btn btn-3d" id="cartesPdfBtn">📄 Exporter les Cartes en PDF (8 / page A4)</button>
+              </div>
+              <p id="cartesStatus" role="status" aria-live="polite" class="admin-muted"></p>
+              <div id="cartesSheetHost"></div>
+            </div>
+          </section>
+
           <section class="admin-panel" id="panel-settings">
             <div class="admin-card">
               <h2>⚙️ Paramètres de la plateforme</h2>
@@ -297,6 +313,8 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   let profiles = [];
   let classesCount = 0;
   let studentsCount = 0;
+  let carteSchoolId = '';
+  let cartesSheetHTML = '';
 
   container.querySelector('[data-action="admin-return"]')?.addEventListener('click', () => {
     if (state.profile) {
@@ -307,7 +325,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     render();
   });
 
-  const adminTabKeys = ['year', 'users', 'schools', 'notes', 'code', 'settings'];
+  const adminTabKeys = ['year', 'users', 'schools', 'notes', 'code', 'cartes', 'settings'];
   function activateAdminTab(rawKey) {
     const key = adminTabKeys.includes(rawKey) ? rawKey : 'year';
     container.querySelectorAll('[data-admin-tab]').forEach(b => {
@@ -321,6 +339,8 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       fillNotesYears();
       if (!notesLoaded) loadNotesMonitoring();
     }
+    // Onglet strictement Administrateur Principal : les cartes CM2 se chargent à l'ouverture.
+    if (key === 'cartes') loadCartesPanel();
   }
   container.addEventListener('click', event => {
     const btn = event.target.closest('[data-admin-tab]');
@@ -474,6 +494,79 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     }).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
   }
 
+  /* Cartes d'identité CM2 — module visible uniquement dans cet espace Admin Principal. */
+  const carteSchoolSelect = container.querySelector('#carteSchoolFilter');
+  const cartesSheetHost = container.querySelector('#cartesSheetHost');
+  const cartesStatus = container.querySelector('#cartesStatus');
+
+  function fillCartesSchools() {
+    if (!carteSchoolSelect) return;
+    const options = schools.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fr'));
+    if (!options.some(school => String(school.id) === String(carteSchoolId))) {
+      carteSchoolId = options.length ? options[0].id : '';
+    }
+    carteSchoolSelect.innerHTML = options.length
+      ? options.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(carteSchoolId) ? ' selected' : ''}>${esc(school.name || '')}</option>`).join('')
+      : '<option value="">Aucune école</option>';
+    if (carteSchoolId) carteSchoolSelect.value = carteSchoolId;
+  }
+
+  async function loadCartesPanel() {
+    if (!cartesSheetHost) return;
+    fillCartesSchools();
+    if (!carteSchoolId) {
+      cartesSheetHTML = '';
+      cartesSheetHost.innerHTML = '<div class="empty">Aucune école disponible.</div>';
+      return;
+    }
+    if (cartesStatus) { cartesStatus.textContent = 'Chargement des cartes CM2…'; cartesStatus.style.color = ''; }
+    try {
+      const data = await loadCartesScolairesData(supabase, {
+        schoolId: carteSchoolId,
+        year: state.activeSchoolYear || ''
+      });
+      cartesSheetHTML = renderCartesScolairesHTML({
+        students: data.students,
+        schoolName: data.schoolName,
+        schoolYear: state.activeSchoolYear || data.year,
+        stampHTML: data.stampHTML,
+        signatureUrl: data.signatureUrl,
+        directorTitle: data.directorTitle
+      });
+      cartesSheetHost.innerHTML = cartesSheetHTML;
+      if (cartesStatus) {
+        cartesStatus.textContent = `${data.students.length} élève(s) CM2 — ${data.schoolName || 'école'} — ${state.activeSchoolYear || data.year || ''}`;
+        cartesStatus.style.color = '#475569';
+      }
+    } catch (error) {
+      cartesSheetHTML = '';
+      cartesSheetHost.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les cartes : ${esc(error?.message || error)}</div>`;
+      if (cartesStatus) { cartesStatus.textContent = 'Échec du chargement.'; cartesStatus.style.color = '#b91c1c'; }
+    }
+  }
+
+  carteSchoolSelect?.addEventListener('change', event => {
+    carteSchoolId = event.target.value;
+    loadCartesPanel();
+  });
+  container.querySelector('#cartesRefreshBtn')?.addEventListener('click', () => loadCartesPanel());
+  container.querySelector('#cartesPdfBtn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const sheet = cartesSheetHost?.querySelector('.cartes-sheet');
+    if (!sheet || !sheet.querySelector('.carte-scolaire')) {
+      if (cartesStatus) { cartesStatus.textContent = 'Aucune carte CM2 à exporter.'; cartesStatus.style.color = '#b91c1c'; }
+      return;
+    }
+    button.disabled = true;
+    try {
+      await exportCartesScolairesPDF(sheet, `cartes_identite_scolaires_cm2_${String(carteSchoolId).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
+    } catch (error) {
+      if (cartesStatus) { cartesStatus.textContent = `Échec de l'export PDF : ${error?.message || error}`; cartesStatus.style.color = '#b91c1c'; }
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   function countOf(result) {
     if (!result) return 0;
     if (typeof result.count === 'number') return result.count;
@@ -557,11 +650,13 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       : (activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
 
     fillSchoolFilters();
+    fillCartesSchools();
     updateKpis();
     renderAccounts();
     renderSchools();
     setRolloverYears();
     renderYearLocks();
+    if (container.querySelector('#panel-cartes')?.classList.contains('active')) loadCartesPanel();
 
     const errors = [profilesError, schoolsError, classesResult.error && !classesCount ? classesResult.error : null, studentsResult.error && !studentsCount ? studentsResult.error : null].filter(Boolean);
     if (errors.length && accountStatus) {
