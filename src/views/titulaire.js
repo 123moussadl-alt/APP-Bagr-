@@ -70,6 +70,7 @@ import { PROFILE_LITE_WITH_NAME_COLUMNS, loadProfileSignature } from '../utils/p
 import { persistSubjectOrder, sortSubjectsByOrder } from '../utils/matieres.js';
 import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
 import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
+import { mountMutuelleView } from './mutuelle.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
 import {
@@ -127,6 +128,7 @@ export function renderTitulaire(state, render, supabase) {
           <button class="nav-item" data-view="proposition">🎓 Proposition fin d'année</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
           <button class="nav-item" data-view="examblanc" id="navExamBlanc">📝 Noter un examen blanc</button>
+          <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
           <button class="nav-item" data-view="export">📊 Exports</button>
         </nav>
         <div class="role-footer">
@@ -330,6 +332,7 @@ export function setupTitulaire(container, state, render, supabase) {
     proposition: ["Propositions de fin d'année", 'Feuille 1 : Liste nominative · Feuille 2 : Tableau statistique'],
     evaluer: ['Évaluer une classe', 'Saisie de notes pour une autre classe'],
     examblanc: ['Examen Blanc CM1/CM2', 'Évaluation et résultats'],
+    mutuelle: ['🤝 Mutuelle de la CEB', 'Cotisations, dons et arrêts — transparence totale'],
     export: ['Exports', 'Télécharger les données (CSV)']
   };
 
@@ -593,6 +596,7 @@ export function setupTitulaire(container, state, render, supabase) {
       case 'proposition': return renderProposition();
       case 'evaluer': return renderEvaluer();
       case 'examblanc': return renderExamBlanc();
+      case 'mutuelle': return mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' });
       case 'export': return renderExports();
       default: return renderMaClasse();
     }

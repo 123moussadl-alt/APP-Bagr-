@@ -53,6 +53,7 @@ import {
   loadPropositionRows, renderFinAnneeClosingSheetHTML, renderPropositionListHTML
 } from '../utils/fin-annee.js';
 import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
+import { mountMutuelleView } from './mutuelle.js';
 
 installUIGuards();
 
@@ -78,6 +79,7 @@ export function renderEncadreur(state, render, supabase) {
           <button class="nav-item" data-view="ceb-synthese">📊 Synthèse CEB</button>
           <button class="nav-item" data-view="proposition">🎓 Proposition de fin d'année</button>
           <button class="nav-item" data-view="synthese">📊 Synthèse Examens Blancs</button>
+          <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
         </nav>
         <div class="role-footer">
           <button class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
@@ -271,7 +273,8 @@ export function setupEncadreur(container, state, render, supabase) {
         'school-synthese': ["Synoptique de l'école", 'Résultats des évaluations harmonisées'],
         'ceb-synthese': ['Synthèse CEB', 'Synthèse consolidée par division CP / CE / CM — toutes les écoles de la CEB'],
         proposition: ["Proposition de fin d'année", 'Liste nominative puis fiche statistique officielle - 3 signatures'],
-        synthese: ['Synthèse Examens Blancs', 'Résultats consolidés']
+        synthese: ['Synthèse Examens Blancs', 'Résultats consolidés'],
+        mutuelle: ['Mutuelle de la CEB', 'Cotisations, dons et arrêts — transparence totale']
       };
       const [title, subtitle] = titles[item.dataset.view] || titles.ecoles;
       const titleEl = container.querySelector('#pageTitle');
@@ -457,6 +460,7 @@ export function setupEncadreur(container, state, render, supabase) {
         case 'ceb-synthese': return await renderEncCebSynthese();
         case 'proposition': return await renderEncProposition();
         case 'synthese': return await renderSynthese();
+        case 'mutuelle': return await mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeEncView === 'mutuelle' });
         default: return await renderEcoles();
       }
     } catch (error) {

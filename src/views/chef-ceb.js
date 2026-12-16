@@ -5,7 +5,7 @@ import { downloadXLSX, exportPDF, printPage, wirePDFShareButton } from '../utils
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading } from '../utils/bilan-a4.js';
 import { getAgentEmployment, getAgentFunction, getAgentNameParts } from '../utils/agents.js';
-import { mergeSchoolChoices } from '../utils/schools.js';
+import { mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey } from '../utils/schools.js';
 import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
@@ -35,6 +35,7 @@ import {
 import { swrQuery, cacheKey, cacheKeys, getCached } from '../utils/fastCache.js';
 import { isMainAdmin, loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
 import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
+import { mountMutuelleView } from './mutuelle.js';
 
 installUIGuards();
 
@@ -43,7 +44,7 @@ const REGISTER_MONTHS = ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Févrie
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="examens-blancs">📝 Examens Blancs</button><button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button><button class="nav-item" data-view="synoptique">📊 Synoptique de l'école</button><button class="nav-item" data-view="ceb-synthese">📊 Synthèse CEB</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Proposition de fin d'année</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><span class="role-topbar-brand">Educ'CEB Bagré</span><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p><span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="examens-blancs">📝 Examens Blancs</button><button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button><button class="nav-item" data-view="synoptique">📊 Synoptique de l'école</button><button class="nav-item" data-view="ceb-synthese">📊 Synthèse CEB</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Proposition de fin d'année</button><button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button><button class="nav-item" data-view="bureau-mutuelle">🤝 Bureau de la Mutuelle CEB</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><span class="role-topbar-brand">Educ'CEB Bagré</span><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p><span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
@@ -66,6 +67,8 @@ export function setupChefCEB(container, state, render, supabase) {
   let currentFiche = null, currentRegister = null, currentDirectors = [];
   let finAnneeProposition = null;
   let chefExamClassId = '', chefExamNumber = 1, chefExamLevel = 'Niveau CEB';
+  let mutBureauProfiles = [], mutBureauSchools = [], mutBureauCurrent = [], mutBureauMessage = '', mutBureauRoleError = '';
+  let mutPresSchoolId = '', mutTresSchoolId = '';
   const headings = {
     fiches: ['Fiche Synthèse', 'Filtrée par École, Classe et Trimestre — lecture seule'],
     synoptique: ["Synoptique de l'école", 'Résultats des évaluations harmonisées par sous-cycle — lecture seule'],
@@ -75,7 +78,9 @@ export function setupChefCEB(container, state, render, supabase) {
     directeurs: ['Liste des Directeurs et Contacts', 'Contacts des directeurs'],
     'fin-annee': ["Proposition de fin d'année", 'Liste nominative puis fiche statistique officielle — 3 signatures'],
     'examens-blancs': ['Examens Blancs CM1 / CM2', 'Consultation et Fiche Synthèse officielle par examen blanc'],
-    'bilan-examens-blancs': ['Bilan Examens Blancs CEB', 'Une ligne par école — TOTAL CEB']
+    'bilan-examens-blancs': ['Bilan Examens Blancs CEB', 'Une ligne par école — TOTAL CEB'],
+    mutuelle: ['🤝 Mutuelle de la CEB', 'Cotisations, dons et arrêts — transparence totale'],
+    'bureau-mutuelle': ['🤝 Bureau de la Mutuelle CEB', 'Désigner le Président(e) et le Trésorier(ère) par école']
   };
   function monthName() { const value = new Intl.DateTimeFormat('fr-FR', { month: 'long' }).format(new Date()); return value.charAt(0).toUpperCase() + value.slice(1); }
   function errorCard(error, label = 'charger les données') { return `<div class="card" role="alert" style="color:#b91c1c">Impossible de ${esc(label)} : ${esc(error?.message || error || 'Erreur inconnue')}</div>`; }
@@ -833,16 +838,156 @@ export function setupChefCEB(container, state, render, supabase) {
     });
   }
 
-  async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'fiches') return renderFiches(); if (view === 'synoptique') return renderChefSynoptique(); if (view === 'ceb-synthese') return renderChefCebSynthese(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); if (view === 'fin-annee') return renderFinAnnee(); if (view === 'examens-blancs') return renderExamensBlancs(); if (view === 'bilan-examens-blancs') return renderChefBilanExamensBlancs(); return renderFiches(); }
+  function mutuelleProfileSchoolId(profile) {
+    const sid = String(profile.school_id || profile.ecole_id || '');
+    const rawName = resolveOfficialSchoolName(profile.ecole_nom || profile.structure || '');
+    const found = mutBureauSchools.find(school => String(school.id) === sid)
+      || mutBureauSchools.find(school => schoolNameKey(school.name) === schoolNameKey(rawName));
+    return found ? String(found.id) : sid;
+  }
+
+  async function loadMutuelleBureauData() {
+    await loadSchools();
+    mutBureauSchools = schools.filter(school => !school.isFallback);
+    if (!mutBureauSchools.length) mutBureauSchools = schools.slice();
+    const [dirRes, roleRes] = await Promise.all([
+      loadDirectoryProfiles(supabase).catch(error => ({ data: [], error })),
+      (async () => {
+        try {
+          return await supabase.from('profiles')
+            .select('id,full_name,role_mutuelle,school_id,ecole_id,ecole_nom')
+            .in('role_mutuelle', ['president', 'tresorier']);
+        } catch (error) {
+          return { data: [], error };
+        }
+      })()
+    ]);
+    mutBureauProfiles = (dirRes.data || []).filter(profile => profile && !isMainAdmin(profile));
+    if (roleRes && !roleRes.error) {
+      mutBureauCurrent = roleRes.data || [];
+      mutBureauRoleError = '';
+    } else {
+      mutBureauCurrent = [];
+      mutBureauRoleError = roleRes?.error?.message || 'Colonne role_mutuelle indisponible';
+    }
+    if (mutPresSchoolId && !mutBureauSchools.some(school => String(school.id) === String(mutPresSchoolId))) mutPresSchoolId = '';
+    if (mutTresSchoolId && !mutBureauSchools.some(school => String(school.id) === String(mutTresSchoolId))) mutTresSchoolId = '';
+  }
+
+  function bureauRoleCard(role, prefix, title, icon, schoolId) {
+    const current = mutBureauCurrent.find(row => String(row.role_mutuelle || '').toLowerCase() === role);
+    const currentProfile = current ? mutBureauProfiles.find(p => String(p.id) === String(current.id)) : null;
+    const currentName = current
+      ? (current.full_name || (currentProfile && currentProfile.full_name) || [currentProfile?.nom, currentProfile?.prenom].filter(Boolean).join(' ') || 'Agent désigné')
+      : '';
+    const agents = schoolId
+      ? mutBureauProfiles.filter(profile => mutuelleProfileSchoolId(profile) === String(schoolId))
+        .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'fr'))
+      : [];
+    return `<div class="card" style="margin-bottom:14px">
+      <h3 style="margin:0 0 6px">${icon} ${esc(title)}</h3>
+      <p style="margin:0 0 12px;color:#475569;font-size:14px">Titulaire actuel : <strong>${esc(currentName || 'Non désigné')}</strong></p>
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div class="form-group" style="margin:0;min-width:260px;flex:1">
+          <label for="${prefix}School">École</label>
+          <select id="${prefix}School">
+            <option value="">-- Choisir une école --</option>
+            ${mutBureauSchools.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(schoolId) ? ' selected' : ''}>${esc(school.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group" style="margin:0;min-width:260px;flex:1">
+          <label for="${prefix}Agent">Agent</label>
+          <select id="${prefix}Agent"${schoolId ? '' : ' disabled'}>
+            ${schoolId
+              ? (agents.length
+                ? `<option value="">-- Choisir un agent --</option>${agents.map(profile => `<option value="${esc(profile.id)}">${esc(profile.full_name || [profile.nom, profile.prenom].filter(Boolean).join(' ') || '—')}</option>`).join('')}`
+                : '<option value="">Aucun agent dans cette école</option>')
+              : '<option value="">Choisir d\'abord une école</option>'}
+          </select>
+        </div>
+        <button type="button" class="btn" data-action="mutuelle-bureau-validate" data-role="${role}"${schoolId && agents.length ? '' : ' disabled'}>Valider</button>
+      </div>
+    </div>`;
+  }
+
+  function paintBureauMutuelle() {
+    const roleWarning = /role_mutuelle|column|schema cache/i.test(mutBureauRoleError || '')
+      ? `<div class="card" role="alert" style="margin-bottom:14px;border-left:4px solid #b45309;background:#fffbeb;color:#92400e">La colonne <code>role_mutuelle</code> n'est pas encore disponible. Appliquez <code>supabase/migrations/012_mutuelle.sql</code>.</div>`
+      : '';
+    const isError = /Impossible|Choisissez|invalide|exclu/i.test(mutBureauMessage || '');
+    const message = mutBureauMessage
+      ? `<div role="status" style="margin-top:10px;padding:8px 10px;border-radius:8px;background:${isError ? '#fef2f2' : '#f0fdf4'};color:${isError ? '#b91c1c' : '#166534'};font-weight:700">${esc(mutBureauMessage)}</div>`
+      : '';
+    viewContainer.innerHTML = `<div class="card no-print" style="margin-bottom:14px">
+        <h3 style="margin:0 0 4px">🤝 Bureau de la Mutuelle CEB</h3>
+        <p style="margin:0;color:#475569;font-size:14px">Choisissez l'école puis l'agent, et cliquez sur <strong>Valider</strong>. L'Administrateur principal est exclu des listes.</p>
+        ${message}
+      </div>
+      ${roleWarning}
+      ${bureauRoleCard('president', 'mutPres', 'Président(e) de la Mutuelle', '👤', mutPresSchoolId)}
+      ${bureauRoleCard('tresorier', 'mutTres', 'Trésorier(ère) de la Mutuelle', '💰', mutTresSchoolId)}`;
+  }
+
+  async function renderBureauMutuelle() {
+    viewContainer.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Chargement du bureau de la Mutuelle…</p></div>';
+    try {
+      await loadMutuelleBureauData();
+      paintBureauMutuelle();
+    } catch (error) {
+      viewContainer.innerHTML = errorCard(error, 'charger le bureau de la Mutuelle CEB');
+    }
+  }
+
+  async function validateMutuelleBureau(role) {
+    const isPresident = role === 'president';
+    const prefix = isPresident ? 'mutPres' : 'mutTres';
+    const label = isPresident ? 'Président(e)' : 'Trésorier(ère)';
+    const schoolId = viewContainer.querySelector(`#${prefix}School`)?.value || '';
+    const agentId = viewContainer.querySelector(`#${prefix}Agent`)?.value || '';
+    if (!schoolId) {
+      mutBureauMessage = "Choisissez d'abord une école.";
+      paintBureauMutuelle();
+      return;
+    }
+    if (!agentId) {
+      mutBureauMessage = 'Choisissez un agent.';
+      paintBureauMutuelle();
+      return;
+    }
+    const target = mutBureauProfiles.find(profile => String(profile.id) === String(agentId));
+    if (!target || isMainAdmin(target)) {
+      mutBureauMessage = 'Agent invalide ou Administrateur principal exclu.';
+      paintBureauMutuelle();
+      return;
+    }
+    try {
+      const rpcResult = await supabase.rpc('set_mutuelle_role', { p_profile_id: agentId, p_role: role });
+      if (rpcResult.error) {
+        const clear = await supabase.from('profiles').update({ role_mutuelle: null }).eq('role_mutuelle', role);
+        if (clear.error) throw clear.error;
+        const update = await supabase.from('profiles').update({ role_mutuelle: role }).eq('id', agentId);
+        if (update.error) throw update.error;
+      }
+      mutBureauMessage = `${label} de la Mutuelle désigné(e) : ${target.full_name || [target.nom, target.prenom].filter(Boolean).join(' ') || 'Agent'}.`;
+      await loadMutuelleBureauData();
+      paintBureauMutuelle();
+    } catch (error) {
+      mutBureauMessage = `Impossible de valider : ${error?.message || error}`;
+      paintBureauMutuelle();
+    }
+  }
+
+  async function renderSubView(view) { activeView = view; const [title, subtitle] = headings[view] || headings.fiches; container.querySelector('#pageTitle').textContent = title; container.querySelector('#pageSubtitle').textContent = subtitle; if (view === 'mutuelle') return mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' }); if (view === 'bureau-mutuelle') return renderBureauMutuelle(); if (view === 'fiches') return renderFiches(); if (view === 'synoptique') return renderChefSynoptique(); if (view === 'ceb-synthese') return renderChefCebSynthese(); if (view === 'registres') return renderRegistres(); if (view === 'agents') return renderAgents(); if (view === 'directeurs') return renderDirecteurs(); if (view === 'fin-annee') return renderFinAnnee(); if (view === 'examens-blancs') return renderExamensBlancs(); if (view === 'bilan-examens-blancs') return renderChefBilanExamensBlancs(); return renderFiches(); }
   navItems.forEach(item => item.addEventListener('click', () => { navItems.forEach(node => node.classList.remove('active')); item.classList.add('active'); renderSubView(item.dataset.view); }));
-  viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; const classes = await loadClasses(); const teacherNames = activeView === 'fiches' ? await fetchClassTeacherNames(supabase, classes) : null; fillClasses(classes, teacherNames); if (activeView === 'fiches') await renderFicheSynthese(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderFicheSynthese(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderFicheSynthese(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'finSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; await renderFinAnnee(); } else if (event.target.id === 'finClass') { selectedClassId = event.target.value; await renderFinAnneeSheet(); } else if (event.target.id === 'chefExamSchool') { selectedSchoolId = event.target.value; chefExamClassId = ''; await renderExamensBlancs(); } else if (event.target.id === 'chefExamClass') { chefExamClassId = event.target.value; await renderChefExamSheet(); } else if (event.target.id === 'chefExamNumber') { chefExamNumber = Number(event.target.value) || 1; await renderChefExamSheet(); } else if (event.target.id === 'chefExamLevel') { chefExamLevel = event.target.value || 'Niveau CEB'; await renderChefExamSheet(); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
+  viewContainer.addEventListener('change', async event => { try { if (event.target.id === 'mutPresSchool') { mutPresSchoolId = event.target.value; mutBureauMessage = ''; paintBureauMutuelle(); } else if (event.target.id === 'mutTresSchool') { mutTresSchoolId = event.target.value; mutBureauMessage = ''; paintBureauMutuelle(); } else if (event.target.id === 'chefSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; const classes = await loadClasses(); const teacherNames = activeView === 'fiches' ? await fetchClassTeacherNames(supabase, classes) : null; fillClasses(classes, teacherNames); if (activeView === 'fiches') await renderFicheSynthese(); else await renderRegister(); } else if (event.target.id === 'chefClass') { selectedClassId = event.target.value; if (activeView === 'fiches') await renderFicheSynthese(); else await renderRegister(); } else if (event.target.id === 'chefTerm') { selectedTerm = Number(event.target.value) || 1; await renderFicheSynthese(); } else if (event.target.id === 'chefMonth') { selectedMonth = event.target.value; await renderRegister(); } else if (event.target.id === 'staffSchoolFilter') { staffSchoolFilter = event.target.value; renderAgentTable(); } else if (event.target.id === 'finSchool') { selectedSchoolId = event.target.value; selectedClassId = ''; await renderFinAnnee(); } else if (event.target.id === 'finClass') { selectedClassId = event.target.value; await renderFinAnneeSheet(); } else if (event.target.id === 'chefExamSchool') { selectedSchoolId = event.target.value; chefExamClassId = ''; await renderExamensBlancs(); } else if (event.target.id === 'chefExamClass') { chefExamClassId = event.target.value; await renderChefExamSheet(); } else if (event.target.id === 'chefExamNumber') { chefExamNumber = Number(event.target.value) || 1; await renderChefExamSheet(); } else if (event.target.id === 'chefExamLevel') { chefExamLevel = event.target.value || 'Niveau CEB'; await renderChefExamSheet(); } } catch (error) { viewContainer.innerHTML = errorCard(error); } });
   viewContainer.addEventListener('input', event => { if (event.target.id === 'staffSearch') { staffSearch = event.target.value; renderAgentTable(); } });
   viewContainer.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]');
     if (!button) return;
     try {
       const action = button.dataset.action;
-      if (action === 'fiche-print') {
+      if (action === 'mutuelle-bureau-validate') { await validateMutuelleBureau(button.dataset.role); }
+      else if (action === 'fiche-print') {
         const sheet = viewContainer.querySelector('#chefFicheSheet');
         if (sheet) await exportPDF(sheet, `fiche_synthese_T${selectedTerm}.pdf`, { orientation: 'portrait', format: 'a4', margin: 5 });
       }

@@ -17,6 +17,7 @@ import {
 } from '../utils/agents.js';
 import { swrQuery, cacheKey } from '../utils/fastCache.js';
 import { isMainAdmin, loadDirectoryProfiles, profilePostLabel } from '../utils/profileLite.js';
+import { mountMutuelleView } from './mutuelle.js';
 
 export function renderChefPersonnel(state, render, supabase) {
   const profile = state.profile;
@@ -32,6 +33,7 @@ export function renderChefPersonnel(state, render, supabase) {
         <nav class="role-nav">
           <button class="nav-item active" data-view="personnel">👥 Personnel de la CEB</button>
           <button class="nav-item" data-view="agent-reports">📊 Bilans mensuels des agents (par école)</button>
+          <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
         </nav>
         <div class="role-footer">
           <button class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
@@ -372,6 +374,12 @@ export function setupChefPersonnel(container, state, render, supabase) {
       navItems.forEach(nav => nav.classList.remove('active'));
       item.classList.add('active');
       activeView = item.dataset.view;
+      if (activeView === 'mutuelle') {
+        pageTitle.textContent = 'Mutuelle de la CEB';
+        pageSubtitle.textContent = 'Cotisations, dons et arrêts — transparence totale';
+        mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' });
+        return;
+      }
       pageTitle.textContent = activeView === 'agent-reports'
         ? 'Bilans mensuels des agents (par école)'
         : 'Personnel de la CEB';

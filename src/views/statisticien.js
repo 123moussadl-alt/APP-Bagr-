@@ -9,6 +9,7 @@ import { openPreview } from '../utils/preview.js';
 import { signatureBlockHTML } from '../utils/signature.js';
 import { mergeSchoolChoices } from '../utils/schools.js';
 import { swrQuery, cacheKey } from '../utils/fastCache.js';
+import { mountMutuelleView } from './mutuelle.js';
 
 const ALL_SCHOOLS_VALUE = '';
 const ALL_CLASSES_VALUE = '';
@@ -32,6 +33,7 @@ export function renderStatisticien(state) {
         </div>
         <nav class="role-nav">
           <button class="nav-item active" data-view="stats">📊 ESH / EDF</button>
+          <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
         </nav>
         <div class="role-footer">
           <button class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
@@ -63,6 +65,25 @@ export function renderStatisticien(state) {
 
 export function setupStatisticien(container, state, render, supabase) {
   const viewContainer = container.querySelector('#viewContainer');
+  let activeView = 'stats';
+  const navItems = Array.from(container.querySelectorAll('.nav-item'));
+  navItems.forEach(item => item.addEventListener('click', () => {
+    const view = item.dataset.view || 'stats';
+    navItems.forEach(node => node.classList.remove('active'));
+    item.classList.add('active');
+    activeView = view;
+    const titleEl = container.querySelector('#pageTitle');
+    const subtitleEl = container.querySelector('#pageSubtitle');
+    if (view === 'mutuelle') {
+      if (titleEl) titleEl.textContent = 'Mutuelle de la CEB';
+      if (subtitleEl) subtitleEl.textContent = 'Cotisations, dons et arrêts — transparence totale';
+      mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' });
+      return;
+    }
+    if (titleEl) titleEl.textContent = 'Statistiques de la CEB';
+    if (subtitleEl) subtitleEl.textContent = 'Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés (EDF)';
+    renderView();
+  }));
   const activeProfile = state.realProfile || state.profile || {};
   const statisticienSigners = activeProfile.role === 'statisticien' ? [activeProfile] : [];
   let students = [];
@@ -517,11 +538,11 @@ export function setupStatisticien(container, state, render, supabase) {
         students = sortStudents((data.students || []).slice()).filter(student => student.status !== 'A');
         schools = mergeSchoolChoices(data.schools || []);
         classes = data.classes || [];
-        renderView();
+        if (activeView !== 'mutuelle') renderView();
       });
     } catch (error) {
       console.error('Impossible de charger les statistiques ESH/EDF.', error);
-      renderView(error && error.message ? error.message : String(error));
+      if (activeView !== 'mutuelle') renderView(error && error.message ? error.message : String(error));
     }
   }
 

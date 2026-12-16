@@ -1,0 +1,847 @@
+/**
+ * 🤝 Mutuelle de la CEB — module partagé (mobile-first, transparent).
+ * Lecture seule pour tous les utilisateurs de la CEB.
+ * Écriture strictement réservée aux profils `role_mutuelle` = 'president'
+ * ou 'tresorier'. L'Administrateur principal est exclu des listes et actions.
+ */
+
+import { esc } from '../utils/format.js';
+import { exportPDF, downloadXLSX } from '../utils/export.js';
+import { loadDirectoryProfiles, isMainAdmin } from '../utils/profileLite.js';
+import { mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey } from '../utils/schools.js';
+
+export const MUTUELLE_COTISATION = 3000;
+export const EVENT_CATEGORIES = ['Mariage', 'Baptême', 'Décès', 'Maladie / Autre dépense'];
+const MONTH_NAMES = [
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
+];
+const ROLE_LABELS = { president: 'Président(e) de la Mutuelle', tresorier: 'Trésorier(ère) de la Mutuelle' };
+
+function todayISO() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function keyOf(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function fmtFCFA(value) {
+  const n = Number(value) || 0;
+  return `${Math.round(n).toLocaleString('fr-FR')} FCFA`;
+}
+
+function fmtDate(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : (value || '—');
+}
+
+function displayName(profile) {
+  if (!profile) return '—';
+  if (profile.full_name) return String(profile.full_name).trim();
+  return [profile.nom, profile.prenom].filter(Boolean).join(' ').trim() || '—';
+}
+
+function amountOf(row, fallback = 0) {
+  const value = Number(row && (row.montant ?? row.amount ?? 0));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function categoryOf(operation) {
+  if (String(operation && operation.type_operation || '').toLowerCase() !== 'depense') return 'Don';
+  const raw = keyOf(operation && operation.categorie);
+  const match = EVENT_CATEGORIES.find(category => keyOf(category) === raw);
+  return match || 'Maladie / Autre dépense';
+}
+
+function schoolYearStart(activeYear) {
+  const match = String(activeYear || '').match(/(\d{4})/);
+  if (match) return parseInt(match[1], 10);
+  const now = new Date();
+  return now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+}
+
+function buildPeriods(startYear) {
+  const periods = [{ value: 'annee', label: `Bilan Annuel ${startYear}-${startYear + 1}` }];
+  for (let i = 0; i < 12; i++) {
+    const monthIndex = (9 + i) % 12;
+    const year = startYear + Math.floor((9 + i) / 12);
+    const month = String(monthIndex + 1).padStart(2, '0');
+    periods.push({
+      value: `${year}-${month}`,
+      label: `Arrêt Mensuel — ${MONTH_NAMES[monthIndex]} ${year}`
+    });
+  }
+  return periods;
+}
+
+async function safeCall(fn, fallback = { data: [], error: null }) {
+  try {
+    const result = await fn();
+    return result || fallback;
+  } catch (error) {
+    return { ...fallback, error };
+  }
+}
+
+export function mountMutuelleView({ container, state, supabase, isActive = () => true }) {
+  if (!container) return;
+  const currentProfile = state.realProfile || state.profile || {};
+  const currentId = currentProfile.id || (state.user && state.user.id) || '';
+  const startYear = schoolYearStart(state.activeSchoolYear);
+  const cotisationYear = state.activeSchoolYear || `${startYear}-${startYear + 1}`;
+  const periods = buildPeriods(startYear);
+
+  container.innerHTML = '';
+  const root = document.createElement('div');
+  root.id = 'mutuelleRoot';
+  root.className = 'mutuelle-root';
+  container.appendChild(root);
+
+  const model = {
+    loading: true,
+    loadedOnce: false,
+    error: '',
+    tablesWarning: '',
+    roleColumnMissing: false,
+    schools: [],
+    members: [],
+    cotisations: [],
+    operations: [],
+    rolesById: {},
+    currentRole: currentProfile.role_mutuelle || '',
+    selectedSchoolId: '',
+    statusFilter: 'all',
+    search: '',
+    operationPanel: '',
+    selectedPeriod: 'annee',
+    message: '',
+    messageTone: 'info',
+    busy: false
+  };
+
+  function canWriteNow() {
+    if (isMainAdmin(currentProfile)) return false;
+    const role = String(model.currentRole || '').toLowerCase();
+    return role === 'president' || role === 'tresorier';
+  }
+
+  function isCurrentYearCotisation(row) {
+    if (!row) return false;
+    const year = row.annee_scolaire;
+    if (year == null || year === '') return true;
+    return String(year) === String(cotisationYear);
+  }
+
+  function paidRowsForYear() {
+    return model.cotisations.filter(isCurrentYearCotisation);
+  }
+
+  function paidSet() {
+    return new Set(paidRowsForYear().map(row => String(row.profile_id || '')).filter(Boolean));
+  }
+
+  function selectedSchool() {
+    return model.schools.find(school => String(school.id) === String(model.selectedSchoolId)) || null;
+  }
+
+  function memberSchoolMatches(member, school) {
+    if (!school) return false;
+    if (String(member.schoolId || '') && String(member.schoolId) === String(school.id)) return true;
+    const schoolKey = schoolNameKey(school.name);
+    return !!schoolKey && member.schoolKey === schoolKey;
+  }
+
+  function agentsForSchool(school) {
+    if (!school) return [];
+    return model.members
+      .filter(member => memberSchoolMatches(member, school))
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  }
+
+  function bureauName(role) {
+    const id = Object.keys(model.rolesById).find(key => String(model.rolesById[key]).toLowerCase() === role);
+    if (!id) {
+      if (String(model.currentRole || '').toLowerCase() === role) return displayName(currentProfile);
+      return '';
+    }
+    const member = model.members.find(item => String(item.id) === String(id));
+    if (member) return member.name;
+    return displayName({});
+  }
+
+  async function loadAll() {
+    const firstLoad = !model.loadedOnce;
+    if (firstLoad) {
+      model.loading = true;
+      paint();
+    }
+
+    const [dirRes, schoolsRes, cotRes, opsRes, roleRes] = await Promise.all([
+      safeCall(() => loadDirectoryProfiles(supabase), { data: [], error: null }),
+      safeCall(() => supabase.from('schools').select('id,name,ceb').order('name')),
+      safeCall(() => supabase.from('mutuelle_cotisations').select('*').order('date_paiement', { ascending: false })),
+      safeCall(() => supabase.from('mutuelle_operations').select('*').order('date_operation', { ascending: false })),
+      safeCall(() => supabase.from('profiles').select('id,role_mutuelle'))
+    ]);
+
+    model.error = '';
+    if (dirRes.error) {
+      model.error = `Impossible de charger les agents de la CEB : ${dirRes.error.message || dirRes.error}`;
+    }
+
+    const schoolChoices = mergeSchoolChoices(schoolsRes.data || []);
+    const usable = schoolChoices.filter(school => !school.isFallback);
+    model.schools = usable.length ? usable : schoolChoices;
+
+    const rawProfiles = (dirRes.data || []).filter(profile => profile && !isMainAdmin(profile));
+    model.members = rawProfiles.map(profile => {
+      const rawId = String(profile.school_id || profile.ecole_id || '');
+      const rawName = profile.ecole_nom || profile.structure || '';
+      const canonical = resolveOfficialSchoolName(rawName);
+      const found = model.schools.find(school => String(school.id) === rawId)
+        || model.schools.find(school => schoolNameKey(school.name) === schoolNameKey(canonical));
+      return {
+        id: profile.id,
+        name: displayName(profile),
+        profile,
+        schoolId: found ? String(found.id) : rawId,
+        schoolName: found ? found.name : (canonical || 'CEB de Bagré'),
+        schoolKey: schoolNameKey(found ? found.name : canonical)
+      };
+    }).filter(member => member.id);
+
+    const warnings = [];
+    if (cotRes.error) {
+      warnings.push("Cotisations : " + (cotRes.error.message || cotRes.error));
+      model.cotisations = [];
+    } else {
+      model.cotisations = Array.isArray(cotRes.data) ? cotRes.data : [];
+    }
+    if (opsRes.error) {
+      warnings.push("Opérations : " + (opsRes.error.message || opsRes.error));
+      model.operations = [];
+    } else {
+      model.operations = Array.isArray(opsRes.data) ? opsRes.data : [];
+    }
+    model.tablesWarning = warnings.length
+      ? `Base Mutuelle incomplète (${warnings.join(' · ')}). Appliquez la migration supabase/migrations/012_mutuelle.sql.`
+      : '';
+
+    if (roleRes.error) {
+      const message = String(roleRes.error.message || roleRes.error || '');
+      model.roleColumnMissing = /role_mutuelle|column|schema cache/i.test(message);
+      model.currentRole = currentProfile.role_mutuelle || '';
+      model.rolesById = {};
+    } else {
+      model.roleColumnMissing = false;
+      model.rolesById = {};
+      (roleRes.data || []).forEach(row => {
+        if (row && row.id && row.role_mutuelle) model.rolesById[String(row.id)] = String(row.role_mutuelle);
+      });
+      if (currentId && Object.prototype.hasOwnProperty.call(model.rolesById, String(currentId))) {
+        model.currentRole = model.rolesById[String(currentId)];
+      } else {
+        model.currentRole = currentProfile.role_mutuelle || '';
+      }
+    }
+
+    if (model.selectedSchoolId && !model.schools.some(school => String(school.id) === String(model.selectedSchoolId))) {
+      model.selectedSchoolId = '';
+    }
+
+    model.loadedOnce = true;
+    model.loading = false;
+    paint();
+  }
+
+  function closingSnapshot(periodValue) {
+    const selected = periods.find(period => period.value === periodValue) || periods[0];
+    const isAnnual = selected.value === 'annee';
+    const startISO = `${startYear}-10-01`;
+    const endISO = `${startYear + 1}-09-30`;
+
+    const inDateRange = value => {
+      const date = String(value || '').slice(0, 10);
+      if (!date) return false;
+      if (isAnnual) return date >= startISO && date <= endISO;
+      return date.slice(0, 7) === selected.value;
+    };
+
+    const periodCots = model.cotisations.filter(row => {
+      if (isAnnual) return isCurrentYearCotisation(row) || inDateRange(row.date_paiement);
+      return inDateRange(row.date_paiement);
+    });
+    const periodOps = model.operations.filter(row => inDateRange(row.date_operation));
+
+    const cotisationsTotal = periodCots.reduce(
+      (sum, row) => sum + amountOf(row, MUTUELLE_COTISATION),
+      0
+    );
+    const donRows = periodOps.filter(row => String(row.type_operation || '').toLowerCase() === 'don');
+    const depenseRows = periodOps.filter(row => String(row.type_operation || '').toLowerCase() === 'depense');
+    const donsTotal = donRows.reduce((sum, row) => sum + amountOf(row), 0);
+    const depensesTotal = depenseRows.reduce((sum, row) => sum + amountOf(row), 0);
+
+    const categoryStat = category => {
+      const rows = depenseRows.filter(row => categoryOf(row) === category);
+      return { count: rows.length, amount: rows.reduce((sum, row) => sum + amountOf(row), 0) };
+    };
+
+    const categories = {
+      Mariage: categoryStat('Mariage'),
+      'Baptême': categoryStat('Baptême'),
+      'Décès': categoryStat('Décès'),
+      'Maladie / Autre dépense': categoryStat('Maladie / Autre dépense')
+    };
+
+    const paid = paidSet();
+    const upToDate = model.members.filter(member => paid.has(String(member.id))).length;
+    const solde = cotisationsTotal + donsTotal - depensesTotal;
+
+    return {
+      selected,
+      isAnnual,
+      totalTeachers: model.members.length,
+      upToDate,
+      cotisationsTotal,
+      donsTotal,
+      categories,
+      depensesTotal,
+      solde,
+      periodCots,
+      periodOps
+    };
+  }
+
+  function checklistHTML() {
+    if (!model.selectedSchoolId) {
+      return `<div class="card" style="background:#f8fafc;border:1px dashed #cbd5e1"><p style="margin:0;color:#475569">Choisissez une <strong>École</strong> pour afficher tous les agents de cette école et leur bouton <strong>Encaisser 3 000 F</strong>.</p></div>`;
+    }
+    const school = selectedSchool();
+    const agents = agentsForSchool(school);
+    const paid = paidSet();
+    const canWrite = canWriteNow();
+    const search = model.search.trim().toLowerCase();
+    const filtered = agents.filter(member => {
+      const isPaid = paid.has(String(member.id));
+      if (model.statusFilter === 'paid' && !isPaid) return false;
+      if (model.statusFilter === 'unpaid' && isPaid) return false;
+      if (search && !member.name.toLowerCase().includes(search)) return false;
+      return true;
+    });
+    const rows = filtered.map(member => {
+      const isPaid = paid.has(String(member.id));
+      const toggle = canWrite
+        ? `<label class="mut-toggle" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:${isPaid ? '#15803d' : '#475569'}">
+            <input type="checkbox" data-mut-toggle="${esc(member.id)}" ${isPaid ? 'checked' : ''} style="width:22px;height:22px;accent-color:#15803d">
+            <span>${isPaid ? 'Payé ✅ — Annuler' : 'Encaisser 3 000 F'}</span>
+          </label>`
+        : `<span style="font-weight:800;color:${isPaid ? '#15803d' : '#b91c1c'}">${isPaid ? 'À jour ✅' : 'Non payé ❌'}</span>`;
+      return `<div class="mut-agent-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;margin-bottom:8px">
+        <div><strong>${esc(member.name)}</strong><div style="font-size:12px;color:#64748b">${esc(member.schoolName || (school && school.name) || '—')}</div></div>
+        ${toggle}
+      </div>`;
+    }).join('');
+
+    return `<div>
+      <p style="margin:0 0 10px;color:#475569"><strong>${esc(school ? school.name : '')}</strong> — ${agents.length} agent(s), ${agents.filter(member => paid.has(String(member.id))).length} à jour.</p>
+      <div class="mut-checklist">${rows || '<div class="empty">Aucun agent correspondant à ce filtre dans cette école.</div>'}</div>
+    </div>`;
+  }
+
+  function paidListHTML() {
+    const rows = paidRowsForYear()
+      .map(row => {
+        const member = model.members.find(item => String(item.id) === String(row.profile_id));
+        return {
+          name: row.agent_name || (member && member.name) || '—',
+          school: row.school_name || (member && member.schoolName) || '—',
+          montant: amountOf(row, MUTUELLE_COTISATION),
+          date: row.date_paiement || row.created_at || ''
+        };
+      })
+      .sort((a, b) => String(a.school).localeCompare(String(b.school), 'fr') || String(a.name).localeCompare(String(b.name), 'fr'));
+
+    return `<h4 style="margin:18px 0 8px">✅ Liste nominative des cotisants à jour</h4>
+      <p style="margin:0 0 8px;color:#475569;font-size:13px">${rows.length} cotisant(s) à jour — visible par tous pour la transparence.</p>
+      <div class="table-wrap" style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;min-width:520px">
+          <thead><tr>
+            <th style="text-align:left">Nom &amp; Prénom</th>
+            <th style="text-align:left">École</th>
+            <th style="text-align:right">Montant (3 000 F)</th>
+            <th style="text-align:center">Date de paiement</th>
+          </tr></thead>
+          <tbody>
+            ${rows.map(row => `<tr>
+              <td><strong>${esc(row.name)}</strong></td>
+              <td>${esc(row.school)}</td>
+              <td style="text-align:right;color:#15803d;font-weight:800">${esc(fmtFCFA(row.montant))}</td>
+              <td style="text-align:center">${esc(fmtDate(row.date))}</td>
+            </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b">Aucune cotisation enregistrée pour cette année.</td></tr>'}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  function operationFormHTML() {
+    if (!model.operationPanel || !canWriteNow()) return '';
+    const isDon = model.operationPanel === 'don';
+    const selectedSchoolId = model.selectedSchoolId || '';
+    return `<div class="card" style="margin-top:12px;border-left:4px solid ${isDon ? '#15803d' : '#b45309'};background:#f8fafc">
+      <h4 style="margin:0 0 10px">${isDon ? '💝 Enregistrer un don' : '💐 Saluer un événement'}</h4>
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        ${isDon ? '' : `<div class="form-group" style="margin:0;min-width:210px"><label for="mutOpCategory">Catégorie d'événement</label>
+          <select id="mutOpCategory">${EVENT_CATEGORIES.map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></div>`}
+        <div class="form-group" style="margin:0;min-width:230px;flex:1"><label for="mutOpSchool">École</label>
+          <select id="mutOpSchool"><option value="">-- Choisir une école --</option>
+            ${model.schools.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(selectedSchoolId) ? ' selected' : ''}>${esc(school.name)}</option>`).join('')}
+          </select></div>
+        <div class="form-group" style="margin:0;min-width:220px;flex:1"><label for="mutOpMember">Nom du membre</label>
+          <input id="mutOpMember" list="mutMemberNames" placeholder="Nom & Prénom">
+          <datalist id="mutMemberNames">${model.members.map(member => `<option value="${esc(member.name)}"></option>`).join('')}</datalist></div>
+        <div class="form-group" style="margin:0;min-width:150px"><label for="mutOpAmount">Montant (FCFA)</label>
+          <input id="mutOpAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="0"></div>
+        <div class="form-group" style="margin:0;min-width:160px"><label for="mutOpDate">Date (automatique)</label>
+          <input id="mutOpDate" type="text" value="${esc(fmtDate(todayISO()))}" readonly></div>
+        <div class="form-group" style="margin:0;min-width:220px;flex:1"><label for="mutOpNote">Note</label>
+          <input id="mutOpNote" placeholder="Observation (facultatif)"></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button type="button" class="btn" data-mut-action="save-operation">💾 Enregistrer</button>
+        <button type="button" class="btn secondary" data-mut-action="cancel-operation">Annuler</button>
+      </div>
+    </div>`;
+  }
+
+  function operationsListHTML() {
+    const rows = model.operations
+      .slice()
+      .sort((a, b) => String(b.date_operation || '').localeCompare(String(a.date_operation || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 200);
+    return `<h4 style="margin:18px 0 8px">📜 Journal des dons et événements salués</h4>
+      <div class="table-wrap" style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;min-width:760px">
+          <thead><tr>
+            <th>Date</th><th>Type</th><th>Catégorie</th><th>École</th><th>Membre</th><th style="text-align:right">Montant</th><th>Note</th>
+          </tr></thead>
+          <tbody>
+            ${rows.map(row => {
+              const isDon = String(row.type_operation || '').toLowerCase() === 'don';
+              return `<tr>
+                <td>${esc(fmtDate(row.date_operation))}</td>
+                <td style="font-weight:800;color:${isDon ? '#15803d' : '#b45309'}">${isDon ? 'Don' : 'Dépense'}</td>
+                <td>${esc(isDon ? 'Don' : categoryOf(row))}</td>
+                <td>${esc(row.school_name || '—')}</td>
+                <td>${esc(row.member_name || '—')}</td>
+                <td style="text-align:right;font-weight:800">${esc(fmtFCFA(amountOf(row)))}</td>
+                <td>${esc(row.note || '—')}</td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="7" style="text-align:center;color:#64748b">Aucune opération enregistrée.</td></tr>'}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  function closingSheetHTML(snapshot) {
+    const presidentName = bureauName('president');
+    const tresorierName = bureauName('tresorier');
+    const title = snapshot.isAnnual
+      ? `Bilan Annuel — ${cotisationYear}`
+      : `Arrêt Mensuel — ${snapshot.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
+    const row = (label, value, strong = false) => `<tr>
+      <td style="border:1px solid #cbd5e1;padding:5px 8px;text-align:left;${strong ? 'font-weight:800;' : ''}">${esc(label)}</td>
+      <td style="border:1px solid #cbd5e1;padding:5px 8px;text-align:right;font-weight:800;${strong ? 'background:#f1f5f9;' : ''}">${esc(value)}</td>
+    </tr>`;
+    const soldeColor = snapshot.solde < 0 ? '#b91c1c' : '#15803d';
+    return `<div id="mutClosingSheet" class="mutuelle-closing-sheet" style="width:100%;max-width:100%;background:#fff;color:#111827;padding:12px 14px;box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.45;break-inside:avoid;page-break-inside:avoid">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f3d23;padding-bottom:8px">
+        <div><div style="font-weight:900;font-size:15px;color:#0f3d23">CEB DE BAGRÉ</div><div style="font-weight:700">MUTUELLE DE LA CEB</div></div>
+        <div style="text-align:right"><div style="font-weight:800">Burkina Faso</div><div>La Patrie ou la Mort, nous vaincrons</div></div>
+      </div>
+      <h2 style="text-align:center;font-size:15px;margin:10px 0 4px;text-transform:uppercase"><u>${esc(title)}</u></h2>
+      <div style="text-align:center;margin-bottom:8px">Année scolaire : <strong>${esc(cotisationYear)}</strong></div>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px">
+        <colgroup><col style="width:58%"><col style="width:42%"></colgroup>
+        <thead><tr>
+          <th style="border:1px solid #cbd5e1;padding:5px 8px;text-align:left;background:#f1f5f9">Rubrique</th>
+          <th style="border:1px solid #cbd5e1;padding:5px 8px;text-align:right;background:#f1f5f9">Montant / Nombre</th>
+        </tr></thead>
+        <tbody>
+          ${row("Nombre d'enseignants de la CEB", String(snapshot.totalTeachers))}
+          ${row('Nombre à jour', String(snapshot.upToDate))}
+          ${row('Montant encaissé (Cotisations)', fmtFCFA(snapshot.cotisationsTotal))}
+          ${row('Dons', fmtFCFA(snapshot.donsTotal))}
+          ${row(`Mariages salués (${snapshot.categories.Mariage.count})`, fmtFCFA(snapshot.categories.Mariage.amount))}
+          ${row(`Baptêmes salués (${snapshot.categories['Baptême'].count})`, fmtFCFA(snapshot.categories['Baptême'].amount))}
+          ${row(`Décès salués (${snapshot.categories['Décès'].count})`, fmtFCFA(snapshot.categories['Décès'].amount))}
+          ${row('Total dépensé', fmtFCFA(snapshot.depensesTotal))}
+          <tr>
+            <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;font-weight:800">Solde restant en caisse</td>
+            <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;font-weight:900;color:${soldeColor}">${esc(fmtFCFA(snapshot.solde))}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="display:flex;justify-content:space-between;gap:20px;margin-top:24px;font-size:11.5px">
+        <div style="width:48%;text-align:center">
+          <div style="font-weight:700;margin-bottom:36px">Le/La Trésorier(ère) de la Mutuelle</div>
+          <div style="border-top:1px solid #111827;padding-top:4px">${esc(tresorierName || 'Signature et nom')}</div>
+        </div>
+        <div style="width:48%;text-align:center">
+          <div style="font-weight:700;margin-bottom:36px">Le/La Président(e) de la Mutuelle</div>
+          <div style="border-top:1px solid #111827;padding-top:4px">${esc(presidentName || 'Signature et nom')}</div>
+        </div>
+      </div>
+      <div style="text-align:right;margin-top:8px;font-size:10px;color:#475569">Fait le ${esc(fmtDate(todayISO()))}</div>
+    </div>`;
+  }
+
+  function renderShell() {
+    if (model.loading && !model.loadedOnce) {
+      return `<div class="card"><p style="color:#64748b;margin:0">Chargement de la Mutuelle de la CEB…</p></div>`;
+    }
+    const canWrite = canWriteNow();
+    const roleLabel = ROLE_LABELS[String(model.currentRole || '').toLowerCase()];
+    const closing = closingSnapshot(model.selectedPeriod);
+    const statusOptions = [
+      ['all', 'Tous'],
+      ['paid', 'À jour ✅'],
+      ['unpaid', 'Non payé ❌']
+    ];
+
+    return `
+      <div class="card" style="margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0 0 4px">🤝 Mutuelle de la CEB</h2>
+            <p style="margin:0;color:#475569;font-size:14px">Cotisations <strong>3 000 FCFA / an</strong>, dons, événements salués et arrêts mensuels — transparence totale pour tous les agents de la CEB.</p>
+          </div>
+          <div style="text-align:right">
+            <span style="display:inline-block;padding:5px 10px;border-radius:999px;background:${canWrite ? '#dcfce7' : '#e2e8f0'};color:${canWrite ? '#15803d' : '#334155'};font-weight:800;font-size:12px">${canWrite ? `Écriture : ${esc(roleLabel || '')}` : 'Lecture seule'}</span>
+            <div style="font-size:12px;color:#64748b;margin-top:4px">Année : ${esc(cotisationYear)}</div>
+          </div>
+        </div>
+        ${model.roleColumnMissing ? `<div class="card" role="alert" style="margin-top:10px;border-left:4px solid #b45309;background:#fffbeb;color:#92400e">La colonne <code>role_mutuelle</code> n'est pas encore disponible. Appliquez <code>supabase/migrations/012_mutuelle.sql</code> pour activer les rôles du bureau.</div>` : ''}
+        ${model.tablesWarning ? `<div class="card" role="alert" style="margin-top:10px;border-left:4px solid #b45309;background:#fffbeb;color:#92400e">${esc(model.tablesWarning)}</div>` : ''}
+        ${model.error ? `<div class="card" role="alert" style="margin-top:10px;border-left:4px solid #dc2626;background:#fef2f2;color:#b91c1c">${esc(model.error)}</div>` : ''}
+        ${model.message ? `<div class="card" role="status" style="margin-top:10px;border-left:4px solid ${model.messageTone === 'error' ? '#dc2626' : '#15803d'};background:${model.messageTone === 'error' ? '#fef2f2' : '#f0fdf4'};color:${model.messageTone === 'error' ? '#b91c1c' : '#166534'}">${esc(model.message)}</div>` : ''}
+      </div>
+
+      <section class="card" style="margin-bottom:14px">
+        <h3 style="margin:0 0 6px">📋 Cotisations — 3 000 FCFA / an</h3>
+        <p style="margin:0 0 12px;color:#475569;font-size:13px">Sélectionnez une école, puis cochez <strong>Encaisser 3 000 F</strong>. Le paiement est daté automatiquement du jour. Décocher annule une saisie accidentelle.</p>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;min-width:240px;flex:1">
+            <label for="mutSchoolFilter">École</label>
+            <select id="mutSchoolFilter">
+              <option value="">-- Choisir une école --</option>
+              ${model.schools.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(model.selectedSchoolId) ? ' selected' : ''}>${esc(school.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;min-width:170px">
+            <label for="mutStatusFilter">Statut</label>
+            <select id="mutStatusFilter">
+              ${statusOptions.map(([value, label]) => `<option value="${value}"${model.statusFilter === value ? ' selected' : ''}>${label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;min-width:220px;flex:1">
+            <label for="mutSearch">Recherche instantanée</label>
+            <input id="mutSearch" value="${esc(model.search)}" placeholder="Nom d'un agent…">
+          </div>
+        </div>
+        ${!canWrite ? '<p style="margin:10px 0 0;color:#64748b;font-size:13px">🔒 Consultation seule : seuls le Président(e) et le Trésorier(ère) de la Mutuelle peuvent encaisser ou annuler une cotisation.</p>' : ''}
+        <div id="mutChecklist" style="margin-top:12px">${checklistHTML()}</div>
+        ${paidListHTML()}
+      </section>
+
+      <section class="card" style="margin-bottom:14px">
+        <h3 style="margin:0 0 6px">💝 Dons &amp; Événements salués</h3>
+        <p style="margin:0 0 12px;color:#475569;font-size:13px">Enregistrement réservé au Président(e) et au Trésorier(ère). La date du jour est enregistrée automatiquement.</p>
+        ${canWrite ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn" data-mut-action="open-don">+ Enregistrer un don</button>
+          <button type="button" class="btn secondary" data-mut-action="open-depense">💐 Saluer un événement</button>
+        </div>
+        ${operationFormHTML()}` : `<p style="margin:0;padding:10px 12px;border-radius:10px;background:#f1f5f9;color:#475569;font-size:13px">🔒 Actions <strong>Don</strong> et <strong>Événement salué</strong> réservées au Président(e) et au Trésorier(ère) de la Mutuelle.</p>`}
+        ${operationsListHTML()}
+      </section>
+
+      <section class="card" style="margin-bottom:14px">
+        <h3 style="margin:0 0 6px">📑 Arrêt Mensuel &amp; Bilan Annuel</h3>
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
+          <div class="form-group" style="margin:0;min-width:280px;flex:1">
+            <label for="mutPeriodSelect">Période</label>
+            <select id="mutPeriodSelect">
+              ${periods.map(period => `<option value="${esc(period.value)}"${period.value === model.selectedPeriod ? ' selected' : ''}>${esc(period.label)}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" class="btn" data-mut-action="export-pdf">📄 Exporter l'Arrêt / Bilan en PDF</button>
+          <button type="button" class="btn secondary" data-mut-action="export-excel">📥 Exporter en Excel</button>
+        </div>
+        <div class="mut-closing-wrap" style="overflow-x:auto">${closingSheetHTML(closing)}</div>
+      </section>
+    `;
+  }
+
+  function paint() {
+    if (!root || !root.isConnected) return;
+    if (!isActive() && model.loadedOnce) return;
+    root.innerHTML = renderShell();
+  }
+
+  async function toggleCotisation(member, checked) {
+    if (!canWriteNow()) {
+      model.message = 'Action non autorisée : seul le Président(e) ou le Trésorier(ère) de la Mutuelle peut modifier les cotisations.';
+      model.messageTone = 'error';
+      paint();
+      return;
+    }
+    if (model.busy) return;
+    model.busy = true;
+    model.message = '';
+    try {
+      const existing = paidRowsForYear().find(row => String(row.profile_id) === String(member.id));
+      if (checked) {
+        if (!existing) {
+          const payload = {
+            profile_id: member.id,
+            agent_name: member.name,
+            school_id: member.schoolId || null,
+            school_name: member.schoolName || '',
+            montant: MUTUELLE_COTISATION,
+            date_paiement: todayISO(),
+            annee_scolaire: cotisationYear,
+            recorded_by: currentId || null
+          };
+          let { error } = await supabase.from('mutuelle_cotisations').insert(payload);
+          if (error && /recorded_by|column/i.test(error.message || '')) {
+            const fallback = { ...payload };
+            delete fallback.recorded_by;
+            ({ error } = await supabase.from('mutuelle_cotisations').insert(fallback));
+          }
+          if (error) throw error;
+          model.message = `Cotisation de 3 000 FCFA encaissée pour ${member.name}.`;
+          model.messageTone = 'info';
+        }
+      } else if (existing) {
+        const { error } = await supabase.from('mutuelle_cotisations').delete().eq('id', existing.id);
+        if (error) throw error;
+        model.message = `Cotisation annulée pour ${member.name}.`;
+        model.messageTone = 'info';
+      }
+      await loadAll();
+    } catch (error) {
+      model.message = `Impossible d'enregistrer la cotisation : ${error?.message || error}`;
+      model.messageTone = 'error';
+      paint();
+    } finally {
+      model.busy = false;
+    }
+  }
+
+  async function saveOperation() {
+    if (!canWriteNow()) {
+      model.message = 'Action réservée au Président(e) et au Trésorier(ère) de la Mutuelle.';
+      model.messageTone = 'error';
+      paint();
+      return;
+    }
+    const type = model.operationPanel === 'depense' ? 'depense' : 'don';
+    const schoolId = root.querySelector('#mutOpSchool')?.value || '';
+    const school = model.schools.find(item => String(item.id) === String(schoolId));
+    const memberName = String(root.querySelector('#mutOpMember')?.value || '').trim();
+    const amountRaw = String(root.querySelector('#mutOpAmount')?.value || '').replace(',', '.');
+    const montant = Number(amountRaw);
+    const note = String(root.querySelector('#mutOpNote')?.value || '').trim();
+    const category = type === 'depense'
+      ? (root.querySelector('#mutOpCategory')?.value || 'Maladie / Autre dépense')
+      : 'Don';
+    if (!school) {
+      model.message = 'Choisissez une école.';
+      model.messageTone = 'error';
+      paint();
+      return;
+    }
+    if (!memberName) {
+      model.message = 'Indiquez le nom du membre.';
+      model.messageTone = 'error';
+      paint();
+      return;
+    }
+    if (!Number.isFinite(montant) || montant <= 0) {
+      model.message = 'Indiquez un montant en FCFA supérieur à 0.';
+      model.messageTone = 'error';
+      paint();
+      return;
+    }
+    const payload = {
+      type_operation: type,
+      categorie: category,
+      school_id: String(school.id),
+      school_name: school.name,
+      member_name: memberName,
+      montant,
+      date_operation: todayISO(),
+      note,
+      annee_scolaire: cotisationYear,
+      recorded_by: currentId || null
+    };
+    try {
+      let { error } = await supabase.from('mutuelle_operations').insert(payload);
+      if (error && /recorded_by|annee_scolaire|column/i.test(error.message || '')) {
+        const fallback = { ...payload };
+        delete fallback.recorded_by;
+        delete fallback.annee_scolaire;
+        ({ error } = await supabase.from('mutuelle_operations').insert(fallback));
+      }
+      if (error) throw error;
+      model.message = type === 'don'
+        ? `Don de ${fmtFCFA(montant)} enregistré pour ${memberName}.`
+        : `Événement « ${category} » salué : ${fmtFCFA(montant)} pour ${memberName}.`;
+      model.messageTone = 'info';
+      model.operationPanel = '';
+      await loadAll();
+    } catch (error) {
+      model.message = `Impossible d'enregistrer l'opération : ${error?.message || error}`;
+      model.messageTone = 'error';
+      paint();
+    }
+  }
+
+  function exportFilename(ext, closing) {
+    const period = closing.selected.value === 'annee' ? 'bilan_annuel' : `arret_mensuel_${closing.selected.value}`;
+    return `mutuelle_${period}_${String(cotisationYear).replace(/[^\w-]+/g, '_')}.${ext}`;
+  }
+
+  async function exportClosingPDF() {
+    const sheet = root.querySelector('#mutClosingSheet');
+    if (!sheet) return;
+    const closing = closingSnapshot(model.selectedPeriod);
+    try {
+      await exportPDF(sheet, exportFilename('pdf', closing), { orientation: 'portrait', format: 'a4', margin: 8 });
+    } catch (error) {
+      model.message = `Impossible d'exporter le PDF : ${error?.message || error}`;
+      model.messageTone = 'error';
+      paint();
+    }
+  }
+
+  function exportClosingExcel() {
+    const closing = closingSnapshot(model.selectedPeriod);
+    const presidentName = bureauName('president');
+    const tresorierName = bureauName('tresorier');
+    const summaryRows = [
+      ['CEB DE BAGRÉ — MUTUELLE DE LA CEB'],
+      [closing.isAnnual ? 'Bilan Annuel' : 'Arrêt Mensuel', closing.selected.label],
+      ['Année scolaire', cotisationYear],
+      [],
+      ['Rubrique', 'Valeur'],
+      ["Nombre d'enseignants de la CEB", closing.totalTeachers],
+      ['Nombre à jour', closing.upToDate],
+      ['Montant encaissé (Cotisations)', closing.cotisationsTotal],
+      ['Dons', closing.donsTotal],
+      ['Mariages salués (nb)', closing.categories.Mariage.count],
+      ['Mariages salués (montant)', closing.categories.Mariage.amount],
+      ['Baptêmes salués (nb)', closing.categories['Baptême'].count],
+      ['Baptêmes salués (montant)', closing.categories['Baptême'].amount],
+      ['Décès salués (nb)', closing.categories['Décès'].count],
+      ['Décès salués (montant)', closing.categories['Décès'].amount],
+      ['Total dépensé', closing.depensesTotal],
+      ['Solde restant en caisse', closing.solde],
+      [],
+      ['Le/La Trésorier(ère) de la Mutuelle', tresorierName],
+      ['Le/La Président(e) de la Mutuelle', presidentName]
+    ];
+    const cotRows = [
+      ['Nom & Prénom', 'École', 'Montant (FCFA)', 'Date de paiement'],
+      ...closing.periodCots.map(row => {
+        const member = model.members.find(item => String(item.id) === String(row.profile_id));
+        return [
+          row.agent_name || (member && member.name) || '',
+          row.school_name || (member && member.schoolName) || '',
+          amountOf(row, MUTUELLE_COTISATION),
+          fmtDate(row.date_paiement)
+        ];
+      })
+    ];
+    const opRows = [
+      ['Date', 'Type', 'Catégorie', 'École', 'Membre', 'Montant (FCFA)', 'Note'],
+      ...closing.periodOps.map(row => {
+        const isDon = String(row.type_operation || '').toLowerCase() === 'don';
+        return [
+          fmtDate(row.date_operation),
+          isDon ? 'Don' : 'Dépense',
+          isDon ? 'Don' : categoryOf(row),
+          row.school_name || '',
+          row.member_name || '',
+          amountOf(row),
+          row.note || ''
+        ];
+      })
+    ];
+    const safeName = closing.isAnnual ? 'Bilan annuel' : `Arret ${closing.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
+    downloadXLSX(exportFilename('xlsx', closing), [
+      { name: 'Bilan', rows: summaryRows },
+      { name: 'Cotisations', rows: cotRows },
+      { name: 'Operations', rows: opRows }
+    ]);
+  }
+
+  root.addEventListener('change', async event => {
+    const toggle = event.target.closest('input[data-mut-toggle]');
+    if (toggle) {
+      const member = model.members.find(item => String(item.id) === String(toggle.dataset.mutToggle));
+      if (!member) return;
+      const checked = toggle.checked;
+      toggle.disabled = true;
+      await toggleCotisation(member, checked);
+      return;
+    }
+    if (event.target.id === 'mutSchoolFilter') {
+      model.selectedSchoolId = event.target.value;
+      paint();
+    } else if (event.target.id === 'mutStatusFilter') {
+      model.statusFilter = event.target.value;
+      paint();
+    } else if (event.target.id === 'mutPeriodSelect') {
+      model.selectedPeriod = event.target.value;
+      paint();
+    }
+  });
+
+  root.addEventListener('input', event => {
+    if (event.target.id === 'mutSearch') {
+      model.search = event.target.value;
+      const host = root.querySelector('#mutChecklist');
+      if (host) host.innerHTML = checklistHTML();
+    }
+  });
+
+  root.addEventListener('click', async event => {
+    const button = event.target.closest('[data-mut-action]');
+    if (!button) return;
+    const action = button.dataset.mutAction;
+    if (action === 'open-don') {
+      model.operationPanel = model.operationPanel === 'don' ? '' : 'don';
+      paint();
+    } else if (action === 'open-depense') {
+      model.operationPanel = model.operationPanel === 'depense' ? '' : 'depense';
+      paint();
+    } else if (action === 'cancel-operation') {
+      model.operationPanel = '';
+      paint();
+    } else if (action === 'save-operation') {
+      await saveOperation();
+    } else if (action === 'export-pdf') {
+      await exportClosingPDF();
+    } else if (action === 'export-excel') {
+      exportClosingExcel();
+    }
+  });
+
+  loadAll();
+}

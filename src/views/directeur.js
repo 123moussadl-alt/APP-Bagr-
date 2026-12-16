@@ -11,6 +11,7 @@ import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../ut
 import { downloadCSV, downloadXLSX, exportPDF, printPage, sharePDF, wirePDFExportButton } from '../utils/export.js';
 import { computeGradeProgress, gradeProgressHTML, installMobileGradeUX } from '../utils/mobileUX.js';
 import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, roleHomeGridHTML } from '../utils/ui.js';
+import { mountMutuelleView } from './mutuelle.js';
 import { renderBulletinsHTML, bulletinTrimestreCSVRows } from '../utils/bulletin.js';
 import { cahierNotesDisplayRows, createCahierNotesDocument, overlayGradeValues, renderCahierNotesHTML } from '../utils/cahier-notes.js';
 import { computeMonthlyRegister, monthlyRegisterCSVRows, renderMonthlyRegisterTable, computeFicheArretMensuel, renderFicheArretMensuelHTML, monthlyClosureCSVRows, schoolMonths, formatVisaStampDate, ANNUAL_SYNTHESIS_TITLE } from '../utils/registre.js';
@@ -132,6 +133,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
+          <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
         </nav>
         <div class="role-footer">
           <button class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
@@ -458,7 +460,8 @@ export function setupDirecteur(container, state, render, supabase) {
         'examens-blancs': 'Créer un examen blanc',
         agents: 'Présence des agents',
         evaluer: 'Évaluer une classe',
-        bulletins: 'Bulletins'
+        bulletins: 'Bulletins',
+        mutuelle: 'Mutuelle de la CEB'
       };
       if (pageTitle) pageTitle.textContent = titles[activeView] || 'Mon école';
       if (pageSubtitle) {
@@ -1672,6 +1675,7 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'agents': return await renderAgentAttendance();
         case 'evaluer': return await renderDirEvaluation();
         case 'bulletins': return await renderBulletinsDir();
+        case 'mutuelle': return await mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' });
         default: return await renderEcole();
       }
     } catch (err) {
