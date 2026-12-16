@@ -920,7 +920,7 @@ export function setupChefCEB(container, state, render, supabase) {
       : '';
     viewContainer.innerHTML = `<div class="card no-print" style="margin-bottom:14px">
         <h3 style="margin:0 0 4px">🤝 Bureau de la Mutuelle CEB</h3>
-        <p style="margin:0;color:#475569;font-size:14px">Choisissez l'école puis l'agent, et cliquez sur <strong>Valider</strong>. L'Administrateur principal est exclu des listes.</p>
+        <p style="margin:0;color:#475569;font-size:14px">Choisissez l'école, puis l'agent et cliquez sur <strong>Valider</strong>.</p>
         ${message}
       </div>
       ${roleWarning}
