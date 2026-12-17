@@ -501,6 +501,17 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     </div>`;
   }
 
+  function personalStatusHTML() {
+    const myPaid = paidSet().has(String(currentId));
+    return `<section class="card" style="margin-bottom:14px">
+      <h3 style="margin:0 0 8px">👤 Ma cotisation annuelle (3 000 FCFA)</h3>
+      <div style="padding:12px 14px;border-radius:10px;border:1px solid ${myPaid ? '#86efac' : '#fca5a5'};background:${myPaid ? '#f0fdf4' : '#fef2f2'};color:${myPaid ? '#166534' : '#b91c1c'};font-weight:800;font-size:15px">
+        Ma cotisation annuelle (3 000 FCFA) : ${myPaid ? 'À jour ✅' : 'Non encore enregistrée'}
+      </div>
+      <p style="margin:10px 0 0;color:#64748b;font-size:13px">🔒 La liste nominative des cotisants et la liste des agents par école sont visibles uniquement par le Président(e) et le Trésorier(ère) de la Mutuelle.</p>
+    </section>`;
+  }
+
   function renderShell() {
     if (model.loading && !model.loadedOnce) {
       return `<div class="card"><p style="color:#64748b;margin:0">Chargement de la Mutuelle de la CEB…</p></div>`;
@@ -532,9 +543,9 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         ${model.message ? `<div class="card" role="status" style="margin-top:10px;border-left:4px solid ${model.messageTone === 'error' ? '#dc2626' : '#15803d'};background:${model.messageTone === 'error' ? '#fef2f2' : '#f0fdf4'};color:${model.messageTone === 'error' ? '#b91c1c' : '#166534'}">${esc(model.message)}</div>` : ''}
       </div>
 
-      <section class="card" style="margin-bottom:14px">
+      ${canWrite ? `<section class="card" style="margin-bottom:14px">
         <h3 style="margin:0 0 6px">📋 Cotisations — 3 000 FCFA / an</h3>
-        <p style="margin:0 0 12px;color:#475569;font-size:13px">Sélectionnez une école, puis cochez <strong>Encaisser 3 000 F</strong>. Le paiement est daté automatiquement du jour. Décocher annule une saisie accidentelle.</p>
+        <p style="margin:0 0 12px;color:#475569;font-size:13px">Sélectionnez une école, puis cochez <strong>Encaisser 3 000 F</strong>. Le paiement est daté automatiquement du jour. Décocher annule une saisie accidentelle. Réservé au Président(e) et au Trésorier(ère) de la Mutuelle.</p>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;min-width:240px;flex:1">
             <label for="mutSchoolFilter">École</label>
@@ -554,10 +565,9 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
             <input id="mutSearch" value="${esc(model.search)}" placeholder="Nom d'un agent…">
           </div>
         </div>
-        ${!canWrite ? '<p style="margin:10px 0 0;color:#64748b;font-size:13px">🔒 Consultation seule : seuls le Président(e) et le Trésorier(ère) de la Mutuelle peuvent encaisser ou annuler une cotisation.</p>' : ''}
         <div id="mutChecklist" style="margin-top:12px">${checklistHTML()}</div>
         ${paidListHTML()}
-      </section>
+      </section>` : personalStatusHTML()}
 
       <section class="card" style="margin-bottom:14px">
         <h3 style="margin:0 0 6px">💝 Dons &amp; Événements salués</h3>
@@ -784,11 +794,10 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       })
     ];
     const safeName = closing.isAnnual ? 'Bilan annuel' : `Arret ${closing.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
-    downloadXLSX(exportFilename('xlsx', closing), [
-      { name: 'Bilan', rows: summaryRows },
-      { name: 'Cotisations', rows: cotRows },
-      { name: 'Operations', rows: opRows }
-    ]);
+    const sheets = [{ name: 'Bilan', rows: summaryRows }];
+    if (canWriteNow()) sheets.push({ name: 'Cotisations', rows: cotRows });
+    sheets.push({ name: 'Operations', rows: opRows });
+    downloadXLSX(exportFilename('xlsx', closing), sheets);
   }
 
   root.addEventListener('change', async event => {
