@@ -90,8 +90,12 @@ const SYSTEM_PROMPT_BASE = [
   "Ne demande jamais de données personnelles et ne donne pas d'instructions dangereuses."
 ].join(' ');
 const AGENT_SYSTEM_PROMPT = [
+  SYSTEM_PROMPT_BASE,
   "Tu es l'agent d'exécution d'App Bagré (CEB de Bagré, Burkina Faso).",
-  "Réponds UNIQUEMENT avec un objet JSON strict, sans texte ni balise autour : {\"reply\": \"phrase courte en français\", \"action\": {\"type\": \"...\", ...paramètres}}.",
+  "Réponds UNIQUEMENT avec un objet JSON strict, sans texte ni balise autour : {\"reply\": \"phrase courte en français\", \"action\": null} ou {\"reply\": \"...\", \"action\": {\"type\": \"...\", ...paramètres}}.",
+  "RÈGLE D'OR : réponds TOUJOURS directement aux questions factuelles ou de recherche (qui, quoi, quel, combien, nom, rang, moyenne, liste) en une seule phrase courte, avec \"action\": null. Ne navigationne JAMAIS pour ce type de question.",
+  "Exemple : si on te demande « le nom du 8e élève sur ma liste », réponds exactement {\"reply\": \"Le 8e élève de votre liste est [NOM Prénom].\", \"action\": null} en remplaçant par le nom réel de la liste numérotée fournie.",
+  "N'utilise \"action\" QUE si l'utilisateur demande explicitement d'ouvrir/afficher/présenter une page (mots : ouvre, ouvrir, affiche, montre, présente-moi, va sur) ou de modifier une donnée (notes, appel, statut, matières, Mutuelle, Admin).",
   "Types d'action autorisés : navigate, update_grade, start_vertical_dictation, mark_attendance, update_student_status, manage_subject, update_synthese_notes, mutuelle_record, admin_user_access.",
   "Utilise exclusivement les identifiants et noms présents dans le contexte autorisé fourni. N'invente aucune donnée.",
   "Pour navigate : {\"type\":\"navigate\",\"view\":\"cle de vue\",\"label\":\"libelle\"}.",
@@ -856,6 +860,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let holdActive = false;
   let suppressMicClick = false;
   let selectedVoiceURI = '';
+  let cachedFrenchVoices = [];
   try { selectedVoiceURI = localStorage.getItem('educ_ceb_assistant_voice_uri') || ''; } catch (error) { /* ignore */ }
   const SpeechCtor = typeof window !== 'undefined'
     ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
@@ -4328,6 +4333,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       trimestre: term,
       date_du_jour: todayFR(),
       students: [],
+      liste_numerotee: [],
       matieres: [],
       notes: [],
       absences: [],
@@ -4352,12 +4358,23 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
               position: index + 1,
               id: String(student.id),
               name: student.name || '',
+              gender: String(student.gender || student.sexe || '').trim().toUpperCase(),
               average: row ? row.average : null,
               rank: row ? row.rankLabel : null,
               status: student.status || 'Actif',
               proposition: student.proposition || student.decision || ''
             };
           });
+          // Liste numérotée littérale envoyée au modèle pour les questions
+          // du type « le nom du 8e élève sur ma liste ».
+          scope.liste_numerotee = scope.students.map(student => [
+            `${student.position}.`,
+            student.name || '—',
+            `(${student.gender || 'sexe inconnu'}`,
+            `${student.status || 'Actif'}`,
+            `moyenne ${student.average == null ? 'non calculée' : `${formatRate(student.average)}/20`}`,
+            `rang ${student.rank || 'non classé'})`
+          ].join(' '));
           scope.matieres = (snap.subjects || []).map(subject => {
             const values = (snap.notes || [])
               .filter(note => String(note.subjectId) === String(subject.id)
@@ -4605,32 +4622,45 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     throw new Error('Action non reconnue.');
   }
 
+  function isOnline() {
+    return typeof navigator === 'undefined' || navigator.onLine !== false;
+  }
+
+  function finishWithFallback() {
+    const fallback = offlineFallbackText();
+    if (llmHistory.length && llmHistory[llmHistory.length - 1].role === 'user') llmHistory.pop();
+    llmHistory.push({ role: 'assistant', content: fallback });
+    persistConversation();
+    addMessage('assistant', fallback);
+  }
+
+  /**
+   * Réponse IA prioritaire. Renvoie true dès que l'IA a répondu (réponse
+   * factuelle directe ou action), false si le réseau a échoué afin que les
+   * règles locales prennent le relais.
+   */
   async function generalAnswer(question) {
     const screen = (document.querySelector('.role-nav .nav-item.active')?.textContent || '')
       .replace(/^[^\p{L}\p{N}]+/u, '').trim()
       || (document.getElementById('pageTitle')?.textContent || '').trim()
       || 'Écran principal';
-    llmHistory.push({ role: 'user', content: String(question || '') });
-    const finishWithFallback = () => {
-      const fallback = offlineFallbackText();
-      llmHistory.pop();
-      llmHistory.push({ role: 'assistant', content: fallback });
-      persistConversation();
-      addMessage('assistant', fallback);
-    };
-
-    const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
-    if (!online) {
+    if (!isOnline()) {
       finishWithFallback();
-      return;
+      return true;
     }
 
+    let rawResponse = '';
     let agent = null;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? window.setTimeout(() => controller.abort(), 20000) : null;
     try {
       const scope = await buildAgentScopeContext();
-      const systemPrompt = `${AGENT_SYSTEM_PROMPT} Contexte autorisé (JSON) : ${JSON.stringify(scope)}. Écran actif : « ${screen} ».`;
+      const roster = (scope.liste_numerotee || []).join('\n')
+        || 'Aucun élève dans la classe active.';
+      const contextJson = JSON.stringify(scope);
+      const systemPrompt = `${AGENT_SYSTEM_PROMPT}\n`
+        + `Liste numérotée de la classe active (1 = premier élève de la liste) :\n${roster}\n`
+        + `Contexte autorisé (JSON) : ${contextJson}\nÉcran actif : « ${screen} ».`;
       const response = await fetch(POLLINATIONS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4645,41 +4675,62 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         })
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const text = String(await response.text() || '').trim();
-      if (!text) throw new Error('Réponse vide');
-      agent = extractJsonObject(text);
+      rawResponse = String(await response.text() || '').trim();
+      if (!rawResponse) throw new Error('Réponse vide');
+      agent = extractJsonObject(rawResponse);
     } catch (error) {
-      // Réseau indisponible ou réponse inexploitable : repli exact.
+      return false;
     } finally {
       if (timer) window.clearTimeout(timer);
     }
 
-    const action = agent && agent.action && typeof agent.action === 'object' ? agent.action : null;
-    const type = action ? String(action.type || '').trim().toLowerCase() : '';
-    if (!SUPPORTED_AGENT_ACTIONS.has(type)) {
-      finishWithFallback();
-      return;
-    }
+    let action = agent && agent.action && typeof agent.action === 'object' ? agent.action : null;
+    let type = action ? String(action.type || '').trim().toLowerCase() : '';
+    if (action && !SUPPORTED_AGENT_ACTIONS.has(type)) return false;
 
-    const reply = String((agent && agent.reply) || '').trim().slice(0, 600)
-      || '✅ Commande comprise.';
+    let reply = agent && typeof agent.reply === 'string' ? agent.reply.trim() : '';
+    if (!reply && agent) reply = String(agent.answer || agent.text || '').trim();
+    // Tolérance : une réponse texte brut (sans JSON) reste une réponse directe.
+    if (!reply && !/^\s*[{[]/.test(rawResponse)) {
+      reply = rawResponse.replace(/^```(?:json|text)?\s*/i, '').replace(/```\s*$/, '').trim();
+    }
+    if (!reply) return false;
+    reply = reply.slice(0, 600);
+
+    llmHistory.push({ role: 'user', content: String(question || '') });
     llmHistory.push({ role: 'assistant', content: reply });
     persistConversation();
     addMessage('assistant', reply);
-    try {
-      await executeAgentAction(type, action);
-    } catch (error) {
-      addMessage('assistant', `❌ ${error?.message || error}`);
+    if (action) {
+      try {
+        await executeAgentAction(type, action);
+      } catch (error) {
+        addMessage('assistant', `❌ ${error?.message || error}`);
+      }
     }
+    return true;
   }
 
   async function processQuestion(rawText) {
     const q = normalizeText(rawText);
     if (!q) return;
+    // Une session de dictée de notes est une saisie de données, pas une
+    // question : elle reste locale pour ne pas interférer avec l'IA.
     if (gradeDictation) {
       await handleDictationReply(rawText);
       return;
     }
+    // AI-first : toute question/commande passe d'abord par Pollinations.
+    if (isOnline()) {
+      try {
+        if (await generalAnswer(rawText)) return;
+      } catch (error) { /* le parseur local prend le relais */ }
+    }
+    await processLocalQuestion(rawText, q);
+  }
+
+  // Règles locales : uniquement hors ligne ou si la requête réseau a échoué.
+  async function processLocalQuestion(rawText, q) {
     const role = getRoleKey();
 
     if (isDictationQuestion(q)) {
@@ -4770,11 +4821,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       }
     }
 
-    // Navigation / présentation des vues.
+    // Navigation / présentation des vues (repli hors ligne uniquement).
     if (await handleNavigation(rawText)) return;
 
-    // Conversation libre en français.
-    await generalAnswer(rawText);
+    // Aucune règle locale ne correspond : réponse de repli exacte.
+    finishWithFallback();
   }
 
   async function handleUserText(text) {
@@ -4832,18 +4883,39 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     return '';
   }
 
-  function getFrenchVoices() {
-    if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.speechSynthesis.getVoices !== 'function') return [];
+  // Les navigateurs (Chrome/Edge/Safari) chargent parfois la liste des voix
+  // après un délai : on l'appelle tôt, on la met en cache et on l'actualise
+  // sur `voiceschanged` avant toute lecture.
+  function refreshFrenchVoices() {
+    if (typeof window === 'undefined' || !window.speechSynthesis
+      || typeof window.speechSynthesis.getVoices !== 'function') return cachedFrenchVoices;
     try {
-      return window.speechSynthesis.getVoices().filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
-    } catch (error) {
-      return [];
-    }
+      const all = window.speechSynthesis.getVoices() || [];
+      cachedFrenchVoices = all.filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
+    } catch (error) { /* liste indisponible */ }
+    return cachedFrenchVoices;
   }
 
-  const FRENCH_VOICE_HINTS = {
-    M: [/henri/i, /paul/i, /thomas/i, /claude/i, /nicolas/i, /guillaume/i, /remy/i, /yann/i, /\bmale\b/i, /homme/i, /masculin/i],
-    F: [/denise/i, /julie/i, /hortense/i, /amelie/i, /amélie/i, /marie/i, /audrey/i, /celine/i, /céline/i, /lea/i, /léa/i, /\bfemale\b/i, /femme/i, /feminin/i]
+  function getFrenchVoices() {
+    if (!cachedFrenchVoices.length) refreshFrenchVoices();
+    return cachedFrenchVoices;
+  }
+
+  const ROBOTIC_VOICE_RE = /espeak|pico|sapi|robot|default/i;
+  const NATURAL_FRENCH_VOICES = {
+    M: [
+      /microsoft henri/i, /\bhenri\b/i, /\bthomas\b/i, /\bpaul\b/i,
+      /google.*fran[cç]ais/i, /google.*french/i, /fr[-_]FR/i
+    ],
+    F: [
+      /microsoft denise/i, /\bdenise\b/i, /am[eé]lie/i, /\bjulie\b/i,
+      /google.*fran[cç]ais/i, /google.*french/i, /fr[-_]FR/i
+    ],
+    ANY: [
+      /microsoft denise/i, /microsoft henri/i, /am[eé]lie/i, /\bthomas\b/i,
+      /\bpaul\b/i, /\bjulie\b/i, /\bdenise\b/i, /google.*fran[cç]ais/i,
+      /google.*french/i, /fr[-_]FR/i
+    ]
   };
 
   function pickFrenchVoice(gender) {
@@ -4853,13 +4925,15 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       const manual = voices.find(voice => voice.voiceURI === selectedVoiceURI || voice.name === selectedVoiceURI);
       if (manual) return manual;
     }
-    if (gender && FRENCH_VOICE_HINTS[gender]) {
-      for (const pattern of FRENCH_VOICE_HINTS[gender]) {
-        const found = voices.find(voice => pattern.test(`${voice.name || ''} ${voice.voiceURI || ''}`));
-        if (found) return found;
-      }
+    const label = voice => `${voice.name || ''} ${voice.voiceURI || ''}`;
+    const natural = voices.filter(voice => !ROBOTIC_VOICE_RE.test(label(voice)));
+    const pool = natural.length ? natural : voices;
+    const patterns = NATURAL_FRENCH_VOICES[gender] || NATURAL_FRENCH_VOICES.ANY;
+    for (const pattern of patterns) {
+      const found = pool.find(voice => pattern.test(label(voice)));
+      if (found) return found;
     }
-    return voices.find(voice => /^fr[-_]FR$/i.test(voice.lang || '')) || voices[0];
+    return pool.find(voice => /^fr[-_]FR$/i.test(voice.lang || '')) || pool[0] || null;
   }
 
   function updateVoicePickButton() {
@@ -4899,6 +4973,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return;
     const clean = cleanForSpeech(text);
     if (!clean) return;
+    refreshFrenchVoices();
     try {
       window.speechSynthesis.cancel();
       const utterance = new window.SpeechSynthesisUtterance(clean);
@@ -5089,10 +5164,29 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   updateVoiceButton();
+  refreshFrenchVoices();
   updateVoicePickButton();
   updateMicButton();
-  if (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
-    try { window.speechSynthesis.addEventListener('voiceschanged', updateVoicePickButton); } catch (error) { /* ignore */ }
+
+  // Chrome/Edge chargent les voix de façon asynchrone : on écoute les deux
+  // formes de l'événement et on vide le cache dès que la liste change.
+  function handleVoicesChanged() {
+    refreshFrenchVoices();
+    updateVoicePickButton();
+  }
+  if (typeof window !== 'undefined' && window.speechSynthesis) {
+    try {
+      const previousHandler = window.speechSynthesis.onvoiceschanged;
+      window.speechSynthesis.onvoiceschanged = event => {
+        if (typeof previousHandler === 'function') previousHandler(event);
+        handleVoicesChanged();
+      };
+    } catch (error) { /* ignore */ }
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      try { window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged); } catch (error) { /* ignore */ }
+    }
+    // Préchargement immédiat pour les moteurs qui n'émettent pas l'événement.
+    try { window.speechSynthesis.getVoices(); } catch (error) { /* ignore */ }
   }
 
   fab.addEventListener('click', () => {
