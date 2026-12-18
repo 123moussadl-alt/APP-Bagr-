@@ -12,6 +12,9 @@
  *   avec repli hors ligne.
  */
 
+import { setProfileAccountActive, deactivateAccount, reactivateAccount } from '../utils/account-status.js';
+import { invalidateTable } from '../utils/fastCache.js';
+
 const ROOT_ID = 'bagreAssistantRoot';
 const STYLE_ID = 'bagreAssistantStyles';
 const POLLINATIONS_URL = 'https://text.pollinations.ai/';
@@ -58,6 +61,14 @@ const ROLE_CHIPS = {
   statisticien: [
     'Combien d\'élèves EDF / ESH dans la CEB ?',
     'Ouvre la mutuelle'
+  ],
+  super_admin: [
+    'Qui est en attente ?',
+    'Qui est en ligne ?',
+    'Combien de notes saisies ?',
+    'Quelle école n\'a pas encore saisi ?',
+    'Ouvre le suivi des notes',
+    'Ouvre les cartes CM2'
   ]
 };
 const ROLE_LABELS = {
@@ -266,7 +277,7 @@ function isMutuelleTopic(q) {
   if (/\bcollect/.test(q)) return true;
   if (/\b(?:mariages?|baptemes?|deces)\b/.test(q)) return true;
   if (/\b(?:encaisse|encaisser|encaissez|salue|saluer|saluez|salues)\b/.test(q)) return true;
-  if (/\bdons?\b/.test(q) && /\b(?:mutuelle|recu|total|montant)\b/.test(q)) return true;
+  if (/\bdons?\b/.test(q) && /(?:\d|montant|fcfa|francs?|mutuelle|recu|total|enregistre|enregistrer|ajoute|ajouter|note|noter|declare|declarer)/.test(q)) return true;
   return false;
 }
 
@@ -300,6 +311,71 @@ function matchStudentsByName(students, query) {
   const full = results.filter(item => item.full);
   if (full.length === 1) return [full[0].student];
   return results.map(item => item.student);
+}
+
+const FRENCH_ORDINALS = {
+  premier: 1, premiere: 1, premiers: 1, premieres: 1,
+  deuxieme: 2, second: 2, seconde: 2, troisieme: 3, quatrieme: 4, cinquieme: 5,
+  sixieme: 6, septieme: 7, huitieme: 8, neuvieme: 9, dixieme: 10,
+  onzieme: 11, douzieme: 12, treizieme: 13, quatorzieme: 14, quinzieme: 15,
+  seizieme: 16, 'dix-septieme': 17, 'dix-huitieme': 18, 'dix-neuvieme': 19, vingtieme: 20
+};
+const ORDINAL_FILLERS = new Set([
+  'le', 'la', 'les', 'l', 'un', 'une', 'eleve', 'eleves', 'etudiant', 'etudiante', 'etudiants',
+  'numero', 'num', 'no', 'n', 'position', 'rang', 'place', 'celui', 'celle', 'du', 'de', 'd',
+  'au', 'aux', 'a'
+]);
+
+/**
+ * Repère une position (1er, 2e, numéro 5, dernier…) et nettoie le nom restant.
+ * Retourne { position, last, cleaned } : position = -1 pour « dernier ».
+ */
+function parseOrdinalQuery(query) {
+  const norm = normalizeText(query);
+  const rawTokens = norm.split(/\s+/).filter(Boolean);
+  const tokens = [];
+  rawTokens.forEach(token => {
+    const numMatch = token.match(/^(\d{1,3})(?:eme|e|er|ere|re)$/);
+    if (numMatch) { tokens.push(numMatch[1]); return; }
+    tokens.push(token);
+  });
+  let position = 0;
+  let last = false;
+  const rest = [];
+  tokens.forEach(token => {
+    if (!position && !last) {
+      if (/^\d{1,3}$/.test(token)) { position = parseInt(token, 10); return; }
+      if (FRENCH_ORDINALS[token]) { position = FRENCH_ORDINALS[token]; return; }
+      if (token === 'dernier' || token === 'derniere' || token === 'derniers') { last = true; return; }
+    }
+    rest.push(token);
+  });
+  const hasOrdinal = position > 0 || last;
+  const cleaned = rest
+    .filter(token => !hasOrdinal || !ORDINAL_FILLERS.has(token))
+    .join(' ')
+    .trim();
+  return { position: last ? -1 : position, last, cleaned, hasOrdinal };
+}
+
+/**
+ * Résout un élève par nom OU par position dans la liste (1er, 2e, dernier…).
+ * Renvoie { student } | { matches } | { error: 'position', ... }.
+ */
+function resolveStudentQuery(students, query) {
+  const list = Array.isArray(students) ? students : [];
+  const parsed = parseOrdinalQuery(query);
+  if (parsed.hasOrdinal && !parsed.cleaned) {
+    const index = parsed.last ? list.length - 1 : parsed.position - 1;
+    if (index < 0 || index >= list.length) {
+      return { error: 'position', position: Math.abs(parsed.position), size: list.length, last: parsed.last };
+    }
+    return { student: list[index], position: index + 1, byPosition: true };
+  }
+  const searchQuery = parsed.cleaned || query;
+  const matches = matchStudentsByName(list, searchQuery);
+  if (matches.length === 1) return { student: matches[0], matches, byPosition: false };
+  return { matches, query: searchQuery, byPosition: false };
 }
 
 function injectStyles() {
@@ -377,6 +453,24 @@ function injectStyles() {
     }
     #${ROOT_ID} .bagre-assistant-form button:disabled,
     #${ROOT_ID} .bagre-assistant-chips button:disabled { opacity: .55; cursor: wait; }
+    #${ROOT_ID} .bagre-assistant-voice {
+      border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 8px;
+      height: 28px; padding: 0 8px; font-weight: 700; font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    #${ROOT_ID} .bagre-assistant-voice.is-on { background: #facc15; color: #0f3d23; }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic {
+      padding: 8px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f1f5f9;
+      color: #0f3d23; font-size: 16px; line-height: 1; cursor: pointer;
+    }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic.is-listening {
+      background: #fee2e2; border-color: #ef4444; animation: bagreMicPulse 1s infinite;
+    }
+    @keyframes bagreMicPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.45); } 50% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } }
+    #${ROOT_ID} .bagre-assistant-speak {
+      float: right; margin-left: 8px; border: 0; background: transparent; color: #0f3d23;
+      cursor: pointer; font-size: 13px; line-height: 1; padding: 2px; opacity: .75;
+    }
+    #${ROOT_ID} .bagre-assistant-speak:hover { opacity: 1; }
     @media (max-width: 480px) {
       #${ROOT_ID} .bagre-assistant-panel { right: 8px; bottom: 58px; width: calc(100vw - 16px); }
       .role-main { padding-bottom: 60px !important; }
@@ -466,9 +560,12 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
 
   function getRoleKey() {
     const profileRole = String((state && state.profile && state.profile.role) || '').toLowerCase();
+    const viewName = String((state && state.view) || '').toLowerCase();
+    const authRole = String((state && (state.authenticatedAppRole || state.authenticatedRole)) || '').toLowerCase();
     if (state && state.view === 'titulaire' && profileRole === 'directeur') return 'titulaire';
+    if (viewName === 'admin-principal' || profileRole === 'super_admin' || authRole === 'super_admin') return 'super_admin';
     if (profileRole) return profileRole;
-    return String((state && state.authenticatedRole) || '').toLowerCase();
+    return authRole;
   }
 
   function getRoleLabel() {
@@ -495,6 +592,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       <div class="bagre-assistant-head">
         <span>💬 Discuter avec moi</span>
         <div class="bagre-assistant-head-actions">
+          <button type="button" class="bagre-assistant-voice" aria-pressed="false" title="Lire les réponses à voix haute">🔇 Voix</button>
           <button type="button" class="bagre-assistant-clear" aria-label="Effacer la conversation">🗑️ Effacer</button>
           <button type="button" class="bagre-assistant-close" aria-label="Fermer">✕</button>
         </div>
@@ -504,6 +602,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         ${roleChips.map(chip => `<button type="button" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`).join('')}
       </div>
       <form class="bagre-assistant-form">
+        <button type="button" class="bagre-assistant-mic" aria-label="Parler à l’assistant" aria-pressed="false" title="Dicter votre message">🎤</button>
         <input type="text" placeholder="Écrivez votre question…" aria-label="Votre question" autocomplete="off">
         <button type="submit">Envoyer</button>
       </form>
@@ -519,6 +618,8 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   const sendBtn = form.querySelector('button[type="submit"]');
   const closeBtn = root.querySelector('.bagre-assistant-close');
   const clearBtn = root.querySelector('.bagre-assistant-clear');
+  const voiceBtn = root.querySelector('.bagre-assistant-voice');
+  const micBtn = root.querySelector('.bagre-assistant-mic');
 
   let messages = [];
   let llmHistory = [];
@@ -526,6 +627,14 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let msgSeq = 0;
   let actSeq = 0;
   let busy = false;
+  let voiceOutputEnabled = false;
+  try { voiceOutputEnabled = localStorage.getItem('educ_ceb_assistant_voice') === '1'; } catch (error) { /* ignore */ }
+  let recognition = null;
+  let listening = false;
+  let finalTranscript = '';
+  const SpeechCtor = typeof window !== 'undefined'
+    ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
+    : null;
 
   if (persistedConversation.owner === ownerKey) {
     messages = (persistedConversation.messages || []).map(item => ({
@@ -551,19 +660,24 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         ? `<div class="bagre-assistant-actions">${message.actions.map(action => `<button type="button" data-chat-action-id="${escapeHtml(action.id)}" class="${escapeHtml(action.style || '')}">${escapeHtml(action.label)}</button>`).join('')}</div>`
         : '';
       const body = escapeHtml(message.text).replace(/\n/g, '<br>');
-      return `<div class="bagre-assistant-msg ${message.role === 'user' ? 'is-user' : 'is-bot'}">${body}${actions}</div>`;
+      const speakBtn = message.role === 'assistant'
+        ? `<button type="button" class="bagre-assistant-speak" data-speak-id="${message.id}" aria-label="Écouter ce message" title="Écouter ce message">🔊</button>`
+        : '';
+      return `<div class="bagre-assistant-msg ${message.role === 'user' ? 'is-user' : 'is-bot'}">${speakBtn}${body}${actions}</div>`;
     }).join('');
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function addMessage(role, text, actions = []) {
-    messages.push({ id: ++msgSeq, role, text: String(text == null ? '' : text), actions });
+  function addMessage(role, text, actions = [], options = {}) {
+    const entry = { id: ++msgSeq, role, text: String(text == null ? '' : text), actions };
+    messages.push(entry);
     persistConversation();
     renderMessages();
+    if (role === 'assistant' && voiceOutputEnabled && !options.silent) speakText(entry.text);
   }
 
   function addWelcome() {
-    addMessage('assistant', WELCOME_TEXT);
+    addMessage('assistant', WELCOME_TEXT, [], { silent: true });
   }
 
   function makeAction(label, style, handler) {
@@ -576,6 +690,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     busy = !!value;
     if (input) input.disabled = busy;
     if (sendBtn) sendBtn.disabled = busy;
+    if (micBtn) micBtn.disabled = busy;
     root.querySelectorAll('.bagre-assistant-chips button').forEach(button => { button.disabled = busy; });
   }
 
@@ -592,6 +707,8 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   function clearConversation() {
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
+    if (listening && recognition) { try { recognition.abort(); } catch (error) { /* ignore */ } }
     messages = [];
     actionRegistry = new Map();
     llmHistory = [];
@@ -790,37 +907,48 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       addMessage('assistant', 'Aucun élève dans votre classe pour le moment.');
       return;
     }
-    if (!intent.name) {
-      let pool = snap.students;
-      if (intent.kind === 'status') {
-        pool = intent.active
-          ? snap.students.filter(student => isAbandonStatus(student.status))
-          : snap.students.filter(student => !isAbandonStatus(student.status));
-        if (intent.active && !pool.length) {
-          addMessage('assistant', 'Aucun élève n’est en Abandon dans votre classe.');
-          return;
-        }
-      } else {
-        const actives = snap.students.filter(student => !isAbandonStatus(student.status));
-        pool = actives.length ? actives : snap.students;
-      }
-      if (!pool.length) {
-        addMessage('assistant', 'Aucun élève concerné dans votre classe.');
+    let pool = snap.students;
+    if (intent.kind === 'status') {
+      pool = intent.active
+        ? snap.students.filter(student => isAbandonStatus(student.status))
+        : snap.students.filter(student => !isAbandonStatus(student.status));
+      if (intent.active && !pool.length) {
+        addMessage('assistant', 'Aucun élève n’est en Abandon dans votre classe.');
         return;
       }
+      if (!intent.active && !pool.length) {
+        addMessage('assistant', 'Tous les élèves sont déjà en Abandon dans votre classe.');
+        return;
+      }
+    } else {
+      const actives = snap.students.filter(student => !isAbandonStatus(student.status));
+      pool = actives.length ? actives : snap.students;
+    }
+    if (!pool.length) {
+      addMessage('assistant', 'Aucun élève concerné dans votre classe.');
+      return;
+    }
+    if (!intent.name) {
       const choices = pool.map(student => makeAction(`${student.number}. ${student.name}`, '', () => {
         showConfirmation(snap, student, intent);
       }));
       addMessage('assistant', `Quel élève de ${snap.className} voulez-vous ${intent.label} ? Choisissez :`, choices);
       return;
     }
-    const matches = matchStudentsByName(snap.students, intent.name);
-    if (!matches.length) {
-      addMessage('assistant', `Aucun élève de votre classe ne correspond à « ${intent.name} ». Vérifiez le nom ou demandez « Vérifier ce qui manque ».`);
+    const resolved = resolveStudentQuery(pool, intent.name);
+    if (resolved.error === 'position') {
+      addMessage('assistant', resolved.last
+        ? `Aucun élève dans la liste de ${snap.className}.`
+        : `La position ${resolved.position} n’existe pas : ${snap.className} compte ${resolved.size} élève(s) dans la liste.`);
       return;
     }
-    if (matches.length === 1) {
-      showConfirmation(snap, matches[0], intent);
+    if (resolved.student) {
+      showConfirmation(snap, resolved.student, intent);
+      return;
+    }
+    const matches = resolved.matches || [];
+    if (!matches.length) {
+      addMessage('assistant', `Aucun élève de votre classe ne correspond à « ${intent.name} ». Vérifiez le nom, la position (ex. « le 2e ») ou demandez « Vérifier ce qui manque ».`);
       return;
     }
     const choices = matches.map(student => makeAction(`${student.number}. ${student.name}`, '', () => {
@@ -917,6 +1045,33 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     );
   }
 
+  function detectAttendancePeriod(q) {
+    const isMS = /matin\s+et\s+(?:le\s+)?soir|toute\s+la\s+journee|journee\s+entiere|matin\s+comme\s+le\s+soir/.test(q);
+    if (isMS) {
+      const cleaned = q
+        .replace(/\bmatin\s+et\s+(?:le\s+)?soir\b/g, ' ')
+        .replace(/\btoute\s+la\s+journee\b|\bjournee\s+entiere\b|\bmatin\s+comme\s+le\s+soir\b/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+      return { period: 'MS', cleaned };
+    }
+    if (/\bapres[\s-]*midi\b|\bsoir\b/.test(q)) {
+      const cleaned = q
+        .replace(/\b(?:ce|cet|aujourd hui)?\s*apres[\s-]*midi\b/g, ' ')
+        .replace(/\b(?:ce|cet|aujourd hui|l|le|la)\s+soir\b/g, ' ')
+        .replace(/\bsoir\b/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+      return { period: 'S', cleaned };
+    }
+    if (/\bmatin\b/.test(q)) {
+      const cleaned = q
+        .replace(/\b(?:ce|cet|aujourd hui|l|le|la)\s+matin\b/g, ' ')
+        .replace(/\bmatin\b/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+      return { period: 'M', cleaned };
+    }
+    return { period: 'MS', cleaned: q };
+  }
+
   async function showAttendanceConfirmation(ctx, intent) {
     if (!ctx) {
       addMessage('assistant', 'Cette action concerne votre classe. Ouvrez l’espace Titulaire (votre classe), puis redemandez-moi.');
@@ -937,9 +1092,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       return;
     }
     const date = todayISO();
+    const period = intent.period === 'M' || intent.period === 'S' ? intent.period : 'MS';
+    const periodLabel = period === 'M' ? 'Matin' : period === 'S' ? 'Soir' : 'Matin et Soir';
     if (intent.all) {
       await showGenericConfirmation(
-        `Confirmer : marquer tous les élèves présents aujourd’hui (${todayFR()}) — ${snap.className} (${active.length} élève(s)) ?`,
+        `Confirmer : marquer tous les élèves présents (toute la journée, ${todayFR()}) — ${snap.className} (${active.length} élève(s)) ?`,
         async () => {
           const result = await ctx.markAttendance({ all: true, date });
           addMessage('assistant', `✅ Appel du ${todayFR()} enregistré : tous les élèves de ${snap.className} sont présents (${result.total} élève(s)).`);
@@ -947,35 +1104,39 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       );
       return;
     }
-    let pool = active;
-    if (intent.absent) {
-      pool = active;
-    }
     if (!intent.name) {
-      const choices = pool.slice(0, 40).map(student => makeAction(`${student.number}. ${student.name}`, '', () => {
-        showAttendanceConfirmation(ctx, { ...intent, name: student.name });
+      const choices = active.slice(0, 40).map(student => makeAction(`${student.number}. ${student.name}`, '', () => {
+        showAttendanceConfirmation(ctx, { ...intent, period, name: student.name });
       }));
-      addMessage('assistant', `Quel élève de ${snap.className} voulez-vous marquer ${intent.absent ? 'absent' : 'présent'} aujourd’hui ? Choisissez :`, choices);
+      addMessage('assistant', `Quel élève de ${snap.className} voulez-vous marquer ${intent.absent ? 'absent' : 'présent'} (${periodLabel}) aujourd’hui ? Choisissez :`, choices);
       return;
     }
-    const matches = matchStudentsByName(pool, intent.name);
-    if (!matches.length) {
-      addMessage('assistant', `Aucun élève actif de votre classe ne correspond à « ${intent.name} ».`);
+    const resolved = resolveStudentQuery(active, intent.name);
+    if (resolved.error === 'position') {
+      addMessage('assistant', resolved.last
+        ? `Aucun élève dans la liste de ${snap.className}.`
+        : `La position ${resolved.position} n’existe pas : ${snap.className} compte ${resolved.size} élève(s) actif(s) dans la liste.`);
       return;
     }
-    if (matches.length > 1) {
-      const choices = matches.map(student => makeAction(`${student.number}. ${student.name}`, '', () => {
-        showAttendanceConfirmation(ctx, { ...intent, name: student.name });
-      }));
-      addMessage('assistant', `Plusieurs élèves correspondent à « ${intent.name} ». Choisissez :`, choices);
+    if (!resolved.student) {
+      const matches = resolved.matches || [];
+      if (matches.length > 1) {
+        const choices = matches.map(student => makeAction(`${student.number}. ${student.name}`, '', () => {
+          showAttendanceConfirmation(ctx, { ...intent, period, name: student.name });
+        }));
+        addMessage('assistant', `Plusieurs élèves correspondent à « ${intent.name} ». Choisissez :`, choices);
+        return;
+      }
+      addMessage('assistant', `Aucun élève actif de votre classe ne correspond à « ${intent.name} ». Vérifiez le nom ou la position (ex. « le 2e »).`);
       return;
     }
-    const student = matches[0];
+    const student = resolved.student;
+    const positionLabel = student.number || (active.indexOf(student) + 1);
     await showGenericConfirmation(
-      `Confirmer : marquer ${student.name} (N° ${student.number}) ${intent.absent ? 'absent(e)' : 'présent(e)'} aujourd’hui (${todayFR()}) — ${snap.className} ?`,
+      `Confirmer : marquer ${student.name} (N° ${positionLabel}) ${intent.absent ? 'absent(e)' : 'présent(e)'} — ${periodLabel} — aujourd’hui (${todayFR()}) — ${snap.className} ?`,
       async () => {
-        const result = await ctx.markAttendance({ studentId: student.id, absent: intent.absent, date });
-        addMessage('assistant', `✅ ${student.name} est maintenant marqué ${result.absent ? 'absent(e)' : 'présent(e)'} pour l’appel du ${todayFR()} (${snap.className}).`);
+        const result = await ctx.markAttendance({ studentId: student.id, absent: intent.absent, date, period });
+        addMessage('assistant', `✅ ${student.name} (N° ${positionLabel}) est maintenant marqué(e) ${result.absent ? 'absent(e)' : 'présent(e)'} — ${result.periodLabel || periodLabel} — pour l’appel du ${todayFR()} (${snap.className}).`);
       }
     );
   }
@@ -1029,29 +1190,41 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   async function handleAttendanceIntent(q, raw, ctx) {
     if (!ctx) return false;
     if (!/\b(?:present|presente|presents|presentes|absent|absente|absents|absentes)\b/.test(q)) return false;
+    const periodInfo = detectAttendancePeriod(q);
+    const period = periodInfo.period;
+    const body = periodInfo.cleaned || q;
     // Toute la classe présente
-    if (/\b(?:tous|toutes|tout le monde|classe entiere)\b/.test(q) && /\bpresent/.test(q)) {
-      await showAttendanceConfirmation(ctx, { all: true });
+    if (/\b(?:tous|toutes|tout le monde|classe entiere)\b/.test(body) && /\bpresent/.test(body) && !/\babsent/.test(body)) {
+      await showAttendanceConfirmation(ctx, { all: true, period: 'MS' });
       return true;
     }
-    const absentMatch = q.match(/\b(?:marque[rz]?|marquer|marque|met[sz]?|mettre|met|signale[rz]?|signaler|signale|declare[rz]?|declarer|declare|rends?|rendre)\s+(.+?)\s+(?:en\s+)?absent(?:e)?\b/)
-      || q.match(/\babsent(?:e)?\s+(?:aujourd hui\s+)?(?:l\s+)?(?:eleve\s+)?(.+)$/);
+    const absentMatch = body.match(/\b(?:marque[rz]?|marquer|marque|met[sz]?|mettre|met|signale[rz]?|signaler|signale|declare[rz]?|declarer|declare|rends?|rendre)\s+(.+?)\s+(?:en\s+)?absent(?:e)?\b/)
+      || body.match(/\babsent(?:e)?\s+(?:aujourd hui\s+)?(?:l\s+)?(?:eleve\s+)?(.+)$/);
     if (absentMatch) {
       const name = cleanIntentName(absentMatch[1]);
       if (/\b(?:tous|toutes|tout le monde|classe)\b/.test(name)) {
-        if (/\bpresent/.test(q)) { await showAttendanceConfirmation(ctx, { all: true }); return true; }
+        if (/\bpresent/.test(body)) { await showAttendanceConfirmation(ctx, { all: true, period: 'MS' }); return true; }
       }
-      await showAttendanceConfirmation(ctx, { absent: true, name });
+      await showAttendanceConfirmation(ctx, { absent: true, period, name });
       return true;
     }
-    const presentMatch = q.match(/\b(?:marque[rz]?|marquer|marque|met[sz]?|mettre|met|remets?|remettre|signale[rz]?|signaler|signale|declare[rz]?|declarer|declare)\s+(.+?)\s+(?:present|presente)\b/);
+    const presentMatch = body.match(/\b(?:marque[rz]?|marquer|marque|met[sz]?|mettre|met|remets?|remettre|signale[rz]?|signaler|signale|declare[rz]?|declarer|declare)\s+(.+?)\s+(?:present|presente)\b/);
     if (presentMatch) {
       const name = cleanIntentName(presentMatch[1]);
       if (/\b(?:tous|toutes|tout le monde|classe)\b/.test(name)) {
-        await showAttendanceConfirmation(ctx, { all: true });
+        await showAttendanceConfirmation(ctx, { all: true, period: 'MS' });
         return true;
       }
-      await showAttendanceConfirmation(ctx, { absent: false, name });
+      await showAttendanceConfirmation(ctx, { absent: false, period, name });
+      return true;
+    }
+    // « Absent ce matin » / « Présent cet après-midi » sans nom : proposer la liste.
+    if (/\babsent/.test(body) && !/\bpresent/.test(body)) {
+      await showAttendanceConfirmation(ctx, { absent: true, period, name: '' });
+      return true;
+    }
+    if (/\bpresent/.test(body)) {
+      await showAttendanceConfirmation(ctx, { absent: false, period, name: '' });
       return true;
     }
     return false;
@@ -1433,6 +1606,88 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     return lines.join('\n');
   }
 
+  async function loadSchoolsList() {
+    try {
+      const { data } = await supabase.from('schools').select('id,name').order('name');
+      return data || [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function parseAmountFCFA(rawText, fallback = NaN) {
+    const clean = String(rawText || '').replace(/\u00a0/g, ' ');
+    const m = clean.match(/(\d[\d\s.,]*)\s*(?:fcfa|f\s*cfa|francs?|f)\b/i)
+      || clean.match(/(?:montant(?:\s+de)?|somme(?:\s+de)?|de)\s+(\d[\d\s.,]*)/i)
+      || clean.match(/(\d[\d\s.,]*)/);
+    if (!m) return fallback;
+    const digits = String(m[1]).replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
+    const amount = Number(digits);
+    return Number.isFinite(amount) && amount > 0 ? amount : fallback;
+  }
+
+  function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function splitMemberAndSchool(rawPhrase, schools) {
+    let phrase = normalizeText(rawPhrase)
+      .replace(/\b(?:aujourd hui|ce jour|maintenant|stp|svp|merci)\b.*$/, '')
+      .trim();
+    let school = null;
+    if (Array.isArray(schools) && schools.length) {
+      const sorted = schools.slice().sort((a, b) => String(b.name || '').length - String(a.name || '').length);
+      for (const item of sorted) {
+        const tokens = normalizeText(item.name).split(/\s+/).filter(token => token && token !== 'ecole');
+        if (!tokens.length) continue;
+        const pattern = tokens.map(escapeRegex).join('\\s+');
+        const regex = new RegExp(`(?:\\b(?:de|du|d|a|au|aux|pour)\\s+)?(?:\\bl\\s+|\\ble\\s+|\\bla\\s+)?(?:\\becole\\s+)?${pattern}\\b`, 'g');
+        if (!regex.test(phrase)) continue;
+        phrase = phrase.replace(regex, ' ').replace(/\s+/g, ' ').trim();
+        school = item;
+        break;
+      }
+    }
+    const nameQuery = phrase.replace(/^(?:(?:de|du|d|a|au|pour|avec|l|le|la|ecole)\s+)+/, '').trim();
+    return { nameQuery, school };
+  }
+
+  function buildCotisationPayload(member, amount, school, mstate) {
+    return {
+      profile_id: member.id,
+      agent_name: profileDisplayName(member),
+      school_id: (school && school.id) || member.school_id || member.ecole_id || null,
+      school_name: (school && school.name) || member.ecole_nom || member.structure || '',
+      montant: amount,
+      date_paiement: todayISO(),
+      annee_scolaire: mstate.yearLabel,
+      recorded_by: mstate.currentId || null
+    };
+  }
+
+  async function insertCotisation(member, amount, school, mstate) {
+    const payload = buildCotisationPayload(member, amount, school, mstate);
+    let { error } = await supabase.from('mutuelle_cotisations').insert(payload);
+    if (error && /recorded_by|column/i.test(error.message || '')) {
+      const fallback = { ...payload };
+      delete fallback.recorded_by;
+      ({ error } = await supabase.from('mutuelle_cotisations').insert(fallback));
+    }
+    if (error) throw error;
+    await refreshMutuelleActive();
+  }
+
+  async function confirmCotisation(member, amount, school, mstate) {
+    const memberName = profileDisplayName(member);
+    await showGenericConfirmation(
+      `Confirmer : encaisser la cotisation de ${memberName} ?\nMontant : ${formatFCFA(amount)}${school ? ` — école : ${school.name}` : ''} — date du jour : ${todayFR()} — année ${mstate.yearLabel}.`,
+      async () => {
+        await insertCotisation(member, amount, school, mstate);
+        addMessage('assistant', `✅ Cotisation de ${formatFCFA(amount)} encaissée pour ${memberName}${school ? ` (${school.name})` : ''} (${todayFR()}).`);
+      }
+    );
+  }
+
   async function handleMutuelle(q, raw) {
     if (!isMutuelleTopic(q)) return false;
     let mstate;
@@ -1451,51 +1706,54 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       return true;
     }
 
-    // --- Action : encaisser la cotisation d'un membre (bureau seulement)
-    const payIntent = /(?:encaisse|encaisser|encaissez|enregistre|enregistrer|enregistrez|marque|marquer|marquez|valide|valider|validez)\s+(?:la\s+|une\s+)?cotisation/.test(q)
+    // --- Action : encaisser une cotisation / un montant pour un membre (bureau seulement)
+    const directEncaisse = /\b(?:encaisse|encaisser|encaissez)\b/.test(q);
+    const payIntent = (directEncaisse
+      || /(?:enregistre|enregistrer|enregistrez|marque|marquer|marquez|valide|valider|validez)\s+(?:la\s+|une\s+)?cotisation/.test(q))
       && !/combien|quel|quelle|est ce que|ma cotisation/.test(q);
     if (payIntent) {
       if (!mstate.isBureau) {
         addMessage('assistant', '🔒 Action réservée au Président(e) ou au Trésorier(ère) de la Mutuelle.');
         return true;
       }
-      const mName = raw.match(/cotisation\s+(?:de\s+|pour\s+|du\s+|d['’]\s*|d\s+)?(.+)$/i);
-      let memberQuery = cleanIntentName(mName ? mName[1] : '');
-      memberQuery = memberQuery.replace(/\b(?:pour|annee|scolaire|aujourd hui|ce jour|stp|svp|merci)\b.*$/g, '').trim();
+      let amount = 3000;
+      let memberQuery = '';
+      let school = null;
+      if (directEncaisse) {
+        const parsedAmount = parseAmountFCFA(raw, NaN);
+        if (Number.isFinite(parsedAmount) && parsedAmount > 0) amount = parsedAmount;
+        const schools = await loadSchoolsList();
+        const pourMatch = raw.match(/\bpour\s+(.+)$/i);
+        const phraseRaw = pourMatch ? pourMatch[1] : raw
+          .replace(/\b(?:encaisse|encaisser|encaissez)\b/i, ' ')
+          .replace(/\d[\d\s.,]*/g, ' ')
+          .replace(/\b(?:fcfa|f\s*cfa|francs?|f)\b/gi, ' ')
+          .replace(/\b(?:la\s+|une\s+)?cotisation(?:\s+annuelle)?\b/gi, ' ')
+          .trim();
+        const split = splitMemberAndSchool(phraseRaw, schools);
+        memberQuery = split.nameQuery;
+        school = split.school;
+      } else {
+        const mName = raw.match(/cotisation\s+(?:de\s+|pour\s+|du\s+|d['’]\s*|d\s+)?(.+)$/i);
+        memberQuery = cleanIntentName(mName ? mName[1] : '');
+        memberQuery = memberQuery.replace(/\b(?:pour|annee|scolaire|aujourd hui|ce jour|stp|svp|merci)\b.*$/g, '').trim();
+      }
       const unpaid = mstate.profiles.filter(profile => !mstate.paidSet.has(String(profile.id)) && String(profile.role || '').toLowerCase() !== 'super_admin');
       const proposePay = profiles => {
         const choices = profiles.slice(0, 12).map(profile => makeAction(profileDisplayName(profile), '', async () => {
-          await showGenericConfirmation(
-            `Confirmer : encaisser la cotisation annuelle de ${profileDisplayName(profile)} ?\nMontant : 3 000 FCFA — date du jour : ${todayFR()} — année ${mstate.yearLabel}.`,
-            async () => {
-              const payload = {
-                profile_id: profile.id,
-                agent_name: profileDisplayName(profile),
-                school_id: profile.school_id || profile.ecole_id || null,
-                school_name: profile.ecole_nom || profile.structure || '',
-                montant: 3000,
-                date_paiement: todayISO(),
-                annee_scolaire: mstate.yearLabel,
-                recorded_by: mstate.currentId || null
-              };
-              let { error } = await supabase.from('mutuelle_cotisations').insert(payload);
-              if (error && /recorded_by|column/i.test(error.message || '')) {
-                const fallback = { ...payload };
-                delete fallback.recorded_by;
-                ({ error } = await supabase.from('mutuelle_cotisations').insert(fallback));
-              }
-              if (error) throw error;
-              await refreshMutuelleActive();
-              addMessage('assistant', `✅ Cotisation de 3 000 FCFA encaissée pour ${profileDisplayName(profile)} (${todayFR()}).`);
-            }
-          );
+          await confirmCotisation(profile, amount, school, mstate);
         }));
         addMessage('assistant', 'Quel agent voulez-vous encaisser ? Choisissez :', choices);
       };
       if (memberQuery) {
-        const matches = matchMembersByName(mstate.profiles, memberQuery);
+        let matches = matchMembersByName(mstate.profiles, memberQuery);
+        if (school && matches.length > 1) {
+          const filtered = matches.filter(profile => String(profile.school_id || profile.ecole_id || '') === String(school.id)
+            || normalizeText(profile.ecole_nom || profile.structure || '').includes(normalizeText(school.name)));
+          if (filtered.length) matches = filtered;
+        }
         if (!matches.length) {
-          addMessage('assistant', `Aucun agent ne correspond à « ${memberQuery} ». Vérifiez le nom ou choisissez dans la liste.`);
+          addMessage('assistant', `Aucun agent ne correspond à « ${memberQuery} »${school ? ` (${school.name})` : ''}. Vérifiez le nom ou choisissez dans la liste.`);
           return true;
         }
         if (matches.length > 1) {
@@ -1507,38 +1765,75 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
           addMessage('assistant', `ℹ️ La cotisation de ${profileDisplayName(member)} est déjà à jour pour ${mstate.yearLabel}.`);
           return true;
         }
-        await showGenericConfirmation(
-          `Confirmer : encaisser la cotisation annuelle de ${profileDisplayName(member)} ?\nMontant : 3 000 FCFA — date du jour : ${todayFR()} — année ${mstate.yearLabel}.`,
-          async () => {
-            const payload = {
-              profile_id: member.id,
-              agent_name: profileDisplayName(member),
-              school_id: member.school_id || member.ecole_id || null,
-              school_name: member.ecole_nom || member.structure || '',
-              montant: 3000,
-              date_paiement: todayISO(),
-              annee_scolaire: mstate.yearLabel,
-              recorded_by: mstate.currentId || null
-            };
-            let { error } = await supabase.from('mutuelle_cotisations').insert(payload);
-            if (error && /recorded_by|column/i.test(error.message || '')) {
-              const fallback = { ...payload };
-              delete fallback.recorded_by;
-              ({ error } = await supabase.from('mutuelle_cotisations').insert(fallback));
-            }
-            if (error) throw error;
-            await refreshMutuelleActive();
-            addMessage('assistant', `✅ Cotisation de 3 000 FCFA encaissée pour ${profileDisplayName(member)} (${todayFR()}).`);
-          }
-        );
+        await confirmCotisation(member, amount, school, mstate);
         return true;
       }
       if (!unpaid.length) {
         addMessage('assistant', `Tous les agents sont déjà à jour pour ${mstate.yearLabel}.`);
         return true;
       }
-      addMessage('assistant', 'Précisez le nom de l’agent à encaisser (ex. « Encaisse la cotisation de [Nom Prénom] »).');
+      addMessage('assistant', 'Précisez le nom de l’agent à encaisser (ex. « Encaisse 3000 FCFA pour [Nom Prénom] »).');
       proposePay(unpaid);
+      return true;
+    }
+
+    // --- Action : enregistrer un don (bureau seulement)
+    const donIntent = /\bdons?\b/.test(q)
+      && /\b(?:enregistre[rz]?|enregistrer|ajoute[rz]?|ajouter|note[rz]?|noter|declare[rz]?|declarer|saisi[rs]?|saisir)\b/.test(q)
+      && !/combien|quel|quelle|liste|total|historique/.test(q);
+    if (donIntent) {
+      if (!mstate.isBureau) {
+        addMessage('assistant', '🔒 Action réservée au Président(e) ou au Trésorier(ère) de la Mutuelle.');
+        return true;
+      }
+      const amount = parseAmountFCFA(raw, NaN);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        addMessage('assistant', 'Quel montant en FCFA voulez-vous enregistrer pour ce don ? Exemple : « Enregistre un don de 10 000 FCFA ».');
+        return true;
+      }
+      const pourM = raw.match(/\b(?:pour|par)\s+(.+)$/i);
+      let donorName = '';
+      let donorProfile = null;
+      if (pourM) {
+        const rawPhrase = pourM[1].replace(/\b(?:aujourd['’]hui|ce jour|maintenant|stp|svp|merci)\b.*$/i, '').replace(/[.!?]+$/g, '').trim();
+        if (rawPhrase) {
+          const schools = await loadSchoolsList();
+          const split = splitMemberAndSchool(rawPhrase, schools);
+          donorName = split.nameQuery || rawPhrase;
+          const matches = matchMembersByName(mstate.profiles, donorName);
+          if (matches.length === 1) { donorProfile = matches[0]; donorName = profileDisplayName(matches[0]); }
+        }
+      }
+      await showGenericConfirmation(
+        `Confirmer : enregistrer un don de ${formatFCFA(amount)}${donorName ? ` pour ${donorName}` : ''} — date du jour : ${todayFR()} — année ${mstate.yearLabel} ?`,
+        async () => {
+          const profile = mstate.profile || {};
+          const schoolId = (donorProfile && (donorProfile.school_id || donorProfile.ecole_id)) || profile.school_id || profile.ecole_id || null;
+          const schoolName = (donorProfile && (donorProfile.ecole_nom || donorProfile.structure)) || profile.ecole_nom || profile.structure || 'CEB de Bagré';
+          const payload = {
+            type_operation: 'don',
+            categorie: 'Don',
+            school_id: schoolId,
+            school_name: schoolName,
+            member_name: donorName || '',
+            montant: amount,
+            date_operation: todayISO(),
+            note: '',
+            annee_scolaire: mstate.yearLabel,
+            recorded_by: mstate.currentId || null
+          };
+          let { error } = await supabase.from('mutuelle_operations').insert(payload);
+          if (error && /recorded_by|annee_scolaire|column/i.test(error.message || '')) {
+            const fallback = { ...payload };
+            delete fallback.recorded_by;
+            delete fallback.annee_scolaire;
+            ({ error } = await supabase.from('mutuelle_operations').insert(fallback));
+          }
+          if (error) throw error;
+          await refreshMutuelleActive();
+          addMessage('assistant', `✅ Don de ${formatFCFA(amount)} enregistré${donorName ? ` pour ${donorName}` : ''} (${todayFR()}).`);
+        }
+      );
       return true;
     }
 
@@ -1576,17 +1871,25 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         addMessage('assistant', `Pour quel membre voulez-vous saluer ce ${category.toLowerCase()} (${formatFCFA(amount)}) ? Précisez le nom.`);
         return true;
       }
-      const matches = matchMembersByName(mstate.profiles, memberNameRaw);
-      const memberProfile = matches.length === 1 ? matches[0] : (matches.length > 1 ? null : null);
+      const schools = await loadSchoolsList();
+      const split = splitMemberAndSchool(memberNameRaw, schools);
+      const memberQuery = split.nameQuery || memberNameRaw;
+      const school = split.school;
+      let matches = matchMembersByName(mstate.profiles, memberQuery);
+      if (school && matches.length > 1) {
+        const filtered = matches.filter(profile => String(profile.school_id || profile.ecole_id || '') === String(school.id));
+        if (filtered.length) matches = filtered;
+      }
+      const memberProfile = matches.length === 1 ? matches[0] : null;
       if (matches.length > 1) {
         const choices = matches.slice(0, 10).map(profile => makeAction(profileDisplayName(profile), '', async () => {
-          await showEventConfirmation(profileDisplayName(profile), profile, category, amount, mstate);
+          await showEventConfirmation(profileDisplayName(profile), profile, category, amount, mstate, school);
         }));
-        addMessage('assistant', `Plusieurs membres correspondent à « ${memberNameRaw} ». Choisissez :`, choices);
+        addMessage('assistant', `Plusieurs membres correspondent à « ${memberQuery} ». Choisissez :`, choices);
         return true;
       }
-      const canonicalName = memberProfile ? profileDisplayName(memberProfile) : memberNameRaw;
-      await showEventConfirmation(canonicalName, memberProfile, category, amount, mstate);
+      const canonicalName = memberProfile ? profileDisplayName(memberProfile) : memberQuery;
+      await showEventConfirmation(canonicalName, memberProfile, category, amount, mstate, school);
       return true;
     }
 
@@ -1628,15 +1931,15 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     return true;
   }
 
-  async function showEventConfirmation(memberName, memberProfile, category, amount, mstate) {
+  async function showEventConfirmation(memberName, memberProfile, category, amount, mstate, school = null) {
     const dateLabel = todayFR();
     await showGenericConfirmation(
-      `Confirmer : saluer un ${category.toLowerCase()} de ${formatFCFA(amount)} pour ${memberName} — date du jour : ${dateLabel} — année ${mstate.yearLabel} ?`,
+      `Confirmer : saluer un ${category.toLowerCase()} de ${formatFCFA(amount)} pour ${memberName}${school ? ` (${school.name})` : ''} — date du jour : ${dateLabel} — année ${mstate.yearLabel} ?`,
       async () => {
         const profile = mstate.profile || {};
-        const schoolId = (memberProfile && (memberProfile.school_id || memberProfile.ecole_id))
+        const schoolId = (school && school.id) || (memberProfile && (memberProfile.school_id || memberProfile.ecole_id))
           || profile.school_id || profile.ecole_id || null;
-        const schoolName = (memberProfile && (memberProfile.ecole_nom || memberProfile.structure))
+        const schoolName = (school && school.name) || (memberProfile && (memberProfile.ecole_nom || memberProfile.structure))
           || profile.ecole_nom || profile.structure || 'CEB de Bagré';
         const payload = {
           type_operation: 'depense',
@@ -1662,6 +1965,448 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         addMessage('assistant', `✅ ${category} salué : ${formatFCFA(amount)} pour ${memberName} (${dateLabel}).`);
       }
     );
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Administrateur Principal — pilotage et actions 1 clic              */
+  /* ------------------------------------------------------------------ */
+  async function fetchAdminProfiles() {
+    const columns = 'id,identifiant,full_name,nom,prenom,role,emploi,school_id,ecole_id,ecole_nom,structure,est_actif,statut,is_active,derniere_activite';
+    let { data, error } = await supabase.from('profiles').select(columns).order('full_name');
+    if (error) {
+      const retry = await supabase.from('profiles').select('*');
+      if (retry.error) throw retry.error;
+      data = retry.data;
+    }
+    return data || [];
+  }
+
+  function currentAdminId() {
+    const profile = (state && (state.realProfile || state.profile)) || {};
+    return String((state && state.user && state.user.id) || profile.id || '');
+  }
+
+  function isAdminSuperRole(profile) {
+    return String((profile && profile.role) || '').toLowerCase() === 'super_admin';
+  }
+
+  function isPendingAccount(profile) {
+    if (!profile || isAdminSuperRole(profile)) return false;
+    if (String(profile.id) === currentAdminId()) return false;
+    return profile.est_actif === false || profile.est_actif === null || profile.est_actif === undefined;
+  }
+
+  function adminRoleName(profile) {
+    const role = String((profile && profile.role) || '').toLowerCase();
+    return ROLE_LABELS[role] || role || 'Compte';
+  }
+
+  async function refreshAdminView() {
+    const actx = typeof window !== 'undefined' ? window.__bagreAdminContext : null;
+    if (!actx) return;
+    try {
+      if (typeof actx.isActive === 'function' && !actx.isActive()) return;
+      if (typeof actx.refresh === 'function') await actx.refresh();
+    } catch (error) { /* ignore */ }
+  }
+
+  async function authorizeAdminProfile(profile) {
+    await setProfileAccountActive(supabase, profile.id, true);
+    invalidateTable('profiles');
+  }
+
+  async function authorizeAdminProfiles(list) {
+    setBusy(true);
+    const ok = [];
+    const failed = [];
+    try {
+      for (const profile of list) {
+        try {
+          await authorizeAdminProfile(profile);
+          ok.push(profileDisplayName(profile));
+        } catch (error) {
+          failed.push(`${profileDisplayName(profile)} (${error?.message || error})`);
+        }
+      }
+      await refreshAdminView();
+      if (ok.length) {
+        addMessage('assistant', `✅ Accès autorisé pour : ${ok.join(', ')}.${failed.length ? `\n⚠️ Échec pour : ${failed.join(' · ')}` : ''}`);
+        if (typeof showToast === 'function') showToast(`✅ ${ok.length} compte(s) autorisé(s).`);
+      } else if (failed.length) {
+        addMessage('assistant', `❌ Aucun compte autorisé : ${failed.join(' · ')}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function answerAdminPending() {
+    try {
+      const profiles = await fetchAdminProfiles();
+      const pending = profiles.filter(isPendingAccount);
+      if (!pending.length) {
+        addMessage('assistant', '✅ Aucun compte en attente : tous les comptes sont autorisés.');
+        return;
+      }
+      const lines = [`⏳ Comptes en attente d’autorisation : ${pending.length}`];
+      pending.slice(0, 30).forEach(profile => {
+        lines.push(`• ${profileDisplayName(profile)} — ${adminRoleName(profile)}${profile.identifiant ? ` (${profile.identifiant})` : ''}`);
+      });
+      if (pending.length > 30) lines.push(`… et ${pending.length - 30} autre(s).`);
+      lines.push('Touchez « ✅ Autoriser » pour donner l’accès en 1 clic.');
+      const actions = pending.slice(0, 12).map(profile => makeAction(`✅ Autoriser ${profileDisplayName(profile)}`, 'is-confirm', async () => {
+        await authorizeAdminProfiles([profile]);
+      }));
+      actions.push(makeAction(`✅ Autoriser tous les comptes en attente (${pending.length})`, 'is-confirm', async () => {
+        await authorizeAdminProfiles(pending);
+      }));
+      addMessage('assistant', lines.join('\n'), actions);
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire les comptes : ${error?.message || error}`);
+    }
+  }
+
+  async function answerAdminOnline() {
+    try {
+      const profiles = await fetchAdminProfiles();
+      const now = Date.now();
+      const activeAccounts = profiles.filter(profile => profile.est_actif === true);
+      const online = profiles.filter(profile => {
+        const time = Date.parse(profile.derniere_activite || '');
+        return Number.isFinite(time) && (now - time) <= 15 * 60 * 1000;
+      });
+      const lines = [
+        `🟢 Comptes actifs : ${activeAccounts.length} sur ${profiles.length}`,
+        `👥 En ligne (dernière activité ≤ 15 min) : ${online.length}`
+      ];
+      online.slice(0, 30).forEach(profile => {
+        const minutes = Math.max(0, Math.round((now - Date.parse(profile.derniere_activite)) / 60000));
+        lines.push(`• ${profileDisplayName(profile)} — ${adminRoleName(profile)} — il y a ${minutes} min`);
+      });
+      if (!online.length) lines.push('Aucun compte n’a été actif dans les 15 dernières minutes.');
+      addMessage('assistant', lines.join('\n'));
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire les connexions : ${error?.message || error}`);
+    }
+  }
+
+  function currentTrimesterFromQuestion(q) {
+    const m = q.match(/\btrimestre\s*([123])\b/) || q.match(/\bt\s*([123])\b/);
+    if (m) return parseInt(m[1], 10);
+    const fromState = Number(state && (state.trimestre || state.activeTrimester || state.term));
+    if (fromState >= 1 && fromState <= 3) return fromState;
+    const month = new Date().getMonth();
+    if (month === 8 || month === 9 || month === 10 || month === 11) return 1;
+    if (month === 0 || month === 1 || month === 2) return 2;
+    return 3;
+  }
+
+  async function fetchAdminNotesRows(term) {
+    const attempts = [
+      { cols: 'id,classe_id,eleve_id,note,trimestre', filter: true },
+      { cols: 'id,classe_id,eleve_id,note', filter: false },
+      { cols: 'id,classe_id,eleve_id', filter: false },
+      { cols: '*', filter: false }
+    ];
+    for (const attempt of attempts) {
+      try {
+        const rows = [];
+        for (let page = 0; page < 80; page++) {
+          let query = supabase.from('notes').select(attempt.cols);
+          if (attempt.filter) query = query.eq('trimestre', term);
+          const { data, error } = await query.range(page * 1000, page * 1000 + 999);
+          if (error) throw error;
+          const batch = Array.isArray(data) ? data : [];
+          rows.push(...batch);
+          if (batch.length < 1000) break;
+        }
+        const hasTerm = rows.some(row => row && row.trimestre !== undefined && row.trimestre !== null);
+        const filtered = (attempt.filter || !hasTerm)
+          ? rows
+          : rows.filter(row => Number(row.trimestre) === Number(term));
+        return { rows: filtered, hasValue: attempt.cols === '*' || attempt.cols.includes('note') };
+      } catch (error) { /* essai suivant */ }
+    }
+    return { rows: [], hasValue: false };
+  }
+
+  async function loadAdminNotesSummary(term) {
+    const safeRows = async (table, columns, fallback = '*') => {
+      let result = await supabase.from(table).select(columns);
+      if (result.error && fallback) result = await supabase.from(table).select(fallback);
+      if (result.error) throw result.error;
+      return result.data || [];
+    };
+    const year = String((state && state.activeSchoolYear) || '');
+    const [classesRaw, studentsRaw, subjectsRaw, schoolsRaw, notesRes] = await Promise.all([
+      safeRows('classes', 'id,name,level,niveau,school_id,ecole_id,year'),
+      safeRows('students', 'id,class_id,classe_id,status,statut'),
+      safeRows('matieres', 'id,class_id'),
+      safeRows('schools', 'id,name').catch(() => []),
+      fetchAdminNotesRows(term)
+    ]);
+    const classYear = cls => String(cls.year || cls.annee_scolaire || '').trim();
+    const yearClasses = year ? classesRaw.filter(cls => !classYear(cls) || classYear(cls) === year) : classesRaw;
+    const classes = yearClasses.length ? yearClasses : classesRaw;
+    const classById = new Map(classes.map(cls => [String(cls.id), cls]));
+    const isInactive = status => {
+      const raw = String(status || '').trim();
+      if (!raw) return false;
+      if (raw.toUpperCase() === 'A') return true;
+      return /abandon|d[ée]c[ée]d|dece|deces|transf|archiv/i.test(raw);
+    };
+    const studentById = new Map();
+    const studentsByClass = new Map();
+    studentsRaw.forEach(student => {
+      const classId = String(student.class_id || student.classe_id || '');
+      const inactive = isInactive(student.status ?? student.statut);
+      studentById.set(String(student.id), { classId, inactive });
+      if (inactive || !classId || !classById.has(classId)) return;
+      studentsByClass.set(classId, (studentsByClass.get(classId) || 0) + 1);
+    });
+    const subjectsByClass = new Map();
+    subjectsRaw.forEach(subject => {
+      const classId = String(subject.class_id || '');
+      if (!classId) return;
+      subjectsByClass.set(classId, (subjectsByClass.get(classId) || 0) + 1);
+    });
+    const notesByClass = new Map();
+    const { rows, hasValue } = notesRes;
+    rows.forEach(row => {
+      if (!row) return;
+      if (hasValue && (row.note === null || row.note === undefined || row.note === '')) return;
+      const studentInfo = studentById.get(String(row.eleve_id || row.student_id || ''));
+      const classId = String(row.classe_id || (studentInfo && studentInfo.classId) || '');
+      if (!classId || !classById.has(classId)) return;
+      notesByClass.set(classId, (notesByClass.get(classId) || 0) + 1);
+    });
+    const schoolNames = new Map();
+    (schoolsRaw || []).forEach(school => {
+      if (school && school.id) schoolNames.set(String(school.id), String(school.name || 'École').trim() || 'École');
+    });
+    const summaryMap = new Map();
+    classes.forEach(cls => {
+      const classId = String(cls.id);
+      const schoolId = String(cls.school_id || cls.ecole_id || '');
+      const key = schoolId || 'sans-ecole';
+      if (!classById.has(classId)) return;
+      if (!summaryMap.has(key)) {
+        summaryMap.set(key, {
+          id: key,
+          name: schoolNames.get(schoolId) || (schoolId ? 'École non nommée' : 'Sans école'),
+          classesCount: 0,
+          students: 0,
+          notes: 0,
+          expected: 0
+        });
+      }
+      const entry = summaryMap.get(key);
+      const students = studentsByClass.get(classId) || 0;
+      const notes = notesByClass.get(classId) || 0;
+      entry.classesCount += 1;
+      entry.students += students;
+      entry.notes += notes;
+      entry.expected += students * (subjectsByClass.get(classId) || 0);
+    });
+    const schoolsSummary = Array.from(summaryMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    const totalNotes = schoolsSummary.reduce((sum, item) => sum + item.notes, 0);
+    const withoutNotes = schoolsSummary.filter(item => item.notes === 0);
+    return { term, year, totalNotes, schoolsSummary, withoutNotes };
+  }
+
+  async function answerAdminGrades(question, mode) {
+    try {
+      const q = normalizeText(question);
+      const term = currentTrimesterFromQuestion(q);
+      const summary = await loadAdminNotesSummary(term);
+      if (mode === 'missing') {
+        if (!summary.schoolsSummary.length) {
+          addMessage('assistant', 'Aucune école ou classe trouvée pour cette année.');
+          return;
+        }
+        if (!summary.withoutNotes.length) {
+          addMessage('assistant', `✅ Toutes les écoles ont saisi des notes pour le trimestre ${term}.`);
+          return;
+        }
+        const lines = [`📭 Écoles sans aucune note saisie — Trimestre ${term} : ${summary.withoutNotes.length}`];
+        summary.withoutNotes.forEach(school => {
+          lines.push(`• ${school.name} (${school.classesCount} classe(s), ${school.students} élève(s))`);
+        });
+        addMessage('assistant', lines.join('\n'));
+        return;
+      }
+      addMessage(
+        'assistant',
+        `📊 Notes saisies — Trimestre ${term}${summary.year ? ` — ${summary.year}` : ''}\n`
+        + `• Total : ${summary.totalNotes.toLocaleString('fr-FR')} note(s) saisie(s).\n`
+        + `• Écoles avec notes : ${summary.schoolsSummary.length - summary.withoutNotes.length}/${summary.schoolsSummary.length}.\n`
+        + `• Écoles sans aucune note : ${summary.withoutNotes.length ? summary.withoutNotes.map(s => s.name).join(', ') : 'aucune'}.`
+      );
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible de compter les notes : ${error?.message || error}`);
+    }
+  }
+
+  async function proposeAdminAccountAction(profile, action) {
+    const name = profileDisplayName(profile);
+    if (isAdminSuperRole(profile) || String(profile.id) === currentAdminId()) {
+      addMessage('assistant', `🔒 Le compte « ${name} » est protégé et ne peut pas être modifié.`);
+      return;
+    }
+    if (action === 'grant') {
+      await showGenericConfirmation(
+        `Confirmer : autoriser l’accès de ${name} (${adminRoleName(profile)}) ?`,
+        async () => {
+          await authorizeAdminProfile(profile);
+          await refreshAdminView();
+          addMessage('assistant', `✅ Accès autorisé pour ${name}. Le compte est maintenant actif.`);
+        }
+      );
+      return;
+    }
+    await showGenericConfirmation(
+      `Confirmer : bloquer le compte de ${name} (${adminRoleName(profile)}) ?\nLe compte sera désactivé et son affectation de classe libérée. Les élèves et les notes sont conservés.`,
+      async () => {
+        const result = await deactivateAccount(supabase, profile.id, { releaseClass: true });
+        invalidateTable('profiles');
+        invalidateTable('classes');
+        await refreshAdminView();
+        const detail = result && result.released && result.released.ok === false ? ' (libération d’affectation à vérifier)' : '';
+        addMessage('assistant', `🚪 Compte de ${name} bloqué et désactivé${detail}.`);
+      }
+    );
+  }
+
+  async function handleAdminAccountIntent(q, profiles, action) {
+    let nameQuery = '';
+    if (action === 'grant') {
+      let m = q.match(/\b(?:autorise[rz]?|autoriser)\s+(?:l\s+)?acces\s+(?:a|au|pour|de)?\s*(.+)$/);
+      if (!m) m = q.match(/\b(?:donne[rz]?|donner|accorde[rz]?|accorder)\s+(?:l\s+)?acces\s+(?:a|au|pour|de)?\s*(.+)$/);
+      if (!m) m = q.match(/\b(?:autorise[rz]?|autoriser)\s+(?:le\s+|la\s+)?(?:compte\s+(?:de\s+|a\s+|pour\s+)?)?(.+)$/);
+      nameQuery = m ? cleanIntentName(m[1]) : '';
+    } else {
+      const m = q.match(/\b(?:bloque[rz]?|bloquer|desactive[rz]?|desactiver)\s+(?:l\s+|le\s+|la\s+)?(?:acces\s+(?:de\s+|a\s+|pour\s+)?|compte\s+(?:de\s+|a\s+|pour\s+)?)?(.+)$/);
+      nameQuery = m ? cleanIntentName(m[1]) : '';
+    }
+    if (!nameQuery) {
+      addMessage('assistant', action === 'grant'
+        ? 'Quel compte voulez-vous autoriser ? Exemple : « Autorise l’accès à [Nom Prénom] ».'
+        : 'Quel compte voulez-vous bloquer ? Exemple : « Bloque le compte de [Nom Prénom] ».');
+      return;
+    }
+    const candidates = action === 'block' ? profiles.filter(profile => !isAdminSuperRole(profile)) : profiles;
+    const matches = matchMembersByName(candidates, nameQuery);
+    if (!matches.length) {
+      addMessage('assistant', `Aucun compte ne correspond à « ${nameQuery} ».`);
+      return;
+    }
+    if (matches.length > 1) {
+      const choices = matches.slice(0, 10).map(profile => makeAction(profileDisplayName(profile), '', () => {
+        proposeAdminAccountAction(profile, action);
+      }));
+      addMessage('assistant', `Plusieurs comptes correspondent à « ${nameQuery} ». Choisissez :`, choices);
+      return;
+    }
+    await proposeAdminAccountAction(matches[0], action);
+  }
+
+  async function openAdminTab(key) {
+    const tab = document.querySelector(`[data-admin-tab="${key}"]`);
+    if (!tab) return false;
+    tab.click();
+    await wait(500);
+    return true;
+  }
+
+  async function handleAdminCartes(raw) {
+    const schools = await loadSchoolsList();
+    const match = raw.match(/\bcartes?\b.*?\b(?:de|du|pour|a|au)\s+(?:l\s+)?(?:ecole\s+)?(.+)$/i);
+    let schoolQuery = match ? String(match[1] || '').replace(/[.!?]+$/g, '').trim() : '';
+    if (['cm2', 'carte', 'cartes', 'identite', 'scolaires', 'scolaire'].includes(normalizeText(schoolQuery))) schoolQuery = '';
+    let school = null;
+    if (schoolQuery) {
+      const tokens = normalizeText(schoolQuery).split(/\s+/).filter(token => token.length > 1 && !['ecole', 'pour'].includes(token));
+      if (tokens.length) {
+        school = schools.find(item => tokens.every(token => normalizeText(item.name).includes(token))) || null;
+      }
+    }
+    const label = school ? school.name : schoolQuery;
+    await showGenericConfirmation(
+      `Confirmer : ouvrir les cartes d’identité scolaires CM2${label ? ` de ${label}` : ''} ?`,
+      async () => {
+        const opened = await openAdminTab('cartes');
+        if (!opened) throw new Error('Onglet « Cartes CM2 » introuvable.');
+        await wait(400);
+        const select = document.querySelector('#carteSchoolFilter');
+        if (select && label) {
+          const selected = selectByText(select, label) || selectByText(select, `ecole ${label}`);
+          if (!selected) {
+            addMessage('assistant', `ℹ️ École « ${label} » introuvable : la première école de la liste est affichée.`);
+          } else {
+            await wait(700);
+          }
+        }
+        addMessage('assistant', `✅ Cartes CM2 ouvertes${label ? ` — ${label}` : ''}.`);
+      }
+    );
+  }
+
+  async function handleAdminNotesOpen() {
+    await showGenericConfirmation(
+      'Confirmer : ouvrir le suivi des notes saisies ?',
+      async () => {
+        const opened = await openAdminTab('notes');
+        if (!opened) throw new Error('Onglet « Suivi des notes » introuvable.');
+        await wait(900);
+        addMessage('assistant', '✅ Le suivi des notes saisies est ouvert à l’écran.');
+      }
+    );
+  }
+
+  async function handleAdminIntent(q, raw) {
+    const openVerb = '(?:ouvre|ouvrir|affiche|afficher|montre|montrer|presente|presenter|va sur|va dans)';
+    const wantsCartes = /\bcartes?\b/.test(q) && new RegExp(openVerb).test(q);
+    if (wantsCartes) {
+      await handleAdminCartes(raw);
+      return true;
+    }
+    const wantsNotesOpen = new RegExp(`${openVerb}.*(?:suivi\\s+des\\s+notes|suivi\\s+notes|notes\\s+saisies)`).test(q)
+      || new RegExp(`(?:suivi\\s+des\\s+notes|suivi\\s+notes).*${openVerb}`).test(q);
+    if (wantsNotesOpen) {
+      await handleAdminNotesOpen();
+      return true;
+    }
+    let grantMatch = q.match(/\b(?:autorise[rz]?|autoriser)\s+(?:l\s+)?acces\s+(?:a|au|pour|de)?\s*(.+)$/);
+    if (!grantMatch) grantMatch = q.match(/\b(?:donne[rz]?|donner|accorde[rz]?|accorder)\s+(?:l\s+)?acces\s+(?:a|au|pour|de)?\s*(.+)$/);
+    if (!grantMatch) grantMatch = q.match(/\b(?:autorise[rz]?|autoriser)\s+(?:le\s+|la\s+)?(?:compte\s+(?:de\s+|a\s+|pour\s+)?)?(.+)$/);
+    const blockMatch = q.match(/\b(?:bloque[rz]?|bloquer|desactive[rz]?|desactiver)\s+(?:l\s+|le\s+|la\s+)?(?:acces\s+(?:de\s+|a\s+|pour\s+)?|compte\s+(?:de\s+|a\s+|pour\s+)?)?(.+)$/);
+    if (grantMatch || blockMatch) {
+      try {
+        const profiles = await fetchAdminProfiles();
+        if (blockMatch) await handleAdminAccountIntent(q, profiles, 'block');
+        else await handleAdminAccountIntent(q, profiles, 'grant');
+      } catch (error) {
+        addMessage('assistant', `❌ Impossible de lire les comptes : ${error?.message || error}`);
+      }
+      return true;
+    }
+    if (/pas autorise|non autorise|en attente|comptes? en attente|sans autorisation|pas encore autorise/.test(q)) {
+      await answerAdminPending();
+      return true;
+    }
+    if (/en ligne|connect|combien.*comptes? actifs?|comptes? actifs?|derniere activite|activite recente/.test(q)) {
+      await answerAdminOnline();
+      return true;
+    }
+    if (/ecole.*(?:pas|jamais|aucune|sans).*(?:saisi|note)|ecole.*sans note|pas encore saisi|n a pas encore saisi|oublie.*note/.test(q)) {
+      await answerAdminGrades(raw, 'missing');
+      return true;
+    }
+    if (/combien.*notes?|notes? saisies?|total.*notes?|nombre.*notes?/.test(q)) {
+      await answerAdminGrades(raw, 'total');
+      return true;
+    }
+    return false;
   }
 
   /* ------------------------------------------------------------------ */
@@ -1715,11 +2460,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
           const ctx = getActiveContext();
           const snap = ctx ? await ctx.getSnapshot() : null;
           if (snap && snap.ready) {
-            const subjectMatch = raw.match(/\bde\s+(.+)$/i);
+            const subjectMatch = raw.match(/\b(?:de|du)\s+(.+)$/i);
             const wanted = subjectMatch ? cleanIntentName(subjectMatch[1]) : '';
             if (wanted) {
-              const matches = matchStudentsByName(snap.students, wanted);
-              if (matches.length === 1) extra = `bulletin de ${matches[0].name} (N° ${matches[0].number}) dans la liste`;
+              const resolved = resolveStudentQuery(snap.students, wanted);
+              if (resolved.student) extra = `bulletin de ${resolved.student.name} (N° ${resolved.student.number}) dans la liste`;
             }
           }
         } catch (error) { /* ignore */ }
@@ -1915,6 +2660,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     // Mutuelle (tous les rôles, en respectant la confidentialité).
     if (await handleMutuelle(q, rawText)) return;
 
+    // Administrateur Principal : pilotage et actions 1 clic.
+    if (role === 'super_admin') {
+      if (await handleAdminIntent(q, rawText)) return;
+    }
+
     // Taux de réussite.
     if (/taux de reussite|reussite\s+(?:en|de|pour)/.test(q)) {
       if (role === 'titulaire') { await answerSubjectRate(rawText); return; }
@@ -1978,12 +2728,141 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Voix : lecture des réponses (🔊) et dictée du message (🎤)          */
+  /* ------------------------------------------------------------------ */
+  function cleanForSpeech(text) {
+    return String(text || '')
+      .replace(/[\u{1F000}-\u{1FAFF}\u{2190}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu, ' ')
+      .replace(/\*\*|__|`|^#{1,6}\s*/gm, ' ')
+      .replace(/^\s*[•\-*]\s*/gm, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function speakText(text) {
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return;
+    const clean = cleanForSpeech(text);
+    if (!clean) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new window.SpeechSynthesisUtterance(clean);
+      utterance.lang = 'fr-FR';
+      utterance.rate = 1;
+      utterance.pitch = 1;
+      const voices = typeof window.speechSynthesis.getVoices === 'function' ? window.speechSynthesis.getVoices() : [];
+      const frenchVoice = voices.find(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
+      if (frenchVoice) utterance.voice = frenchVoice;
+      window.speechSynthesis.speak(utterance);
+    } catch (error) { /* ignore */ }
+  }
+
+  function updateVoiceButton() {
+    if (!voiceBtn) return;
+    voiceBtn.textContent = voiceOutputEnabled ? '🔊 Voix' : '🔇 Voix';
+    voiceBtn.classList.toggle('is-on', voiceOutputEnabled);
+    voiceBtn.setAttribute('aria-pressed', voiceOutputEnabled ? 'true' : 'false');
+  }
+
+  function setVoiceEnabled(enabled) {
+    voiceOutputEnabled = !!enabled;
+    try { localStorage.setItem('educ_ceb_assistant_voice', voiceOutputEnabled ? '1' : '0'); } catch (error) { /* ignore */ }
+    updateVoiceButton();
+    if (!voiceOutputEnabled) {
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
+    }
+  }
+
+  function updateMicButton() {
+    if (!micBtn) return;
+    micBtn.textContent = listening ? '⏹️' : '🎤';
+    micBtn.classList.toggle('is-listening', listening);
+    micBtn.setAttribute('aria-pressed', listening ? 'true' : 'false');
+    micBtn.setAttribute('aria-label', listening ? 'Arrêter la dictée' : 'Parler à l’assistant');
+  }
+
+  function startListening() {
+    if (busy) return;
+    if (!SpeechCtor) {
+      addMessage('assistant', '⚠️ La dictée vocale n’est pas disponible dans ce navigateur. Utilisez Chrome ou Edge sur Android ou ordinateur.');
+      return;
+    }
+    if (listening && recognition) {
+      try { recognition.stop(); } catch (error) { /* ignore */ }
+      return;
+    }
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
+    setVoiceEnabled(true);
+    finalTranscript = '';
+    try {
+      recognition = new SpeechCtor();
+    } catch (error) {
+      addMessage('assistant', `⚠️ Impossible d’activer le microphone : ${error?.message || error}`);
+      return;
+    }
+    recognition.lang = 'fr-FR';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    recognition.onstart = () => {
+      listening = true;
+      updateMicButton();
+      input.placeholder = '🎤 Parlez maintenant…';
+    };
+    recognition.onresult = event => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const transcript = (result && result[0] && result[0].transcript) || '';
+        if (result && result.isFinal) finalTranscript += `${transcript} `;
+        else interim += transcript;
+      }
+      input.value = `${finalTranscript}${interim}`.trim();
+    };
+    recognition.onerror = event => {
+      listening = false;
+      updateMicButton();
+      input.placeholder = 'Écrivez votre question…';
+      const code = event && event.error;
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        addMessage('assistant', '⚠️ Microphone refusé. Autorisez le microphone dans le navigateur puis réessayez.');
+      } else if (code && code !== 'no-speech' && code !== 'aborted') {
+        addMessage('assistant', `⚠️ Dictée interrompue : ${code}.`);
+      }
+    };
+    recognition.onend = () => {
+      listening = false;
+      updateMicButton();
+      input.placeholder = 'Écrivez votre question…';
+      const transcript = (finalTranscript || input.value || '').trim();
+      input.value = '';
+      if (transcript) handleUserText(transcript);
+    };
+    try {
+      recognition.start();
+    } catch (error) {
+      listening = false;
+      updateMicButton();
+      addMessage('assistant', `⚠️ Impossible de démarrer le microphone : ${error?.message || error}`);
+    }
+  }
+
+  updateVoiceButton();
+  updateMicButton();
+
   fab.addEventListener('click', () => {
     if (panel.hidden) openPanel();
     else closePanel();
   });
   closeBtn.addEventListener('click', closePanel);
   clearBtn.addEventListener('click', clearConversation);
+  if (voiceBtn) {
+    voiceBtn.addEventListener('click', () => {
+      setVoiceEnabled(!voiceOutputEnabled);
+      if (voiceOutputEnabled) speakText('Lecture vocale activée.');
+    });
+  }
+  if (micBtn) micBtn.addEventListener('click', startListening);
 
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -2001,6 +2880,12 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   });
 
   messagesEl.addEventListener('click', async event => {
+    const speakButton = event.target.closest('[data-speak-id]');
+    if (speakButton) {
+      const target = messages.find(item => String(item.id) === String(speakButton.dataset.speakId));
+      if (target) speakText(target.text);
+      return;
+    }
     const button = event.target.closest('[data-chat-action-id]');
     if (!button) return;
     const id = button.dataset.chatActionId;

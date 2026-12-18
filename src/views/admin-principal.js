@@ -1726,5 +1726,24 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     settingsStatus.textContent = 'Paramètres d’arrière-plan/thème appliqués.'; settingsStatus.style.color = '#15803d';
   });
 
+  window.__bagreAdminContext = {
+    isActive: () => !!container && document.body.contains(container),
+    refresh: async () => {
+      await loadAdminData();
+      if (container.querySelector('#panel-notes')?.classList.contains('active')) {
+        try { await loadNotesMonitoring(); } catch (e) { /* ignore */ }
+      }
+      if (container.querySelector('#panel-cartes')?.classList.contains('active')) {
+        try { await loadCartesPanel(); } catch (e) { /* ignore */ }
+      }
+    },
+    openTab: async (key) => {
+      activateAdminTab(key);
+      return true;
+    },
+    getProfiles: () => profiles.slice(),
+    getSchools: () => schools.slice()
+  };
+
   loadAdminData();
 }

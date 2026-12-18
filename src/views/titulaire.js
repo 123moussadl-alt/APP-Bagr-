@@ -7908,6 +7908,10 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       .eq('classe_id', cls.id)
       .eq('date_jour', dateStr);
     if (readError) throw readError;
+    const period = options.period === 'M' || options.period === 'S' ? options.period : 'MS';
+    let markMatin = period === 'MS' || period === 'M';
+    let markSoir = (period === 'MS' || period === 'S') && demis.includes('S');
+    if (!markMatin && !markSoir) markMatin = true;
     const map = {};
     (existing || []).forEach(p => {
       if (p.statut === 'A') {
@@ -7923,11 +7927,17 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       const eid = String(options.studentId);
       if (options.absent) {
         const entry = map[eid] || { matin: false, soir: false };
-        entry.matin = true;
-        if (demis.includes('S')) entry.soir = true;
+        if (markMatin) entry.matin = true;
+        if (markSoir) entry.soir = true;
         map[eid] = entry;
       } else {
-        delete map[eid];
+        const entry = map[eid];
+        if (entry) {
+          if (markMatin) entry.matin = false;
+          if (markSoir) entry.soir = false;
+          if (!entry.matin && !entry.soir) delete map[eid];
+          else map[eid] = entry;
+        }
       }
     }
     const { error: deleteError } = await supabase
@@ -7960,6 +7970,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       date: dateStr,
       all: !!options.all,
       absent: !!options.absent,
+      period,
+      periodLabel: period === 'M' ? 'Matin' : period === 'S' ? 'Soir' : 'Matin et Soir',
       name: targetName,
       total: activeStudents.length,
       absentsCount: rows.length
