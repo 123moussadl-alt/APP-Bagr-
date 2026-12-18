@@ -266,6 +266,66 @@ function isCompletionQuestion(q) {
   return /est ce que tout est (rempli|complet)|tout est (rempli|complet)|verifi(?:e|er|ez)? ce qui manque|qu est ce qui manque|ce qui manque|faire le point|etat de la classe|diagnostic/.test(q);
 }
 
+function fr2(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '—';
+  return (Math.round(num * 100) / 100).toFixed(2).replace('.', ',');
+}
+
+function frNumber(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '—';
+  return String(Math.round(num * 100) / 100).replace('.', ',');
+}
+
+function wantsClassRanking(q) {
+  const explicitRank = /\b(?:classement|rang|premier|premiere|premiers|premieres|1er|1ere|1re|meilleur|meilleure|meilleurs|meilleures|dernier|derniere|derniers|dernieres|moins bonne moyenne|plus faible moyenne|plus basse moyenne|en tete|tete de classe|major de)\b/.test(q)
+    || /\b\d{1,2}\s*(?:er|ere|re|e|eme|ieme)\s+(?:de\s+(?:la|ma)\s+classe|du\s+classement|au\s+classement|de\s+classe)\b/.test(q)
+    || /\b(?:deuxieme|second|seconde|troisieme|quatrieme|cinquieme|sixieme|septieme|huitieme|neuvieme|dixieme|onzieme|douzieme)\b/.test(q);
+  const bareOrdinal = /\b\d{1,2}\s*(?:e|eme|ieme)\b/.test(q) && /\b(?:qui est|qui occupe|quelle place|quel rang|qui a|qui obtient)\b/.test(q);
+  if (!explicitRank && !bareOrdinal) return false;
+  if (/^(?:presente|ouvre|affiche|montre|va|voir|liste)\b/.test(q)) return false;
+  if (/(?:absent|present|abandon|redoubl|bulletin|marque|mets|supprime|dicte|saisis|enregistre)\b/.test(q)
+    && !/(?:classement|rang|moyenne|classe)/.test(q)) return false;
+  return true;
+}
+
+function parseClassRankTarget(q) {
+  if (/(?:dernier|derniere|derniers|dernieres|moins bonne moyenne|plus faible moyenne|plus basse moyenne|lanterne rouge)/.test(q)) return { type: 'last' };
+  const m = q.match(/\brang\s*(?:n\s*)?(\d{1,2})\b/)
+    || q.match(/\b(\d{1,2})\s*(?:er|ere|re|e|eme|ieme)\b/);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    if (n >= 1) return { type: 'rank', rank: n };
+  }
+  for (const token of q.split(/\s+/)) {
+    if (Object.prototype.hasOwnProperty.call(FRENCH_ORDINALS, token)) return { type: 'rank', rank: FRENCH_ORDINALS[token] };
+  }
+  if (/(?:premier|premiere|1er|1ere|meilleur|meilleure|en tete|tete de classe|major de)/.test(q)) return { type: 'rank', rank: 1 };
+  return null;
+}
+
+function wantsSynopticReadiness(q) {
+  if (/(?:synoptique|tableau).*(?:pret|prete|disponible|complet|complete)/.test(q)) return true;
+  if (/(?:toutes?\s+les?\s+)?(?:classes?|ecoles?|etablissements?).*(?:rempli|saisi|complete|complet|fini).*(?:notes?|bulletins?|synoptique|tableau)?/.test(q)) return true;
+  if (/(?:notes?|bulletins?).*(?:toutes?\s+les?\s+classes?|rempli|saisi|complet|pret)/.test(q)) return true;
+  if (/(?:manque|incomplet|pas fini).*(?:notes?|classes?|synoptique)/.test(q)) return true;
+  return false;
+}
+
+function wantsPaiQuery(q) {
+  if (!/\bpai\b/.test(q)) return false;
+  if (/(?:ouvre|presente|affiche|montre|va voir|voir)\b/.test(q) && !/(?:discipline|taux|ecart|variance|rappelle)/.test(q)) return false;
+  return /(?:discipline|taux|ecart|variance|progression|rappelle|mon pai|quel|quelle|donne|info|detail|resume|pai)/.test(q);
+}
+
+function wantsOmittedGradesQuery(q) {
+  if (/(?:eleves?|etudiants?).*(?:n a pas de note|pas de note|sans note|note manquante|notes manquantes|oublie)/.test(q)) return true;
+  if (/notes?\s+(?:oubliee?s?|manquantes?|non saisies?|absentes?)/.test(q)) return true;
+  if (/(?:y a t il|est ce qu il y a|il y a).*(?:note oubliee|eleve sans note|eleve qui n a pas de note)/.test(q)) return true;
+  return false;
+}
+
 function isDictationQuestion(q) {
   if (/(?:je\s+veux|je\s+voudrais|veux|voudrais|commence[rz]?|lancer|lance[rz]?|demarre[rz]?|demarrer)\s+(?:a\s+)?dicter/.test(q)) return false;
   if (/dicter\s+(?:les\s+|des\s+)?notes\s+(?:en|de|pour|dans\s+l\s+ordre|a\s+partir)/.test(q)) return false;
@@ -481,9 +541,14 @@ function injectStyles() {
       height: 28px; padding: 0 8px; font-weight: 700; font-size: 12px; cursor: pointer; white-space: nowrap;
     }
     #${ROOT_ID} .bagre-assistant-voice.is-on { background: #facc15; color: #0f3d23; }
+    #${ROOT_ID} .bagre-assistant-voice-pick {
+      border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 8px;
+      height: 28px; padding: 0 7px; font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap;
+    }
     #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic {
       padding: 8px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f1f5f9;
-      color: #0f3d23; font-size: 16px; line-height: 1; cursor: pointer;
+      color: #0f3d23; font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer;
+      white-space: nowrap;
     }
     #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic.is-listening {
       background: #fee2e2; border-color: #ef4444; animation: bagreMicPulse 1s infinite;
@@ -616,6 +681,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         <span>💬 Discuter avec moi</span>
         <div class="bagre-assistant-head-actions">
           <button type="button" class="bagre-assistant-voice" aria-pressed="false" title="Lire les réponses à voix haute">🔇 Voix</button>
+          <button type="button" class="bagre-assistant-voice-pick" aria-label="Changer la voix française" title="Changer la voix française">🗣️</button>
           <button type="button" class="bagre-assistant-clear" aria-label="Effacer la conversation">🗑️ Effacer</button>
           <button type="button" class="bagre-assistant-close" aria-label="Fermer">✕</button>
         </div>
@@ -625,7 +691,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         ${roleChips.map(chip => `<button type="button" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`).join('')}
       </div>
       <form class="bagre-assistant-form">
-        <button type="button" class="bagre-assistant-mic" aria-label="Parler à l’assistant" aria-pressed="false" title="Dicter votre message">🎤</button>
+        <button type="button" class="bagre-assistant-mic" aria-label="Parler à l’assistant" aria-pressed="false" title="Conversation vocale mains libres">🎙️ Parler</button>
         <input type="text" placeholder="Écrivez votre question…" aria-label="Votre question" autocomplete="off">
         <button type="submit">Envoyer</button>
       </form>
@@ -642,6 +708,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   const closeBtn = root.querySelector('.bagre-assistant-close');
   const clearBtn = root.querySelector('.bagre-assistant-clear');
   const voiceBtn = root.querySelector('.bagre-assistant-voice');
+  const voicePickBtn = root.querySelector('.bagre-assistant-voice-pick');
   const micBtn = root.querySelector('.bagre-assistant-mic');
 
   let messages = [];
@@ -658,6 +725,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let gradeDictation = null;
   let dictationAutoListen = false;
   let silenceTimer = null;
+  let handsFree = false;
+  let handsFreeAbort = false;
+  let resumeTimer = null;
+  let selectedVoiceURI = '';
+  try { selectedVoiceURI = localStorage.getItem('educ_ceb_assistant_voice_uri') || ''; } catch (error) { /* ignore */ }
   const SpeechCtor = typeof window !== 'undefined'
     ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
     : null;
@@ -737,6 +809,9 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     stopSilenceTimer();
     gradeDictation = null;
     dictationAutoListen = false;
+    handsFree = false;
+    if (resumeTimer) { window.clearTimeout(resumeTimer); resumeTimer = null; }
+    updateMicButton();
     if (listening && recognition) { try { recognition.abort(); } catch (error) { /* ignore */ } }
     messages = [];
     actionRegistry = new Map();
@@ -2013,6 +2088,507 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   /* ------------------------------------------------------------------ */
+  /* Classement (même calcul de moyenne que les bulletins / fiches)      */
+  /* ------------------------------------------------------------------ */
+  function rankRows(rows, key) {
+    const list = rows.slice().sort((a, b) => b[key] - a[key]);
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i];
+      if (i > 0 && Math.abs(list[i - 1][key] - row[key]) < 0.001) {
+        row.numericRank = list[i - 1].numericRank;
+        row.isExAequo = true;
+        list[i - 1].isExAequo = true;
+      } else {
+        row.numericRank = i + 1;
+      }
+    }
+    list.forEach(row => {
+      const isGirl = String(row.gender || '').toUpperCase() === 'F';
+      const suffix = row.numericRank === 1 ? (isGirl ? 'ère' : 'er') : 'e';
+      row.rankLabel = `${row.numericRank}${suffix}${row.isExAequo ? ' ex' : ''}`;
+    });
+    return list;
+  }
+
+  function parseNoteValue(value) {
+    if (value == null) return null;
+    const raw = String(value).trim().replace(',', '.').replace(/[^0-9.\-]/g, '');
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function computeTermRanking(snap, notesForTerm, term) {
+    const active = (snap.students || []).filter(student => !isAbandonStatus(student.status));
+    const subjects = snap.subjects || [];
+    const rows = [];
+    active.forEach(student => {
+      let totalObtained = 0;
+      let totalMax = 0;
+      let composed = 0;
+      subjects.forEach(subject => {
+        const note = (notesForTerm || []).find(row =>
+          String(row.studentId) === String(student.id)
+          && String(row.subjectId) === String(subject.id)
+          && (term == null || row.term == null || Number(row.term) === Number(term))
+        );
+        const value = note ? parseNoteValue(note.value) : null;
+        if (value == null) return;
+        composed += 1;
+        totalObtained += value;
+        totalMax += Number(subject.max) || 10;
+      });
+      if (!composed || !totalMax) return;
+      // Formule exacte de l'application : (totalPoints / totalMaxScale) * 10.
+      const average = Math.round(((totalObtained / totalMax) * 10) * 100) / 100;
+      rows.push({
+        ...student,
+        average,
+        totalObtained: Math.round(totalObtained * 100) / 100,
+        totalMax,
+        composed
+      });
+    });
+    return rankRows(rows, 'average');
+  }
+
+  function normalizeNoteRow(row) {
+    if (!row) return null;
+    const studentId = row.eleve_id != null ? row.eleve_id : row.student_id;
+    const subjectId = row.matiere_id != null ? row.matiere_id : row.subject_id;
+    if (studentId == null || subjectId == null) return null;
+    const termRaw = row.trimestre != null ? row.trimestre : (row.trimester != null ? row.trimester : row.term);
+    return {
+      studentId: String(studentId),
+      subjectId: String(subjectId),
+      value: row.note != null ? row.note : (row.valeur != null ? row.valeur : row.grade),
+      term: termRaw == null || termRaw === '' ? null : Number(termRaw)
+    };
+  }
+
+  async function fetchAllClassNotes(classId, studentIds) {
+    const attempts = [
+      () => supabase.from('notes').select('*').eq('classe_id', classId),
+      () => supabase.from('notes').select('*').eq('class_id', classId),
+      () => supabase.from('notes').select('*').in('eleve_id', studentIds),
+      () => supabase.from('notes').select('*').in('student_id', studentIds)
+    ];
+    for (const run of attempts) {
+      try {
+        const res = await run();
+        if (res && !res.error && Array.isArray(res.data) && res.data.length) {
+          return res.data.map(normalizeNoteRow).filter(Boolean);
+        }
+      } catch (error) { /* essai suivant */ }
+    }
+    return [];
+  }
+
+  async function computeAnnualRanking(snap) {
+    const studentIds = (snap.students || []).map(student => String(student.id));
+    const fetched = await fetchAllClassNotes(snap.classId, studentIds);
+    const allNotes = fetched.length
+      ? fetched
+      : (snap.notes || []).map(note => ({
+        studentId: String(note.studentId),
+        subjectId: String(note.subjectId),
+        value: note.value,
+        term: note.term == null ? Number(snap.term) : Number(note.term)
+      }));
+    const active = (snap.students || []).filter(student => !isAbandonStatus(student.status));
+    const subjects = snap.subjects || [];
+    const rows = [];
+    active.forEach(student => {
+      const termAverages = [];
+      let yearObtained = 0;
+      let yearMax = 0;
+      [1, 2, 3].forEach(term => {
+        let totalObtained = 0;
+        let totalMax = 0;
+        let composed = 0;
+        subjects.forEach(subject => {
+          const note = allNotes.find(row =>
+            row.studentId === String(student.id)
+            && row.subjectId === String(subject.id)
+            && row.term != null && Number(row.term) === term
+          );
+          const value = note ? parseNoteValue(note.value) : null;
+          if (value == null) return;
+          composed += 1;
+          totalObtained += value;
+          totalMax += Number(subject.max) || 10;
+        });
+        if (!composed || !totalMax) return;
+        termAverages.push(Math.round(((totalObtained / totalMax) * 10) * 100) / 100);
+        yearObtained += totalObtained;
+        yearMax += totalMax;
+      });
+      if (!termAverages.length) return;
+      const annualAverage = Math.round((termAverages.reduce((sum, value) => sum + value, 0) / termAverages.length) * 100) / 100;
+      rows.push({
+        ...student,
+        average: annualAverage,
+        totalObtained: Math.round(yearObtained * 100) / 100,
+        totalMax: yearMax,
+        composed: termAverages.length
+      });
+    });
+    return rankRows(rows, 'average');
+  }
+
+  async function handleClassRankingQuery(q, ctx) {
+    if (!ctx || !wantsClassRanking(q)) return false;
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    if (!snap.subjects || !snap.subjects.length) {
+      addMessage('assistant', `Aucune matière enregistrée dans ${snap.className} : impossible de calculer le classement.`);
+      return true;
+    }
+    const annual = /(?:fin d\s+annee|fin d annee|annuel|annuelle|proposition|propositions|moyenne annuelle|sur l annee)/.test(q);
+    const list = annual ? await computeAnnualRanking(snap) : computeTermRanking(snap, snap.notes || [], snap.term);
+    const periodLabel = annual ? 'Moyenne annuelle (propositions)' : `Trimestre ${snap.term}`;
+    if (!list.length) {
+      addMessage('assistant', `Aucune note saisie pour ${snap.className} (${periodLabel}) : impossible de calculer le classement.`);
+      return true;
+    }
+    const target = parseClassRankTarget(q) || { type: 'rank', rank: 1 };
+    const total = list.length;
+    let selected;
+    let title;
+    if (target.type === 'last') {
+      const lastRank = list[list.length - 1].numericRank;
+      selected = list.filter(row => row.numericRank === lastRank);
+      title = 'Dernier de classe';
+    } else {
+      selected = list.filter(row => row.numericRank === target.rank);
+      title = target.rank === 1 ? 'Premier de classe' : `Rang ${target.rank}`;
+      if (!selected.length) {
+        addMessage('assistant', `Le rang ${target.rank} n’existe pas dans ${snap.className} : ${total} élève(s) classé(s) (${periodLabel}).`);
+        return true;
+      }
+    }
+    const lines = [`🏆 Classement — ${snap.className} — ${periodLabel} — ${total} élève(s) classé(s)`];
+    lines.push(`${target.type === 'last' ? '📉' : '📌'} ${title} :`);
+    selected.forEach(row => {
+      lines.push(`• ${row.rankLabel} — ${row.name} (N° ${row.number}) : ${fr2(row.average)} / 10 — ${frNumber(row.totalObtained)} / ${frNumber(row.totalMax)} points`);
+    });
+    if (selected.length > 1) lines.push(`Ex-æquo : ${selected.length} élèves partagent ce rang.`);
+    addMessage('assistant', lines.join('\n'));
+    return true;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* PAI                                                                 */
+  /* ------------------------------------------------------------------ */
+  function resolvePaiTrimesterRate(snap, pai) {
+    if (pai && pai.tauxTrimestre != null && String(pai.tauxTrimestre).trim() !== '') {
+      const manual = Number(String(pai.tauxTrimestre).replace(',', '.'));
+      if (Number.isFinite(manual)) return manual;
+    }
+    if (!pai || !pai.discipline || !snap) return null;
+    const wanted = normalizeText(pai.discipline);
+    const subjects = snap.subjects || [];
+    const subject = subjects.find(sub => normalizeText(sub.name) === wanted)
+      || subjects.find(sub => normalizeText(sub.name).includes(wanted) || wanted.includes(normalizeText(sub.name)));
+    if (!subject) return null;
+    const max = Number(subject.max) || 10;
+    let ok = 0;
+    let total = 0;
+    (snap.students || []).filter(student => !isAbandonStatus(student.status)).forEach(student => {
+      const note = (snap.notes || []).find(row =>
+        String(row.studentId) === String(student.id)
+        && String(row.subjectId) === String(subject.id)
+        && (row.term == null || Number(row.term) === Number(snap.term))
+      );
+      const value = note ? parseNoteValue(note.value) : null;
+      if (value == null) return;
+      total += 1;
+      if (value >= max / 2) ok += 1;
+    });
+    return total ? Math.round((ok / total) * 10000) / 100 : null;
+  }
+
+  async function handlePaiQuery(q) {
+    if (!wantsPaiQuery(q)) return false;
+    const role = getRoleKey();
+    if (role === 'titulaire') {
+      const ctx = getActiveContext();
+      if (!ctx) {
+        addMessage('assistant', 'Ouvrez l’espace Titulaire (votre classe), puis redemandez votre PAI.');
+        return true;
+      }
+      let snap = null;
+      try { snap = await ctx.getSnapshot(); } catch (error) {
+        addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+        return true;
+      }
+      if (!snap || !snap.ready) {
+        addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+        return true;
+      }
+      const pai = snap.pai;
+      if (!pai || (!pai.discipline && (pai.tauxDepart == null || String(pai.tauxDepart).trim() === ''))) {
+        addMessage('assistant', `⚠️ Aucune fiche PAI n’est renseignée pour ${snap.className} — Trimestre ${snap.term}. Ouvrez « Fiche Synthèse » pour la compléter.`);
+        return true;
+      }
+      const trimRate = resolvePaiTrimesterRate(snap, pai);
+      const departRaw = pai.tauxDepart;
+      const depart = departRaw != null && String(departRaw).trim() !== ''
+        ? Number(String(departRaw).replace(',', '.'))
+        : null;
+      const lines = [`📌 PAI — ${snap.className} — Trimestre ${snap.term}`];
+      lines.push(`• Discipline : ${pai.discipline || '—'}`);
+      lines.push(`• Taux de départ : ${Number.isFinite(depart) ? `${fr2(depart)} %` : 'non renseigné'}`);
+      lines.push(`• Taux du trimestre : ${trimRate != null ? `${fr2(trimRate)} %` : 'non renseigné'}`);
+      if (Number.isFinite(depart) && trimRate != null) {
+        const ecart = Math.round((trimRate - depart) * 100) / 100;
+        lines.push(`• Écart (variance) : ${ecart > 0 ? '+' : ''}${fr2(ecart)} %`);
+      } else {
+        lines.push('• Écart (variance) : —');
+      }
+      if (pai.decision) lines.push(`• Décision : ${pai.decision}`);
+      addMessage('assistant', lines.join('\n'));
+      return true;
+    }
+    // Directeur / Encadreur / Chef CEB : PAI des classes de l'école.
+    if (!['directeur', 'encadreur', 'chef_ceb'].includes(role)) return false;
+    try {
+      const profile = (state && (state.realProfile || state.profile)) || {};
+      let schoolId = '';
+      if (role === 'directeur') schoolId = String(profile.school_id || profile.ecole_id || '');
+      else {
+        const resolved = await resolveSchoolIdInQuestion(normalizeText(q));
+        if (!/(?:ceb|toutes les ecoles)/.test(normalizeText(q)) && resolved.schoolId) schoolId = String(resolved.schoolId);
+      }
+      let classQuery = supabase.from('classes').select('id,name,level,school_id');
+      if (schoolId) classQuery = classQuery.eq('school_id', schoolId);
+      const { data: classes, error: classError } = await classQuery;
+      if (classError) throw classError;
+      const classList = classes || [];
+      if (!classList.length) { addMessage('assistant', 'Aucune classe trouvée.'); return true; }
+      const classById = new Map(classList.map(cls => [String(cls.id), cls]));
+      const term = currentTrimesterFromQuestion(normalizeText(q));
+      const { data: paiRows, error: paiError } = await supabase
+        .from('pai').select('*').in('classe_id', classList.map(cls => String(cls.id))).eq('trimestre', term);
+      if (paiError) throw paiError;
+      const rows = paiRows || [];
+      if (!rows.length) {
+        addMessage('assistant', `⚠️ Aucune fiche PAI renseignée pour le trimestre ${term}.`);
+        return true;
+      }
+      const lines = [`📌 PAI — Trimestre ${term}`];
+      rows.slice(0, 25).forEach(row => {
+        const cls = classById.get(String(row.classe_id));
+        const depart = row.taux_depart != null && row.taux_depart !== '' ? Number(row.taux_depart) : null;
+        const trim = row.taux_trimestre != null && row.taux_trimestre !== '' ? Number(row.taux_trimestre) : null;
+        const ecart = depart != null && trim != null ? Math.round((trim - depart) * 100) / 100 : null;
+        lines.push(`• ${cls ? (cls.name || cls.level || 'Classe') : 'Classe'} : ${row.discipline || '—'} — départ ${depart != null ? `${fr2(depart)} %` : '—'} · trimestre ${trim != null ? `${fr2(trim)} %` : '—'} · écart ${ecart != null ? `${ecart > 0 ? '+' : ''}${fr2(ecart)} %` : '—'}`);
+      });
+      addMessage('assistant', lines.join('\n'));
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire le PAI : ${error?.message || error}`);
+    }
+    return true;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Notes oubliées (Titulaire)                                          */
+  /* ------------------------------------------------------------------ */
+  async function handleOmittedGradesQuery(q) {
+    if (!wantsOmittedGradesQuery(q)) return false;
+    const ctx = getActiveContext();
+    if (!ctx) {
+      addMessage('assistant', 'Ouvrez l’espace Titulaire (votre classe), puis redemandez les notes oubliées.');
+      return true;
+    }
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    const subjects = snap.subjects || [];
+    if (!subjects.length) {
+      addMessage('assistant', `Aucune matière enregistrée dans ${snap.className}.`);
+      return true;
+    }
+    const active = (snap.students || []).filter(student => !isAbandonStatus(student.status));
+    const partial = [];
+    const ungraded = [];
+    active.forEach(student => {
+      const missing = subjects.filter(subject => !hasNoteValue(snap.notes, student.id, subject.id));
+      if (!missing.length) return;
+      if (missing.length === subjects.length) ungraded.push(student);
+      else partial.push({ student, missing });
+    });
+    if (!partial.length && !ungraded.length) {
+      addMessage('assistant', `✅ Aucune note oubliée : tous les élèves actifs de ${snap.className} ont une note dans toutes les matières (Trimestre ${snap.term}).`);
+      return true;
+    }
+    const lines = [`📝 Notes oubliées — ${snap.className} — Trimestre ${snap.term}`];
+    if (partial.length) {
+      lines.push(`⚠️ Élèves notés partiellement : ${partial.length}`);
+      partial.slice(0, 40).forEach(item => {
+        lines.push(`• N° ${item.student.number} — ${item.student.name} : manque ${item.missing.map(sub => sub.name).join(', ')}`);
+      });
+      if (partial.length > 40) lines.push(`… et ${partial.length - 40} autre(s).`);
+    }
+    if (ungraded.length) {
+      lines.push(`⚠️ Élèves sans aucune note : ${ungraded.length}`);
+      ungraded.slice(0, 40).forEach(student => {
+        lines.push(`• N° ${student.number} — ${student.name} : toutes les matières manquent`);
+      });
+      if (ungraded.length > 40) lines.push(`… et ${ungraded.length - 40} autre(s).`);
+    }
+    addMessage('assistant', lines.join('\n'));
+    return true;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Synoptique prêt ? (Directeur / Encadreur / Chef CEB)                */
+  /* ------------------------------------------------------------------ */
+  async function fetchTermNotesForClassIds(classIds, studentIds, term) {
+    const attempts = [
+      () => supabase.from('notes').select('*').in('classe_id', classIds).eq('trimestre', term),
+      () => supabase.from('notes').select('*').in('classe_id', classIds),
+      () => supabase.from('notes').select('*').in('eleve_id', studentIds),
+      () => supabase.from('notes').select('*').in('student_id', studentIds)
+    ];
+    let rows = [];
+    for (const run of attempts) {
+      try {
+        const res = await run();
+        if (res && !res.error && Array.isArray(res.data)) {
+          rows = res.data;
+          if (rows.length) break;
+        }
+      } catch (error) { /* essai suivant */ }
+    }
+    const normalized = rows.map(normalizeNoteRow).filter(Boolean);
+    const hasTerm = normalized.some(row => row.term != null && Number.isFinite(row.term));
+    return hasTerm ? normalized.filter(row => Number(row.term) === Number(term)) : normalized;
+  }
+
+  async function answerSynopticReadiness(q, role) {
+    const qNorm = normalizeText(q);
+    const term = currentTrimesterFromQuestion(qNorm);
+    const profile = (state && (state.realProfile || state.profile)) || {};
+    let schoolId = '';
+    let scopeLabel = 'Toute la CEB de Bagré';
+    if (role === 'directeur') {
+      schoolId = String(profile.school_id || profile.ecole_id || '');
+      scopeLabel = profile.ecole_nom || 'Votre école';
+      if (!schoolId) { addMessage('assistant', 'Votre compte n’est rattaché à aucune école.'); return; }
+    } else {
+      const resolved = await resolveSchoolIdInQuestion(qNorm);
+      if (!/(?:ceb|toutes les ecoles|toutes les classes)/.test(qNorm) && resolved.schoolId) {
+        schoolId = String(resolved.schoolId);
+        scopeLabel = resolved.schoolName || 'École';
+      }
+    }
+    try {
+      let classQuery = supabase.from('classes').select('id,name,nom,level,school_id');
+      if (schoolId) classQuery = classQuery.eq('school_id', schoolId);
+      let classRes = await classQuery;
+      if (classRes.error) {
+        let retry = supabase.from('classes').select('*');
+        if (schoolId) retry = retry.eq('school_id', schoolId);
+        classRes = await retry;
+      }
+      if (classRes.error) throw classRes.error;
+      const rawClasses = classRes.data || [];
+      const year = String((state && state.activeSchoolYear) || '');
+      const yearClasses = year ? rawClasses.filter(cls => !cls.year || String(cls.year) === year) : rawClasses;
+      const classList = yearClasses.length ? yearClasses : rawClasses;
+      if (!classList.length) {
+        addMessage('assistant', `Aucune classe trouvée pour ${scopeLabel}.`);
+        return;
+      }
+      const classIds = classList.map(cls => String(cls.id));
+      let studentRes = await supabase.from('students').select('id,class_id,status,statut').in('class_id', classIds);
+      if (studentRes.error) studentRes = await supabase.from('students').select('*').in('class_id', classIds);
+      if (studentRes.error) throw studentRes.error;
+      const students = studentRes.data || [];
+      const studentIds = students.map(st => String(st.id));
+      let subjectRes = await supabase.from('matieres').select('id,class_id,nom,name,bareme').in('class_id', classIds);
+      if (subjectRes.error) subjectRes = await supabase.from('matieres').select('*').in('class_id', classIds);
+      if (subjectRes.error) throw subjectRes.error;
+      const subjects = subjectRes.data || [];
+      const schoolNames = new Map();
+      try {
+        const { data: schools } = await supabase.from('schools').select('id,name');
+        (schools || []).forEach(school => schoolNames.set(String(school.id), String(school.name || 'École')));
+      } catch (error) { /* noms facultatifs */ }
+      const notes = studentIds.length ? await fetchTermNotesForClassIds(classIds, studentIds, term) : [];
+      const noteKeys = new Set(notes
+        .filter(row => row.value != null && String(row.value).trim() !== '')
+        .map(row => `${row.studentId}:${row.subjectId}`));
+      const activeStudents = students.filter(st => String(st.class_id || '') && !isAbandonStatus(st.status != null ? st.status : st.statut));
+      const results = classList.map(cls => {
+        const cid = String(cls.id);
+        const clsStudents = activeStudents.filter(st => String(st.class_id || '') === cid);
+        const clsSubjects = subjects.filter(sub => String(sub.class_id || '') === cid);
+        let filled = 0;
+        let missingStudents = 0;
+        clsStudents.forEach(st => {
+          let missing = 0;
+          clsSubjects.forEach(sub => {
+            if (noteKeys.has(`${st.id}:${sub.id}`)) filled += 1;
+            else missing += 1;
+          });
+          if (missing > 0) missingStudents += 1;
+        });
+        const expected = clsStudents.length * clsSubjects.length;
+        const rate = expected > 0 ? Math.round((filled / expected) * 100) : 0;
+        return {
+          schoolName: schoolNames.get(String(cls.school_id || '')) || '',
+          name: String(cls.name || cls.nom || cls.level || 'Classe').trim(),
+          rate,
+          filled,
+          expected,
+          complete: expected > 0 && filled >= expected,
+          students: clsStudents.length,
+          subjects: clsSubjects.length,
+          missingStudents
+        };
+      });
+      const incomplete = results.filter(item => !item.complete);
+      const completeCount = results.length - incomplete.length;
+      const lines = [`📊 Synoptique — Trimestre ${term} — ${scopeLabel}`];
+      if (!incomplete.length) {
+        lines.push(`✅ Toutes les classes ont rempli les notes : le tableau synoptique est prêt (${completeCount}/${results.length} classes 100% complètes ✅).`);
+      } else {
+        lines.push(`⚠️ Le tableau synoptique n’est pas encore prêt : ${completeCount}/${results.length} classe(s) 100% complètes ✅, ${incomplete.length} incomplète(s).`);
+      }
+      const multiSchool = new Set(results.map(item => item.schoolName).filter(Boolean)).size > 1;
+      results.sort((a, b) => (a.schoolName || '').localeCompare(b.schoolName || '', 'fr') || a.name.localeCompare(b.name, 'fr'));
+      results.forEach(item => {
+        const label = `${multiSchool && item.schoolName ? `${item.schoolName} — ` : ''}${item.name}`;
+        if (item.complete) {
+          lines.push(`✅ ${label} : 100% complètes ✅ (${item.filled}/${item.expected} notes)`);
+        } else if (!item.expected) {
+          lines.push(`⚠️ ${label} : aucune note attendue (${item.students} élève(s), ${item.subjects} matière(s))`);
+        } else {
+          lines.push(`⚠️ ${label} : ${item.rate}% (${item.filled}/${item.expected} notes) — ${item.missingStudents} élève(s) avec note(s) manquante(s)`);
+        }
+      });
+      addMessage('assistant', lines.join('\n'));
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible de vérifier les notes : ${error?.message || error}`);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Mutuelle de la CEB                                                  */
   /* ------------------------------------------------------------------ */
   async function refreshMutuelleActive() {
@@ -3177,6 +3753,25 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       return;
     }
 
+    // Classement de la classe (1er / dernier / rang N), PAI et notes oubliées.
+    if (role === 'titulaire') {
+      if (await handleClassRankingQuery(q, getActiveContext())) return;
+      if (await handlePaiQuery(q)) return;
+      if (await handleOmittedGradesQuery(q)) return;
+    }
+
+    // Préparation du synoptique et PAI (Directeur / Encadreur / Chef CEB).
+    if (['directeur', 'encadreur', 'chef_ceb'].includes(role)) {
+      if (wantsSynopticReadiness(q)) {
+        await answerSynopticReadiness(rawText, role);
+        return;
+      }
+      if (wantsPaiQuery(q)) {
+        await handlePaiQuery(q);
+        return;
+      }
+    }
+
     // Mutuelle (tous les rôles, en respectant la confidentialité).
     if (await handleMutuelle(q, rawText)) return;
 
@@ -3249,6 +3844,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       addMessage('assistant', `❌ Erreur inattendue : ${error?.message || error}`);
     } finally {
       setBusy(false);
+      if (handsFree) scheduleHandsFreeResume(800);
     }
   }
 
@@ -3264,6 +3860,84 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       .trim();
   }
 
+  function getUserGender() {
+    const candidates = [
+      state && state.realProfile,
+      state && state.profile,
+      state && state.user && state.user.user_metadata
+    ];
+    for (const profile of candidates) {
+      if (!profile) continue;
+      const raw = String(profile.sexe || profile.gender || '')
+        .trim()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase();
+      if (!raw) continue;
+      if (raw === 'M' || raw.startsWith('MASCULIN') || raw === 'HOMME' || raw === 'MALE' || raw === 'H') return 'M';
+      if (raw === 'F' || raw.startsWith('FEMININ') || raw === 'FEMME' || raw === 'FEMALE' || raw === 'FILLE') return 'F';
+    }
+    return '';
+  }
+
+  function getFrenchVoices() {
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.speechSynthesis.getVoices !== 'function') return [];
+    try {
+      return window.speechSynthesis.getVoices().filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
+    } catch (error) {
+      return [];
+    }
+  }
+
+  const FRENCH_VOICE_HINTS = {
+    M: [/henri/i, /paul/i, /thomas/i, /claude/i, /nicolas/i, /guillaume/i, /remy/i, /yann/i, /\bmale\b/i, /homme/i, /masculin/i],
+    F: [/denise/i, /julie/i, /hortense/i, /amelie/i, /amélie/i, /marie/i, /audrey/i, /celine/i, /céline/i, /lea/i, /léa/i, /\bfemale\b/i, /femme/i, /feminin/i]
+  };
+
+  function pickFrenchVoice(gender) {
+    const voices = getFrenchVoices();
+    if (!voices.length) return null;
+    if (selectedVoiceURI) {
+      const manual = voices.find(voice => voice.voiceURI === selectedVoiceURI || voice.name === selectedVoiceURI);
+      if (manual) return manual;
+    }
+    if (gender && FRENCH_VOICE_HINTS[gender]) {
+      for (const pattern of FRENCH_VOICE_HINTS[gender]) {
+        const found = voices.find(voice => pattern.test(`${voice.name || ''} ${voice.voiceURI || ''}`));
+        if (found) return found;
+      }
+    }
+    return voices.find(voice => /^fr[-_]FR$/i.test(voice.lang || '')) || voices[0];
+  }
+
+  function updateVoicePickButton() {
+    if (!voicePickBtn) return;
+    const voices = getFrenchVoices();
+    const active = selectedVoiceURI
+      ? voices.find(voice => voice.voiceURI === selectedVoiceURI || voice.name === selectedVoiceURI)
+      : null;
+    const gender = getUserGender();
+    if (active) voicePickBtn.title = `Voix actuelle : ${active.name} — cliquer pour changer`;
+    else voicePickBtn.title = `Voix automatique (${gender === 'M' ? 'masculine' : gender === 'F' ? 'féminine' : 'selon votre profil'}) — cliquer pour changer`;
+  }
+
+  function cycleVoice() {
+    const voices = getFrenchVoices();
+    if (!voices.length) {
+      addMessage('assistant', '⚠️ Aucune voix française n’est disponible dans ce navigateur.');
+      return;
+    }
+    const choices = [''].concat(voices.map(voice => voice.voiceURI || voice.name));
+    const currentIndex = choices.indexOf(selectedVoiceURI);
+    selectedVoiceURI = choices[(currentIndex + 1) % choices.length] || '';
+    try { localStorage.setItem('educ_ceb_assistant_voice_uri', selectedVoiceURI); } catch (error) { /* ignore */ }
+    updateVoicePickButton();
+    const chosen = pickFrenchVoice(getUserGender());
+    speakText(selectedVoiceURI && chosen
+      ? `Voix changée : ${chosen.name || 'voix française'}.`
+      : 'Voix automatique rétablie.');
+  }
+
   function speakText(text) {
     if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return;
     const clean = cleanForSpeech(text);
@@ -3271,12 +3945,15 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     try {
       window.speechSynthesis.cancel();
       const utterance = new window.SpeechSynthesisUtterance(clean);
+      const gender = getUserGender();
       utterance.lang = 'fr-FR';
       utterance.rate = 1;
-      utterance.pitch = 1;
-      const voices = typeof window.speechSynthesis.getVoices === 'function' ? window.speechSynthesis.getVoices() : [];
-      const frenchVoice = voices.find(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
+      utterance.pitch = gender === 'M' ? 0.95 : gender === 'F' ? 1.05 : 1;
+      const frenchVoice = pickFrenchVoice(gender);
       if (frenchVoice) utterance.voice = frenchVoice;
+      const resume = () => scheduleHandsFreeResume();
+      utterance.onend = resume;
+      utterance.onerror = resume;
       window.speechSynthesis.speak(utterance);
     } catch (error) { /* ignore */ }
   }
@@ -3313,17 +3990,49 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }, 4000);
   }
 
+  function scheduleHandsFreeResume(delay = 650) {
+    if (!handsFree || !SpeechCtor || gradeDictation || panel.hidden) return;
+    if (resumeTimer) window.clearTimeout(resumeTimer);
+    resumeTimer = window.setTimeout(() => {
+      resumeTimer = null;
+      if (!handsFree || !SpeechCtor || gradeDictation || panel.hidden) return;
+      if (busy) { scheduleHandsFreeResume(350); return; }
+      if (window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        scheduleHandsFreeResume(350);
+        return;
+      }
+      if (listening) return;
+      startListening();
+    }, delay);
+  }
+
+  function stopHandsFree() {
+    handsFree = false;
+    if (resumeTimer) { window.clearTimeout(resumeTimer); resumeTimer = null; }
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
+    }
+    if (listening && recognition) {
+      handsFreeAbort = true;
+      try { recognition.abort(); } catch (error) { /* ignore */ }
+    }
+    updateMicButton();
+  }
+
   function updateMicButton() {
     if (!micBtn) return;
-    micBtn.textContent = listening ? '⏹️' : '🎤';
-    micBtn.classList.toggle('is-listening', listening);
-    micBtn.setAttribute('aria-pressed', listening ? 'true' : 'false');
-    micBtn.setAttribute('aria-label', listening ? 'Arrêter la dictée' : 'Parler à l’assistant');
+    const active = handsFree || listening;
+    micBtn.textContent = active ? '⏹ Stop' : '🎙️ Parler';
+    micBtn.classList.toggle('is-listening', active);
+    micBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    micBtn.setAttribute('aria-label', active ? 'Arrêter la conversation vocale' : 'Parler à l’assistant');
   }
 
   function startListening() {
     if (busy) return;
     if (!SpeechCtor) {
+      handsFree = false;
+      updateMicButton();
       addMessage('assistant', '⚠️ La dictée vocale n’est pas disponible dans ce navigateur. Utilisez Chrome ou Edge sur Android ou ordinateur.');
       return;
     }
@@ -3369,6 +4078,8 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       input.placeholder = 'Écrivez votre question…';
       const code = event && event.error;
       if (code === 'not-allowed' || code === 'service-not-allowed') {
+        handsFree = false;
+        updateMicButton();
         addMessage('assistant', '⚠️ Microphone refusé. Autorisez le microphone dans le navigateur puis réessayez.');
       } else if (code && code !== 'no-speech' && code !== 'aborted') {
         addMessage('assistant', `⚠️ Dictée interrompue : ${code}.`);
@@ -3377,15 +4088,20 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     recognition.onend = () => {
       listening = false;
       stopSilenceTimer();
+      const wasAborted = handsFreeAbort;
+      handsFreeAbort = false;
       updateMicButton();
       input.placeholder = 'Écrivez votre question…';
-      const transcript = (finalTranscript || input.value || '').trim();
-      input.value = '';
-      if (transcript) handleUserText(transcript);
-      else if (gradeDictation) {
+      const transcript = wasAborted ? '' : (finalTranscript || input.value || '').trim();
+      if (!wasAborted) input.value = '';
+      if (transcript) {
+        handleUserText(transcript);
+      } else if (gradeDictation) {
         dictationAutoListen = false;
         addMessage('assistant', '🔇 Je n’ai rien entendu. Dites la note, ou utilisez ⏭ Passer / ⏹ Terminer & Valider.');
         promptDictationStudent();
+      } else if (handsFree && !wasAborted) {
+        scheduleHandsFreeResume(900);
       }
     };
     try {
@@ -3398,7 +4114,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   updateVoiceButton();
+  updateVoicePickButton();
   updateMicButton();
+  if (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
+    try { window.speechSynthesis.addEventListener('voiceschanged', updateVoicePickButton); } catch (error) { /* ignore */ }
+  }
 
   fab.addEventListener('click', () => {
     if (panel.hidden) openPanel();
@@ -3412,9 +4132,28 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       if (voiceOutputEnabled) speakText('Lecture vocale activée.');
     });
   }
+  if (voicePickBtn) {
+    voicePickBtn.addEventListener('click', cycleVoice);
+  }
   if (micBtn) {
     micBtn.addEventListener('click', () => {
-      if (gradeDictation) dictationAutoListen = true;
+      if (gradeDictation) {
+        if (listening && recognition) {
+          dictationAutoListen = false;
+          try { recognition.stop(); } catch (error) { /* ignore */ }
+        } else {
+          dictationAutoListen = true;
+          startListening();
+        }
+        return;
+      }
+      if (handsFree) {
+        stopHandsFree();
+        return;
+      }
+      handsFree = true;
+      setVoiceEnabled(true);
+      updateMicButton();
       startListening();
     });
   }
