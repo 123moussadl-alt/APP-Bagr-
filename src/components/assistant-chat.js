@@ -461,6 +461,63 @@ function resolveStudentQuery(students, query) {
   return { matches, query: searchQuery, byPosition: false };
 }
 
+function teacherAvatarSvg() {
+  return `<svg class="bagre-assistant-avatar" viewBox="0 0 64 64" role="img" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="32" cy="32" r="31" fill="#fef3c7"/>
+    <path d="M12 62c0-12 8-19 20-19s20 7 20 19z" fill="#047857"/>
+    <path d="M25 44l7 9 7-9" fill="none" stroke="#facc15" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M32 52v10" stroke="#facc15" stroke-width="2" stroke-linecap="round"/>
+    <rect x="28.5" y="36" width="7" height="8" rx="3" fill="#8d5524"/>
+    <circle cx="32" cy="27" r="13" fill="#8d5524"/>
+    <circle cx="19" cy="28" r="2.6" fill="#8d5524"/>
+    <circle cx="45" cy="28" r="2.6" fill="#8d5524"/>
+    <path d="M19 27c0-11 6-16 13-16s13 5 13 16c-2-6-7-9-13-9s-11 3-13 9z" fill="#1f2937"/>
+    <circle cx="26.5" cy="27" r="1.7" fill="#0f172a"/>
+    <circle cx="37.5" cy="27" r="1.7" fill="#0f172a"/>
+    <path d="M23 22.5c2-1.2 4.5-1.2 6.5-.4M34.5 22.1c2-.8 4.5-.8 6.5.4" stroke="#1f2937" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+    <path d="M26.5 32.5c1.8 2.4 3.6 3.4 5.5 3.4s3.7-1 5.5-3.4" stroke="#3b1d0e" stroke-width="2" stroke-linecap="round" fill="none"/>
+    <rect x="10" y="45" width="13" height="16" rx="2" fill="#facc15" stroke="#b45309" stroke-width="1.5"/>
+    <path d="M13.5 50h6M13.5 54h6M13.5 58h4" stroke="#78350f" stroke-width="1.4" stroke-linecap="round"/>
+    <circle cx="22.5" cy="48" r="3" fill="#8d5524"/>
+    <g class="teacher-wave">
+      <path d="M49 44l4-7" stroke="#8d5524" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="54" cy="35" r="4" fill="#8d5524"/>
+      <path d="M52 35v-3M54.5 34.5v-3.5M57 35.5v-2.5" stroke="#8d5524" stroke-width="2.4" stroke-linecap="round"/>
+    </g>
+  </svg>`;
+}
+
+function cleanFicheNoteTail(tail) {
+  let rest = String(tail || '').trim();
+  rest = rest.replace(/^(?:de\s+|dans\s+|sur\s+|pour\s+)?(?:ma\s+|la\s+|cette\s+|les?\s+)?fiche\s+(?:synth[eè]se|centrale)\b/i, '');
+  rest = rest.replace(/^[\s:;,.\-–—]+/, '').trim();
+  return rest;
+}
+
+function parseFicheNoteCommand(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const verb = '(?:ajoute[rz]?|ajouter|mets?|mettre|met|note[rz]?|noter|inscris?|inscrire|ecris?|écris?|ecrire|écrire)';
+  const prefix = `${verb}\\s+(?:dans\\s+|en\\s+|aux?\\s+|sur\\s+)?(?:les?\\s+|mes\\s+|une\\s+)?`;
+  const both = text.match(new RegExp(`^${prefix}(?:difficult[ée]s?|difficulte)\\s*(?:et|/|,)\\s*(?:les?\\s+|mes\\s+)?suggestions?\\b(.*)$`, 'i'));
+  if (both) return { field: 'both', text: cleanFicheNoteTail(both[1]) };
+  const diff = text.match(new RegExp(`^${prefix}(?:difficult[ée]s?|difficulte)\\b(.*)$`, 'i'));
+  if (diff) return { field: 'difficultes', text: cleanFicheNoteTail(diff[1]) };
+  const sugg = text.match(new RegExp(`^${prefix}suggestions?\\b(.*)$`, 'i'));
+  if (sugg) return { field: 'suggestions', text: cleanFicheNoteTail(sugg[1]) };
+  return null;
+}
+
+function appendFicheText(current, addition) {
+  const base = String(current || '').trim();
+  const add = String(addition || '').trim();
+  if (!add) return base;
+  if (!base) return add;
+  if (normalizeText(base).includes(normalizeText(add))) return base;
+  const sep = /[.!?;]$/.test(base) ? ' ' : ' ; ';
+  return `${base}${sep}${add}`;
+}
+
 function injectStyles() {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement('style');
@@ -468,14 +525,27 @@ function injectStyles() {
   style.textContent = `
     #${ROOT_ID} .bagre-assistant-fab {
       position: fixed; right: 12px; bottom: 12px; z-index: 900;
-      height: 40px; padding: 0 14px; border-radius: 999px;
+      height: 44px; padding: 0 14px 0 7px; border-radius: 999px;
       border: 1px solid #0f3d23; background: #0f3d23; color: #fff;
       font: 800 13px/1 Arial, Helvetica, sans-serif;
       box-shadow: 0 6px 18px rgba(15,23,42,.22);
       cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-      white-space: nowrap;
+      white-space: nowrap; max-width: calc(100vw - 24px);
     }
     #${ROOT_ID} .bagre-assistant-fab:active { transform: scale(.97); }
+    #${ROOT_ID} .bagre-assistant-avatar {
+      width: 28px; height: 28px; border-radius: 50%; flex: 0 0 auto; display: block;
+      box-shadow: 0 0 0 1px rgba(250,204,21,.55);
+    }
+    #${ROOT_ID} .bagre-assistant-head .bagre-assistant-avatar { width: 26px; height: 26px; }
+    #${ROOT_ID} .bagre-assistant-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+    #${ROOT_ID}.is-speaking .bagre-assistant-avatar { animation: bagreTeacherPulse .9s ease-in-out infinite; }
+    #${ROOT_ID}.is-speaking .teacher-wave {
+      animation: bagreTeacherWave .55s ease-in-out infinite alternate;
+      transform-box: fill-box; transform-origin: 20% 85%;
+    }
+    @keyframes bagreTeacherPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+    @keyframes bagreTeacherWave { from { transform: rotate(-9deg); } to { transform: rotate(16deg); } }
     #${ROOT_ID} .bagre-assistant-panel {
       position: fixed; right: 12px; bottom: 60px; z-index: 900;
       width: min(380px, calc(100vw - 24px)); max-height: min(74vh, 580px);
@@ -560,8 +630,10 @@ function injectStyles() {
     }
     #${ROOT_ID} .bagre-assistant-speak:hover { opacity: 1; }
     @media (max-width: 480px) {
-      #${ROOT_ID} .bagre-assistant-panel { right: 8px; bottom: 58px; width: calc(100vw - 16px); }
-      .role-main { padding-bottom: 60px !important; }
+      #${ROOT_ID} .bagre-assistant-fab { right: 8px; bottom: 8px; height: 40px; padding: 0 11px 0 6px; font-size: 12px; }
+      #${ROOT_ID} .bagre-assistant-fab .bagre-assistant-avatar { width: 25px; height: 25px; }
+      #${ROOT_ID} .bagre-assistant-panel { right: 8px; bottom: 54px; width: calc(100vw - 16px); max-height: min(72vh, 560px); }
+      .role-main { padding-bottom: 56px !important; }
     }
   `;
   document.head.appendChild(style);
@@ -675,10 +747,10 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   const root = document.createElement('div');
   root.id = ROOT_ID;
   root.innerHTML = `
-    <button type="button" class="bagre-assistant-fab" aria-label="Ouvrir Discuter avec moi" aria-expanded="false">💬 Discuter avec moi</button>
+    <button type="button" class="bagre-assistant-fab" aria-label="Ouvrir Discuter avec moi" aria-expanded="false">${teacherAvatarSvg()}<span>Discuter avec moi</span></button>
     <section class="bagre-assistant-panel" role="dialog" aria-label="Discuter avec moi" hidden>
       <div class="bagre-assistant-head">
-        <span>💬 Discuter avec moi</span>
+        <span class="bagre-assistant-title">${teacherAvatarSvg()}<span>Discuter avec moi</span></span>
         <div class="bagre-assistant-head-actions">
           <button type="button" class="bagre-assistant-voice" aria-pressed="false" title="Lire les réponses à voix haute">🔇 Voix</button>
           <button type="button" class="bagre-assistant-voice-pick" aria-label="Changer la voix française" title="Changer la voix française">🗣️</button>
@@ -728,6 +800,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let handsFree = false;
   let handsFreeAbort = false;
   let resumeTimer = null;
+  let speechToken = 0;
   let selectedVoiceURI = '';
   try { selectedVoiceURI = localStorage.getItem('educ_ceb_assistant_voice_uri') || ''; } catch (error) { /* ignore */ }
   const SpeechCtor = typeof window !== 'undefined'
@@ -805,6 +878,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   function clearConversation() {
+    stopSpeakingAnimation();
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
     stopSilenceTimer();
     gradeDictation = null;
@@ -2455,6 +2529,200 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   /* ------------------------------------------------------------------ */
+  /* Fiche Synthèse : Difficultés rencontrées & Suggestions              */
+  /* ------------------------------------------------------------------ */
+  function ensureFicheField(key) {
+    const id = key === 'difficultes' ? 'syntheseDifficultes' : 'syntheseSuggestions';
+    const existing = document.getElementById(id);
+    if (existing) return existing;
+    if (key === 'difficultes') return null;
+    const container = document.querySelector('.synthese-difficulties');
+    if (!container) return null;
+    const label = document.createElement('div');
+    label.textContent = 'Suggestions';
+    label.style.cssText = 'font-weight:700;margin-top:6px;font-size:11px';
+    const textarea = document.createElement('textarea');
+    textarea.id = 'syntheseSuggestions';
+    textarea.rows = 3;
+    textarea.setAttribute('aria-label', 'Suggestions');
+    textarea.placeholder = 'Suggestions';
+    textarea.style.cssText = 'width:100%;padding:4px;border:1px dotted #333;resize:vertical';
+    container.appendChild(label);
+    container.appendChild(textarea);
+    return textarea;
+  }
+
+  async function persistFicheSynthese(snap, term, values) {
+    let cls = {};
+    try {
+      const { data, error } = await supabase
+        .from('classes').select('id,school_id,year').eq('id', snap.classId).limit(1);
+      if (!error && Array.isArray(data) && data[0]) cls = data[0];
+    } catch (error) { /* infos facultatives */ }
+    const profile = (state && (state.realProfile || state.profile)) || {};
+    const schoolId = cls.school_id || cls.ecole_id || profile.school_id || profile.ecole_id || null;
+    const valOf = (selector, fallback) => {
+      const el = document.querySelector(selector);
+      if (el && el.value != null) return el.value;
+      return fallback != null ? fallback : '';
+    };
+    const parseOpt = value => {
+      if (value == null || String(value).trim() === '') return null;
+      const num = Number(String(value).replace(',', '.'));
+      return Number.isFinite(num) ? num : null;
+    };
+    const pai = snap.pai || {};
+    const discipline = String(valOf('#paiDiscipline', pai.discipline) || '').trim();
+    const tauxDepart = parseOpt(valOf('#paiTaux', pai.tauxDepart));
+    const tauxTrimestre = parseOpt(valOf('#paiTauxTrim', pai.tauxTrimestre));
+    const decision = valOf('#paiDecision', pai.decision || 'Poursuivre') || 'Poursuivre';
+    const difficultes = values.difficultes != null ? values.difficultes : String(valOf('#syntheseDifficultes', '') || '');
+    const suggestions = values.suggestions != null ? values.suggestions : String(valOf('#syntheseSuggestions', '') || '');
+    const ecart = tauxDepart != null && tauxTrimestre != null
+      ? Math.round((tauxTrimestre - tauxDepart) * 100) / 100
+      : null;
+    const record = {
+      classe_id: snap.classId,
+      ecole_id: schoolId,
+      trimestre: term,
+      discipline,
+      taux_depart: tauxDepart,
+      taux_trimestre: tauxTrimestre,
+      ecart,
+      decision,
+      difficultes,
+      suggestions
+    };
+    const { data: existing, error: lookupError } = await supabase
+      .from('pai').select('classe_id,trimestre')
+      .eq('classe_id', snap.classId).eq('trimestre', term).limit(1);
+    if (lookupError) throw lookupError;
+    if (existing && existing.length) {
+      const { error } = await supabase
+        .from('pai').update(record)
+        .eq('classe_id', snap.classId).eq('trimestre', term);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase.from('pai').insert(record);
+      if (error) throw error;
+    }
+    // Sauvegarde locale alignée sur le helper PAI (même clé que pai.js).
+    try {
+      const years = Array.from(new Set([cls.year, state && state.activeSchoolYear, snap.year]
+        .filter(Boolean).map(String)));
+      if (!years.length) years.push('');
+      const backup = { ...record, local_saved_at: new Date().toISOString() };
+      years.forEach(year => {
+        const key = `pai-v2-${encodeURIComponent(String(schoolId || ''))}-${encodeURIComponent(String(snap.classId || ''))}-T${encodeURIComponent(String(term || ''))}-${encodeURIComponent(String(year || ''))}`;
+        localStorage.setItem(key, JSON.stringify(backup));
+      });
+    } catch (error) { /* stockage local indisponible */ }
+    const statusEl = document.querySelector('#paiSaveStatus');
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.style.background = '#dcfce7';
+      statusEl.style.color = '#166534';
+      statusEl.textContent = 'PAI enregistré et mis à jour sur la fiche synthèse';
+    }
+    return record;
+  }
+
+  async function handleFicheNoteCommand(raw, ctx) {
+    const cmd = parseFicheNoteCommand(raw);
+    if (!cmd) return false;
+    const role = getRoleKey();
+    if (role !== 'titulaire' || !ctx || typeof ctx.getSnapshot !== 'function') {
+      addMessage('assistant', 'Cette commande concerne la Fiche Synthèse du Titulaire. Ouvrez votre classe puis redemandez-moi.');
+      return true;
+    }
+    const labelFor = field => (field === 'suggestions' ? 'les suggestions' : field === 'both' ? 'les difficultés et suggestions' : 'les difficultés');
+    if (!cmd.text) {
+      addMessage('assistant', `Quel texte voulez-vous ajouter dans ${labelFor(cmd.field)} de la Fiche Synthèse ?\nExemple : « Ajoute dans les difficultés : lecture et calcul ».`);
+      return true;
+    }
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    const term = Number(snap.term) || 1;
+    // Ouvrir la Fiche Synthèse si elle n'est pas déjà affichée.
+    if (!document.querySelector('#syntheseDifficultes')) {
+      try {
+        if (typeof ctx.openView === 'function') await ctx.openView('synthese');
+        else {
+          const nav = document.querySelector('.role-nav .nav-item[data-view="synthese"]');
+          if (nav) { nav.click(); await wait(600); }
+        }
+      } catch (error) { /* on retente via waitFor */ }
+    }
+    await waitFor(() => document.querySelector('#syntheseDifficultes') || document.querySelector('#synthTerm'), 5000);
+    const termSelect = document.querySelector('#synthTerm');
+    if (termSelect && String(termSelect.value) !== String(term)) {
+      termSelect.value = String(term);
+      termSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(500);
+      await waitFor(() => document.querySelector('#syntheseDifficultes'), 5000);
+    }
+    const keys = cmd.field === 'both' ? ['difficultes', 'suggestions'] : [cmd.field];
+    const original = {};
+    const values = {};
+    keys.forEach(key => {
+      const el = ensureFicheField(key);
+      if (!el) return;
+      const before = el.value || '';
+      original[key] = before;
+      const after = appendFicheText(before, cmd.text);
+      el.value = after;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      values[key] = after;
+    });
+    if (!Object.keys(values).length) {
+      addMessage('assistant', '❌ Impossible d’afficher les champs de la Fiche Synthèse. Ouvrez « Fiche Synthèse » puis redemandez-moi.');
+      return true;
+    }
+    const lines = [`📝 Fiche Synthèse — ${snap.className} — Trimestre ${term}`];
+    if (values.difficultes != null) {
+      lines.push(`• Difficultés rencontrées : « ${values.difficultes} »`);
+    }
+    if (values.suggestions != null) {
+      lines.push(`• Suggestions : « ${values.suggestions} »`);
+    }
+    lines.push('Vérifiez le texte puis enregistrez la Fiche Synthèse.');
+    const confirm = makeAction('✅ Enregistrer la Fiche Synthèse', 'is-confirm', async () => {
+      setBusy(true);
+      try {
+        Object.keys(values).forEach(key => {
+          const el = ensureFicheField(key);
+          if (el && el.value !== values[key]) el.value = values[key];
+        });
+        await persistFicheSynthese(snap, term, values);
+        addMessage('assistant', `✅ Fiche Synthèse enregistrée dans Supabase — ${snap.className} — Trimestre ${term}.`);
+        if (typeof showToast === 'function') showToast('✅ Fiche Synthèse enregistrée par l’assistant.');
+      } catch (error) {
+        addMessage('assistant', `❌ Enregistrement impossible : ${error?.message || error}`);
+      } finally {
+        setBusy(false);
+      }
+    });
+    const cancel = makeAction('❌ Annuler', 'is-cancel', () => {
+      Object.keys(original).forEach(key => {
+        const el = ensureFicheField(key);
+        if (!el) return;
+        el.value = original[key];
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      addMessage('assistant', 'Action annulée. La Fiche Synthèse n’a pas été modifiée.');
+    });
+    addMessage('assistant', lines.join('\n'), [confirm, cancel]);
+    return true;
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Synoptique prêt ? (Directeur / Encadreur / Chef CEB)                */
   /* ------------------------------------------------------------------ */
   async function fetchTermNotesForClassIds(classIds, studentIds, term) {
@@ -3748,6 +4016,10 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       addMessage('assistant', dictationHelpText());
       return;
     }
+    if (parseFicheNoteCommand(rawText)) {
+      await handleFicheNoteCommand(rawText, getActiveContext());
+      return;
+    }
     if (role === 'titulaire' && isCompletionQuestion(q)) {
       await completionReport(getActiveContext());
       return;
@@ -3938,6 +4210,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       : 'Voix automatique rétablie.');
   }
 
+  function stopSpeakingAnimation() {
+    speechToken += 1;
+    root.classList.remove('is-speaking');
+  }
+
   function speakText(text) {
     if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return;
     const clean = cleanForSpeech(text);
@@ -3951,11 +4228,19 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       utterance.pitch = gender === 'M' ? 0.95 : gender === 'F' ? 1.05 : 1;
       const frenchVoice = pickFrenchVoice(gender);
       if (frenchVoice) utterance.voice = frenchVoice;
-      const resume = () => scheduleHandsFreeResume();
-      utterance.onend = resume;
-      utterance.onerror = resume;
+      const token = ++speechToken;
+      const finish = () => {
+        if (token !== speechToken) return;
+        root.classList.remove('is-speaking');
+        scheduleHandsFreeResume();
+      };
+      utterance.onend = finish;
+      utterance.onerror = finish;
+      root.classList.add('is-speaking');
       window.speechSynthesis.speak(utterance);
-    } catch (error) { /* ignore */ }
+    } catch (error) {
+      root.classList.remove('is-speaking');
+    }
   }
 
   function updateVoiceButton() {
@@ -3970,6 +4255,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     try { localStorage.setItem('educ_ceb_assistant_voice', voiceOutputEnabled ? '1' : '0'); } catch (error) { /* ignore */ }
     updateVoiceButton();
     if (!voiceOutputEnabled) {
+      stopSpeakingAnimation();
       try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
     }
   }
@@ -4009,6 +4295,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   function stopHandsFree() {
     handsFree = false;
     if (resumeTimer) { window.clearTimeout(resumeTimer); resumeTimer = null; }
+    stopSpeakingAnimation();
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       try { window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
     }
