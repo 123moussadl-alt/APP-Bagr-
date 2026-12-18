@@ -7978,15 +7978,50 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     };
   }
 
+  async function assistantSaveNotes(entries) {
+    if (isTitulaireYearLocked()) {
+      throw new Error(`Année scolaire ${titulaireYear()} verrouillée : modification impossible.`);
+    }
+    const cls = await getMyClass();
+    if (!cls) throw new Error("Aucune classe n'est configurée pour votre compte.");
+    currentClass = cls;
+    const term = Math.min(3, Math.max(1, parseInt(viewContainer.querySelector('#termSelect')?.value || activeTerm || '1', 10) || 1));
+    const list = (entries || []).map(entry => ({
+      eleveId: String(entry.eleveId || ''),
+      matiereId: String(entry.matiereId || ''),
+      note: Number(String(entry.note == null ? '' : entry.note).replace(',', '.')),
+      bareme: Number(entry.bareme) || 10,
+      subjectName: entry.subjectName || ''
+    })).filter(entry => entry.eleveId && entry.matiereId && Number.isFinite(entry.note));
+    if (!list.length) throw new Error('Aucune note à enregistrer.');
+    const result = await saveNotesBatch(list, { trimestre: term, classeId: cls.id });
+    if (!result || !result.ok) {
+      throw new Error((result && result.error && result.error.message) || 'Enregistrement des notes impossible.');
+    }
+    try { invalidateTable('notes'); } catch (e) { /* ignore */ }
+    await renderSubView(currentTitulaireViewName());
+    return { saved: result.saved, failed: result.failed, term };
+  }
+
+  async function assistantOpenNotesMode(mode) {
+    await assistantOpenView('notes');
+    const wanted = mode === 'table' ? 'table' : 'student';
+    const btn = viewContainer.querySelector(`[data-notes-mode="${wanted}"]`);
+    if (btn) btn.click();
+    return true;
+  }
+
   window.__bagreAssistantContext = {
     isActive: () => !!viewContainer && document.body.contains(viewContainer),
     getSnapshot: assistantClassSnapshot,
     setStudentStatus: assistantSetStudentStatus,
     setStudentDecision: assistantSetStudentDecision,
     openView: assistantOpenView,
+    openNotesMode: assistantOpenNotesMode,
     addSubject: assistantAddSubject,
     removeSubject: assistantRemoveSubject,
     markAttendance: assistantMarkAttendance,
+    saveNotes: assistantSaveNotes,
     refresh: async () => { await renderSubView(currentTitulaireViewName()); }
   };
 

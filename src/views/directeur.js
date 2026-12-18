@@ -4098,5 +4098,12 @@ const synScopeKey = 'dir';
     });
   }
 
+  window.__bagreDirecteurContext = {
+    isActive: () => !!viewContainer && document.body.contains(viewContainer),
+    refresh: async () => {
+      if (activeView === 'agents') await renderSubView('agents');
+    }
+  };
+
   renderSubView('ecole');
 }

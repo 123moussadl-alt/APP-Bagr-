@@ -267,7 +267,30 @@ function isCompletionQuestion(q) {
 }
 
 function isDictationQuestion(q) {
-  return /comment (?:on )?dicte|dicter les notes|dictee vocale|comment utiliser (?:le )?micro|micro.*notes/.test(q);
+  if (/(?:je\s+veux|je\s+voudrais|veux|voudrais|commence[rz]?|lancer|lance[rz]?|demarre[rz]?|demarrer)\s+(?:a\s+)?dicter/.test(q)) return false;
+  if (/dicter\s+(?:les\s+|des\s+)?notes\s+(?:en|de|pour|dans\s+l\s+ordre|a\s+partir)/.test(q)) return false;
+  if (/^(?:dicte|dicter)\s+(?:les\s+|des\s+)?notes/.test(q)) return false;
+  return /comment (?:on )?dicte|comment dicter|dictee vocale|comment utiliser (?:le )?micro|micro.*notes/.test(q);
+}
+
+function parseGradeNumber(raw) {
+  const s = String(raw || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/virgule/g, ',')
+    .replace(/(\d)\s*\/\s*\d+/g, '$1');
+  const m = s.match(/-?\d+(?:[.,]\d+)?/);
+  if (!m) return null;
+  const value = Number(m[0].replace(',', '.'));
+  return Number.isFinite(value) ? value : null;
+}
+
+function findSubjectByQuery(subjects, query) {
+  const wanted = normalizeText(query);
+  if (!wanted) return null;
+  const list = (subjects || []).slice().sort((a, b) => normalizeText(b.name).length - normalizeText(a.name).length);
+  return list.find(item => normalizeText(item.name) === wanted)
+    || list.find(item => normalizeText(item.name).includes(wanted) || wanted.includes(normalizeText(item.name)))
+    || null;
 }
 
 function isMutuelleTopic(q) {
@@ -632,6 +655,9 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let recognition = null;
   let listening = false;
   let finalTranscript = '';
+  let gradeDictation = null;
+  let dictationAutoListen = false;
+  let silenceTimer = null;
   const SpeechCtor = typeof window !== 'undefined'
     ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
     : null;
@@ -708,6 +734,9 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
 
   function clearConversation() {
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (error) { /* ignore */ }
+    stopSilenceTimer();
+    gradeDictation = null;
+    dictationAutoListen = false;
     if (listening && recognition) { try { recognition.abort(); } catch (error) { /* ignore */ } }
     messages = [];
     actionRegistry = new Map();
@@ -1141,6 +1170,382 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     );
   }
 
+  function wantsAttendanceStatus(q) {
+    if (/(?:marque|marquer|met|mettre|signale|signaler|declare|declarer)\s+.+\b(?:absent|present)/.test(q)) return false;
+    return /(?:verifie[rz]?|verifier|controle[rz]?|controler|etat)\s+(?:mon\s+|le\s+|du\s+)?registre/.test(q)
+      || /registre.*(?:fait|ok|verifie|aujourd hui|statut|appel)/.test(q)
+      || /est ce que (?:l\s+)?appel.*(?:fait|ok|enregistre|commence|ouvert)/.test(q)
+      || /appel.*(?:aujourd hui|du jour).*(?:fait|ok|enregistre|commence)/.test(q)
+      || /(?:qui|quels?|quelles?)\s+(?:sont\s+|est\s+)?(?:les\s+)?absents?/.test(q)
+      || /absents?\s+(?:aujourd hui|du jour)/.test(q)
+      || /liste\s+des\s+absents?/.test(q);
+  }
+
+  async function handleAttendanceStatusQuery(q, ctx) {
+    if (!ctx || !wantsAttendanceStatus(q)) return false;
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    const date = todayISO();
+    const wd = new Date(date + 'T00:00:00').getDay();
+    if (wd === 0 || wd === 6) {
+      addMessage('assistant', `Le ${todayFR()} est un week-end : il n’y a pas d’appel aujourd’hui (${snap.className}).`);
+      return true;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('presences')
+        .select('eleve_id,demi_journee,statut')
+        .eq('classe_id', snap.classId)
+        .eq('date_jour', date);
+      if (error) throw error;
+      const rows = (data || []).filter(row => String(row.statut || 'A').toUpperCase() === 'A');
+      const demis = wd === 3 ? [['M', 'Matin']] : [['M', 'Matin'], ['S', 'Soir']];
+      if (!rows.length) {
+        addMessage('assistant', `📅 Appel du ${todayFR()} — ${snap.className}\nAucune absence enregistrée : l’appel n’est pas encore fait (tous les élèves sont considérés présents).`);
+        return true;
+      }
+      const byId = new Map((snap.students || []).map(student => [String(student.id), student]));
+      const lines = [`📅 Appel du ${todayFR()} — ${snap.className}`];
+      demis.forEach(([key, label]) => {
+        const names = rows
+          .filter(row => row.demi_journee === key)
+          .map(row => {
+            const student = byId.get(String(row.eleve_id));
+            return student ? `${student.name} (N° ${student.number})` : null;
+          })
+          .filter(Boolean);
+        lines.push(names.length
+          ? `• ${label} : ${names.length} absent(s) — ${names.join(', ')}`
+          : `• ${label} : aucun absent (tous présents) ✅`);
+      });
+      lines.push('✅ L’appel du jour est enregistré.');
+      addMessage('assistant', lines.join('\n'));
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire le registre : ${error?.message || error}`);
+    }
+    return true;
+  }
+
+  function maybeAutoListenDictation() {
+    if (!gradeDictation || !SpeechCtor || !dictationAutoListen || listening || busy || panel.hidden) return;
+    window.setTimeout(() => {
+      if (!gradeDictation || !SpeechCtor || !dictationAutoListen || listening || busy || panel.hidden) return;
+      startListening();
+    }, 700);
+  }
+
+  function promptDictationStudent() {
+    if (!gradeDictation) return;
+    const session = gradeDictation;
+    if (session.index >= session.queue.length) {
+      finishGradeDictation();
+      return;
+    }
+    const student = session.queue[session.index];
+    const done = session.entries.length;
+    const actions = [
+      makeAction('⏭ Passer', '', () => {
+        if (!gradeDictation) return;
+        gradeDictation.index += 1;
+        if (gradeDictation.index >= gradeDictation.queue.length) finishGradeDictation();
+        else promptDictationStudent();
+      }),
+      makeAction('↩ Corriger', '', () => { correctGradeDictation(); }),
+      makeAction('⏹ Terminer & Valider', 'is-confirm', () => { finishGradeDictation(); })
+    ];
+    addMessage(
+      'assistant',
+      `🎤 Élève ${student.number} : ${student.name} — note en ${session.subject.name} (sur ${session.subject.max})${done ? ` — ${done} note(s) saisie(s)` : ''} :`,
+      actions
+    );
+    maybeAutoListenDictation();
+  }
+
+  function correctGradeDictation() {
+    if (!gradeDictation) return;
+    const session = gradeDictation;
+    if (!session.entries.length) {
+      addMessage('assistant', 'Aucune note à corriger pour le moment.');
+      promptDictationStudent();
+      return;
+    }
+    const last = session.entries.pop();
+    session.index = last.index;
+    const student = session.queue[session.index];
+    addMessage('assistant', `↩ Correction de ${student.name} (N° ${student.number}) : donnez la nouvelle note.`);
+    promptDictationStudent();
+  }
+
+  function recordDictationNote(value) {
+    const session = gradeDictation;
+    if (!session) return;
+    const student = session.queue[session.index];
+    if (!student) { finishGradeDictation(); return; }
+    const max = Number(session.subject.max) || 10;
+    if (!Number.isFinite(value) || value < 0 || value > max) {
+      addMessage('assistant', `⛔ La note doit être comprise entre 0 et ${max}. Redonnez la note de ${student.name}.`);
+      return;
+    }
+    session.entries = session.entries.filter(entry => entry.index !== session.index);
+    session.entries.push({
+      index: session.index,
+      eleveId: student.id,
+      name: student.name,
+      number: student.number,
+      matiereId: session.subject.id,
+      subjectName: session.subject.name,
+      note: value,
+      bareme: max
+    });
+    session.index += 1;
+    if (session.index >= session.queue.length) finishGradeDictation();
+    else promptDictationStudent();
+  }
+
+  function finishGradeDictation() {
+    const session = gradeDictation;
+    if (!session) return;
+    gradeDictation = null;
+    dictationAutoListen = false;
+    stopSilenceTimer();
+    if (listening && recognition) { try { recognition.abort(); } catch (error) { /* ignore */ } }
+    const entries = session.entries.slice().sort((a, b) => a.index - b.index);
+    if (!entries.length) {
+      addMessage('assistant', '⏹ Dictée terminée : aucune note saisie. Rien n’a été enregistré.');
+      return;
+    }
+    const lines = entries.map(entry => `• ${entry.name} (N° ${entry.number}) : ${formatRate(entry.note)}/${entry.bareme}`);
+    const confirm = makeAction('✅ Valider et enregistrer', 'is-confirm', async () => {
+      const ctx = getActiveContext();
+      if (!ctx) {
+        addMessage('assistant', '❌ Ouvrez votre espace Titulaire puis recommencez.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const result = await ctx.saveNotes(entries);
+        addMessage('assistant', `✅ ${result.saved} note(s) enregistrée(s) en ${session.subject.name} — ${session.snap.className} (trimestre ${result.term}).`);
+        if (typeof showToast === 'function') showToast('✅ Notes enregistrées par l’assistant.');
+      } catch (error) {
+        addMessage('assistant', `❌ Enregistrement impossible : ${error?.message || error}`);
+      } finally {
+        setBusy(false);
+      }
+    });
+    const cancel = makeAction('❌ Annuler', 'is-cancel', () => {
+      addMessage('assistant', 'Dictée annulée. Rien n’a été enregistré.');
+    });
+    addMessage(
+      'assistant',
+      `📝 Notes dictées en ${session.subject.name} — ${session.snap.className} (trimestre ${session.snap.term}) :\n${lines.join('\n')}`,
+      [confirm, cancel]
+    );
+  }
+
+  async function handleDictationReply(rawText) {
+    const q = normalizeText(rawText);
+    if (/^(?:passer|passe|suivant|suivante|skip)$/.test(q)) {
+      gradeDictation.index += 1;
+      if (gradeDictation.index >= gradeDictation.queue.length) finishGradeDictation();
+      else promptDictationStudent();
+      return;
+    }
+    if (/^(?:corriger|correction|retour|revenir|precedent|precedente|modifier|recommencer)$/.test(q)) {
+      correctGradeDictation();
+      return;
+    }
+    if (/^(?:terminer|termine|valider|valide|finir|fini|stop|arreter|arrete)$/.test(q)) {
+      finishGradeDictation();
+      return;
+    }
+    if (/^(?:annuler|quitter|sortir)$/.test(q)) {
+      gradeDictation = null;
+      dictationAutoListen = false;
+      addMessage('assistant', 'Dictée annulée. Rien n’a été enregistré.');
+      return;
+    }
+    const value = parseGradeNumber(rawText);
+    if (value == null) {
+      addMessage('assistant', 'Je n’ai pas compris. Donnez un nombre (ex. « 7 » ou « 7,5 »), ou dites « passer », « corriger », « terminer ».');
+      promptDictationStudent();
+      return;
+    }
+    recordDictationNote(value);
+  }
+
+  async function handleGradeDictationStart(q, raw, ctx) {
+    if (!ctx) return false;
+    const wantsStart = /(?:dicter|dicte|dictee)\s+(?:les\s+|des\s+)?notes/.test(q)
+      || /(?:je\s+veux|je\s+voudrais|veux|voudrais|commence[rz]?|lancer|lance[rz]?|demarre[rz]?|demarrer)\s+(?:a\s+)?dicter/.test(q)
+      || /saisie\s+vocale\s+(?:des\s+)?notes/.test(q);
+    if (!wantsStart) return false;
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    if (!snap.subjects || !snap.subjects.length) {
+      addMessage('assistant', `Aucune matière enregistrée dans ${snap.className}. Ajoutez d’abord une matière (ex. « Ajoute la matière Calcul sur 10 »).`);
+      return true;
+    }
+    const qNorm = normalizeText(raw);
+    let subject = null;
+    const sortedSubjects = snap.subjects.slice().sort((a, b) => normalizeText(b.name).length - normalizeText(a.name).length);
+    for (const item of sortedSubjects) {
+      const name = normalizeText(item.name);
+      if (name && qNorm.includes(name)) { subject = item; break; }
+    }
+    if (!subject) {
+      addMessage('assistant', `Dans quelle matière voulez-vous dicter les notes ? Matières disponibles dans ${snap.className} : ${snap.subjects.map(item => `${item.name} (sur ${item.max})`).join(', ')}.\nExemple : « Je veux dicter les notes en ${snap.subjects[0].name} à partir de l’élève 1 ».`);
+      return true;
+    }
+    const active = snap.students.filter(student => !isAbandonStatus(student.status));
+    if (!active.length) {
+      addMessage('assistant', 'Aucun élève actif dans votre classe.');
+      return true;
+    }
+    let startIndex = 0;
+    const startSource = qNorm.split(/\bdans l ordre\b/)[0];
+    const startMatch = startSource.match(/(?:a partir de|commence[rz]? (?:a|par)|debuter (?:a|par)|depuis)\s+(.+)$/);
+    if (startMatch) {
+      const tail = startMatch[1].trim();
+      const parsed = parseOrdinalQuery(tail);
+      if (parsed.hasOrdinal) {
+        const idx = parsed.last ? active.length - 1 : parsed.position - 1;
+        if (idx >= 0 && idx < active.length) startIndex = idx;
+      } else {
+        const resolved = resolveStudentQuery(active, tail);
+        if (resolved.student) startIndex = active.indexOf(resolved.student);
+      }
+    }
+    gradeDictation = { subject, snap, queue: active.slice(startIndex), index: 0, entries: [] };
+    dictationAutoListen = !!SpeechCtor && !panel.hidden;
+    addMessage(
+      'assistant',
+      `🎤 Dictée des notes en ${subject.name} (sur ${subject.max}) — ${snap.className} — Trimestre ${snap.term}.\nDites la note de chaque élève. Commandes : « passer », « corriger », « terminer ».`
+    );
+    promptDictationStudent();
+    return true;
+  }
+
+  async function handleBatchGradeIntent(q, raw, ctx) {
+    if (!ctx) return false;
+    const rawTrim = String(raw || '').trim();
+    const colonIdx = rawTrim.indexOf(':');
+    if (colonIdx < 0) return false;
+    if (!/^\s*(?:note|notes|mets|mettre|saisis|saisir|enregistre|enregistrer|entre|entrer)\b/i.test(rawTrim)) return false;
+    const head = rawTrim.slice(0, colonIdx).trim();
+    const body = rawTrim.slice(colonIdx + 1).trim();
+    if (!body || !/\d/.test(body)) return false;
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    if (!snap.subjects || !snap.subjects.length) {
+      addMessage('assistant', `Aucune matière enregistrée dans ${snap.className}.`);
+      return true;
+    }
+    const segments = body.split(/[,;\n]+/).map(seg => seg.replace(/[.;]+$/g, '').trim()).filter(Boolean);
+    if (!segments.length) return false;
+    const headClean = head
+      .replace(/^(?:note|notes|mets|mettre|saisis|saisir|enregistre|enregistrer|entre|entrer)\s+/i, '')
+      .replace(/^(?:la\s+)?note\s+(?:de\s+|en\s+|pour\s+)?/i, '')
+      .trim();
+    let subject = null;
+    const subjectMatch = headClean.match(/^(?:en|de|pour)\s+(.+)$/i);
+    if (subjectMatch) subject = findSubjectByQuery(snap.subjects, subjectMatch[1]);
+    const studentHead = subject ? '' : headClean.replace(/^(?:de|du|pour|a)\s+(?:l\s+)?(?:eleve\s+)?/i, '').trim();
+    const active = snap.students.filter(student => !isAbandonStatus(student.status));
+    if (!active.length) {
+      addMessage('assistant', 'Aucun élève actif dans votre classe.');
+      return true;
+    }
+    const entries = [];
+    const errors = [];
+    const parseSegment = segment => {
+      const m = segment.match(/^(.*?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(?:\/\s*\d+(?:[.,]\d+)?)?\s*$/);
+      if (!m) return null;
+      const label = m[1].trim();
+      const value = Number(m[2].replace(',', '.'));
+      if (!label || !Number.isFinite(value)) return null;
+      return { label, value };
+    };
+    if (subject) {
+      const max = Number(subject.max) || 10;
+      segments.forEach(segment => {
+        const parsed = parseSegment(segment);
+        if (!parsed) { errors.push(`« ${segment} » : format non reconnu`); return; }
+        const resolved = resolveStudentQuery(active, parsed.label);
+        if (!resolved.student) {
+          errors.push(resolved.matches && resolved.matches.length > 1
+            ? `« ${parsed.label} » : plusieurs élèves`
+            : `« ${parsed.label} » : élève introuvable`);
+          return;
+        }
+        if (parsed.value < 0 || parsed.value > max) {
+          errors.push(`${resolved.student.name} : note hors barème (0 à ${max})`);
+          return;
+        }
+        entries.push({
+          eleveId: resolved.student.id, name: resolved.student.name, number: resolved.student.number,
+          matiereId: subject.id, subjectName: subject.name, note: parsed.value, bareme: max
+        });
+      });
+    } else {
+      const resolved = resolveStudentQuery(active, studentHead);
+      if (!resolved.student) {
+        addMessage('assistant', `Je ne trouve pas l’élève « ${studentHead || headClean} » dans ${snap.className}.`);
+        return true;
+      }
+      const student = resolved.student;
+      segments.forEach(segment => {
+        const parsed = parseSegment(segment);
+        if (!parsed) { errors.push(`« ${segment} » : format non reconnu`); return; }
+        const found = findSubjectByQuery(snap.subjects, parsed.label);
+        if (!found) { errors.push(`« ${parsed.label} » : matière introuvable`); return; }
+        const max = Number(found.max) || 10;
+        if (parsed.value < 0 || parsed.value > max) {
+          errors.push(`${found.name} : note hors barème (0 à ${max})`);
+          return;
+        }
+        entries.push({
+          eleveId: student.id, name: student.name, number: student.number,
+          matiereId: found.id, subjectName: found.name, note: parsed.value, bareme: max
+        });
+      });
+    }
+    if (!entries.length) {
+      addMessage('assistant', `Aucune note valide trouvée.${errors.length ? `\n${errors.map(item => `⚠️ ${item}`).join('\n')}` : ''}\nExemple : « Note en ${snap.subjects[0].name} : ${active[0] ? `${active[0].name} 7` : 'Kaboré 7'} » ou « Note ${active[0] ? active[0].name : 'Kaboré'} : ${snap.subjects[0].name} 7 ».`);
+      return true;
+    }
+    const lines = entries.map(entry => `• ${entry.name} (N° ${entry.number}) — ${entry.subjectName} : ${formatRate(entry.note)}/${entry.bareme}`);
+    if (errors.length) lines.push(`⚠️ Lignes ignorées : ${errors.join(' · ')}`);
+    await showGenericConfirmation(
+      `Confirmer : enregistrer ${entries.length} note(s) — ${snap.className} — Trimestre ${snap.term} ?\n${lines.join('\n')}`,
+      async () => {
+        const result = await ctx.saveNotes(entries);
+        addMessage('assistant', `✅ ${result.saved} note(s) enregistrée(s) — ${snap.className} (trimestre ${result.term}).`);
+      }
+    );
+    return true;
+  }
+
   async function handleSubjectIntent(q, raw, ctx) {
     if (!ctx) return false;
     const addMatch = q.match(/\b(?:ajoute[rz]?|ajouter|ajoute|cree[rz]?|creer|cree|insere[rz]?|inserer|insere)\s+(?:la\s+|une\s+|la\s+matiere\s+|matiere\s+)?matiere\s+(.+)$/)
@@ -1365,6 +1770,109 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }
   }
 
+  async function loadSchoolAgents(schoolId, profile) {
+    const columns = 'id,full_name,nom,prenom,role,school_id,ecole_id,ecole_nom,structure,sexe,gender,matricule,emploi,fonction';
+    let result = await supabase.from('profiles').select(columns).eq('school_id', schoolId);
+    if (!result.error && !(result.data || []).length) {
+      const alt = await supabase.from('profiles').select(columns).eq('ecole_id', schoolId);
+      if (!alt.error && (alt.data || []).length) result = alt;
+    }
+    if (result.error) throw result.error;
+    const currentId = String((state && state.user && state.user.id) || profile.id || '');
+    return (result.data || []).filter(agent => {
+      const role = String(agent.role || '').toLowerCase();
+      return role !== 'directeur' && role !== 'super_admin' && String(agent.id) !== currentId;
+    });
+  }
+
+  async function saveAgentAttendance(profile, schoolId, date, agents, target, absent, allPresent) {
+    const { data: existingRows, error } = await supabase
+      .from('presences_agents').select('*').eq('ecole_id', schoolId).eq('date_jour', date);
+    if (error) throw error;
+    const existingById = new Map((existingRows || []).map(row => [String(row.agent_id), row]));
+    const mois = new Date(date + 'T00:00:00').toLocaleDateString('fr-FR', { month: 'long' });
+    const heureAppelDefault = (existingRows && existingRows[0] && existingRows[0].heure_appel) || '07h30';
+    const schoolName = profile.ecole_nom || profile.structure || '';
+    const records = agents.map(agent => {
+      const current = existingById.get(String(agent.id)) || null;
+      let present = current ? (current.present !== false && !current.absent) : true;
+      if (allPresent) present = true;
+      else if (target && String(agent.id) === String(target.id)) present = !absent;
+      return {
+        ecole_id: schoolId,
+        ecole_nom: (current && current.ecole_nom) || schoolName || '',
+        agent_id: String(agent.id),
+        date_jour: date,
+        mois: (current && current.mois) || mois,
+        present,
+        absent: !present,
+        heure: present ? 0 : Number((current && current.heure) || 0),
+        jour: present ? 0 : Number((current && current.jour) || 1),
+        heure_appel: (current && current.heure_appel) || heureAppelDefault,
+        observation: (current && current.observation) || ''
+      };
+    });
+    const result = await supabase.from('presences_agents').upsert(records, { onConflict: 'agent_id,date_jour' });
+    if (result.error) throw result.error;
+    try {
+      const dctx = window.__bagreDirecteurContext;
+      if (dctx && typeof dctx.refresh === 'function' && (typeof dctx.isActive !== 'function' || dctx.isActive())) await dctx.refresh();
+    } catch (err) { /* ignore */ }
+    return records;
+  }
+
+  async function handleAgentAttendanceCommand(qNorm, profile, schoolId, date) {
+    try {
+      const agents = await loadSchoolAgents(schoolId, profile);
+      if (!agents.length) {
+        addMessage('assistant', 'Aucun agent trouvé dans votre école.');
+        return;
+      }
+      const dateFr = date.split('-').reverse().join('/');
+      const allPresent = /\b(?:tous|toutes|tout le monde)\b/.test(qNorm) && /\bpresent/.test(qNorm) && !/\babsent/.test(qNorm);
+      if (allPresent) {
+        await showGenericConfirmation(
+          `Confirmer : marquer tous les agents présents — ${dateFr} (${agents.length} agent(s)) ?`,
+          async () => {
+            await saveAgentAttendance(profile, schoolId, date, agents, null, false, true);
+            addMessage('assistant', `✅ Appel des agents du ${dateFr} enregistré : tous présents (${agents.length}).`);
+          }
+        );
+        return;
+      }
+      const m = qNorm.match(/(?:marque[rz]?|marquer|met[sz]?|mettre|signale[rz]?|signaler|declare[rz]?|declarer)\s+(.+?)\s+(?:en\s+)?(absent(?:e)?|present(?:e)?)\b/);
+      if (!m) {
+        addMessage('assistant', 'Exemple : « Marque l’agent [Nom Prénom] absent aujourd’hui » ou « Tous les agents sont présents ».');
+        return;
+      }
+      const wantedName = cleanIntentName(m[1].replace(/^(?:l\s+)?(?:agent|agents|enseignant|enseignante|personnel)\s+/i, ''));
+      const absent = /^absent/.test(m[2]);
+      const matches = matchMembersByName(agents, wantedName);
+      const confirmFor = async agent => {
+        const name = profileDisplayName(agent);
+        await showGenericConfirmation(
+          `Confirmer : marquer l’agent ${name} ${absent ? 'absent(e)' : 'présent(e)'} — ${dateFr} ?`,
+          async () => {
+            await saveAgentAttendance(profile, schoolId, date, agents, agent, absent, false);
+            addMessage('assistant', `✅ ${name} est maintenant marqué(e) ${absent ? 'absent(e)' : 'présent(e)'} pour l’appel des agents du ${dateFr}.`);
+          }
+        );
+      };
+      if (!matches.length) {
+        addMessage('assistant', `Aucun agent de votre école ne correspond à « ${wantedName} ».`);
+        return;
+      }
+      if (matches.length > 1) {
+        const choices = matches.slice(0, 12).map(agent => makeAction(profileDisplayName(agent), '', () => confirmFor(agent)));
+        addMessage('assistant', `Plusieurs agents correspondent à « ${wantedName} ». Choisissez :`, choices);
+        return;
+      }
+      await confirmFor(matches[0]);
+    } catch (error) {
+      addMessage('assistant', `❌ Impossible d’enregistrer la présence de l’agent : ${error?.message || error}`);
+    }
+  }
+
   async function handleAgentsAttendance(question) {
     const profile = (state && state.profile) || {};
     const schoolId = profile.school_id || profile.ecole_id || '';
@@ -1380,6 +1888,12 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       d.setDate(d.getDate() - 1);
       date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       wd = d.getDay();
+    }
+    const ownsCommand = /(?:marque[rz]?|marquer|met[sz]?|mettre|signale[rz]?|signaler|declare[rz]?|declarer)\s+(.+?)\s+(?:en\s+)?(absent(?:e)?|present(?:e)?)\b/.test(qNorm)
+      || (/\b(?:tous|toutes|tout le monde)\b/.test(qNorm) && /\bpresent/.test(qNorm) && !/\babsent/.test(qNorm));
+    if (ownsCommand) {
+      await handleAgentAttendanceCommand(qNorm, profile, schoolId, date);
+      return;
     }
     try {
       const [profilesRes, presencesRes] = await Promise.all([
@@ -2434,6 +2948,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     const wantsClassSyn = /synoptique.*classe/.test(q);
     const wantsFiche = /fiche\s+synthese|bilan\s+et\s+synthese|bilan\s+synthese/.test(q);
     const wantsCahier = /cahier/.test(q);
+    const wantsSaisieEleve = /saisie\s+par\s+eleve|saisie.*eleve|par\s+eleve/.test(q);
     const wantsRegistre = /registre|appel\b/.test(q) && !/absent|present|marque|marquer|met|mettre/.test(q);
     const wantsBulletin = /bulletin/.test(q);
     const wantsExamBilan = /bilan.*examen/.test(q);
@@ -2449,6 +2964,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }
 
     if (role === 'titulaire') {
+      if (wantsSaisieEleve) { await presentView('notes', 'Cahier de notes — Saisie par élève'); return true; }
       if (wantsFiche) { await presentView('synthese', 'Fiche Synthèse'); return true; }
       if (wantsClassSyn) { await presentView('class-synthese', 'Synoptique de la classe'); return true; }
       if (wantsSchoolSyn) { await presentView('school-synthese', "Synoptique de l'école"); return true; }
@@ -2646,6 +3162,10 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   async function processQuestion(rawText) {
     const q = normalizeText(rawText);
     if (!q) return;
+    if (gradeDictation) {
+      await handleDictationReply(rawText);
+      return;
+    }
     const role = getRoleKey();
 
     if (isDictationQuestion(q)) {
@@ -2675,7 +3195,8 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }
 
     // Présence des agents (Directeur).
-    if (/presence.*agents|agents.*(?:present|absent)|(?:present|absent).*agents|presence quotidienne|qui.*agents.*(?:present|absent)/.test(q)) {
+    if (/presence.*agents|agents.*(?:present|absent)|(?:present|absent).*agents|presence quotidienne|qui.*agents.*(?:present|absent)/.test(q)
+      || (role === 'directeur' && /(?:marque[rz]?|marquer|met[sz]?|mettre|signale[rz]?|signaler|declare[rz]?|declarer)\s+.+\b(?:absent(?:e)?|present(?:e)?)\b/.test(q))) {
       if (role === 'directeur') { await handleAgentsAttendance(rawText); return; }
       if (role === 'chef_personnel') {
         await presentView('agent-reports', 'Bilans mensuels des agents (par école)');
@@ -2698,6 +3219,9 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     // Actions Titulaire.
     if (role === 'titulaire') {
       const ctx = getActiveContext();
+      if (await handleAttendanceStatusQuery(q, ctx)) return;
+      if (await handleGradeDictationStart(q, rawText, ctx)) return;
+      if (await handleBatchGradeIntent(q, rawText, ctx)) return;
       if (await handleSubjectIntent(q, rawText, ctx)) return;
       if (await handleAttendanceIntent(q, rawText, ctx)) return;
       const intent = parseStudentIntent(q);
@@ -2773,6 +3297,22 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }
   }
 
+  function stopSilenceTimer() {
+    if (silenceTimer) {
+      window.clearTimeout(silenceTimer);
+      silenceTimer = null;
+    }
+  }
+
+  function armSilenceTimer() {
+    stopSilenceTimer();
+    silenceTimer = window.setTimeout(() => {
+      if (listening && recognition) {
+        try { recognition.stop(); } catch (error) { /* ignore */ }
+      }
+    }, 4000);
+  }
+
   function updateMicButton() {
     if (!micBtn) return;
     micBtn.textContent = listening ? '⏹️' : '🎤';
@@ -2808,8 +3348,10 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       listening = true;
       updateMicButton();
       input.placeholder = '🎤 Parlez maintenant…';
+      armSilenceTimer();
     };
     recognition.onresult = event => {
+      armSilenceTimer();
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
@@ -2821,6 +3363,8 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     };
     recognition.onerror = event => {
       listening = false;
+      stopSilenceTimer();
+      dictationAutoListen = false;
       updateMicButton();
       input.placeholder = 'Écrivez votre question…';
       const code = event && event.error;
@@ -2832,11 +3376,17 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     };
     recognition.onend = () => {
       listening = false;
+      stopSilenceTimer();
       updateMicButton();
       input.placeholder = 'Écrivez votre question…';
       const transcript = (finalTranscript || input.value || '').trim();
       input.value = '';
       if (transcript) handleUserText(transcript);
+      else if (gradeDictation) {
+        dictationAutoListen = false;
+        addMessage('assistant', '🔇 Je n’ai rien entendu. Dites la note, ou utilisez ⏭ Passer / ⏹ Terminer & Valider.');
+        promptDictationStudent();
+      }
     };
     try {
       recognition.start();
@@ -2862,7 +3412,12 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       if (voiceOutputEnabled) speakText('Lecture vocale activée.');
     });
   }
-  if (micBtn) micBtn.addEventListener('click', startListening);
+  if (micBtn) {
+    micBtn.addEventListener('click', () => {
+      if (gradeDictation) dictationAutoListen = true;
+      startListening();
+    });
+  }
 
   form.addEventListener('submit', event => {
     event.preventDefault();
