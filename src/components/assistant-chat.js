@@ -19,6 +19,7 @@ const ROOT_ID = 'bagreAssistantRoot';
 const STYLE_ID = 'bagreAssistantStyles';
 const POLLINATIONS_URL = 'https://text.pollinations.ai/';
 const WELCOME_TEXT = 'Bonjour ! Que voulez-vous savoir ou faire sur votre plateforme ?';
+const FALLBACK_AGENT_REPLY = "Je ne suis pas en mesure d'exécuter cette commande pour l'instant. Essayez de reformuler votre demande autrement.";
 const QUICK_CHIPS = [
   'Vérifier ce qui manque',
   'Comment dicter les notes ?',
@@ -88,6 +89,33 @@ const SYSTEM_PROMPT_BASE = [
   "Aide sur : la saisie des notes et la dictée vocale, les élèves, l'Abandon, les décisions de fin d'année (Redouble, Passe, Exclu), les bulletins, la fiche synthèse, le PAI, les synoptiques, les statistiques EDF/ESH, le personnel et la Mutuelle de la CEB.",
   "Ne demande jamais de données personnelles et ne donne pas d'instructions dangereuses."
 ].join(' ');
+const AGENT_SYSTEM_PROMPT = [
+  "Tu es l'agent d'exécution d'App Bagré (CEB de Bagré, Burkina Faso).",
+  "Réponds UNIQUEMENT avec un objet JSON strict, sans texte ni balise autour : {\"reply\": \"phrase courte en français\", \"action\": {\"type\": \"...\", ...paramètres}}.",
+  "Types d'action autorisés : navigate, update_grade, start_vertical_dictation, mark_attendance, update_student_status, manage_subject, update_synthese_notes, mutuelle_record, admin_user_access.",
+  "Utilise exclusivement les identifiants et noms présents dans le contexte autorisé fourni. N'invente aucune donnée.",
+  "Pour navigate : {\"type\":\"navigate\",\"view\":\"cle de vue\",\"label\":\"libelle\"}.",
+  "Pour update_grade : {\"type\":\"update_grade\",\"student\":\"nom ou rang\",\"subject\":\"matiere\",\"value\":note,\"trimestre\":1}.",
+  "Pour start_vertical_dictation : {\"type\":\"start_vertical_dictation\",\"subject\":\"matiere\",\"start\":1}.",
+  "Pour mark_attendance : {\"type\":\"mark_attendance\",\"student\":\"nom\",\"absent\":true,\"period\":\"MS\",\"date\":\"AAAA-MM-JJ\"} ou {\"all\":true}.",
+  "Pour update_student_status : {\"type\":\"update_student_status\",\"student\":\"nom\",\"status\":\"actif|abandon|redouble|passe|exclu\"}.",
+  "Pour manage_subject : {\"type\":\"manage_subject\",\"operation\":\"add|remove\",\"name\":\"matiere\",\"max\":10}.",
+  "Pour update_synthese_notes : {\"type\":\"update_synthese_notes\",\"field\":\"difficultes|suggestions\",\"value\":\"texte\",\"trimestre\":1}.",
+  "Pour mutuelle_record : {\"type\":\"mutuelle_record\",\"kind\":\"cotisation|don|mariage|bapteme|deces\",\"member\":\"nom\",\"amount\":montant}.",
+  "Pour admin_user_access : {\"type\":\"admin_user_access\",\"operation\":\"grant|block\",\"target\":\"nom du compte\"}.",
+  "Ne demande jamais de mot de passe, de code bancaire ni de donnée personnelle hors du contexte."
+].join(' ');
+const SUPPORTED_AGENT_ACTIONS = new Set([
+  'navigate',
+  'update_grade',
+  'start_vertical_dictation',
+  'mark_attendance',
+  'update_student_status',
+  'manage_subject',
+  'update_synthese_notes',
+  'mutuelle_record',
+  'admin_user_access'
+]);
 
 // Conversation conservée tant que le même utilisateur reste connecté.
 let persistedConversation = { owner: '', messages: [], llm: [] };
@@ -185,16 +213,29 @@ function dictationHelpText() {
   ].join('\n');
 }
 
-function offlineFallbackText(prefix = '') {
-  return [
-    prefix,
-    '📴 Je n’ai pas accès à l’aide en ligne pour l’instant.',
-    'Je peux quand même répondre aux commandes de votre espace :',
-    '• « Présente-moi … » pour ouvrir une vue (synoptique, fiche synthèse, registre, synthèse CEB, etc.) ;',
-    '• « Taux de réussite en [Matière] » ou « Combien d’élèves EDF / ESH ? » ;',
-    '• « Ouvre la mutuelle », « Combien a été collecté ? », « Est-ce que ma cotisation est à jour ? » ;',
-    '• les actions avec confirmation (matières, appel, Abandon, redoublement, cotisation, événement salué).'
-  ].filter(Boolean).join('\n');
+function offlineFallbackText() {
+  return FALLBACK_AGENT_REPLY;
+}
+
+function extractJsonObject(text) {
+  const raw = String(text || '').trim()
+    .replace(/^```(?:json)?/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  if (!raw) return null;
+  try {
+    const direct = JSON.parse(raw);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct;
+  } catch (error) { /* tenter l'extraction */ }
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(raw.slice(start, end + 1));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch (error) { /* JSON invalide */ }
+  }
+  return null;
 }
 
 function cleanIntentName(raw) {
@@ -595,15 +636,32 @@ function injectStyles() {
       padding: 6px 10px; font-size: 12px; font-weight: 700; color: #0f172a;
       cursor: pointer; white-space: nowrap;
     }
-    #${ROOT_ID} .bagre-assistant-form { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid #e2e8f0; background: #fff; }
+    #${ROOT_ID} .bagre-assistant-form {
+      display: flex; flex-direction: row; align-items: center; gap: 8px;
+      padding: 8px 10px; border-top: 1px solid #e2e8f0; background: #fff;
+    }
     #${ROOT_ID} .bagre-assistant-form input {
-      flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid #cbd5e1;
-      border-radius: 8px; font: 14px Arial, sans-serif;
+      flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid #cbd5e1;
+      border-radius: 22px; font: 14px Arial, sans-serif; outline: none;
     }
-    #${ROOT_ID} .bagre-assistant-form button {
-      padding: 8px 12px; border-radius: 8px; border: 0; background: #0f3d23;
-      color: #fff; font-weight: 800; cursor: pointer;
+    #${ROOT_ID} .bagre-assistant-form input:focus { border-color: #25D366; box-shadow: 0 0 0 2px rgba(37,211,102,.18); }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn {
+      width: 42px; height: 42px; min-width: 42px; padding: 0; border-radius: 50%; border: 0;
+      background: #25D366; color: #fff; display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
+      transition: background .15s ease, transform .1s ease;
     }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn:active { transform: scale(.95); }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn .wa-icon {
+      width: 22px; height: 22px; display: none; fill: #fff; pointer-events: none;
+    }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn.is-empty .wa-icon-mic { display: block; }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn:not(.is-empty) .wa-icon-send { display: block; }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn.is-listening {
+      background: #ef4444; animation: bagreMicPulse 1s infinite;
+    }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn.is-listening .wa-icon-mic { display: block; }
+    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mainbtn.is-listening .wa-icon-send { display: none; }
     #${ROOT_ID} .bagre-assistant-form button:disabled,
     #${ROOT_ID} .bagre-assistant-chips button:disabled { opacity: .55; cursor: wait; }
     #${ROOT_ID} .bagre-assistant-voice {
@@ -614,14 +672,6 @@ function injectStyles() {
     #${ROOT_ID} .bagre-assistant-voice-pick {
       border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 8px;
       height: 28px; padding: 0 7px; font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap;
-    }
-    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic {
-      padding: 8px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f1f5f9;
-      color: #0f3d23; font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer;
-      white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-user-select: none;
-    }
-    #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic.is-listening {
-      background: #fee2e2; border-color: #ef4444; animation: bagreMicPulse 1s infinite;
     }
     @keyframes bagreMicPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.45); } 50% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } }
     #${ROOT_ID} .bagre-assistant-speak {
@@ -763,9 +813,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         ${roleChips.map(chip => `<button type="button" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`).join('')}
       </div>
       <form class="bagre-assistant-form">
-        <button type="button" class="bagre-assistant-mic" aria-label="Maintenir pour parler" aria-pressed="false" title="Maintenir pour parler (relâcher pour envoyer) — ou toucher pour le mode mains libres">🎙️ Parler</button>
         <input type="text" placeholder="Écrivez votre question…" aria-label="Votre question" autocomplete="off">
-        <button type="submit">Envoyer</button>
+        <button type="button" class="bagre-assistant-mainbtn is-empty" aria-label="Maintenir pour parler" aria-pressed="false" title="Maintenir pour parler">
+          <svg class="wa-icon wa-icon-mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+          <svg class="wa-icon wa-icon-send" viewBox="0 0 24 24" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
       </form>
     </section>
   `;
@@ -776,12 +828,12 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   const messagesEl = root.querySelector('.bagre-assistant-messages');
   const form = root.querySelector('.bagre-assistant-form');
   const input = form.querySelector('input');
-  const sendBtn = form.querySelector('button[type="submit"]');
+  const micBtn = root.querySelector('.bagre-assistant-mainbtn');
+  const sendBtn = micBtn;
   const closeBtn = root.querySelector('.bagre-assistant-close');
   const clearBtn = root.querySelector('.bagre-assistant-clear');
   const voiceBtn = root.querySelector('.bagre-assistant-voice');
   const voicePickBtn = root.querySelector('.bagre-assistant-voice-pick');
-  const micBtn = root.querySelector('.bagre-assistant-mic');
 
   let messages = [];
   let llmHistory = [];
@@ -801,7 +853,6 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let handsFreeAbort = false;
   let resumeTimer = null;
   let speechToken = 0;
-  let holdTimer = null;
   let holdActive = false;
   let suppressMicClick = false;
   let selectedVoiceURI = '';
@@ -4262,26 +4313,324 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   /* ------------------------------------------------------------------ */
   /* Conversation libre (Pollinations.ai, multi-tours)                   */
   /* ------------------------------------------------------------------ */
+  /* ------------------------------------------------------------------ */
+  /* Agent structuré Pollinations (sans clé) + contexte autorisé          */
+  /* ------------------------------------------------------------------ */
+  async function buildAgentScopeContext() {
+    const role = getRoleKey();
+    const profile = (state && (state.realProfile || state.profile)) || {};
+    const ctx = getActiveContext();
+    const term = currentTrimesterFromQuestion('');
+    const scope = {
+      role,
+      ecole_nom: profile.ecole_nom || profile.school_name || profile.schoolName || profile.structure || '',
+      classe: profile.classe_nom || profile.classe_tenue || profile.classe || '',
+      trimestre: term,
+      date_du_jour: todayFR(),
+      students: [],
+      matieres: [],
+      notes: [],
+      absences: [],
+      pai: null,
+      examens_blancs: [],
+      mutuelle: null,
+      admin: null
+    };
+
+    // Données de classe : uniquement l'espace Titulaire réellement actif.
+    if (ctx && typeof ctx.getSnapshot === 'function') {
+      try {
+        const snap = await ctx.getSnapshot();
+        if (snap && snap.ready) {
+          scope.classe = snap.className || scope.classe;
+          scope.trimestre = Number(snap.term) || term;
+          const ranked = computeTermRanking(snap, snap.notes || [], scope.trimestre);
+          const rankById = new Map(ranked.map(row => [String(row.id), row]));
+          scope.students = (snap.students || []).slice(0, 200).map((student, index) => {
+            const row = rankById.get(String(student.id));
+            return {
+              position: index + 1,
+              id: String(student.id),
+              name: student.name || '',
+              average: row ? row.average : null,
+              rank: row ? row.rankLabel : null,
+              status: student.status || 'Actif',
+              proposition: student.proposition || student.decision || ''
+            };
+          });
+          scope.matieres = (snap.subjects || []).map(subject => {
+            const values = (snap.notes || [])
+              .filter(note => String(note.subjectId) === String(subject.id)
+                && Number(note.term) === Number(scope.trimestre))
+              .map(note => parseNoteValue(note.value))
+              .filter(value => value != null);
+            const max = Number(subject.max) || 10;
+            const passed = values.filter(value => value >= max / 2).length;
+            return {
+              id: String(subject.id),
+              name: subject.name || '',
+              max,
+              notes_count: values.length,
+              pass_rate: values.length ? formatPercent(passed, values.length) : '—'
+            };
+          });
+          scope.notes = (snap.notes || []).slice(0, 400).map(note => ({
+            studentId: String(note.studentId),
+            subjectId: String(note.subjectId),
+            value: note.value,
+            term: note.term
+          }));
+          scope.pai = snap.pai || null;
+
+          // Absences du jour (lecture seule).
+          try {
+            const { data, error } = await supabase
+              .from('presences').select('eleve_id,demi_journee,statut')
+              .eq('classe_id', snap.classId).eq('date_jour', todayISO());
+            if (!error) {
+              const nameById = new Map((snap.students || []).map(student => [String(student.id), student.name]));
+              scope.absences = (data || []).filter(row => String(row.statut) === 'A').map(row => ({
+                name: nameById.get(String(row.eleve_id)) || String(row.eleve_id),
+                period: row.demi_journee || 'M'
+              }));
+            }
+          } catch (error) { /* absences facultatives */ }
+        }
+      } catch (error) { /* snapshot indisponible */ }
+    }
+
+    // Examens blancs (lecture bornée).
+    try {
+      const { data, error } = await supabase
+        .from('exam_blancs').select('*').order('created_at', { ascending: false }).limit(20);
+      if (!error) {
+        scope.examens_blancs = (data || []).map(exam => ({
+          id: exam.id,
+          class_id: exam.class_id || exam.classe_id || null,
+          school_id: exam.school_id || exam.ecole_id || null,
+          numero: exam.numero != null ? exam.numero : (exam.number != null ? exam.number : exam.exam_number || null)
+        }));
+      }
+    } catch (error) { /* table facultative */ }
+
+    // Mutuelle : résumé autorisé selon le rôle.
+    try {
+      const mstate = await loadMutuelleState();
+      scope.mutuelle = { resume: buildMutuelleSummary(mstate) };
+    } catch (error) { /* mutuelle indisponible */ }
+
+    // Statistiques Administration (rôle autorisé uniquement).
+    if (role === 'super_admin') {
+      try {
+        const [profiles, notes] = await Promise.all([
+          fetchAdminProfiles(),
+          loadAdminNotesSummary(scope.trimestre)
+        ]);
+        scope.admin = {
+          comptes_total: profiles.length,
+          comptes_actifs: profiles.filter(item => item.est_actif === true).length,
+          comptes_en_attente: profiles.filter(item => isPendingAccount(item)).length,
+          notes_saisies: notes.totalNotes,
+          ecoles_sans_notes: notes.withoutNotes.map(item => item.name)
+        };
+      } catch (error) { /* statistiques facultatives */ }
+    }
+
+    return scope;
+  }
+
+  async function executeAgentAction(type, action) {
+    const params = action && typeof action === 'object' ? action : {};
+    const role = getRoleKey();
+    const ctx = getActiveContext();
+    const snap = ctx && typeof ctx.getSnapshot === 'function'
+      ? await ctx.getSnapshot().catch(() => null)
+      : null;
+
+    const findStudent = () => {
+      const ref = String(params.student || params.eleve || params.student_id || params.name || '').trim();
+      if (!snap || !snap.ready || !ref) return null;
+      return resolveStudentQuery(snap.students, ref).student;
+    };
+    const findSubject = () => {
+      const ref = String(params.subject || params.matiere || params.subject_name || '').trim();
+      if (!snap || !snap.ready || !ref || !(snap.subjects || []).length) return null;
+      return findSubjectByQuery(snap.subjects, ref)
+        || snap.subjects.find(item => normalizeText(item.name) === normalizeText(ref))
+        || null;
+    };
+
+    if (type === 'navigate') {
+      const view = String(params.view || params.vue || params.cible || '').trim();
+      if (!view) throw new Error('Vue non précisée.');
+      const label = String(params.label || view);
+      const opened = await openRoleView(view);
+      addMessage('assistant', opened
+        ? `✅ J’ai ouvert « ${label} ».`
+        : `La vue « ${label} » n’est pas disponible dans cet espace.`);
+      return;
+    }
+
+    if (type === 'update_grade') {
+      if (!ctx || !snap || !snap.ready || typeof ctx.saveNotes !== 'function') throw new Error('Cahier de notes indisponible.');
+      const student = findStudent();
+      const subject = findSubject();
+      if (!student) throw new Error('Élève introuvable dans la classe active.');
+      if (!subject) throw new Error('Matière introuvable dans la classe active.');
+      const note = parseNoteValue(params.value != null ? params.value : (params.grade != null ? params.grade : params.note));
+      if (note == null) throw new Error('Note invalide.');
+      if (params.trimestre != null && Number(params.trimestre) !== Number(snap.term)) {
+        throw new Error(`Le trimestre actif est ${snap.term}.`);
+      }
+      await ctx.saveNotes([{
+        eleveId: student.id,
+        matiereId: subject.id,
+        note,
+        bareme: Number(subject.max) || 10,
+        subjectName: subject.name
+      }]);
+      addMessage('assistant', `✅ Note ${formatRate(note)}/${formatRate(subject.max || 10)} enregistrée pour ${student.name} en ${subject.name} (T${snap.term}).`);
+      return;
+    }
+
+    if (type === 'start_vertical_dictation') {
+      if (role !== 'titulaire' || !ctx || !snap || !snap.ready) throw new Error('Dictée vocale disponible uniquement dans le cahier de notes du titulaire.');
+      const subject = findSubject();
+      const ref = subject ? subject.name : String(params.subject || params.matiere || '');
+      const start = Math.max(1, parseInt(params.start || params.position || 1, 10) || 1);
+      const raw = `dicter les notes en ${ref} a partir de l eleve ${start}`;
+      const started = await handleGradeDictationStart(normalizeText(raw), raw, ctx);
+      if (!started) throw new Error('Impossible de démarrer la dictée verticale.');
+      return;
+    }
+
+    if (type === 'mark_attendance') {
+      if (!ctx || !snap || !snap.ready || typeof ctx.markAttendance !== 'function') throw new Error('Registre d’appel indisponible.');
+      const all = params.all === true || params.tous === true;
+      const student = all ? null : findStudent();
+      if (!all && !student) throw new Error('Élève introuvable dans la classe active.');
+      const statusText = normalizeText(params.status || params.presence || '');
+      const absent = params.absent === true
+        || statusText.includes('absent')
+        || (!statusText && params.present !== true);
+      const periodRaw = String(params.period || params.periode || 'MS').toUpperCase();
+      const period = periodRaw.startsWith('S') ? 'S' : periodRaw.startsWith('M') ? 'M' : 'MS';
+      const result = await ctx.markAttendance({
+        studentId: student ? student.id : undefined,
+        all,
+        absent,
+        period,
+        date: String(params.date || todayISO())
+      });
+      const who = all ? 'toute la classe' : student.name;
+      addMessage('assistant', `✅ Appel du ${result && result.date ? result.date : todayFR()} : ${absent ? 'absence' : 'présence'} marquée pour ${who} (${result && result.periodLabel ? result.periodLabel : period}).`);
+      return;
+    }
+
+    if (type === 'update_student_status') {
+      if (!ctx || !snap || !snap.ready) throw new Error('Liste des élèves indisponible.');
+      const student = findStudent();
+      if (!student) throw new Error('Élève introuvable dans la classe active.');
+      const statusText = normalizeText(params.status || params.decision || '');
+      if (/redouble|passe|exclu/.test(statusText) && typeof ctx.setStudentDecision === 'function') {
+        const decision = /redouble/.test(statusText) ? 'Redouble'
+          : /exclu/.test(statusText) ? 'Exclu' : 'Passe';
+        await ctx.setStudentDecision(student.id, decision);
+        addMessage('assistant', `✅ Décision « ${decision} » enregistrée pour ${student.name}.`);
+        return;
+      }
+      if (typeof ctx.setStudentStatus !== 'function') throw new Error('Changement de statut indisponible.');
+      const active = params.active === true || /actif|inscrit|poursuivre/.test(statusText);
+      await ctx.setStudentStatus(student.id, active);
+      addMessage('assistant', `✅ ${student.name} est maintenant ${active ? 'Actif' : 'en Abandon'}.`);
+      return;
+    }
+
+    if (type === 'manage_subject') {
+      if (!ctx || !snap || !snap.ready) throw new Error('Matières indisponibles.');
+      const operation = normalizeText(params.operation || params.action || 'add');
+      const name = String(params.name || params.subject || params.matiere || '').trim();
+      if (!name) throw new Error('Nom de matière manquant.');
+      if (/remove|delete|supprim|retir/.test(operation)) {
+        if (typeof ctx.removeSubject !== 'function') throw new Error('Suppression de matière indisponible.');
+        const result = await ctx.removeSubject(name);
+        addMessage('assistant', `✅ Matière « ${(result && result.name) || name} » retirée de la classe.`);
+      } else {
+        if (typeof ctx.addSubject !== 'function') throw new Error('Ajout de matière indisponible.');
+        const max = Number(params.max || params.bareme) || 10;
+        const result = await ctx.addSubject(name, max);
+        addMessage('assistant', `✅ Matière « ${(result && result.name) || name} » ajoutée (barème sur ${(result && result.max) || max}).`);
+      }
+      return;
+    }
+
+    if (type === 'update_synthese_notes') {
+      if (!ctx || !snap || !snap.ready) throw new Error('Fiche Synthèse indisponible.');
+      const field = normalizeText(params.field || params.champ || 'difficultes').includes('suggest') ? 'suggestions' : 'difficultes';
+      const value = String(params.value || params.texte || '').trim();
+      if (!value) throw new Error('Texte à enregistrer manquant.');
+      const term = Number(params.trimestre) || Number(snap.term);
+      await persistFicheSynthese(snap, term, { [field]: value });
+      addMessage('assistant', `✅ ${field === 'difficultes' ? 'Difficultés' : 'Suggestions'} enregistré${field === 'difficultes' ? 'es' : ''} sur la fiche synthèse (T${term}).`);
+      return;
+    }
+
+    if (type === 'mutuelle_record') {
+      const member = String(params.member || params.membre || params.name || '').trim();
+      const amount = Number(String(params.amount || params.montant || '').replace(/\s/g, '').replace(',', '.'));
+      if (!member || !Number.isFinite(amount) || amount <= 0) throw new Error('Membre ou montant invalide.');
+      const kind = normalizeText(params.kind || params.type_operation || 'cotisation');
+      const raw = /mariage/.test(kind) ? `mutuelle : salue un mariage de ${amount} FCFA pour ${member}`
+        : /bapt/.test(kind) ? `mutuelle : salue un bapteme de ${amount} FCFA pour ${member}`
+          : /deces/.test(kind) ? `mutuelle : salue un deces de ${amount} FCFA pour ${member}`
+            : /don/.test(kind) ? `mutuelle : enregistre un don de ${amount} FCFA pour ${member}`
+              : `mutuelle : encaisse ${amount} FCFA pour ${member}`;
+      const handled = await handleMutuelle(normalizeText(raw), raw);
+      if (!handled) throw new Error('Enregistrement mutuelle refusé.');
+      return;
+    }
+
+    if (type === 'admin_user_access') {
+      if (role !== 'super_admin') throw new Error('Action réservée à l’Administrateur principal.');
+      const target = String(params.target || params.member || params.user || params.name || '').trim();
+      if (!target) throw new Error('Compte non précisé.');
+      const operation = normalizeText(params.operation || params.action || 'grant');
+      const grant = params.grant === true || /autoris|activer|debloquer|accorder|donner/.test(operation);
+      const profiles = await fetchAdminProfiles();
+      const raw = grant ? `autorise l acces a ${target}` : `bloque le compte de ${target}`;
+      await handleAdminAccountIntent(normalizeText(raw), profiles, grant ? 'grant' : 'block');
+      return;
+    }
+
+    throw new Error('Action non reconnue.');
+  }
+
   async function generalAnswer(question) {
-    const roleLabel = getRoleLabel();
     const screen = (document.querySelector('.role-nav .nav-item.active')?.textContent || '')
       .replace(/^[^\p{L}\p{N}]+/u, '').trim()
       || (document.getElementById('pageTitle')?.textContent || '').trim()
       || 'Écran principal';
     llmHistory.push({ role: 'user', content: String(question || '') });
-    const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
-    if (!online) {
+    const finishWithFallback = () => {
       const fallback = offlineFallbackText();
+      llmHistory.pop();
       llmHistory.push({ role: 'assistant', content: fallback });
       persistConversation();
       addMessage('assistant', fallback);
+    };
+
+    const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (!online) {
+      finishWithFallback();
       return;
     }
+
+    let agent = null;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? window.setTimeout(() => controller.abort(), 20000) : null;
     try {
-      const systemPrompt = `${SYSTEM_PROMPT_BASE} L'utilisateur est connecté avec le rôle « ${roleLabel} ». Écran actif : « ${screen} ».`;
-      const history = llmHistory.slice(-8);
+      const scope = await buildAgentScopeContext();
+      const systemPrompt = `${AGENT_SYSTEM_PROMPT} Contexte autorisé (JSON) : ${JSON.stringify(scope)}. Écran actif : « ${screen} ».`;
       const response = await fetch(POLLINATIONS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4291,25 +4640,36 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
           referrer: 'app-bagre',
           messages: [
             { role: 'system', content: systemPrompt },
-            ...history
+            { role: 'user', content: String(question || '') }
           ]
         })
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const text = String(await response.text() || '').trim();
       if (!text) throw new Error('Réponse vide');
-      const clipped = text.slice(0, 1200);
-      llmHistory.push({ role: 'assistant', content: clipped });
-      persistConversation();
-      addMessage('assistant', clipped);
+      agent = extractJsonObject(text);
     } catch (error) {
-      const fallback = offlineFallbackText('⚠️ L’aide en ligne ne répond pas pour le moment.');
-      llmHistory.pop();
-      llmHistory.push({ role: 'assistant', content: fallback });
-      persistConversation();
-      addMessage('assistant', fallback);
+      // Réseau indisponible ou réponse inexploitable : repli exact.
     } finally {
       if (timer) window.clearTimeout(timer);
+    }
+
+    const action = agent && agent.action && typeof agent.action === 'object' ? agent.action : null;
+    const type = action ? String(action.type || '').trim().toLowerCase() : '';
+    if (!SUPPORTED_AGENT_ACTIONS.has(type)) {
+      finishWithFallback();
+      return;
+    }
+
+    const reply = String((agent && agent.reply) || '').trim().slice(0, 600)
+      || '✅ Commande comprise.';
+    llmHistory.push({ role: 'assistant', content: reply });
+    persistConversation();
+    addMessage('assistant', reply);
+    try {
+      await executeAgentAction(type, action);
+    } catch (error) {
+      addMessage('assistant', `❌ ${error?.message || error}`);
     }
   }
 
@@ -4436,12 +4796,20 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   /* Voix : lecture des réponses (🔊) et dictée du message (🎤)          */
   /* ------------------------------------------------------------------ */
   function cleanForSpeech(text) {
-    return String(text || '')
-      .replace(/[\u{1F000}-\u{1FAFF}\u{2190}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{20E3}]/gu, ' ')
-      .replace(/\*\*|__|`|^#{1,6}\s*/gm, ' ')
-      .replace(/^\s*[•\-*]\s*/gm, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    let s = String(text || '');
+    // Retire le balisage Markdown et les puces / tirets décoratifs.
+    s = s.replace(/\*\*|__|`|^#{1,6}\s*/gm, ' ');
+    s = s.replace(/^\s*[•\-*]\s*/gm, ' ');
+    s = s.replace(/[•·●▪▫–—―\-|_#*~\[\]{}<>]/g, ' ');
+    // Emojis et symboles décoratifs.
+    s = s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{25FF}\u{FE0F}\u{200D}\u{20E3}]/gu, ' ');
+    // Les ratios 38/40 deviennent « 38 sur 40 ».
+    s = s.replace(/(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)/g, '$1 sur $2');
+    // Le pourcentage se lit « pour cent ».
+    s = s.replace(/%/g, ' pour cent ');
+    // Ne garde que les lettres, chiffres et ponctuation utile de phrase.
+    s = s.replace(/[^\p{L}\p{N}\s'’,.]/gu, ' ');
+    return s.replace(/\s+/g, ' ').trim();
   }
 
   function getUserGender() {
@@ -4620,14 +4988,16 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
 
   function updateMicButton() {
     if (!micBtn) return;
-    const active = handsFree || listening;
-    micBtn.textContent = active ? '⏹ Stop' : '🎙️ Parler';
+    const active = handsFree || listening || holdActive;
+    const hasText = !!(input && input.value.trim());
+    const micMode = !hasText || active;
+    micBtn.classList.toggle('is-empty', micMode);
     micBtn.classList.toggle('is-listening', active);
     micBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    micBtn.setAttribute('aria-label', active ? 'Arrêter la conversation vocale' : 'Maintenir pour parler');
-    micBtn.title = active
-      ? 'Arrêter la conversation vocale'
-      : 'Maintenir pour parler (relâcher pour envoyer) — ou toucher pour le mode mains libres';
+    micBtn.setAttribute('aria-label', hasText && !active ? 'Envoyer le message' : (active ? 'Arrêter la dictée' : 'Maintenir pour parler'));
+    micBtn.title = hasText && !active
+      ? 'Envoyer le message'
+      : (active ? 'Relâchez pour envoyer' : 'Maintenir pour parler');
   }
 
   function startListening() {
@@ -4671,9 +5041,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         else interim += transcript;
       }
       input.value = `${finalTranscript}${interim}`.trim();
+      updateMicButton();
     };
     recognition.onerror = event => {
       listening = false;
+      holdActive = false;
       stopSilenceTimer();
       dictationAutoListen = false;
       updateMicButton();
@@ -4689,13 +5061,14 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     };
     recognition.onend = () => {
       listening = false;
+      holdActive = false;
       stopSilenceTimer();
       const wasAborted = handsFreeAbort;
       handsFreeAbort = false;
-      updateMicButton();
       input.placeholder = 'Écrivez votre question…';
       const transcript = wasAborted ? '' : (finalTranscript || input.value || '').trim();
       if (!wasAborted) input.value = '';
+      updateMicButton();
       if (transcript) {
         handleUserText(transcript);
       } else if (gradeDictation) {
@@ -4738,39 +5111,55 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     voicePickBtn.addEventListener('click', cycleVoice);
   }
   if (micBtn) {
-    const cancelHoldTimer = () => {
-      if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
+    const sendCurrentInput = () => {
+      const value = input ? input.value.trim() : '';
+      if (!value || busy) return false;
+      input.value = '';
+      updateMicButton();
+      handleUserText(value);
+      return true;
     };
-    const finishHold = () => {
-      cancelHoldTimer();
-      if (!holdActive) return;
-      holdActive = false;
+    const startHold = event => {
+      if (busy || gradeDictation || listening) return;
+      if (input && input.value.trim()) return;
+      if (event && event.button != null && event.button !== 0) return;
+      if (event && event.cancelable) event.preventDefault();
+      holdActive = true;
       suppressMicClick = true;
+      setVoiceEnabled(true);
+      updateMicButton();
+      startListening();
+    };
+    const finishHold = event => {
+      if (!holdActive) return;
+      if (event && event.cancelable) event.preventDefault();
+      holdActive = false;
       if (listening && recognition) {
         try { recognition.stop(); } catch (error) { /* ignore */ }
       }
       window.setTimeout(() => { suppressMicClick = false; }, 450);
+      updateMicButton();
     };
-    micBtn.addEventListener('pointerdown', event => {
-      if (busy || gradeDictation || handsFree || listening) return;
-      if (event.button != null && event.button !== 0) return;
-      try { micBtn.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
-      cancelHoldTimer();
-      holdTimer = window.setTimeout(() => {
-        holdTimer = null;
-        if (busy || gradeDictation || handsFree || listening) return;
-        holdActive = true;
-        setVoiceEnabled(true);
-        startListening();
-      }, 320);
-    });
+    micBtn.addEventListener('pointerdown', startHold);
     micBtn.addEventListener('pointerup', finishHold);
     micBtn.addEventListener('pointercancel', finishHold);
-    micBtn.addEventListener('mouseleave', () => { if (holdTimer) cancelHoldTimer(); });
+    if (!window.PointerEvent) {
+      micBtn.addEventListener('touchstart', startHold, { passive: false });
+      micBtn.addEventListener('touchend', finishHold, { passive: false });
+      micBtn.addEventListener('touchcancel', finishHold, { passive: false });
+      micBtn.addEventListener('mousedown', startHold);
+      micBtn.addEventListener('mouseup', finishHold);
+    }
+    micBtn.addEventListener('mouseleave', event => { if (holdActive) finishHold(event); });
     micBtn.addEventListener('contextmenu', event => event.preventDefault());
-    micBtn.addEventListener('click', () => {
+    micBtn.addEventListener('click', event => {
+      event.preventDefault();
       if (suppressMicClick) { suppressMicClick = false; return; }
-      cancelHoldTimer();
+      if (busy) return;
+      if (input && input.value.trim() && !listening) {
+        sendCurrentInput();
+        return;
+      }
       if (gradeDictation) {
         if (listening && recognition) {
           dictationAutoListen = false;
@@ -4781,22 +5170,31 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         }
         return;
       }
-      if (handsFree) {
-        stopHandsFree();
-        return;
-      }
-      handsFree = true;
-      setVoiceEnabled(true);
+      if (input && input.value.trim()) sendCurrentInput();
+    });
+  }
+
+  if (input) {
+    input.addEventListener('input', updateMicButton);
+    input.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (busy) return;
+      const value = input.value.trim();
+      if (!value) return;
+      input.value = '';
       updateMicButton();
-      startListening();
+      handleUserText(value);
     });
   }
 
   form.addEventListener('submit', event => {
     event.preventDefault();
+    if (busy) return;
     const value = input.value.trim();
     if (!value) return;
     input.value = '';
+    updateMicButton();
     handleUserText(value);
   });
 
