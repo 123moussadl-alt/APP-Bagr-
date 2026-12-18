@@ -90,12 +90,8 @@ const SYSTEM_PROMPT_BASE = [
   "Ne demande jamais de données personnelles et ne donne pas d'instructions dangereuses."
 ].join(' ');
 const AGENT_SYSTEM_PROMPT = [
-  SYSTEM_PROMPT_BASE,
   "Tu es l'agent d'exécution d'App Bagré (CEB de Bagré, Burkina Faso).",
-  "Réponds UNIQUEMENT avec un objet JSON strict, sans texte ni balise autour : {\"reply\": \"phrase courte en français\", \"action\": null} ou {\"reply\": \"...\", \"action\": {\"type\": \"...\", ...paramètres}}.",
-  "RÈGLE D'OR : réponds TOUJOURS directement aux questions factuelles ou de recherche (qui, quoi, quel, combien, nom, rang, moyenne, liste) en une seule phrase courte, avec \"action\": null. Ne navigationne JAMAIS pour ce type de question.",
-  "Exemple : si on te demande « le nom du 8e élève sur ma liste », réponds exactement {\"reply\": \"Le 8e élève de votre liste est [NOM Prénom].\", \"action\": null} en remplaçant par le nom réel de la liste numérotée fournie.",
-  "N'utilise \"action\" QUE si l'utilisateur demande explicitement d'ouvrir/afficher/présenter une page (mots : ouvre, ouvrir, affiche, montre, présente-moi, va sur) ou de modifier une donnée (notes, appel, statut, matières, Mutuelle, Admin).",
+  "Réponds UNIQUEMENT avec un objet JSON strict, sans texte ni balise autour : {\"reply\": \"phrase courte en français\", \"action\": {\"type\": \"...\", ...paramètres}}.",
   "Types d'action autorisés : navigate, update_grade, start_vertical_dictation, mark_attendance, update_student_status, manage_subject, update_synthese_notes, mutuelle_record, admin_user_access.",
   "Utilise exclusivement les identifiants et noms présents dans le contexte autorisé fourni. N'invente aucune donnée.",
   "Pour navigate : {\"type\":\"navigate\",\"view\":\"cle de vue\",\"label\":\"libelle\"}.",
@@ -142,6 +138,10 @@ function normalizeText(value) {
     .replace(/[.,!?;:]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function normalizeKey(value) {
+  return normalizeText(value).replace(/[^a-z0-9]/g, '');
 }
 
 function isAbandonStatus(status) {
@@ -368,6 +368,9 @@ function wantsOmittedGradesQuery(q) {
   if (/(?:eleves?|etudiants?).*(?:n a pas de note|pas de note|sans note|note manquante|notes manquantes|oublie)/.test(q)) return true;
   if (/notes?\s+(?:oubliee?s?|manquantes?|non saisies?|absentes?)/.test(q)) return true;
   if (/(?:y a t il|est ce qu il y a|il y a).*(?:note oubliee|eleve sans note|eleve qui n a pas de note)/.test(q)) return true;
+  // « Combien d'élèves ne sont pas notés ? » / « Nombre d'élèves non notés ».
+  if (/(?:combien|nombre|nb)\s+(?:d\s+)?eleves?[^?]*?(?:non notes?|pas notes?|sans note)/.test(q)) return true;
+  if (/eleves?\s+(?:non notes?|pas notes?|sans note)/.test(q)) return true;
   return false;
 }
 
@@ -860,7 +863,6 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let holdActive = false;
   let suppressMicClick = false;
   let selectedVoiceURI = '';
-  let cachedFrenchVoices = [];
   try { selectedVoiceURI = localStorage.getItem('educ_ceb_assistant_voice_uri') || ''; } catch (error) { /* ignore */ }
   const SpeechCtor = typeof window !== 'undefined'
     ? (window.SpeechRecognition || window.webkitSpeechRecognition || null)
@@ -957,13 +959,111 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   /* ------------------------------------------------------------------ */
   /* Navigation et sélection dans la vue active                          */
   /* ------------------------------------------------------------------ */
+  // Les libellés parlés ne correspondent pas toujours au `data-view` exact.
+  // On essaie d'abord l'API du Titulaire (qui met à jour `activeView`), puis
+  // la navigation réelle du rôle, avec un jeu d'alias déterministe.
+  const ROLE_VIEW_ALIASES = {
+    synthese: ['synthese', 'fiche-synthese', 'fiches', 'bilan-synthese', 'bilan-et-synthese'],
+    'fiche-synthese': ['synthese', 'fiche-synthese', 'fiches', 'bilan-synthese'],
+    fiches: ['synthese', 'fiche-synthese'],
+    'bilan-synthese': ['synthese', 'fiche-synthese', 'fiches'],
+    notes: ['notes', 'cahier', 'cahier-classe', 'cahier-classé', 'cahier-de-notes', 'saisie-par-eleve', 'notes-eleve'],
+    cahier: ['notes', 'cahier-classe', 'cahier-classé', 'cahier-de-notes'],
+    'cahier-classe': ['notes', 'cahier', 'cahier-classé'],
+    'cahier-classé': ['notes', 'cahier', 'cahier-classe'],
+    'saisie-par-eleve': ['notes', 'notes-eleve'],
+    registre: ['registre', 'registres'],
+    'registre-appel': ['registre', 'registres'],
+    bulletins: ['bulletins', 'bulletins-annuels'],
+    'bulletin-annuel': ['bulletins-annuels', 'bulletins'],
+    'class-synthese': ['class-synthese', 'synthese', 'synoptique'],
+    'school-synthese': ['school-synthese', 'synoptique', 'ecole'],
+    synoptique: ['school-synthese', 'class-synthese', 'synoptique', 'ceb-synthese'],
+    'ceb-synthese': ['ceb-synthese', 'synoptique'],
+    'examens-blancs': ['examens-blancs', 'examblanc', 'examens'],
+    examblanc: ['examblanc', 'examens-blancs'],
+    'bilan-examens-blancs': ['bilan-examens-blancs', 'examens-blancs'],
+    examens: ['examens-blancs', 'examblanc'],
+    mutuelle: ['mutuelle', 'mutuelle-ceb'],
+    cartes: ['cartes', 'cartes-cm2', 'carte-scolaire'],
+    'cartes-cm2': ['cartes', 'cartes-cm2', 'carte-scolaire'],
+    proposition: ['proposition', 'fin-annee'],
+    'fin-annee': ['fin-annee', 'proposition']
+  };
+
+  function viewCandidates(view) {
+    const raw = String(view || '').trim();
+    const key = normalizeKey(raw);
+    const list = [];
+    const push = value => { if (value && !list.includes(value)) list.push(value); };
+    push(raw);
+    (ROLE_VIEW_ALIASES[key] || []).forEach(push);
+    Object.entries(ROLE_VIEW_ALIASES).forEach(([alias, targets]) => {
+      if (targets.some(target => normalizeKey(target) === key || normalizeKey(target) === normalizeKey(raw))) push(alias);
+    });
+    return list;
+  }
+
   async function openRoleView(view) {
-    const nav = document.querySelector(`.role-nav .nav-item[data-view="${view}"]`)
-      || document.querySelector(`.role-nav [data-view="${view}"]`);
-    if (!nav || nav.disabled) return false;
-    nav.click();
+    const candidates = viewCandidates(view);
+    const ctx = getActiveContext();
+    if (ctx && typeof ctx.openView === 'function') {
+      for (const candidate of candidates) {
+        try {
+          if (await ctx.openView(candidate)) return true;
+        } catch (error) { /* vue non disponible dans ce rôle */ }
+      }
+    }
+    const navNodes = Array.from(document.querySelectorAll('.role-nav [data-view]'));
+    const allNodes = navNodes.length ? navNodes : Array.from(document.querySelectorAll('[data-view]'));
+    for (const candidate of candidates) {
+      const node = allNodes.find(item => String(item.dataset.view || '') === candidate
+        || normalizeKey(item.dataset.view) === normalizeKey(candidate));
+      if (!node || node.disabled) continue;
+      node.click();
+      await wait(500);
+      return true;
+    }
+    const wanted = candidates.map(normalizeKey).filter(Boolean);
+    const fallback = allNodes.find(item => {
+      const key = normalizeKey(item.dataset.view);
+      const label = normalizeKey(item.textContent);
+      return wanted.some(value => key.includes(value) || value.includes(key) || label.includes(value));
+    });
+    if (!fallback || fallback.disabled) return false;
+    fallback.click();
     await wait(500);
     return true;
+  }
+
+  async function openNotesAndActivate(action, label, selector) {
+    const opened = await openRoleView('notes');
+    if (!opened) {
+      addMessage('assistant', `La vue « ${label} » n’est pas disponible dans cet espace.`);
+      return true;
+    }
+    const button = await waitFor(() => document.querySelector(selector), 4000);
+    if (button && !button.disabled) {
+      button.click();
+      await wait(400);
+      addMessage('assistant', `✅ J’ai ouvert « ${label} » dans le cahier de notes.`);
+    } else {
+      addMessage('assistant', `✅ J’ai ouvert le cahier de notes ; « ${label} » n’est pas disponible ici.`);
+    }
+    return true;
+  }
+
+  async function focusBulletinStudent(name) {
+    const wanted = normalizeText(name);
+    if (!wanted) return;
+    await wait(500);
+    const candidates = Array.from(document.querySelectorAll('.bulletin-sheet, [data-student-row], tr'));
+    const target = candidates.find(node => normalizeText(node.textContent).includes(wanted));
+    if (!target) return;
+    try { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (error) { /* ignore */ }
+    const previous = target.style.outline;
+    target.style.outline = '3px solid #25D366';
+    window.setTimeout(() => { target.style.outline = previous; }, 4000);
   }
 
   function selectByText(select, query) {
@@ -2857,9 +2957,19 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
       return true;
     }
-    const subjects = snap.subjects || [];
-    if (!subjects.length) {
+    const allSubjects = snap.subjects || [];
+    if (!allSubjects.length) {
       addMessage('assistant', `Aucune matière enregistrée dans ${snap.className}.`);
+      return true;
+    }
+    // On ne contrôle que les matières déjà évaluées dans la classe : une
+    // matière sans aucune note n'est pas une omission.
+    const notes = snap.notes || [];
+    const evaluated = note => note && note.value != null && String(note.value).trim() !== '';
+    const subjects = allSubjects.filter(subject => notes.some(note =>
+      String(note.subjectId) === String(subject.id) && evaluated(note)));
+    if (!subjects.length) {
+      addMessage('assistant', `Aucune note saisie dans ${snap.className} pour le trimestre ${snap.term} : aucune matière évaluée à contrôler.`);
       return true;
     }
     const active = (snap.students || []).filter(student => !isAbandonStatus(student.status));
@@ -3774,14 +3884,14 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       }
       const lines = [`⏳ Comptes en attente d’autorisation : ${pending.length}`];
       pending.slice(0, 30).forEach(profile => {
-        lines.push(`• ${profileDisplayName(profile)} — ${adminRoleName(profile)}${profile.identifiant ? ` (${profile.identifiant})` : ''}`);
+        lines.push(`• ${profileDisplayName(profile)} — ${adminRoleName(profile)}${profileSchoolLabel(profile) ? ` — ${profileSchoolLabel(profile)}` : ''}${profile.identifiant ? ` (${profile.identifiant})` : ''}`);
       });
       if (pending.length > 30) lines.push(`… et ${pending.length - 30} autre(s).`);
       lines.push('Touchez « ✅ Autoriser » pour donner l’accès en 1 clic.');
-      const actions = pending.slice(0, 12).map(profile => makeAction(`✅ Autoriser ${profileDisplayName(profile)}`, 'is-confirm', async () => {
+      const actions = pending.slice(0, 12).map(profile => makeAction('✅ Autoriser', 'is-confirm', async () => {
         await authorizeAdminProfiles([profile]);
       }));
-      actions.push(makeAction(`✅ Autoriser tous les comptes en attente (${pending.length})`, 'is-confirm', async () => {
+      actions.push(makeAction('✅ Autoriser tous les comptes en attente', 'is-confirm', async () => {
         await authorizeAdminProfiles(pending);
       }));
       addMessage('assistant', lines.join('\n'), actions);
@@ -3803,9 +3913,13 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         `🟢 Comptes actifs : ${activeAccounts.length} sur ${profiles.length}`,
         `👥 En ligne (dernière activité ≤ 15 min) : ${online.length}`
       ];
+      activeAccounts.slice(0, 30).forEach(profile => {
+        lines.push(`• Actif : ${profileDisplayName(profile)} — ${adminRoleName(profile)}${profileSchoolLabel(profile) ? ` — ${profileSchoolLabel(profile)}` : ''}`);
+      });
+      if (activeAccounts.length > 30) lines.push(`… et ${activeAccounts.length - 30} autre(s) actif(s).`);
       online.slice(0, 30).forEach(profile => {
         const minutes = Math.max(0, Math.round((now - Date.parse(profile.derniere_activite)) / 60000));
-        lines.push(`• ${profileDisplayName(profile)} — ${adminRoleName(profile)} — il y a ${minutes} min`);
+        lines.push(`• ${profileDisplayName(profile)} — ${adminRoleName(profile)}${profileSchoolLabel(profile) ? ` — ${profileSchoolLabel(profile)}` : ''} — il y a ${minutes} min`);
       });
       if (!online.length) lines.push('Aucun compte n’a été actif dans les 15 dernières minutes.');
       addMessage('assistant', lines.join('\n'));
@@ -4055,36 +4169,29 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       }
     }
     const label = school ? school.name : schoolQuery;
-    await showGenericConfirmation(
-      `Confirmer : ouvrir les cartes d’identité scolaires CM2${label ? ` de ${label}` : ''} ?`,
-      async () => {
-        const opened = await openAdminTab('cartes');
-        if (!opened) throw new Error('Onglet « Cartes CM2 » introuvable.');
-        await wait(400);
-        const select = document.querySelector('#carteSchoolFilter');
-        if (select && label) {
-          const selected = selectByText(select, label) || selectByText(select, `ecole ${label}`);
-          if (!selected) {
-            addMessage('assistant', `ℹ️ École « ${label} » introuvable : la première école de la liste est affichée.`);
-          } else {
-            await wait(700);
-          }
-        }
-        addMessage('assistant', `✅ Cartes CM2 ouvertes${label ? ` — ${label}` : ''}.`);
-      }
-    );
+    const opened = await openAdminTab('cartes');
+    if (!opened) {
+      addMessage('assistant', 'Onglet « Cartes CM2 » introuvable dans cet espace.');
+      return;
+    }
+    await wait(400);
+    const select = document.querySelector('#carteSchoolFilter');
+    if (select && label) {
+      const selected = selectByText(select, label) || selectByText(select, `ecole ${label}`);
+      if (!selected) addMessage('assistant', `ℹ️ École « ${label} » introuvable : la première école de la liste est affichée.`);
+      else await wait(700);
+    }
+    addMessage('assistant', `✅ Cartes CM2 ouvertes${label ? ` — ${label}` : ''}.`);
   }
 
   async function handleAdminNotesOpen() {
-    await showGenericConfirmation(
-      'Confirmer : ouvrir le suivi des notes saisies ?',
-      async () => {
-        const opened = await openAdminTab('notes');
-        if (!opened) throw new Error('Onglet « Suivi des notes » introuvable.');
-        await wait(900);
-        addMessage('assistant', '✅ Le suivi des notes saisies est ouvert à l’écran.');
-      }
-    );
+    const opened = await openAdminTab('notes');
+    if (!opened) {
+      addMessage('assistant', 'Onglet « Suivi des notes » introuvable dans cet espace.');
+      return;
+    }
+    await wait(900);
+    addMessage('assistant', '✅ Le suivi des notes saisies est ouvert à l’écran.');
   }
 
   async function handleAdminIntent(q, raw) {
@@ -4174,27 +4281,39 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     }
 
     if (role === 'titulaire') {
-      if (wantsSaisieEleve) { await presentView('notes', 'Cahier de notes — Saisie par élève'); return true; }
+      if (wantsSaisieEleve) {
+        return openNotesAndActivate('saisie par élève', '[data-notes-mode="student"]');
+      }
       if (wantsFiche) { await presentView('synthese', 'Fiche Synthèse'); return true; }
       if (wantsClassSyn) { await presentView('class-synthese', 'Synoptique de la classe'); return true; }
       if (wantsSchoolSyn) { await presentView('school-synthese', "Synoptique de l'école"); return true; }
-      if (wantsCahier) { await presentView('notes', 'Cahier de notes'); return true; }
+      if (wantsCahier) {
+        if (/classe|range|trie|ordre|1er/.test(q)) {
+          return openNotesAndActivate('Cahier classé (1er → dernier)', '[data-action="preview-notes-ranked"]');
+        }
+        await presentView('notes', 'Cahier de notes');
+        return true;
+      }
       if (wantsRegistre) { await presentView('registre', "Registre d'appel"); return true; }
       if (wantsBulletin) {
         let extra = '';
+        let focusedName = '';
         try {
           const ctx = getActiveContext();
           const snap = ctx ? await ctx.getSnapshot() : null;
           if (snap && snap.ready) {
-            const subjectMatch = raw.match(/\b(?:de|du)\s+(.+)$/i);
-            const wanted = subjectMatch ? cleanIntentName(subjectMatch[1]) : '';
+            const wanted = cleanIntentName(raw.replace(/^.*?\bbulletin\b\s*(?:de|du|pour)?\s*/i, ''));
             if (wanted) {
               const resolved = resolveStudentQuery(snap.students, wanted);
-              if (resolved.student) extra = `bulletin de ${resolved.student.name} (N° ${resolved.student.number}) dans la liste`;
+              if (resolved.student) {
+                focusedName = resolved.student.name;
+                extra = `bulletin de ${resolved.student.name} (N° ${resolved.student.number}) dans la liste`;
+              }
             }
           }
         } catch (error) { /* ignore */ }
         await presentView('bulletins', 'Bulletins trimestriels', extra);
+        if (focusedName) await focusBulletinStudent(focusedName);
         return true;
       }
       if (/matieres?/.test(q) && /(ouvre|presente|affiche|montre|gerer|gestion)/.test(q)) { await presentView('matieres', 'Matières'); return true; }
@@ -4333,7 +4452,6 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       trimestre: term,
       date_du_jour: todayFR(),
       students: [],
-      liste_numerotee: [],
       matieres: [],
       notes: [],
       absences: [],
@@ -4358,23 +4476,12 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
               position: index + 1,
               id: String(student.id),
               name: student.name || '',
-              gender: String(student.gender || student.sexe || '').trim().toUpperCase(),
               average: row ? row.average : null,
               rank: row ? row.rankLabel : null,
               status: student.status || 'Actif',
               proposition: student.proposition || student.decision || ''
             };
           });
-          // Liste numérotée littérale envoyée au modèle pour les questions
-          // du type « le nom du 8e élève sur ma liste ».
-          scope.liste_numerotee = scope.students.map(student => [
-            `${student.position}.`,
-            student.name || '—',
-            `(${student.gender || 'sexe inconnu'}`,
-            `${student.status || 'Actif'}`,
-            `moyenne ${student.average == null ? 'non calculée' : `${formatRate(student.average)}/20`}`,
-            `rang ${student.rank || 'non classé'})`
-          ].join(' '));
           scope.matieres = (snap.subjects || []).map(subject => {
             const values = (snap.notes || [])
               .filter(note => String(note.subjectId) === String(subject.id)
@@ -4622,45 +4729,32 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     throw new Error('Action non reconnue.');
   }
 
-  function isOnline() {
-    return typeof navigator === 'undefined' || navigator.onLine !== false;
-  }
-
-  function finishWithFallback() {
-    const fallback = offlineFallbackText();
-    if (llmHistory.length && llmHistory[llmHistory.length - 1].role === 'user') llmHistory.pop();
-    llmHistory.push({ role: 'assistant', content: fallback });
-    persistConversation();
-    addMessage('assistant', fallback);
-  }
-
-  /**
-   * Réponse IA prioritaire. Renvoie true dès que l'IA a répondu (réponse
-   * factuelle directe ou action), false si le réseau a échoué afin que les
-   * règles locales prennent le relais.
-   */
   async function generalAnswer(question) {
     const screen = (document.querySelector('.role-nav .nav-item.active')?.textContent || '')
       .replace(/^[^\p{L}\p{N}]+/u, '').trim()
       || (document.getElementById('pageTitle')?.textContent || '').trim()
       || 'Écran principal';
-    if (!isOnline()) {
+    llmHistory.push({ role: 'user', content: String(question || '') });
+    const finishWithFallback = () => {
+      const fallback = offlineFallbackText();
+      llmHistory.pop();
+      llmHistory.push({ role: 'assistant', content: fallback });
+      persistConversation();
+      addMessage('assistant', fallback);
+    };
+
+    const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (!online) {
       finishWithFallback();
-      return true;
+      return;
     }
 
-    let rawResponse = '';
     let agent = null;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? window.setTimeout(() => controller.abort(), 20000) : null;
     try {
       const scope = await buildAgentScopeContext();
-      const roster = (scope.liste_numerotee || []).join('\n')
-        || 'Aucun élève dans la classe active.';
-      const contextJson = JSON.stringify(scope);
-      const systemPrompt = `${AGENT_SYSTEM_PROMPT}\n`
-        + `Liste numérotée de la classe active (1 = premier élève de la liste) :\n${roster}\n`
-        + `Contexte autorisé (JSON) : ${contextJson}\nÉcran actif : « ${screen} ».`;
+      const systemPrompt = `${AGENT_SYSTEM_PROMPT} Contexte autorisé (JSON) : ${JSON.stringify(scope)}. Écran actif : « ${screen} ».`;
       const response = await fetch(POLLINATIONS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4675,62 +4769,41 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         })
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      rawResponse = String(await response.text() || '').trim();
-      if (!rawResponse) throw new Error('Réponse vide');
-      agent = extractJsonObject(rawResponse);
+      const text = String(await response.text() || '').trim();
+      if (!text) throw new Error('Réponse vide');
+      agent = extractJsonObject(text);
     } catch (error) {
-      return false;
+      // Réseau indisponible ou réponse inexploitable : repli exact.
     } finally {
       if (timer) window.clearTimeout(timer);
     }
 
-    let action = agent && agent.action && typeof agent.action === 'object' ? agent.action : null;
-    let type = action ? String(action.type || '').trim().toLowerCase() : '';
-    if (action && !SUPPORTED_AGENT_ACTIONS.has(type)) return false;
-
-    let reply = agent && typeof agent.reply === 'string' ? agent.reply.trim() : '';
-    if (!reply && agent) reply = String(agent.answer || agent.text || '').trim();
-    // Tolérance : une réponse texte brut (sans JSON) reste une réponse directe.
-    if (!reply && !/^\s*[{[]/.test(rawResponse)) {
-      reply = rawResponse.replace(/^```(?:json|text)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const action = agent && agent.action && typeof agent.action === 'object' ? agent.action : null;
+    const type = action ? String(action.type || '').trim().toLowerCase() : '';
+    if (!SUPPORTED_AGENT_ACTIONS.has(type)) {
+      finishWithFallback();
+      return;
     }
-    if (!reply) return false;
-    reply = reply.slice(0, 600);
 
-    llmHistory.push({ role: 'user', content: String(question || '') });
+    const reply = String((agent && agent.reply) || '').trim().slice(0, 600)
+      || '✅ Commande comprise.';
     llmHistory.push({ role: 'assistant', content: reply });
     persistConversation();
     addMessage('assistant', reply);
-    if (action) {
-      try {
-        await executeAgentAction(type, action);
-      } catch (error) {
-        addMessage('assistant', `❌ ${error?.message || error}`);
-      }
+    try {
+      await executeAgentAction(type, action);
+    } catch (error) {
+      addMessage('assistant', `❌ ${error?.message || error}`);
     }
-    return true;
   }
 
   async function processQuestion(rawText) {
     const q = normalizeText(rawText);
     if (!q) return;
-    // Une session de dictée de notes est une saisie de données, pas une
-    // question : elle reste locale pour ne pas interférer avec l'IA.
     if (gradeDictation) {
       await handleDictationReply(rawText);
       return;
     }
-    // AI-first : toute question/commande passe d'abord par Pollinations.
-    if (isOnline()) {
-      try {
-        if (await generalAnswer(rawText)) return;
-      } catch (error) { /* le parseur local prend le relais */ }
-    }
-    await processLocalQuestion(rawText, q);
-  }
-
-  // Règles locales : uniquement hors ligne ou si la requête réseau a échoué.
-  async function processLocalQuestion(rawText, q) {
     const role = getRoleKey();
 
     if (isDictationQuestion(q)) {
@@ -4821,11 +4894,11 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       }
     }
 
-    // Navigation / présentation des vues (repli hors ligne uniquement).
+    // Navigation / présentation des vues.
     if (await handleNavigation(rawText)) return;
 
-    // Aucune règle locale ne correspond : réponse de repli exacte.
-    finishWithFallback();
+    // Conversation libre en français.
+    await generalAnswer(rawText);
   }
 
   async function handleUserText(text) {
@@ -4883,39 +4956,18 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     return '';
   }
 
-  // Les navigateurs (Chrome/Edge/Safari) chargent parfois la liste des voix
-  // après un délai : on l'appelle tôt, on la met en cache et on l'actualise
-  // sur `voiceschanged` avant toute lecture.
-  function refreshFrenchVoices() {
-    if (typeof window === 'undefined' || !window.speechSynthesis
-      || typeof window.speechSynthesis.getVoices !== 'function') return cachedFrenchVoices;
-    try {
-      const all = window.speechSynthesis.getVoices() || [];
-      cachedFrenchVoices = all.filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
-    } catch (error) { /* liste indisponible */ }
-    return cachedFrenchVoices;
-  }
-
   function getFrenchVoices() {
-    if (!cachedFrenchVoices.length) refreshFrenchVoices();
-    return cachedFrenchVoices;
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.speechSynthesis.getVoices !== 'function') return [];
+    try {
+      return window.speechSynthesis.getVoices().filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang || ''));
+    } catch (error) {
+      return [];
+    }
   }
 
-  const ROBOTIC_VOICE_RE = /espeak|pico|sapi|robot|default/i;
-  const NATURAL_FRENCH_VOICES = {
-    M: [
-      /microsoft henri/i, /\bhenri\b/i, /\bthomas\b/i, /\bpaul\b/i,
-      /google.*fran[cç]ais/i, /google.*french/i, /fr[-_]FR/i
-    ],
-    F: [
-      /microsoft denise/i, /\bdenise\b/i, /am[eé]lie/i, /\bjulie\b/i,
-      /google.*fran[cç]ais/i, /google.*french/i, /fr[-_]FR/i
-    ],
-    ANY: [
-      /microsoft denise/i, /microsoft henri/i, /am[eé]lie/i, /\bthomas\b/i,
-      /\bpaul\b/i, /\bjulie\b/i, /\bdenise\b/i, /google.*fran[cç]ais/i,
-      /google.*french/i, /fr[-_]FR/i
-    ]
+  const FRENCH_VOICE_HINTS = {
+    M: [/henri/i, /paul/i, /thomas/i, /claude/i, /nicolas/i, /guillaume/i, /remy/i, /yann/i, /\bmale\b/i, /homme/i, /masculin/i],
+    F: [/denise/i, /julie/i, /hortense/i, /amelie/i, /amélie/i, /marie/i, /audrey/i, /celine/i, /céline/i, /lea/i, /léa/i, /\bfemale\b/i, /femme/i, /feminin/i]
   };
 
   function pickFrenchVoice(gender) {
@@ -4925,15 +4977,13 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       const manual = voices.find(voice => voice.voiceURI === selectedVoiceURI || voice.name === selectedVoiceURI);
       if (manual) return manual;
     }
-    const label = voice => `${voice.name || ''} ${voice.voiceURI || ''}`;
-    const natural = voices.filter(voice => !ROBOTIC_VOICE_RE.test(label(voice)));
-    const pool = natural.length ? natural : voices;
-    const patterns = NATURAL_FRENCH_VOICES[gender] || NATURAL_FRENCH_VOICES.ANY;
-    for (const pattern of patterns) {
-      const found = pool.find(voice => pattern.test(label(voice)));
-      if (found) return found;
+    if (gender && FRENCH_VOICE_HINTS[gender]) {
+      for (const pattern of FRENCH_VOICE_HINTS[gender]) {
+        const found = voices.find(voice => pattern.test(`${voice.name || ''} ${voice.voiceURI || ''}`));
+        if (found) return found;
+      }
     }
-    return pool.find(voice => /^fr[-_]FR$/i.test(voice.lang || '')) || pool[0] || null;
+    return voices.find(voice => /^fr[-_]FR$/i.test(voice.lang || '')) || voices[0];
   }
 
   function updateVoicePickButton() {
@@ -4973,7 +5023,6 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     if (typeof window === 'undefined' || !window.speechSynthesis || typeof window.SpeechSynthesisUtterance === 'undefined') return;
     const clean = cleanForSpeech(text);
     if (!clean) return;
-    refreshFrenchVoices();
     try {
       window.speechSynthesis.cancel();
       const utterance = new window.SpeechSynthesisUtterance(clean);
@@ -5164,29 +5213,10 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   }
 
   updateVoiceButton();
-  refreshFrenchVoices();
   updateVoicePickButton();
   updateMicButton();
-
-  // Chrome/Edge chargent les voix de façon asynchrone : on écoute les deux
-  // formes de l'événement et on vide le cache dès que la liste change.
-  function handleVoicesChanged() {
-    refreshFrenchVoices();
-    updateVoicePickButton();
-  }
-  if (typeof window !== 'undefined' && window.speechSynthesis) {
-    try {
-      const previousHandler = window.speechSynthesis.onvoiceschanged;
-      window.speechSynthesis.onvoiceschanged = event => {
-        if (typeof previousHandler === 'function') previousHandler(event);
-        handleVoicesChanged();
-      };
-    } catch (error) { /* ignore */ }
-    if (typeof window.speechSynthesis.addEventListener === 'function') {
-      try { window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged); } catch (error) { /* ignore */ }
-    }
-    // Préchargement immédiat pour les moteurs qui n'émettent pas l'événement.
-    try { window.speechSynthesis.getVoices(); } catch (error) { /* ignore */ }
+  if (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
+    try { window.speechSynthesis.addEventListener('voiceschanged', updateVoicePickButton); } catch (error) { /* ignore */ }
   }
 
   fab.addEventListener('click', () => {
