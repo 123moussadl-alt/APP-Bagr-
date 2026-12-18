@@ -618,7 +618,7 @@ function injectStyles() {
     #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic {
       padding: 8px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f1f5f9;
       color: #0f3d23; font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer;
-      white-space: nowrap;
+      white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-user-select: none;
     }
     #${ROOT_ID} .bagre-assistant-form .bagre-assistant-mic.is-listening {
       background: #fee2e2; border-color: #ef4444; animation: bagreMicPulse 1s infinite;
@@ -763,7 +763,7 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
         ${roleChips.map(chip => `<button type="button" data-chip="${escapeHtml(chip)}">${escapeHtml(chip)}</button>`).join('')}
       </div>
       <form class="bagre-assistant-form">
-        <button type="button" class="bagre-assistant-mic" aria-label="Parler à l’assistant" aria-pressed="false" title="Conversation vocale mains libres">🎙️ Parler</button>
+        <button type="button" class="bagre-assistant-mic" aria-label="Maintenir pour parler" aria-pressed="false" title="Maintenir pour parler (relâcher pour envoyer) — ou toucher pour le mode mains libres">🎙️ Parler</button>
         <input type="text" placeholder="Écrivez votre question…" aria-label="Votre question" autocomplete="off">
         <button type="submit">Envoyer</button>
       </form>
@@ -801,6 +801,9 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
   let handsFreeAbort = false;
   let resumeTimer = null;
   let speechToken = 0;
+  let holdTimer = null;
+  let holdActive = false;
+  let suppressMicClick = false;
   let selectedVoiceURI = '';
   try { selectedVoiceURI = localStorage.getItem('educ_ceb_assistant_voice_uri') || ''; } catch (error) { /* ignore */ }
   const SpeechCtor = typeof window !== 'undefined'
@@ -2354,6 +2357,313 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       lines.push(`• ${row.rankLabel} — ${row.name} (N° ${row.number}) : ${fr2(row.average)} / 10 — ${frNumber(row.totalObtained)} / ${frNumber(row.totalMax)} points`);
     });
     if (selected.length > 1) lines.push(`Ex-æquo : ${selected.length} élèves partagent ce rang.`);
+    addMessage('assistant', lines.join('\n'));
+    return true;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Résumé de classe / Fiche Synthèse (moyennes, admis G/F/T)           */
+  /* ------------------------------------------------------------------ */
+  function isSummaryActiveStudent(status) {
+    const raw = String(status || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+    return !['A', 'ABANDON', 'ABANDONNE', 'ABANDONNEE', 'DECEDE', 'DECES', 'TRANSFERE SORTANT'].includes(raw);
+  }
+
+  function summaryGender(student) {
+    const value = String((student && (student.gender || student.sexe)) || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+    if (value === 'F' || value === 'FILLE' || value === 'FEMININ') return 'F';
+    if (value === 'M' || value === 'GARCON' || value === 'MASCULIN') return 'M';
+    return '';
+  }
+
+  function wantsAnnualSummary(q) {
+    return /(?:annuel|annuelle|fin d\s+annee|fin d annee|sur l\s+annee|sur l annee|moyenne annuelle|bilan annuel|annee scolaire|propositions?)/.test(q);
+  }
+
+  function parseSummaryTerm(q, fallbackTerm) {
+    const m = q.match(/(?:trimestre|\bt)\s*(?:n\s*)?([123])\b/)
+      || q.match(/\b([123])\s*(?:er|ere|re|e|eme|ieme)\s+trimestre\b/)
+      || q.match(/\btrimestre\s+([123])\b/);
+    if (m) {
+      const term = parseInt(m[1], 10);
+      if (term >= 1 && term <= 3) return term;
+    }
+    if (/\bpremier\s+trimestre\b/.test(q)) return 1;
+    if (/\b(?:deuxieme|second)\s+trimestre\b/.test(q)) return 2;
+    if (/\btroisieme\s+trimestre\b/.test(q)) return 3;
+    const fallback = Number(fallbackTerm);
+    return fallback >= 1 && fallback <= 3 ? fallback : 1;
+  }
+
+  function detectClassSummaryIntent(q) {
+    if (/^(?:ouvre|presente|affiche|montre|va|voir)\b/.test(q)
+      && !/(?:combien|quel|quelle|donne|nombre|taux|moyenne|resume|bilan)/.test(q)) return null;
+    const subjectRate = /(?:taux de reussite|reussite)\s+(?:en|de|pour)\s+(?!(?:(?:la|ma)\s+)?classe\b)/.test(q);
+    if (subjectRate) return null;
+    if (/(?:resume|bilan|snapshot|point global|etat global).*(?:classe)|(?:ma|la)\s+classe.*(?:resume|bilan)/.test(q)) return 'summary';
+    if (/(?:moyenne)\s+(?:de\s+(?:la|ma)\s+classe|generale\s+de\s+(?:la|ma)\s+classe|de\s+classe)/.test(q)) return 'average';
+    if (/(?:quelle|quel|donne|calcul|connaitre|combien).*moyenne.*(?:classe)/.test(q)) return 'average';
+    if (/(?:taux de reussite).*(?:classe)/.test(q) || (/taux de reussite/.test(q) && /\bclasse\b/.test(q))) return 'passrate';
+    if (/(?:ayant|ont eu|ont obtenu|qui ont|avec)\s+(?:eu\s+)?(?:la\s+)?moyenne/.test(q)) {
+      if (/\bgarcons?\b/.test(q)) return 'boys';
+      if (/\bfilles?\b/.test(q)) return 'girls';
+      if (/\beleves?|\betudiants?\b|\bclasse\b/.test(q)) return 'passrate';
+    }
+    if (/\bgarcons?\b/.test(q) && /\bmoyenne\b/.test(q)) return 'boys';
+    if (/\bfilles?\b/.test(q) && /\bmoyenne\b/.test(q)) return 'girls';
+    if (/(?:\beleves?|\betudiants?\b)/.test(q) && /\bmoyenne\b/.test(q)) return 'passrate';
+    if (/\bclasse\b/.test(q) && /\bmoyenne\b/.test(q)) return 'passrate';
+    return null;
+  }
+
+  async function loadSummarySubjects(snap) {
+    const byId = new Map();
+    (snap.subjects || []).forEach(subject => {
+      byId.set(String(subject.id), {
+        id: String(subject.id),
+        name: subject.name || 'Matière',
+        max: Number(subject.max) || 10,
+        coef: 1
+      });
+    });
+    try {
+      const { data, error } = await supabase.from('matieres').select('*').eq('class_id', snap.classId);
+      if (!error && Array.isArray(data)) {
+        data.forEach(row => {
+          const id = String(row.id);
+          if (!byId.has(id)) return;
+          const current = byId.get(id);
+          const max = parseFloat(row.bareme != null ? row.bareme : row.max);
+          const coef = parseFloat(row.coefficient != null ? row.coefficient : row.coef);
+          byId.set(id, {
+            ...current,
+            max: Number.isFinite(max) && max > 0 ? max : current.max,
+            coef: Number.isFinite(coef) && coef > 0 ? coef : current.coef
+          });
+        });
+      }
+    } catch (error) { /* coefficients par défaut : 1 */ }
+    return Array.from(byId.values());
+  }
+
+  function dedupeSummaryNotes(notes, term) {
+    const map = new Map();
+    (notes || []).forEach(row => {
+      if (!row) return;
+      const rowTerm = row.term != null ? row.term : (row.trimestre != null ? row.trimestre : row.trimester);
+      if (rowTerm != null && String(rowTerm) !== '' && String(Number(rowTerm)) !== String(term)) return;
+      const value = parseNoteValue(row.value != null ? row.value : (row.note != null ? row.note : row.valeur));
+      if (value == null) return;
+      const sid = row.studentId != null ? row.studentId : (row.eleve_id != null ? row.eleve_id : row.student_id);
+      const mid = row.subjectId != null ? row.subjectId : (row.matiere_id != null ? row.matiere_id : row.subject_id);
+      if (sid == null || mid == null || sid === '' || mid === '') return;
+      map.set(`${String(sid)}_${String(mid)}_${term}`, {
+        studentId: String(sid),
+        subjectId: String(mid),
+        value,
+        term
+      });
+    });
+    return Array.from(map.values());
+  }
+
+  // Même formule que computeStudentAverages (Fiche Synthèse / bulletins) :
+  // moyenne pondérée par coefficient, ramenée sur 10.
+  function computeSummaryItems(activeStudents, subjects, notes, term) {
+    const deduped = dedupeSummaryNotes(notes, term);
+    const items = [];
+    activeStudents.forEach(student => {
+      const sid = String(student.id);
+      let weighted = 0;
+      let coefs = 0;
+      let count = 0;
+      subjects.forEach(subject => {
+        const note = deduped.find(row => row.studentId === sid && row.subjectId === String(subject.id));
+        if (!note) return;
+        const value = parseNoteValue(note.value);
+        if (value == null) return;
+        const max = Number(subject.max) || 10;
+        const coef = Number(subject.coef) || 1;
+        weighted += (value / max) * coef;
+        coefs += coef;
+        count += 1;
+      });
+      if (!count || coefs <= 0) return;
+      const avg = (weighted / coefs) * 10;
+      if (!Number.isFinite(avg)) return;
+      items.push({
+        student,
+        name: student.name,
+        number: student.number,
+        gender: summaryGender(student),
+        avg
+      });
+    });
+    return items;
+  }
+
+  function buildSummaryMetrics(snap, activeStudents, items) {
+    const blank = () => ({ M: 0, F: 0, T: 0 });
+    const inscrits = blank();
+    activeStudents.forEach(student => {
+      const gender = summaryGender(student);
+      if (gender === 'M') inscrits.M += 1;
+      else if (gender === 'F') inscrits.F += 1;
+      inscrits.T += 1;
+    });
+    const abandonCount = (snap.students || []).filter(student => isAbandonStatus(student.status)).length;
+    const composed = blank();
+    const passed = blank();
+    const failed = blank();
+    items.forEach(item => {
+      const gender = item.gender;
+      if (gender === 'M') composed.M += 1;
+      else if (gender === 'F') composed.F += 1;
+      composed.T += 1;
+      const bucket = item.avg >= 5 ? passed : failed;
+      if (gender === 'M') bucket.M += 1;
+      else if (gender === 'F') bucket.F += 1;
+      bucket.T += 1;
+    });
+    const pct = (num, den) => (den > 0 ? Math.round((num / den) * 10000) / 100 : 0);
+    const values = items.map(item => item.avg);
+    const classAverage = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    const ranked = rankRows(items.map(item => ({ ...item, average: item.avg })), 'average');
+    return {
+      inscrits,
+      abandonCount,
+      composed,
+      passed,
+      failed,
+      pctG: pct(passed.M, composed.M),
+      pctF: pct(passed.F, composed.F),
+      pctT: pct(passed.T, composed.T),
+      classAverage,
+      ranked
+    };
+  }
+
+  function computeSummaryTerm(snap, activeStudents, subjects, notes, term) {
+    return buildSummaryMetrics(snap, activeStudents, computeSummaryItems(activeStudents, subjects, notes, term));
+  }
+
+  function computeSummaryAnnual(snap, activeStudents, subjects, allNotes) {
+    const byStudent = new Map();
+    [1, 2, 3].forEach(term => {
+      computeSummaryItems(activeStudents, subjects, allNotes, term).forEach(item => {
+        const id = String(item.student.id);
+        if (!byStudent.has(id)) byStudent.set(id, { ...item, termAverages: [] });
+        byStudent.get(id).termAverages.push(item.avg);
+      });
+    });
+    const items = [];
+    byStudent.forEach(entry => {
+      const avg = entry.termAverages.reduce((a, b) => a + b, 0) / entry.termAverages.length;
+      if (Number.isFinite(avg)) {
+        items.push({
+          student: entry.student,
+          name: entry.name,
+          number: entry.number,
+          gender: entry.gender,
+          avg
+        });
+      }
+    });
+    return buildSummaryMetrics(snap, activeStudents, items);
+  }
+
+  async function handleClassSummaryQuery(q, ctx) {
+    const intent = detectClassSummaryIntent(q);
+    if (!intent) return false;
+    if (!ctx) {
+      addMessage('assistant', 'Ouvrez l’espace Titulaire (votre classe), puis redemandez-moi.');
+      return true;
+    }
+    let snap = null;
+    try { snap = await ctx.getSnapshot(); } catch (error) {
+      addMessage('assistant', `❌ Impossible de lire votre classe : ${error?.message || error}`);
+      return true;
+    }
+    if (!snap || !snap.ready) {
+      addMessage('assistant', (snap && snap.message) || 'Aucune classe chargée pour le moment.');
+      return true;
+    }
+    if (!snap.subjects || !snap.subjects.length) {
+      addMessage('assistant', `Aucune matière enregistrée dans ${snap.className}.`);
+      return true;
+    }
+    const subjects = await loadSummarySubjects(snap);
+    const annual = wantsAnnualSummary(q);
+    const term = parseSummaryTerm(q, snap.term);
+    const activeStudents = (snap.students || []).filter(student => isSummaryActiveStudent(student.status));
+    let metrics;
+    if (annual) {
+      const studentIds = (snap.students || []).map(student => String(student.id));
+      const fetched = await fetchAllClassNotes(snap.classId, studentIds);
+      const allNotes = fetched.length
+        ? fetched
+        : (snap.notes || []).map(note => ({
+          studentId: String(note.studentId),
+          subjectId: String(note.subjectId),
+          value: note.value,
+          term: note.term == null ? Number(snap.term) : Number(note.term)
+        }));
+      metrics = computeSummaryAnnual(snap, activeStudents, subjects, allNotes);
+    } else {
+      metrics = computeSummaryTerm(snap, activeStudents, subjects, snap.notes || [], term);
+    }
+    const periodLabel = annual ? 'Moyenne annuelle' : `Trimestre ${term}`;
+    const scope = `${snap.className} — ${periodLabel}`;
+    if (!metrics.ranked.length) {
+      addMessage('assistant', `Aucune note saisie pour ${scope} : impossible de calculer les statistiques.`);
+      return true;
+    }
+    const { inscrits, abandonCount, composed, passed, failed, pctG, pctF, pctT, classAverage, ranked } = metrics;
+    const topRank = ranked[0].numericRank;
+    const topItems = ranked.filter(row => row.numericRank === topRank);
+    const lastRank = ranked[ranked.length - 1].numericRank;
+    const lastItems = ranked.filter(row => row.numericRank === lastRank);
+    const personLabel = row => `${row.name}${row.number ? ` (N° ${row.number})` : ''}`;
+    const topLabel = topItems.map(row => `${row.rankLabel} — ${personLabel(row)} : ${fr2(row.avg)} / 10`).join(' ; ');
+    const lastLabel = lastItems.map(row => `${row.rankLabel} — ${personLabel(row)} : ${fr2(row.avg)} / 10`).join(' ; ');
+    const lines = [];
+    if (intent === 'boys') {
+      lines.push(`👦 Garçons ayant eu la moyenne (≥ 5/10) — ${scope}`);
+      lines.push(`• Garçons : ${passed.M} sur ${composed.M} ayant composé — ${fr2(pctG)} %`);
+      lines.push(`• Total classe : ${passed.T}/${composed.T} — ${fr2(pctT)} %`);
+    } else if (intent === 'girls') {
+      lines.push(`👧 Filles ayant eu la moyenne (≥ 5/10) — ${scope}`);
+      lines.push(`• Filles : ${passed.F} sur ${composed.F} ayant composé — ${fr2(pctF)} %`);
+      lines.push(`• Total classe : ${passed.T}/${composed.T} — ${fr2(pctT)} %`);
+    } else if (intent === 'average') {
+      lines.push(`📈 Moyenne de la classe — ${scope}`);
+      lines.push(`• Moyenne de la classe : ${fr2(classAverage)} / 10`);
+      lines.push(`• Taux de réussite : ${passed.T}/${composed.T} — ${fr2(pctT)} %`);
+      lines.push(`• 1er : ${topLabel}`);
+    } else if (intent === 'summary') {
+      lines.push(`📋 Fiche Synthèse — ${scope}`);
+      lines.push(`• Effectif inscrit : ${inscrits.T} (Garçons ${inscrits.M}, Filles ${inscrits.F}) — Abandon : ${abandonCount}`);
+      lines.push(`• Ayant composé : ${composed.T} (Garçons ${composed.M}, Filles ${composed.F})`);
+      lines.push(`• Ayant eu la moyenne (≥ 5/10) : Total ${passed.T} (${fr2(pctT)} %) — G ${passed.M} (${fr2(pctG)} %) — F ${passed.F} (${fr2(pctF)} %)`);
+      lines.push(`• N’ayant pas eu la moyenne (< 5/10) : Total ${failed.T} — G ${failed.M} — F ${failed.F}`);
+      lines.push(`• Moyenne de la classe : ${fr2(classAverage)} / 10`);
+      lines.push(`• 1er : ${topLabel}`);
+      lines.push(`• Dernier : ${lastLabel}`);
+    } else {
+      lines.push(`📊 Taux de réussite — ${scope}`);
+      lines.push(`• Garçons : ${passed.M} (${fr2(pctG)} %) sur ${composed.M}`);
+      lines.push(`• Filles : ${passed.F} (${fr2(pctF)} %) sur ${composed.F}`);
+      lines.push(`• Total : ${passed.T} (${fr2(pctT)} %) sur ${composed.T}`);
+      lines.push(`• Moyenne de la classe : ${fr2(classAverage)} / 10`);
+    }
     addMessage('assistant', lines.join('\n'));
     return true;
   }
@@ -4025,11 +4335,13 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
       return;
     }
 
-    // Classement de la classe (1er / dernier / rang N), PAI et notes oubliées.
+    // Classement de la classe (1er / dernier / rang N), PAI, notes oubliées
+    // et statistiques de classe connectées à la Fiche Synthèse.
     if (role === 'titulaire') {
       if (await handleClassRankingQuery(q, getActiveContext())) return;
       if (await handlePaiQuery(q)) return;
       if (await handleOmittedGradesQuery(q)) return;
+      if (await handleClassSummaryQuery(q, getActiveContext())) return;
     }
 
     // Préparation du synoptique et PAI (Directeur / Encadreur / Chef CEB).
@@ -4312,7 +4624,10 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     micBtn.textContent = active ? '⏹ Stop' : '🎙️ Parler';
     micBtn.classList.toggle('is-listening', active);
     micBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    micBtn.setAttribute('aria-label', active ? 'Arrêter la conversation vocale' : 'Parler à l’assistant');
+    micBtn.setAttribute('aria-label', active ? 'Arrêter la conversation vocale' : 'Maintenir pour parler');
+    micBtn.title = active
+      ? 'Arrêter la conversation vocale'
+      : 'Maintenir pour parler (relâcher pour envoyer) — ou toucher pour le mode mains libres';
   }
 
   function startListening() {
@@ -4423,7 +4738,39 @@ export function mountAssistantChat({ appRoot, showToast, state, supabase } = {})
     voicePickBtn.addEventListener('click', cycleVoice);
   }
   if (micBtn) {
+    const cancelHoldTimer = () => {
+      if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
+    };
+    const finishHold = () => {
+      cancelHoldTimer();
+      if (!holdActive) return;
+      holdActive = false;
+      suppressMicClick = true;
+      if (listening && recognition) {
+        try { recognition.stop(); } catch (error) { /* ignore */ }
+      }
+      window.setTimeout(() => { suppressMicClick = false; }, 450);
+    };
+    micBtn.addEventListener('pointerdown', event => {
+      if (busy || gradeDictation || handsFree || listening) return;
+      if (event.button != null && event.button !== 0) return;
+      try { micBtn.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+      cancelHoldTimer();
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        if (busy || gradeDictation || handsFree || listening) return;
+        holdActive = true;
+        setVoiceEnabled(true);
+        startListening();
+      }, 320);
+    });
+    micBtn.addEventListener('pointerup', finishHold);
+    micBtn.addEventListener('pointercancel', finishHold);
+    micBtn.addEventListener('mouseleave', () => { if (holdTimer) cancelHoldTimer(); });
+    micBtn.addEventListener('contextmenu', event => event.preventDefault());
     micBtn.addEventListener('click', () => {
+      if (suppressMicClick) { suppressMicClick = false; return; }
+      cancelHoldTimer();
       if (gradeDictation) {
         if (listening && recognition) {
           dictationAutoListen = false;
