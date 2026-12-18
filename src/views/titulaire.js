@@ -7780,6 +7780,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         id: String(s.id),
         name: s.full_name || studentFullName(s) || '—',
         status: String(s.status || s.statut || ''),
+        gender: String(s.gender || s.sexe || '').trim().toUpperCase(),
         number: index + 1
       })),
       subjects: (subjects || []).map(sub => ({ id: String(sub.id), name: sub.name, max: sub.max })),
@@ -7798,11 +7799,182 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     };
   }
 
+  function assistantTodayISO() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
+  async function assistantOpenView(view) {
+    const allowed = ['maclasse', 'eleves', 'registre', 'matieres', 'notes', 'bulletins', 'bulletins-annuels', 'synthese', 'class-synthese', 'school-synthese', 'annuel', 'proposition', 'evaluer', 'examblanc', 'mutuelle', 'export'];
+    if (!allowed.includes(view)) throw new Error('Vue inconnue.');
+    activeView = view;
+    navItems.forEach(n => n.classList.toggle('active', n.dataset.view === view));
+    const t = titles[view] || ['', ''];
+    if (pageTitle) pageTitle.textContent = t[0];
+    if (pageSubtitle) pageSubtitle.textContent = t[1];
+    const hint = container.querySelector('#pageHint');
+    if (hint) hint.textContent = viewHints[view] || '';
+    closeMobileSidebar();
+    if (view === 'examblanc') await renderExamBlanc();
+    else await renderSubView(view);
+    return true;
+  }
+
+  async function assistantAddSubject(name, maxArgument) {
+    if (isTitulaireYearLocked()) {
+      throw new Error(`Année scolaire ${titulaireYear()} verrouillée : modification impossible.`);
+    }
+    const cls = await getMyClass();
+    if (!cls) throw new Error("Aucune classe n'est configurée pour votre compte.");
+    const nom = String(name || '').trim();
+    if (!nom) throw new Error('Nom de matière manquant.');
+    let bareme = Number(String(maxArgument == null ? '' : maxArgument).replace(',', '.'));
+    if (!Number.isFinite(bareme) || bareme <= 0) bareme = 10;
+    if (bareme > 100) bareme = 10;
+    let existing = null;
+    try { existing = await findClassSubjectByName(cls.id, nom); } catch (e) { existing = null; }
+    if (existing) throw new Error(`La matière « ${existing.nom || nom} » existe déjà dans votre classe.`);
+    let { data, error } = await supabase.from('matieres').insert({
+      class_id: cls.id,
+      ecole_id: cls.school_id || cls.ecole_id || null,
+      nom,
+      bareme,
+      coefficient: 1
+    }).select('*').maybeSingle();
+    if (error && /ecole_id|column|schema/i.test(error.message || '')) {
+      ({ data, error } = await supabase.from('matieres').insert({
+        class_id: cls.id,
+        nom,
+        bareme,
+        coefficient: 1
+      }).select('*').maybeSingle());
+    }
+    if (error) throw error;
+    try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
+    await renderSubView(currentTitulaireViewName());
+    return { name: nom, max: bareme, id: data && data.id };
+  }
+
+  async function assistantRemoveSubject(name) {
+    if (isTitulaireYearLocked()) {
+      throw new Error(`Année scolaire ${titulaireYear()} verrouillée : modification impossible.`);
+    }
+    const cls = await getMyClass();
+    if (!cls) throw new Error("Aucune classe n'est configurée pour votre compte.");
+    const nom = String(name || '').trim();
+    if (!nom) throw new Error('Nom de matière manquant.');
+    const subjects = await getSubjectsForClass(cls);
+    const wanted = normalizeAssistantText(nom);
+    let matches = subjects.filter(sub => normalizeAssistantText(sub.name) === wanted);
+    if (!matches.length) {
+      matches = subjects.filter(sub => {
+        const subjectName = normalizeAssistantText(sub.name);
+        return subjectName.includes(wanted) || wanted.includes(subjectName);
+      });
+    }
+    if (!matches.length) throw new Error(`Aucune matière « ${nom} » trouvée dans votre classe.`);
+    if (matches.length > 1) throw new Error(`Plusieurs matières correspondent à « ${nom} » : ${matches.map(item => item.name).join(', ')}.`);
+    const subject = matches[0];
+    const { error } = await supabase.from('matieres').delete().eq('id', subject.id);
+    if (error) throw error;
+    try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
+    await renderSubView(currentTitulaireViewName());
+    return { name: subject.name };
+  }
+
+  async function assistantMarkAttendance(options = {}) {
+    if (isTitulaireYearLocked()) {
+      throw new Error(`Année scolaire ${titulaireYear()} verrouillée : modification impossible.`);
+    }
+    const cls = await getMyClass();
+    if (!cls) throw new Error("Aucune classe n'est configurée pour votre compte.");
+    const dateStr = options.date || assistantTodayISO();
+    const wd = new Date(dateStr + 'T00:00:00').getDay();
+    if (wd === 0 || wd === 6) throw new Error(`Le ${dateStr} est un week-end : pas d’appel ce jour.`);
+    const demis = wd === 3 ? ['M'] : ['M', 'S'];
+    const roster = sortStudents(((await loadAllClassStudents(cls)) || []).slice());
+    const activeStudents = roster.filter(s => String(s.status || s.statut || '') !== 'A');
+    if (!activeStudents.length) throw new Error('Aucun élève actif dans votre classe.');
+    let targetName = '';
+    if (!options.all) {
+      if (!options.studentId) throw new Error('Élève manquant.');
+      const target = activeStudents.find(s => String(s.id) === String(options.studentId));
+      if (!target) throw new Error('Cet élève n’appartient pas à votre classe ou est en Abandon.');
+      targetName = target.full_name || studentFullName(target) || '';
+    }
+    const { data: existing, error: readError } = await supabase
+      .from('presences')
+      .select('*')
+      .eq('classe_id', cls.id)
+      .eq('date_jour', dateStr);
+    if (readError) throw readError;
+    const map = {};
+    (existing || []).forEach(p => {
+      if (p.statut === 'A') {
+        const eid = String(p.eleve_id);
+        if (!map[eid]) map[eid] = { matin: false, soir: false };
+        if (p.demi_journee === 'M') map[eid].matin = true;
+        if (p.demi_journee === 'S') map[eid].soir = true;
+      }
+    });
+    if (options.all) {
+      Object.keys(map).forEach(key => { delete map[key]; });
+    } else {
+      const eid = String(options.studentId);
+      if (options.absent) {
+        const entry = map[eid] || { matin: false, soir: false };
+        entry.matin = true;
+        if (demis.includes('S')) entry.soir = true;
+        map[eid] = entry;
+      } else {
+        delete map[eid];
+      }
+    }
+    const { error: deleteError } = await supabase
+      .from('presences')
+      .delete()
+      .eq('classe_id', cls.id)
+      .eq('date_jour', dateStr);
+    if (deleteError) throw deleteError;
+    const rows = [];
+    Object.keys(map).forEach(eid => {
+      const entry = map[eid];
+      if (entry.matin) rows.push({
+        classe_id: cls.id, ecole_id: cls.school_id || cls.ecole_id || null, eleve_id: eid,
+        date_jour: dateStr, demi_journee: 'M', statut: 'A', mois: moisFromDate(dateStr)
+      });
+      if (demis.includes('S') && entry.soir) rows.push({
+        classe_id: cls.id, ecole_id: cls.school_id || cls.ecole_id || null, eleve_id: eid,
+        date_jour: dateStr, demi_journee: 'S', statut: 'A', mois: moisFromDate(dateStr)
+      });
+    });
+    if (rows.length) {
+      const { error: insertError } = await supabase.from('presences').insert(rows);
+      if (insertError) throw insertError;
+    }
+    currentClass = cls;
+    try { await markDayRecorded(dateStr); } catch (e) { /* ignore */ }
+    if (currentTitulaireViewName() === 'registre') selectedDate = dateStr;
+    await renderSubView(currentTitulaireViewName());
+    return {
+      date: dateStr,
+      all: !!options.all,
+      absent: !!options.absent,
+      name: targetName,
+      total: activeStudents.length,
+      absentsCount: rows.length
+    };
+  }
+
   window.__bagreAssistantContext = {
     isActive: () => !!viewContainer && document.body.contains(viewContainer),
     getSnapshot: assistantClassSnapshot,
     setStudentStatus: assistantSetStudentStatus,
     setStudentDecision: assistantSetStudentDecision,
+    openView: assistantOpenView,
+    addSubject: assistantAddSubject,
+    removeSubject: assistantRemoveSubject,
+    markAttendance: assistantMarkAttendance,
     refresh: async () => { await renderSubView(currentTitulaireViewName()); }
   };
 

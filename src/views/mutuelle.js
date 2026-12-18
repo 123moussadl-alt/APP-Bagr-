@@ -852,5 +852,50 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     }
   });
 
+  function normalizeMutuelleText(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  window.__bagreMutuelleContext = {
+    isActive: () => !!root && root.isConnected && (typeof isActive === 'function' ? !!isActive() : true),
+    getSummary: async () => {
+      if (!model.loadedOnce || model.loading) {
+        try { await loadAll(); } catch (error) { /* ignore */ }
+      }
+      const closing = closingSnapshot(model.selectedPeriod);
+      const canWrite = canWriteNow();
+      return {
+        ready: true,
+        year: cotisationYear,
+        role: String(model.currentRole || '').toLowerCase(),
+        canWrite,
+        memberCount: closing.totalTeachers,
+        upToDate: closing.upToDate,
+        cotisationsTotal: closing.cotisationsTotal,
+        donsTotal: closing.donsTotal,
+        depensesTotal: closing.depensesTotal,
+        solde: closing.solde,
+        categories: closing.categories,
+        myPaid: paidSet().has(String(currentId)),
+        myName: displayName(currentProfile),
+        members: canWrite
+          ? model.members.map(member => ({
+            id: member.id,
+            name: member.name,
+            schoolName: member.schoolName,
+            paid: paidSet().has(String(member.id))
+          }))
+          : []
+      };
+    },
+    refresh: async () => { await loadAll(); }
+  };
+
   loadAll();
 }
