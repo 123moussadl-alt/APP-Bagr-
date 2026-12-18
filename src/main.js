@@ -23,7 +23,6 @@ import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
 import { initPwaInstall } from './utils/pwaInstall.js';
 import { mountWelcomeHero } from './utils/welcome.js';
-import { mountAssistantChat } from './components/assistant-chat.js';
 import {
   DEACTIVATION_MESSAGE,
   DUPLICATE_ACCOUNT_MESSAGE,
@@ -674,9 +673,6 @@ function render() {
     if (view === 'dashboard') {
       appRoot.innerHTML = module.renderDashboard(state, render);
       mountSettingsButton();
-      try {
-        mountAssistantChat({ appRoot, state, supabase, showToast });
-      } catch (assistantError) { console.warn('Assistant non monté :', assistantError); }
       return;
     }
 
@@ -704,9 +700,6 @@ function render() {
     } catch (navError) {
       console.warn('Navigation shell non montée :', navError);
     }
-    try {
-      mountAssistantChat({ appRoot, state, supabase, showToast });
-    } catch (assistantError) { console.warn('Assistant non monté :', assistantError); }
     try { mountWelcomeHero(appRoot, state, view); } catch (heroError) { console.warn('Bandeau d’accueil non monté :', heroError); }
     } catch (error) {
       console.error('Erreur de rendu de la vue « ' + view + ' » :', error);
