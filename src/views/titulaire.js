@@ -579,6 +579,7 @@ export function setupTitulaire(container, state, render, supabase) {
 
   async function renderSubView(view) {
     if (!viewContainer) return;
+    if (view !== 'notes' && dictation.active) stopDictation();
     // En quittant le cahier de notes, les saisies sont déjà conservées dans le
     // brouillon local : on relâche le garde-fou de rechargement.
     if (view !== 'notes') setUnsavedGradesGuard({ active: false });
@@ -893,6 +894,186 @@ export function setupTitulaire(container, state, render, supabase) {
   let notesMode = 'student';
   let studentCardIndex = 0;
 
+  /* ------------------------------------------------------------------
+   * Dictée vocale (🎤 Dicter les notes) — Saisie par élève uniquement
+   * ------------------------------------------------------------------ */
+  const dictation = {
+    active: false,
+    index: 0,
+    recognition: null,
+    restartTimer: null
+  };
+
+  function getSpeechRecognitionCtor() {
+    if (typeof window === 'undefined') return null;
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  }
+
+  function dictationInputs() {
+    return Array.from(viewContainer.querySelectorAll('#notesStudentPanel .student-subject-input'));
+  }
+
+  function setDictationButton() {
+    const btn = viewContainer.querySelector('[data-action="dictate-notes"]');
+    if (!btn) return;
+    btn.textContent = dictation.active ? '⏹ Arrêter la dictée' : '🎤 Dicter les notes';
+    btn.setAttribute('aria-pressed', dictation.active ? 'true' : 'false');
+    btn.classList.toggle('secondary', !dictation.active);
+    btn.style.background = dictation.active ? '#059669' : '';
+    btn.style.borderColor = dictation.active ? '#059669' : '';
+    btn.style.color = dictation.active ? '#fff' : '';
+  }
+
+  function highlightDictationInput() {
+    const inputs = dictationInputs();
+    inputs.forEach(input => input.classList.remove('dictation-active'));
+    if (!dictation.active) return;
+    if (!inputs.length || dictation.index >= inputs.length) {
+      stopDictation();
+      return;
+    }
+    if (dictation.index < 0) dictation.index = 0;
+    const input = inputs[dictation.index];
+    input.classList.add('dictation-active');
+    try { input.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* navigateur ancien */ }
+    try { input.focus({ preventScroll: true }); input.select(); } catch (e) { /* champ sans focus */ }
+  }
+
+  function stopDictation() {
+    dictation.active = false;
+    if (dictation.restartTimer) {
+      window.clearTimeout(dictation.restartTimer);
+      dictation.restartTimer = null;
+    }
+    const rec = dictation.recognition;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try { rec.stop(); } catch (e) { /* déjà arrêté */ }
+    }
+    dictation.recognition = null;
+    viewContainer.querySelectorAll('.student-subject-input.dictation-active').forEach(input => input.classList.remove('dictation-active'));
+    setDictationButton();
+  }
+
+  function parseSpokenGrade(text) {
+    let raw = String(text || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    raw = raw
+      .replace(/\bvirgule\b/g, ',')
+      .replace(/\bpoint\b/g, ',')
+      .replace(/\s*,\s*/g, ',')
+      .replace(/,/g, '.');
+    const match = raw.match(/\d+(?:\.\d+)?/);
+    if (!match) return null;
+    const value = parseFloat(match[0]);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function advanceDictation(step) {
+    if (!dictation.active) return;
+    const inputs = dictationInputs();
+    if (!inputs.length) { stopDictation(); return; }
+    const next = dictation.index + step;
+    if (next >= inputs.length) {
+      stopDictation();
+      gradeToast('Dictée terminée. Vérifiez les notes puis enregistrez.');
+      return;
+    }
+    dictation.index = Math.max(0, next);
+    highlightDictationInput();
+  }
+
+  function applyDictationValue(value) {
+    const inputs = dictationInputs();
+    const input = inputs[dictation.index];
+    if (!input) { stopDictation(); return; }
+    const maxScale = Number(input.dataset.maxScale) || 10;
+    if (!Number.isFinite(value) || value < 0 || value > maxScale) {
+      gradeToast(`⛔ Note hors barème : la note doit être comprise entre 0 et ${maxScale}.`, true);
+      return;
+    }
+    input.value = String(value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    advanceDictation(1);
+  }
+
+  function handleDictationPhrase(raw) {
+    const phrase = String(raw || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9.,\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!phrase) return;
+    const hasNumber = /\d/.test(phrase);
+    if (!hasNumber && /\b(passer|suivant|passe|next)\b/.test(phrase)) {
+      advanceDictation(1);
+      return;
+    }
+    if (!hasNumber && /\b(corriger|retour|revenir|precedent|back)\b/.test(phrase)) {
+      advanceDictation(-1);
+      return;
+    }
+    const value = parseSpokenGrade(phrase);
+    if (value == null) return;
+    applyDictationValue(value);
+  }
+
+  function startDictation() {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+    const inputs = dictationInputs();
+    if (!inputs.length) {
+      gradeToast('Aucune matière à dicter dans cette carte.', true);
+      return;
+    }
+    dictation.active = true;
+    const focusedIndex = inputs.indexOf(document.activeElement);
+    if (focusedIndex >= 0) {
+      dictation.index = focusedIndex;
+    } else {
+      const firstEmpty = inputs.findIndex(input => String(input.value).trim() === '');
+      dictation.index = firstEmpty >= 0 ? firstEmpty : 0;
+    }
+    const rec = new Ctor();
+    rec.lang = 'fr-FR';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = event => {
+      if (!dictation.active) return;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (!result || !result.isFinal) continue;
+        handleDictationPhrase(result[0] && result[0].transcript ? result[0].transcript : '');
+      }
+    };
+    rec.onerror = event => {
+      const code = event && event.error ? event.error : '';
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        gradeToast('Micro refusé. Autorisez le microphone dans le navigateur.', true);
+        stopDictation();
+      }
+    };
+    rec.onend = () => {
+      if (!dictation.active) return;
+      dictation.restartTimer = window.setTimeout(() => {
+        if (!dictation.active || !dictation.recognition) return;
+        try { dictation.recognition.start(); } catch (e) { /* déjà démarré */ }
+      }, 250);
+    };
+    dictation.recognition = rec;
+    setDictationButton();
+    highlightDictationInput();
+    try { rec.start(); } catch (e) { /* micro indisponible */ }
+  }
+
   function currentCardStudents() {
     return Array.isArray(currentStudents) ? currentStudents : [];
   }
@@ -987,8 +1168,15 @@ export function setupTitulaire(container, state, render, supabase) {
       </div>`;
     }).join('');
 
+    const speechSupported = !!getSpeechRecognitionCtor();
     panel.innerHTML = `
       <div class="student-card">
+        <style>
+          .student-subject-input.dictation-active { border:2px solid #059669 !important; background:#ecfdf5 !important; box-shadow:0 0 0 3px rgba(5,150,105,.25) !important; outline:none !important; }
+        </style>
+        ${speechSupported ? `<div class="no-print" style="display:flex;justify-content:flex-end;margin-bottom:8px">
+          <button type="button" class="btn ${dictation.active ? '' : 'secondary'}" data-action="dictate-notes" aria-pressed="${dictation.active ? 'true' : 'false'}" style="margin:0;${dictation.active ? 'background:#059669;border-color:#059669;color:#fff;' : ''}">${dictation.active ? '⏹ Arrêter la dictée' : '🎤 Dicter les notes'}</button>
+        </div>` : ''}
         <div class="student-card__nav">
           <button type="button" class="btn secondary student-card__navbtn" data-action="student-card-prev"${position === 0 ? ' disabled' : ''}>‹ Précédent</button>
           <span class="student-card__pill">Élève ${position + 1} / ${total}</span>
@@ -1012,10 +1200,12 @@ export function setupTitulaire(container, state, render, supabase) {
       </div>`;
     updateStudentCardSummary();
     updateStudentCardProgress();
+    if (dictation.active) highlightDictationInput();
   }
 
   function setNotesMode(mode) {
     const nextMode = mode === 'table' ? 'table' : (mode === 'subject' ? 'subject' : 'student');
+    if (dictation.active && nextMode !== 'student') stopDictation();
     if (notesMode === 'student' && nextMode !== 'student') {
       // Une seule copie des notes à la fois : la carte est retirée du DOM pour
       // qu'une ancienne valeur ne masque jamais la saisie du tableau général.
@@ -1137,6 +1327,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) {
       return renderClassSetup();
     }
+    if (dictation.active) stopDictation();
     myClassLevel = cls.level || null;
     updateExamBlancNav();
     currentClass = cls;
@@ -7031,6 +7222,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'save-student-next') saveStudentCardAndNext();
     else if (action === 'student-card-prev') moveStudentCard(-1);
     else if (action === 'student-card-next') moveStudentCard(1);
+    else if (action === 'dictate-notes') { if (dictation.active) stopDictation(); else startDictation(); }
     else if (action === 'preview-notes') {
       const doc = await buildCahierNotesDocument();
       if (doc) openPreview({
@@ -7480,6 +7672,139 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const chip = event.target.closest && event.target.closest('[data-action="grade-progress-chip"]');
     if (chip) onGradeChipClick(chip);
   });
+
+  /* ------------------------------------------------------------------
+   * Assistant App Bagré : contexte de la classe du titulaire
+   * Diagnostic en lecture seule ; actions limitées à la classe du titulaire
+   * (Abandon / Actif et Redouble / Passe / Exclu) avec confirmation.
+   * ------------------------------------------------------------------ */
+  function normalizeAssistantText(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function currentTitulaireViewName() {
+    return container.querySelector('.nav-item.active')?.dataset.view || activeView || 'maclasse';
+  }
+
+  async function assistantStudentInMyClass(studentId) {
+    const cls = await getMyClass();
+    if (!cls) throw new Error("Aucune classe n'est chargée pour votre compte.");
+    const { data: student, error } = await supabase
+      .from('students')
+      .select('id,class_id,full_name')
+      .eq('id', studentId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!student || String(student.class_id) !== String(cls.id)) {
+      throw new Error("Cet élève n'appartient pas à votre classe.");
+    }
+    return { cls, student };
+  }
+
+  async function assistantSetStudentStatus(studentId, active) {
+    if (isTitulaireYearLocked()) {
+      throw new Error(`Année scolaire ${titulaireYear()} verrouillée : modification impossible.`);
+    }
+    const { student } = await assistantStudentInMyClass(studentId);
+    const nextStatus = active ? 'Nouveau' : 'A';
+    let { error } = await supabase.from('students').update({ status: nextStatus, statut: nextStatus }).eq('id', studentId);
+    if (error && /column|statut|status|schema/i.test(error.message || '')) {
+      ({ error } = await supabase.from('students').update({ status: nextStatus }).eq('id', studentId));
+    }
+    if (error) throw error;
+    try { invalidateTable('students'); } catch (e) { /* ignore */ }
+    currentStudents = [];
+    await renderSubView(currentTitulaireViewName());
+    return { ok: true, name: student.full_name || '' };
+  }
+
+  async function assistantSetStudentDecision(studentId, decision) {
+    if (isTitulaireYearLocked()) {
+      throw new Error(`Année scolaire ${titulaireYear()} verrouillée : modification impossible.`);
+    }
+    const allowed = ['Redouble', 'Passe', 'Exclu'];
+    const wanted = allowed.find(item => normalizeAssistantText(item) === normalizeAssistantText(decision));
+    if (!wanted) throw new Error('Décision inconnue.');
+    const { cls, student } = await assistantStudentInMyClass(studentId);
+    const schoolYear = cls.year || state.activeSchoolYear || '';
+    const storedDecision = wanted === 'Exclu' ? 'Exclus' : wanted;
+    const existing = await loadCouncilDecisions(supabase, cls.id, schoolYear);
+    const decisions = { ...(existing || {}), [String(studentId)]: storedDecision };
+    const nextState = {
+      ...(finAnneeState || { decisions: {}, flags: {} }),
+      decisions: { ...((finAnneeState && finAnneeState.decisions) || {}), [String(studentId)]: storedDecision }
+    };
+    saveFinAnneeState(cls.id, nextState);
+    await saveCouncilDecisions(supabase, { classId: cls.id, schoolYear, decisions });
+    const storedIds = readRedoublerIds(cls.id, schoolYear);
+    if (storedIds) {
+      const set = new Set(storedIds.map(String));
+      if (wanted === 'Redouble') set.add(String(studentId));
+      else set.delete(String(studentId));
+      writeRedoublerIds(cls.id, schoolYear, Array.from(set));
+    }
+    finAnneeState = nextState;
+    if (currentClass && String(currentClass.id) === String(cls.id)) {
+      currentPropRows = buildFinAnneeRows(currentAnnualRows || [], finAnneeState, { nextClass: finAnneeNextClass(cls) });
+    }
+    try { invalidateTable('students'); } catch (e) { /* ignore */ }
+    await renderSubView(currentTitulaireViewName());
+    return { ok: true, name: student.full_name || '' };
+  }
+
+  async function assistantClassSnapshot() {
+    const cls = await getMyClass();
+    if (!cls) return { ready: false, message: "Aucune classe n'est encore configurée pour votre compte." };
+    const term = Math.min(3, Math.max(1, parseInt(viewContainer.querySelector('#termSelect')?.value || activeTerm || '1', 10) || 1));
+    const [subjects, rawStudents] = await Promise.all([
+      getSubjectsForClass(cls).catch(() => []),
+      loadAllClassStudents(cls).catch(() => [])
+    ]);
+    const roster = sortStudents(Array.isArray(rawStudents) ? rawStudents.slice() : []);
+    let notes = [];
+    try { notes = await loadClassNotes(supabase, cls.id, roster, term) || []; } catch (e) { notes = []; }
+    let pai = null;
+    try { pai = await loadPai(cls.id, term, cls.school_id, cls.year || state.activeSchoolYear || ''); } catch (e) { pai = null; }
+    return {
+      ready: true,
+      className: formatClassName(cls),
+      classId: cls.id,
+      year: cls.year || state.activeSchoolYear || '',
+      term,
+      students: roster.map((s, index) => ({
+        id: String(s.id),
+        name: s.full_name || studentFullName(s) || '—',
+        status: String(s.status || s.statut || ''),
+        number: index + 1
+      })),
+      subjects: (subjects || []).map(sub => ({ id: String(sub.id), name: sub.name, max: sub.max })),
+      notes: (notes || []).map(row => ({
+        studentId: String(row.eleve_id),
+        subjectId: String(row.matiere_id),
+        value: row.note,
+        term: row.trimestre
+      })),
+      pai: pai ? {
+        discipline: pai.discipline || '',
+        tauxDepart: pai.taux_depart,
+        tauxTrimestre: pai.taux_trimestre,
+        decision: pai.decision || ''
+      } : null
+    };
+  }
+
+  window.__bagreAssistantContext = {
+    isActive: () => !!viewContainer && document.body.contains(viewContainer),
+    getSnapshot: assistantClassSnapshot,
+    setStudentStatus: assistantSetStudentStatus,
+    setStudentDecision: assistantSetStudentDecision,
+    refresh: async () => { await renderSubView(currentTitulaireViewName()); }
+  };
 
   renderSubView('maclasse').then(() => {
     // Depuis le bouton « Ajouter un élève » du Directeur : ouvrir directement
