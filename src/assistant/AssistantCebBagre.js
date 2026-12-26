@@ -345,7 +345,7 @@ function injectStyles() {
   style.id = 'cebAssistantStyles';
   style.textContent = `
   #cebAssistantRoot{position:fixed;bottom:20px;right:20px;z-index:99999;font-family:Inter,system-ui,sans-serif}
-  .ceb-fab{display:flex;flex-direction:column;align-items:center;gap:4px;background:transparent;border:none;cursor:pointer;padding:0}
+  .ceb-fab{position:fixed;bottom:20px;right:20px;z-index:99999;display:flex;flex-direction:column;align-items:center;gap:4px;background:transparent;border:none;cursor:pointer;padding:0}
   .ceb-fab-mascot{filter:drop-shadow(0 4px 8px rgba(0,0,0,.25));transition:transform .2s}
   .ceb-fab:hover .ceb-fab-mascot{transform:scale(1.08)}
   .ceb-fab-badge{background:#047857;color:#fff;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.2)}
