@@ -4,7 +4,7 @@
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL } from './supabaseClient.js';
 import { setupOnlineSync } from './db.js';
-import { mountAssistant, unmountAssistant } from './assistant/AssistantCebBagre.js';
+import { mountAssistant, unmountAssistant, closeAssistantPanel } from './assistant/AssistantCebBagre.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
@@ -450,6 +450,7 @@ window.switchToDirectionMode = () => {
 function syncAssistant() {
   try {
     if (state.profile && !['login','register','landing','forgot','admin-login'].includes(state.view)) {
+      if (state.assistantAgent) closeAssistantPanel();
       mountAssistant({ state, render, supabase });
     } else {
       unmountAssistant();

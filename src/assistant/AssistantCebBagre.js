@@ -55,13 +55,24 @@ export function mountAssistant({ state, render, supabase }) {
     saveSessions(state.profile.id, sessions);
   }
   currentSessionId = sessions[0].id;
+  isOpen = false;
+  drawerOpen = false;
   buildUI();
+  togglePanel(false);
   mounted = true;
+}
+
+export function closeAssistantPanel() {
+  isOpen = false;
+  drawerOpen = false;
+  if (container) togglePanel(false);
 }
 
 export function unmountAssistant() {
   if (container) { container.remove(); container = null; }
   mounted = false;
+  isOpen = false;
+  drawerOpen = false;
   agent = null;
 }
 
@@ -126,6 +137,13 @@ function buildUI() {
   // styles
   injectStyles();
 
+  // Garantir l'état fermé par défaut, même après un montage précédent.
+  container.querySelector('#cebAssistantPanel')?.classList.remove('open');
+  container.querySelector('#cebAssistantPanel')?.setAttribute('aria-hidden', 'true');
+  container.querySelector('#cebDrawer')?.classList.remove('open');
+  container.querySelector('#cebDrawer')?.setAttribute('aria-hidden', 'true');
+  container.querySelector('#cebDrawerBackdrop')?.classList.remove('open');
+
   const fab = container.querySelector('#cebAssistantFab');
   const panel = container.querySelector('#cebAssistantPanel');
   fab.addEventListener('click', () => togglePanel(true));
@@ -133,7 +151,7 @@ function buildUI() {
   const hamburger = container.querySelector('#cebHamburger');
   if (hamburger) hamburger.addEventListener('click', () => toggleDrawer(true));
   const drawerClose = container.querySelector('#cebDrawerClose');
-  if (drawerClose) drawerClose.addEventListener('click', () => toggleDrawer(false));
+  if (drawerClose) drawerClose.addEventListener('click', () => togglePanel(false));
   const backdrop = container.querySelector('#cebDrawerBackdrop');
   if (backdrop) backdrop.addEventListener('click', () => toggleDrawer(false));
   container.querySelector('#cebPanelToggleSize').addEventListener('click', () => {
@@ -181,9 +199,11 @@ function buildUI() {
 }
 
 function togglePanel(open) {
+  if (!container) return;
   isOpen = open;
   if (!open) toggleDrawer(false);
   const panel = container.querySelector('#cebAssistantPanel');
+  if (!panel) return;
   panel.classList.toggle('open', open);
   panel.setAttribute('aria-hidden', String(!open));
   const app = document.getElementById('app');
@@ -210,12 +230,18 @@ function togglePanel(open) {
 }
 
 function toggleDrawer(open) {
+  if (!container) return;
   drawerOpen = open;
   const drawer = container.querySelector('#cebDrawer');
   const backdrop = container.querySelector('#cebDrawerBackdrop');
-  if (drawer) drawer.classList.toggle('open', open);
+  if (drawer) {
+    drawer.classList.toggle('open', open);
+    drawer.setAttribute('aria-hidden', String(!open));
+  }
   if (backdrop) backdrop.classList.toggle('open', open);
-  if (drawer) drawer.setAttribute('aria-hidden', String(!open));
+  if (!open) {
+    drawerOpen = false;
+  }
 }
 
 function renderSessions() {
@@ -414,6 +440,8 @@ function injectStyles() {
   .ceb-fab-badge{background:#047857;color:#fff;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.2)}
   .ceb-panel{position:fixed;bottom:20px;right:20px;width:400px;max-width:100vw;height:calc(100vh - 40px);max-height:calc(100vh - 40px);background:#fff;box-shadow:-4px 0 24px rgba(0,0,0,.15);transform:translateX(100%);transition:transform .25s ease;display:flex;flex-direction:column;z-index:99999}
   .ceb-panel.open{transform:translateX(0)}
+  .ceb-panel:not(.open){visibility:hidden;pointer-events:none;}
+  .ceb-drawer:not(.open){visibility:hidden;pointer-events:none;}
   @media (min-width:769px){.ceb-panel.open{top:0;right:0;bottom:0;left:auto;width:360px;height:100vh;max-height:100vh;border-radius:0;transform:translateX(0)} .ceb-panel.open.ceb-panel-fullscreen{width:50vw}}
   .ceb-panel-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #e2e8f0;background:#047857;color:#fff}
   .ceb-panel-title{font-weight:700;font-size:16px}
