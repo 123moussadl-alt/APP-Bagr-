@@ -4,6 +4,7 @@
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL } from './supabaseClient.js';
 import { setupOnlineSync } from './db.js';
+import { mountAssistant, unmountAssistant } from './assistant/AssistantCebBagre.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
@@ -417,6 +418,7 @@ function routeToDashboard() {
   }
   warmCoreWorkspace();
   render();
+  syncAssistant();
 }
 
 window.switchToClasseMode = () => {
@@ -444,6 +446,16 @@ window.switchToDirectionMode = () => {
   state.view = 'directeur';
   render();
 };
+
+function syncAssistant() {
+  try {
+    if (state.profile && !['login','register','landing','forgot','admin-login'].includes(state.view)) {
+      mountAssistant({ state, render, supabase });
+    } else {
+      unmountAssistant();
+    }
+  } catch (e) { console.warn('Assistant mount failed:', e); }
+}
 
 function showToast(msg, duration = 3000) {
   if (!toastEl) return;
@@ -602,6 +614,7 @@ function render() {
   else removePreviewBar();
   initSettings();
   appRoot.innerHTML = '';
+  syncAssistant();
 
   if (state.view === 'admin-principal' && !isPrincipalAdmin()) {
     state.view = 'dashboard';
@@ -2497,6 +2510,7 @@ window.logout = async () => {
   clearCacheByPrefix('');
   corePrefetchSignature = '';
   if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
+  try { unmountAssistant(); } catch (_) {}
   renderLoginView();
 };
 
