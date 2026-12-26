@@ -200,7 +200,7 @@ export function createSchoolTools({ state, supabase, render }) {
             requiresConfirmation: true,
             pending: { type: 'overwrite_note', studentId: s.id, subjectId: sub.id, studentName, subjectName, term, note: Number(note), currentNote: current, bareme },
             data: s,
-            message: `Cet eleve a deja ${current}/${bareme} en ${subjectName} au T${term}. Voulez-vous la remplacer par ${note}/${bareme} ? Confirmer / Annuler`
+            message: `Cet eleve a deja ${current}/${bareme} en ${subjectName} au T${term} (déjà enregistree). Voulez-vous la remplacer par ${note}/${bareme} ? Confirmer / Annuler`
           };
         }
         const cid = classId(ctx);
