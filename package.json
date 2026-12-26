@@ -1,7 +1,7 @@
 {
   "name": "educ-ceb-bagre",
   "type": "module",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Plateforme de gestion scolaire pour la Circonscription d'Éducation de Base (CEB) du Burkina Faso",
   "private": true,
   "scripts": {

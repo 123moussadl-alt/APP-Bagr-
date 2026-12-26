@@ -14,7 +14,7 @@ function classId(ctx) { const p = profile(ctx); return p.class_id || p.classe_id
 function schoolYear(ctx) { return ctx.state.activeSchoolYear || '2026-2027'; }
 
 function role(ctx) { return profile(ctx).role || ''; }
-const WRITE_ROLES = new Set(['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb']);
+const WRITE_ROLES = new Set(['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb','mutuelle']);
 const ADMIN_ROLES = new Set(['chef_ceb','super_admin','chef_personnel']);
 
 function canWrite(ctx) {
@@ -181,6 +181,138 @@ function normalizeNoteItems(args) {
     }
   });
   return items;
+}
+
+// ---------- Generic data helpers ----------
+const ORDINALS = { 'premier':1,'premiere':1,'1er':1,'1ere':1,'deuxieme':2,'2eme':2,'troisieme':3,'3eme':3,'quatrieme':4,'4eme':4,'cinquieme':5,'5eme':5,'dernier':-1 };
+
+export async function queryTable(ctx, table, filters) {
+  let q = ctx.supabase.from(table).select('*');
+  const f = filters || {};
+  for (const [k, v] of Object.entries(f)) {
+    q = q.eq(k, v);
+  }
+  const { data, error } = await q;
+  if (error) return [];
+  return (data || []).slice();
+}
+
+export async function resolveEntity(ctx, table, query) {
+  const rows = await queryTable(ctx, table, {});
+  if (!rows.length) return null;
+  const q = normalizeText(query);
+  // by id
+  const byId = rows.find(r => String(r.id) === String(query));
+  if (byId && !q) return byId;
+  // ordinal
+  let idx = null;
+  for (const k in ORDINALS) if (q.includes(k)) { idx = ORDINALS[k]; break; }
+  const numMatch = q.match(/(\d+)/);
+  if (idx == null && numMatch && /numero|num|position|\b\d+\b/.test(q)) idx = parseInt(numMatch[1], 10);
+  let sorted = rows.slice();
+  if (table === 'students') {
+    try { sorted = sortStudents(sorted); } catch (_) {}
+  } else {
+    sorted.sort((a, b) => String(a.full_name || a.nom || a.name || a.titre || a.label || a.id).localeCompare(String(b.full_name || b.nom || b.name || b.titre || b.label || b.id)));
+  }
+  if (idx === -1) return sorted[sorted.length - 1];
+  if (idx != null && idx >= 1 && idx <= sorted.length) return sorted[idx - 1];
+  // name approx
+  if (q) {
+    const scored = sorted.map(r => {
+      const label = normalizeText(r.full_name || (r.nom ? r.nom + ' ' + (r.prenom||'') : '') || r.name || r.titre || r.label || r.id);
+      let score = 0;
+      q.split(/\s+/).filter(Boolean).forEach(tok => { if (label.includes(tok)) score += 1; });
+      if (label.includes(q) || q.includes(label)) score += 5;
+      return { r, score };
+    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+    if (scored.length) return scored[0].r;
+  }
+  if (byId) return byId;
+  return null;
+}
+
+export async function aggregateStats(ctx, table, field, operation, filters) {
+  const rows = await queryTable(ctx, table, filters || {});
+  const vals = rows.map(r => Number(r[field])).filter(n => !isNaN(n));
+  const op = String(operation || 'count').toLowerCase();
+  if (op === 'count' || op === 'nombre') return rows.length;
+  if (op === 'sum' || op === 'somme') return vals.reduce((a, b) => a + b, 0);
+  if (op === 'avg' || op === 'average' || op === 'moyenne') return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  if (op === 'min') return vals.length ? Math.min(...vals) : null;
+  if (op === 'max') return vals.length ? Math.max(...vals) : null;
+  return rows.length;
+}
+
+export async function computeClassMetrics(ctx, term) {
+  const t = term || 1;
+  const students = await (async () => {
+    const id = (ctx.state.profile||{}).class_id || (ctx.state.profile||{}).classe_id;
+    if (!id) return [];
+    const { data } = await ctx.supabase.from('students').select('*').eq('class_id', id);
+    if (Array.isArray(data) && data.length) return data.slice();
+    const r2 = await ctx.supabase.from('students').select('*').eq('classe_id', id);
+    return (r2.data || []).slice();
+  })();
+  const subjects = await fetchSubjects(ctx);
+  const notes = normalizeNotes(await loadClassNotes(ctx.supabase, (ctx.state.profile||{}).class_id || (ctx.state.profile||{}).classe_id, students, t));
+  const active = students.filter(s => s.status !== 'A');
+  const rows = active.map(s => {
+    let sumPN=0, sumCoef=0, count=0;
+    notes.filter(n => String(n.eleve_id)===String(s.id) && n.trimestre===t && n.note!=null).forEach(n => {
+      const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
+      const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+      const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
+      sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+    });
+    const avg = (count>0 && sumCoef>0) ? (sumPN/sumCoef)*10 : 0;
+    return { s, avg: Math.round(avg*100)/100, count };
+  }).sort((a,b) => b.avg - a.avg);
+  const major = rows[0];
+  const majorName = major ? (major.s.full_name || (major.s.nom+' '+major.s.prenom)) : '';
+  const msg = major ? `Major de classe T${t} : ${majorName} avec ${major.avg}/10. ${rows.length} eleves classes.` : `Pas de classement pour le T${t}.`;
+  return { message: msg, data: rows };
+}
+
+export async function summarizeActiveData(ctx) {
+  const tables = ['students','notes','matieres','presences'];
+  const parts = [];
+  for (const tb of tables) {
+    try {
+      const rows = await queryTable(ctx, tb, {});
+      parts.push(`${tb}: ${rows.length}`);
+    } catch (_) {}
+  }
+  const p = ctx.state.profile || {};
+  return `Contexte ${p.role||'?'} - ${p.ecole_nom||'?'} - ${p.classe_tenue||p.class_id||'?'} | ` + parts.join(', ') + '.';
+}
+
+export async function confirmGenericWrite(pc, ctx) {
+  const __role = (ctx.state.profile || {}).role || '';
+  if (!WRITE_ROLES.has(__role)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  if (isSchoolYearLocked(ctx.state.activeSchoolYear)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  const { operation, table, target, values, filters } = pc;
+  const op = String(operation || 'insert').toLowerCase();
+  const tb = table || 'students';
+  try {
+    if (op === 'delete') {
+      let q = ctx.supabase.from(tb).delete();
+      if (target && target.id) q = q.eq('id', target.id);
+      else if (filters) for (const [k,v] of Object.entries(filters)) q = q.eq(k, v);
+      await q;
+    } else if (op === 'update') {
+      let q = ctx.supabase.from(tb).update(values || {});
+      if (target && target.id) q = q.eq('id', target.id);
+      else if (filters) for (const [k,v] of Object.entries(filters)) q = q.eq(k, v);
+      await q;
+    } else {
+      await ctx.supabase.from(tb).insert(values || {});
+    }
+  } catch (e) {
+    return { ok:false, message:'Erreur ecriture : ' + (e && e.message ? e.message : e) };
+  }
+  if (ctx.render) ctx.render();
+  return { ok:true, message:`${op} ${tb} effectue.` };
 }
 
 export function createSchoolTools({ state, supabase, render }) {
@@ -598,6 +730,67 @@ export function createSchoolTools({ state, supabase, render }) {
         const locked = isSchoolYearLocked(schoolYear(ctx));
         return { ok:true, message:`Role : ${p.role || '?'} ; Ecole : ${p.ecole_nom || p.school_id || '?'} ; Classe : ${p.classe_tenue || p.class_id || '?'} ; Annee : ${schoolYear(ctx)}${locked ? ' (verrouillee)' : ''}.` };
       }
+    },
+    // ---------- Generic data engine ----------
+    {
+      name: 'resoudre_entite',
+      description: 'Resoudre une entite par nom ou position (premier, dernier, numero N) dans une table.',
+      params: { table: 'string', query: 'string' },
+      run: async ({ table, query }) => {
+        const rec = await resolveEntity(ctx, table || 'students', query);
+        if (!rec) return { ok:false, message:'Entite introuvable.' };
+        ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+        return { ok:true, message:`Entite resolue : ${rec.full_name || rec.nom || rec.name || rec.id}.`, data: rec };
+      }
+    },
+    {
+      name: 'lire_table',
+      description: 'Lire/filtrer une table du schema.',
+      params: { table: 'string', filters: 'object?' },
+      run: async ({ table, filters }) => {
+        const rows = await queryTable(ctx, table || 'students', filters || {});
+        return { ok:true, message:`${rows.length} enregistrement(s) dans ${table}.`, data: rows };
+      }
+    },
+    {
+      name: 'agreger',
+      description: 'Agreger une colonne (count, sum, avg, min, max) sur une table.',
+      params: { table: 'string', field: 'string?', operation: 'string?' },
+      run: async ({ table, field, operation, filters }) => {
+        const val = await aggregateStats(ctx, table || 'students', field || 'id', operation || 'count', filters || {});
+        return { ok:true, message:`${operation || 'count'} ${field || ''} sur ${table} = ${val}.`, data: val };
+      }
+    },
+    {
+      name: 'metriques_classe',
+      description: 'Calculer les metriques de classe pour un trimestre.',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const m = await computeClassMetrics(ctx, trimestre ? Number(trimestre) : (ctx.state.assistantMemory?.lastTerm || 1));
+        return { ok:true, message: m.message, data: m.data };
+      }
+    },
+    {
+      name: 'resumer_donnees',
+      description: 'Resumer les donnees actives accessibles au role.',
+      params: {},
+      run: async () => {
+        const s = await summarizeActiveData(ctx);
+        return { ok:true, message: s };
+      }
+    },
+    {
+      name: 'ecrire_table',
+      description: 'Creer/modifier/supprimer un enregistrement (validation generique requise).',
+      params: { table: 'string', operation: 'string?', id: 'string?', query: 'string?', values: 'object?' },
+      run: async ({ table, operation, id, query, values, filters }) => {
+        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const op = String(operation || 'insert').toLowerCase();
+        const target = (id || query) ? await resolveEntity(ctx, table || 'students', id || query) : null;
+        const pending = { type:'generic_write', operation: op, table: table || 'students', target, values: values || {}, filters: filters || {} };
+        const label = target ? (target.full_name || target.nom || target.name || target.id) : (id || query || '');
+        return { ok:false, requiresConfirmation:true, pending, message:`Confirmer ${op} sur ${table}${label ? ' ('+label+')' : ''} ? Valeurs : ${JSON.stringify(values || {})}. Reponds oui pour confirmer.` };
+      }
     }
   ];
 
@@ -662,5 +855,5 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, message:`${pc.text} ouvert.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, scanCurrentInterface, openOrClickUiElement };
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmGenericWrite, scanCurrentInterface, openOrClickUiElement };
 }

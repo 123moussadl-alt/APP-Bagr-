@@ -23,13 +23,13 @@ function makeState(profile = {}) {
 class MockSupabase {
   constructor(seed = {}) {
     this.data = {
-      students: seed.students || [],
-      subjects: seed.subjects || [],
-      matieres: seed.subjects || [],
-      notes: seed.notes || [],
-      presences: seed.presences || [],
-      mutuelle_cotisations: seed.mutuelle_cotisations || [],
-      mutuelle_operations: seed.mutuelle_operations || []
+      students: (seed.students || []).slice(),
+      subjects: (seed.subjects || []).slice(),
+      matieres: (seed.subjects || []).slice(),
+      notes: (seed.notes || []).slice(),
+      presences: (seed.presences || []).slice(),
+      mutuelle_cotisations: (seed.mutuelle_cotisations || []).slice(),
+      mutuelle_operations: (seed.mutuelle_operations || []).slice()
     };
     this._table = null;
     this._filters = {};
@@ -314,3 +314,65 @@ test('export pdf et whatsapp', async () => {
   assert.ok(res.some(m => /WhatsApp/i.test(m)));
   delete global.window;
 });
+
+test('resolution entite par position et id', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const first = await agent.resolveEntity('students', 'premier');
+  assert.equal(first.id, 'e1');
+  const byId = await agent.resolveEntity('students', 'e2');
+  assert.equal(byId.id, 'e2');
+  const tool = agent.toolMap['resoudre_entite'];
+  const r = await tool.run({ table: 'students', query: 'dernier' });
+  assert.ok(r.ok);
+  assert.ok(r.data);
+});
+
+test('carte validation generique avant ecriture', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const tool = agent.toolMap['ecrire_table'];
+  const r = await tool.run({ table: 'students', operation: 'insert', values: { full_name: 'TEST' } });
+  assert.ok(r.requiresConfirmation);
+  assert.equal(r.pending.type, 'generic_write');
+  agent.setPendingConfirmation(r.pending);
+  const before = supabase.data.students.length;
+  const res2 = await agent.processMessage('oui');
+  assert.ok(res2.some(m => /effectue/i.test(m)));
+  assert.equal(supabase.data.students.length, before + 1);
+});
+
+test('agregation sur differentes tables', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects, notes: [
+    { id: 'n1', eleve_id: 'e1', student_id: 'e1', matiere_id: 'ma', subject_id: 'ma', trimestre: 1, note: 8, valeur: 8 }
+  ] });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const c = await agent.aggregateStats('students', 'id', 'count');
+  assert.equal(c, 3);
+  const tool = agent.toolMap['agreger'];
+  const r = await tool.run({ table: 'notes', field: 'note', operation: 'avg' });
+  assert.ok(r.ok);
+  assert.equal(r.data, 8);
+  const s = await agent.summarizeActiveData();
+  assert.match(s, /students/i);
+});
+
+test('clic dynamique interface generique', async () => {
+  const fakeEls = [
+    { textContent: '📊 Statistiques', dataset: { view: 'statisticien' }, tagName: 'BUTTON', click() { this.clicked = true; } }
+  ];
+  global.document = { getElementById: () => null, querySelectorAll: () => fakeEls };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) };
+  const state = makeState({ role: 'statisticien' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.openOrClickUiElement('Statistiques');
+  assert.ok(res.ok);
+  assert.ok(fakeEls[0].clicked);
+  delete global.document;
+  delete global.window;
+});
+

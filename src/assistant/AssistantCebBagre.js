@@ -82,6 +82,7 @@ function buildUI() {
     <div id="cebAssistantPanel" class="ceb-panel" aria-hidden="true">
       <div class="ceb-panel-header">
         <div class="ceb-panel-title">Assistant CEB Bagre</div>
+        <button id="cebPanelToggleSize" class="ceb-icon-btn" type="button" aria-label="Basculer taille">⇕</button>
         <button id="cebPanelClose" class="ceb-icon-btn" type="button" aria-label="Fermer">✕</button>
       </div>
       <div class="ceb-panel-body">
@@ -115,6 +116,11 @@ function buildUI() {
   const panel = container.querySelector('#cebAssistantPanel');
   fab.addEventListener('click', () => togglePanel(true));
   container.querySelector('#cebPanelClose').addEventListener('click', () => togglePanel(false));
+  container.querySelector('#cebPanelToggleSize').addEventListener('click', () => {
+    const panel = container.querySelector('#cebAssistantPanel');
+    panel.classList.toggle('ceb-panel-fullscreen');
+    if (isOpen) togglePanel(true);
+  });
 
   container.querySelector('#cebSendBtn').addEventListener('click', sendMessage);
   const input = container.querySelector('#cebInput');
@@ -159,6 +165,16 @@ function togglePanel(open) {
   const panel = container.querySelector('#cebAssistantPanel');
   panel.classList.toggle('open', open);
   panel.setAttribute('aria-hidden', String(!open));
+  const app = document.getElementById('app');
+  if (app) {
+    if (open && !panel.classList.contains('ceb-panel-fullscreen')) {
+      if (window.innerWidth > 768) app.style.marginRight = '360px';
+      else app.style.paddingBottom = '46vh';
+    } else {
+      app.style.marginRight = '';
+      app.style.paddingBottom = '';
+    }
+  }
   if (open) {
     // welcome message if empty session
     const sess = currentSession();
@@ -351,6 +367,7 @@ function injectStyles() {
   .ceb-fab-badge{background:#047857;color:#fff;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.2)}
   .ceb-panel{position:fixed;bottom:20px;right:20px;width:400px;max-width:100vw;height:calc(100vh - 40px);max-height:calc(100vh - 40px);background:#fff;box-shadow:-4px 0 24px rgba(0,0,0,.15);transform:translateX(100%);transition:transform .25s ease;display:flex;flex-direction:column;z-index:99999}
   .ceb-panel.open{transform:translateX(0)}
+  @media (min-width:769px){.ceb-panel.open{top:0;right:0;bottom:0;left:auto;width:360px;height:100vh;max-height:100vh;border-radius:0;transform:translateX(0)} .ceb-panel.open.ceb-panel-fullscreen{width:50vw}}
   .ceb-panel-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #e2e8f0;background:#047857;color:#fff}
   .ceb-panel-title{font-weight:700;font-size:16px}
   .ceb-icon-btn{background:transparent;border:none;cursor:pointer;font-size:18px;color:#fff;padding:4px 8px;border-radius:6px}
@@ -378,7 +395,7 @@ function injectStyles() {
   .ceb-settings h4{margin:0 0 6px;font-size:13px}
   .ceb-settings input,.ceb-settings select{width:100%;margin-bottom:6px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px}
   .ceb-btn{background:#047857;color:#fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px}
-  @media (max-width:768px){.ceb-panel{inset:0 !important;top:0 !important;left:0 !important;right:0 !important;bottom:0 !important;width:100vw !important;height:100dvh !important;max-height:100dvh !important;border-radius:0 !important}.ceb-panel-header{padding-top:calc(env(safe-area-inset-top,0px)+14px) !important}}
+  @media (max-width:768px){.ceb-panel.open{top:auto;left:0;right:0;bottom:0;width:100vw;height:44vh;max-height:44vh;border-radius:18px 18px 0 0;transform:translateX(0)} .ceb-panel.open.ceb-panel-fullscreen{height:100dvh;border-radius:0} .ceb-panel-header{padding-top:calc(env(safe-area-inset-top,0px)+14px) !important}}
   `;
   document.head.appendChild(style);
 }

@@ -1,4 +1,4 @@
-import { createSchoolTools } from './SchoolTools.js';
+import { createSchoolTools, resolveEntity, queryTable, aggregateStats, computeClassMetrics, summarizeActiveData } from './SchoolTools.js';
 import { normalizeText } from './text.js';
 import { isSchoolYearLocked } from '../utils/school-year.js';
 
@@ -10,7 +10,7 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmGenericWrite, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   const toolMap = Object.fromEntries(tools.map(t => [t.name, t]));
   const __aliases = {
     scan_interface: 'scanner_interface', scan_ui: 'scanner_interface', inspecter_interface: 'scanner_interface', scanCurrentInterface: 'scanner_interface',
@@ -18,7 +18,13 @@ export function createAgentCore({ state, supabase, render }) {
     creer_matiere: 'ajouter_matiere', maj_matiere: 'modifier_matiere',
     saisir_notes: 'saisir_notes_multiples', dictee_notes: 'saisir_notes_multiples',
     classement_classe: 'classement', major_classe: 'classement', premier_classe: 'classement', major: 'classement', rang_classe: 'classement',
-    partager_pdf: 'exporter_pdf', whatsapp: 'partager_whatsapp', pdf_whatsapp: 'exporter_pdf_whatsapp'
+    partager_pdf: 'exporter_pdf', whatsapp: 'partager_whatsapp', pdf_whatsapp: 'exporter_pdf_whatsapp',
+    resolve_entity: 'resoudre_entite', resolveEntity: 'resoudre_entite', find_entity: 'resoudre_entite', get_entity: 'resoudre_entite',
+    query_table: 'lire_table', read_table: 'lire_table', table_query: 'lire_table', queryTable: 'lire_table',
+    aggregate: 'agreger', aggregate_stats: 'agreger', stats: 'agreger',
+    compute_class_metrics: 'metriques_classe', class_metrics: 'metriques_classe',
+    summarize: 'resumer_donnees', summarize_data: 'resumer_donnees', summarizeActiveData: 'resumer_donnees',
+    write_table: 'ecrire_table', generic_write: 'ecrire_table', write_record: 'ecrire_table', writeTable: 'ecrire_table'
   };
   for (const [alias, target] of Object.entries(__aliases)) {
     if (toolMap[target] && !toolMap[alias]) {
@@ -239,7 +245,7 @@ export function createAgentCore({ state, supabase, render }) {
     const tool = toolMap[step.tool];
     if (!tool) return { ok:false, message:`Outil inconnu: ${step.tool}` };
     // role/lock check for writes
-    const writeTools = new Set(['ajouter_eleve','saisir_note','saisir_notes_multiples','pointer_absence','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere']);
+    const writeTools = new Set(['ajouter_eleve','saisir_note','saisir_notes_multiples','pointer_absence','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere','ecrire_table']);
     if (writeTools.has(step.tool)) {
       if (!['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb','mutuelle'].includes((state.profile||{}).role)) {
         return { ok:false, message:'Droits insuffisants pour cette action.' };
@@ -289,6 +295,8 @@ export function createAgentCore({ state, supabase, render }) {
           if (res && res.ok) { memory.lastTerm = pc.term; }
         } else if (pc.type === 'click_element') {
           res = await confirmClickElement(pc);
+        } else if (pc.type === 'generic_write') {
+          res = await confirmGenericWrite(pc, ctx);
         } else {
           res = { ok:false, message:'Confirmation non geree.' };
         }
@@ -422,6 +430,13 @@ export function createAgentCore({ state, supabase, render }) {
     setAiConfig,
     scanCurrentInterface,
     openOrClickUiElement: (q) => openOrClickUiElement(q, ctx),
+    setPendingConfirmation: (pc) => { pendingConfirmation = pc; },
+    confirmGenericWrite: (pc) => confirmGenericWrite(pc, ctx),
+    resolveEntity: (table, query) => resolveEntity(ctx, table, query),
+    queryTable: (table, filters) => queryTable(ctx, table, filters),
+    aggregateStats: (table, field, operation, filters) => aggregateStats(ctx, table, field, operation, filters),
+    computeClassMetrics: (term) => computeClassMetrics(ctx, term),
+    summarizeActiveData: () => summarizeActiveData(ctx),
     get memory() { return memory; },
     get pendingConfirmation() { return pendingConfirmation; },
     tools,
