@@ -3,8 +3,32 @@ import { createToolRegistry } from './ToolRegistry.js';
 import { detectIntentWithRules } from './intentRules.js';
 import { WRITE_ROLES, isSchoolYearLocked } from '../utils/permissions.js';
 import { normalizeText } from './text.js';
+import { isContextFollowup, resolveFollowupTerm, updateContextFromText } from './referential.js';
 
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
+
+function formatResultData(data) {
+  if (data == null) return '';
+  if (Array.isArray(data)) {
+    if (!data.length) return '';
+    const rows = data.slice(0, 20);
+    const lines = rows.map((r, i) => {
+      if (typeof r === 'string' || typeof r === 'number') return `${i + 1}. ${r}`;
+      if (r && typeof r === 'object') {
+        const pairs = Object.entries(r).filter(([k]) => !['id','created_at','updated_at'].includes(k)).slice(0, 6);
+        return `${i + 1}. ` + pairs.map(([k, v]) => `${k}: ${v}`).join(' | ');
+      }
+      return `${i + 1}. ${r}`;
+    });
+    const suffix = data.length > 20 ? `\n... (${data.length - 20} autres)` : '';
+    return '\n' + lines.join('\n') + suffix;
+  }
+  if (typeof data === 'object') {
+    const pairs = Object.entries(data).slice(0, 12);
+    return '\n' + pairs.map(([k, v]) => `${k}: ${v}`).join('\n');
+  }
+  return '\n' + String(data);
+}
 
 function hourGreeting() {
   const h = new Date().getHours();
@@ -70,6 +94,8 @@ export function createAgentCore({ state, supabase, render }) {
     lastOperation: __am.lastOperation || null,
     lastSteps: null,
     lastView: __am.lastView || null,
+    contextUpdatedAt: null,
+    lastQueryResult: null,
     messages: [],
     currentTask: null,
     tasks: [],
@@ -194,6 +220,7 @@ export function createAgentCore({ state, supabase, render }) {
     memory.lastOperation = step.tool;
     if (res && res.data && res.data.full_name) memory.lastStudent = res.data;
     if (res && res.data && res.data.id && step.tool === 'rechercher_eleve') memory.lastStudent = res.data;
+    if (res && Array.isArray(res.data) && res.data.length) memory.lastQueryResult = res.data;
     if (step.tool === 'saisir_note') {
       const am = (state && state.assistantMemory) || {};
       memory.lastSubject = am.lastSubject || step.args.matiere || memory.lastSubject;
@@ -403,6 +430,7 @@ export function createAgentCore({ state, supabase, render }) {
       }
     }
     const res = await tool.run(step.args, ctx);
+    try { if (res && res.data != null) res.message = (res.message || '') + formatResultData(res.data); } catch (_) {}
     updateMemoryFromStep(step, res);
     return res;
   }
@@ -688,6 +716,69 @@ export function createAgentCore({ state, supabase, render }) {
       }
     }
 
+    // Expiration du contexte
+    if (memory.contextUpdatedAt && (Date.now() - memory.contextUpdatedAt) > 10 * 60 * 1000) {
+      memory.lastSteps = null;
+      memory.contextUpdatedAt = null;
+    }
+
+    // Suivi contextuel : "Et pour le T2 ?", "pareil pour...", "et les absents ?"
+    if (isContextFollowup(input) && memory.lastSteps && memory.lastSteps.length) {
+      const c = normalizeText(input);
+      if (/autre classe|autre ecole/.test(c)) {
+        const msg = 'Precise la classe ou l ecole souhaitee pour appliquer la meme demande.';
+        memory.messages.push({ role:'assistant', text: msg, at: Date.now() });
+        return [msg];
+      }
+      memory.contextUpdatedAt = Date.now();
+      // Comparaison explicite
+      if (/compare/.test(c) && memory.lastTerm) {
+        const steps = [{ tool: 'comparer_trimestres', args: { t1: Math.max(1, memory.lastTerm - 1), t2: memory.lastTerm } }];
+        memory.lastSteps = steps.map(s => ({ tool: s.tool, args: { ...s.args } }));
+        const results = [];
+        for (const step of steps) {
+          const res = await executeStep(step);
+          results.push(res.message);
+          if (!res.ok) break;
+        }
+        const final = results.join(' ');
+        memory.messages.push({ role:'assistant', text: final, at: Date.now() });
+        return results;
+      }
+      // Changement de trimestre
+      const newTerm = resolveFollowupTerm(input, memory);
+      const wantsTermChange = /t\s?\d|trimestre/.test(c);
+      // Filtre complementaire (filles/garcons/absents)
+      let filterOverride = null;
+      if (/fille/.test(c)) filterOverride = 'filles';
+      if (/garcon/.test(c)) filterOverride = 'garcons';
+      if (/absent/.test(c)) filterOverride = 'absents';
+      const steps = memory.lastSteps.map(s => {
+        const args = { ...(s.args || {}) };
+        if (wantsTermChange && args.trimestre !== undefined) args.trimestre = newTerm;
+        if (wantsTermChange && args.t1 !== undefined && args.t2 !== undefined) { args.t1 = Math.max(1, newTerm - 1); args.t2 = newTerm; }
+        if (filterOverride && s.tool === 'compter_eleves') args.filtre = filterOverride;
+        return { tool: s.tool, args };
+      });
+      if (wantsTermChange) memory.lastTerm = newTerm;
+      updateContextFromText(input, memory);
+      memory.lastSteps = steps.map(s => ({ tool: s.tool, args: { ...s.args } }));
+      const results = [];
+      for (const step of steps) {
+        const res = await executeStep(step);
+        if (res.requiresConfirmation) { pendingConfirmation = attachExpiry(res.pending); results.push(res.message); break; }
+        if (res.requiresClarification) { pendingClarification = { type:'clarify', field: res.field, candidates: res.candidates || [], originalStep: step }; results.push(res.message); break; }
+        results.push(res.message);
+        if (!res.ok) break;
+      }
+      const final = results.join(' ');
+      memory.messages.push({ role:'assistant', text: final, at: Date.now() });
+      if (render && results.some(r => /enregistre|ajoute|pointe|supprime|navigation/i.test(r))) render();
+      return results;
+    }
+
+
+
     // autonomous
     const task = createTask(input);
     planTask(task);
@@ -737,6 +828,7 @@ export function createAgentCore({ state, supabase, render }) {
     }
     task.updatedAt = Date.now();
     const final = results.join(' ');
+    memory.contextUpdatedAt = Date.now();
     memory.messages.push({ role:'assistant', text: final, at: Date.now() });
     if (render && results.some(r => /enregistre|ajoute|pointe|supprime|navigation/i.test(r))) render();
     return results;

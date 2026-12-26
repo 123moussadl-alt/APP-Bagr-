@@ -1,4 +1,5 @@
 import { normalizeText } from './text.js';
+import { expandSynonyms as expandRef, missingFeatureMessage, resolveFollowupTerm, isContextFollowup } from './referential.js';
 
 /**
  * Règles d'intention (priorité décroissante).
@@ -8,6 +9,14 @@ import { normalizeText } from './text.js';
 
 export const INTENT_RULES = [
   { tool: 'preparer_ecriture', priority: 101, test: (c) => /prepar|prepare/.test(c) && /ecriture|modification|suppression|insertion/.test(c) },
+  // Consultation des absences (lecture, pas de pointage)
+  { tool: 'consulter_absences', priority: 83, test: (c) => (/absent|absence|manque|manquant|pas present|presents|repondu a l appel/.test(c)) && !/mets|mettre|pointe|pointer|marqu|marque/.test(c) },
+  // Consultation PAI (lecture)
+  { tool: 'consulter_pai', priority: 82, test: (c) => (/pai|parametres annuels individuels/.test(c)) && !/saisir|enregistr|creer/.test(c) },
+  // Consultation des notes (lecture)
+  { tool: 'consulter_notes', priority: 81, test: (c) => /note/.test(c) && /affiche|montre|donne|liste|voir|consult/.test(c) && !/mets|mettre|saisir/.test(c) },
+  // Tableau synoptique -> navigation
+  { tool: 'naviguer', priority: 76, test: (c) => /synoptique/.test(c) },
   { tool: 'decouvrir_schema', priority: 99, test: (c) => /schema|tables|colonnes|structure|decouvrir/.test(c) },
   { tool: 'decrire_table', priority: 98, test: (c) => /decrire/.test(c) && /table/.test(c) },
   { tool: 'rechercher_croise', priority: 97, test: (c) => /croise|joindre|relation/.test(c) },
@@ -53,8 +62,8 @@ export const INTENT_RULES = [
 ];
 
 export function buildIntentArgs(tool, clause, c, memory, helpers) {
-  const tm = c.match(/t\s?(\d)/);
-  const term = tm ? +tm[1] : (memory.lastTerm || 1);
+  const tm = c.match(/t\s?(\d)|trimestre\s?(\d)/);
+  const term = tm ? +(tm[1] || tm[2]) : (memory.lastTerm || 1);
   switch (tool) {
     case 'decouvrir_schema':
       return {};
@@ -80,6 +89,9 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     case 'mutuelle_operations':
     case 'examens_blancs':
     case 'notes_examens_blancs':
+    case 'consulter_absences':
+    case 'consulter_pai':
+    case 'consulter_notes':
       return {};
     case 'mutuelle_ajouter_cotisation': {
       const m = c.match(/cotisation.*pour\s+(.+)/i);
@@ -189,7 +201,8 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
 }
 
 function expandSynonyms(c) {
-  let s = c;
+  let s = expandRef(c);
+  // conserver les regles historiques en complement
   const reps = [
     [/faire le point|faire un point|point sur/i, 'bilan'],
     [/a la traine|en retard|faibles|faible/i, 'difficulte'],
@@ -235,6 +248,10 @@ export function detectIntentWithRules(clause, memory, helpers) {
       return { tool: 'cliquer_element_ui', args: { query: args.__click } };
     }
     return { tool: rule.tool, args };
+  }
+  const missing = missingFeatureMessage(clause);
+  if (missing) {
+    return { tool: 'signaler_fonctionnalite_absente', args: { texte: clause } };
   }
   return null;
 }

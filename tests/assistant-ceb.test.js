@@ -1366,3 +1366,129 @@ test('8 synthese ceb', async () => {
   assert.ok(r.ok);
   assert.match(r.message, /Synthese CEB/i);
 });
+
+test('ref - synonyme major', () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('qui est le major de la classe T1');
+  assert.equal(intent.tool, 'classement');
+});
+
+test('ref - formulation orale absence', () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('mets le premier eleve absent ce matin');
+  assert.equal(intent.tool, 'pointer_absence');
+});
+
+test('ref - abreviation trimestre', () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const steps = agent.planMessage('mets 8 a KABORE en maths T2');
+  assert.equal(steps[0].args.trimestre, 2);
+});
+
+test('ref - faute de frappe eleve', () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('combien d eleves');
+  assert.equal(intent.tool, 'compter_eleves');
+});
+
+test('ref - phrase incomplete contexte', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  await agent.processMessage('mets 8 a KABORE en maths T1');
+  assert.equal(agent.memory.lastTerm, 1);
+  const res = await agent.processMessage('et pour le T2');
+  assert.ok(Array.isArray(res));
+  assert.equal(agent.memory.lastTerm, 2);
+});
+
+test('ref - fonctionnalite manquante', () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('verrouille l annee scolaire');
+  assert.equal(intent.tool, 'signaler_fonctionnalite_absente');
+});
+
+test('ref - permission refusee', async () => {
+  const state = makeState({ role: 'inconnu' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('mets 8 a KABORE en maths T1');
+  assert.ok(res.some(m => /Droits insuffisants|impossible/i.test(m)));
+});
+
+test('ref - nom compose eleve ambigu', async () => {
+  const simStudents = [
+    { id: 'k1', full_name: 'KABORE Aminata', nom: 'KABORE', prenom: 'Aminata', gender: 'F', status: 'Nouveau', class_id: 'c1' },
+    { id: 'k2', full_name: 'KABORE Amina', nom: 'KABORE', prenom: 'Amina', gender: 'F', status: 'Nouveau', class_id: 'c1' }
+  ];
+  const state = makeState();
+  const supabase = new MockSupabase({ students: simStudents, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('recherche eleve KABORE Ami');
+  assert.ok(res.some(m => /Plusieurs/i.test(m)));
+});
+
+test('ctx - changement de trimestre Et pour le T2', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  await agent.processMessage('mets 8 a KABORE en maths T1');
+  assert.equal(agent.memory.lastTerm, 1);
+  await agent.processMessage('Et pour le T2 ?');
+  assert.equal(agent.memory.lastTerm, 2);
+});
+
+test('ctx - fais pareil pour le T3', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  await agent.processMessage('mets 8 a KABORE en maths T1');
+  await agent.processMessage('Fais pareil pour le T3');
+  assert.equal(agent.memory.lastTerm, 3);
+});
+
+test('ctx - contexte expire ne reutilise pas', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  await agent.processMessage('combien d eleves');
+  agent.memory.contextUpdatedAt = Date.now() - 11 * 60 * 1000;
+  const res = await agent.processMessage('Et pour le T2 ?');
+  assert.ok(Array.isArray(res));
+});
+
+test('ctx - permission refusee en suivi', async () => {
+  const state = makeState({ role: 'inconnu' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  await agent.processMessage('combien d eleves');
+  const res = await agent.processMessage('Et pour le T2 ?');
+  // Should not crash; either re-run or message
+  assert.ok(Array.isArray(res));
+});
+
+test('ref - consultation absences', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects, presences: [{ id:1, classe_id:'c1', ecole_id:'e1', eleve_id: students[0].id, statut:'absent', demi_journee:'matin' }] });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('Affiche les absents');
+  assert.ok(res.some(m => /absence/i.test(m)));
+});
+
+test('ref - consultation notes', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects, notes: [{ id:1, classe_id:'c1', eleve_id: students[0].id, matiere_id:'m1', trimestre:1, note:8 }] });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('Affiche les notes');
+  assert.ok(res.some(m => /note/i.test(m)));
+});

@@ -3,6 +3,7 @@
  */
 
 import { normalizeText } from './text.js';
+import { missingFeatureMessage } from './referential.js';
 import { sortStudents } from '../utils/students.js';
 import { loadClassNotes } from '../utils/notes.js';
 import { normalizeTerm, normalizeNotes, pickValue } from '../utils/format.js';
@@ -1066,6 +1067,64 @@ export function createSchoolTools({ state, supabase, render }) {
       }
     },
     {
+      name: 'consulter_absences',
+      description: 'Consulter la liste des eleves absents (lecture seule).',
+      params: { demi: 'string?', mois: 'string?', classe: 'string?' },
+      run: async ({ demi, mois, classe }) => {
+        let cid = classe ? classe : classId(ctx);
+        const sid = schoolId(ctx);
+        let q = ctx.supabase.from('presences').select('*').eq('statut', 'absent');
+        if (cid) q = q.eq('classe_id', cid);
+        if (sid) q = q.eq('ecole_id', sid);
+        if (demi) q = q.eq('demi_journee', demi);
+        if (mois) q = q.eq('mois', mois);
+        const { data, error } = await q;
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur lecture absences : ' + error.message };
+        const rows = Array.isArray(data) ? data : [];
+        const students = await fetchStudents(ctx);
+        const byId = new Map(students.map(s => [String(s.id), s]));
+        const list = rows.map(r => {
+          const s = byId.get(String(r.eleve_id || r.student_id));
+          return s ? (s.full_name || (s.nom + ' ' + s.prenom)) : (r.eleve_id || r.student_id);
+        });
+        return { ok:true, message:`${rows.length} absence(s) trouvee(s).`, data: list };
+      }
+    },
+    {
+      name: 'consulter_pai',
+      description: 'Consulter les effectifs PAI d une classe (lecture seule).',
+      params: { classe: 'string?', trimestre: 'number?' },
+      run: async ({ classe, trimestre }) => {
+        const cid = classe ? classe : classId(ctx);
+        let q = ctx.supabase.from('pai').select('*');
+        if (cid) q = q.eq('classe_id', cid);
+        if (trimestre) q = q.eq('trimestre', Number(trimestre));
+        const { data, error } = await q;
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur lecture PAI : ' + error.message };
+        const rows = Array.isArray(data) ? data : [];
+        return { ok:true, message:`${rows.length} enregistrement(s) PAI.`, data: rows };
+      }
+    },
+    {
+      name: 'consulter_notes',
+      description: 'Consulter les notes d une classe ou d un eleve (lecture seule).',
+      params: { classe: 'string?', eleve: 'string?', matiere: 'string?', trimestre: 'number?' },
+      run: async ({ classe, eleve, matiere, trimestre }) => {
+        const cid = classe ? classe : classId(ctx);
+        const sid = schoolId(ctx);
+        let q = ctx.supabase.from('notes').select('*');
+        if (cid) q = q.eq('classe_id', cid);
+        if (eleve) {
+          // resolve student id by name is not done here; filter by search not supported. Return all class notes.
+        }
+        if (trimestre) q = q.eq('trimestre', Number(trimestre));
+        const { data, error } = await q;
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur lecture notes : ' + error.message };
+        const rows = Array.isArray(data) ? data : [];
+        return { ok:true, message:`${rows.length} note(s) trouvee(s).`, data: rows };
+      }
+    },
+    {
       name: 'notes_manquantes',
       description: 'Lister les notes manquantes pour un trimestre.',
       params: { trimestre: 'number?' },
@@ -2047,6 +2106,16 @@ export function createSchoolTools({ state, supabase, render }) {
             : `Suppression de ${targets.length} enregistrement(s) dans ${tb} (${idsStr}).`;
         await recordAudit(ctx, { table: tb, operation: 'prepare_' + op, targetIds: pending.targetIds, before: null, after: pending.values, status: 'prepared', metadata: { operation: op } });
         return { ok:false, requiresConfirmation:true, pending, message: preview + ' Confirmer ? Reponds oui pour confirmer, non pour annuler.' };
+      }
+    }
+  ,
+    {
+      name: 'signaler_fonctionnalite_absente',
+      description: 'Signale qu une fonctionnalite n est pas encore accessible a l agent.',
+      params: { texte: 'string?' },
+      run: async ({ texte }) => {
+        const msg = missingFeatureMessage(texte || '') || 'Cette fonctionnalite n est pas encore accessible a l agent. Amelioration proposee.';
+        return { ok: false, status: 'not_available', errorType: 'not_implemented', message: msg };
       }
     }
   ];
