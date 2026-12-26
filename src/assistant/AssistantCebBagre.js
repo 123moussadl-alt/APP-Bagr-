@@ -37,6 +37,8 @@ let supabaseRef = null;
 let currentSessionId = null;
 let sessions = [];
 let isOpen = false;
+let drawerOpen = false;
+let missionStatus = '';
 
 export function mountAssistant({ state, render, supabase }) {
   if (mounted) return;
@@ -81,21 +83,33 @@ function buildUI() {
     </button>
     <div id="cebAssistantPanel" class="ceb-panel" aria-hidden="true">
       <div class="ceb-panel-header">
+        <button id="cebHamburger" class="ceb-icon-btn ceb-hamburger" type="button" aria-label="Menu conversations">
+          <span class="ceb-hamburger-line"></span>
+          <span class="ceb-hamburger-line"></span>
+        </button>
         <div class="ceb-panel-title">Assistant CEB Bagre</div>
         <button id="cebPanelToggleSize" class="ceb-icon-btn" type="button" aria-label="Basculer taille">⇕</button>
         <button id="cebPanelClose" class="ceb-icon-btn" type="button" aria-label="Fermer">✕</button>
       </div>
-      <div class="ceb-panel-body">
+      <div id="cebDrawer" class="ceb-drawer" aria-hidden="true">
+        <div class="ceb-drawer-header">
+          <div class="ceb-drawer-title">Conversations</div>
+          <button id="cebDrawerClose" class="ceb-icon-btn ceb-drawer-close" type="button" aria-label="Fermer menu">✕</button>
+        </div>
         <div id="cebSessions" class="ceb-sessions"></div>
+      </div>
+      <div id="cebDrawerBackdrop" class="ceb-drawer-backdrop"></div>
+      <div class="ceb-panel-body">
+        <div id="cebStatus" class="ceb-status" style="display:none"></div>
         <div id="cebChat" class="ceb-chat"></div>
       </div>
       <div class="ceb-composer">
-        <button id="cebFileBtn" class="ceb-icon-btn" type="button" title="Importer fichier" aria-label="Importer">+</button>
+        <button id="cebFileBtn" class="ceb-composer-icon" type="button" title="Importer fichier" aria-label="Importer">+</button>
         <input id="cebFileInput" type="file" accept=".xlsx,.xls,.csv" style="display:none">
         <textarea id="cebInput" class="ceb-input" rows="1" placeholder="Ecris ton message..."></textarea>
-        <button id="cebVoiceBtn" class="ceb-icon-btn" type="button" title="Dictée vocale" aria-label="Dictée">🎤</button>
+        <button id="cebVoiceBtn" class="ceb-composer-icon" type="button" title="Dictée vocale" aria-label="Dictée">🎤</button>
         <button id="cebSendBtn" class="ceb-send-btn" type="button" aria-label="Envoyer">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
         </button>
       </div>
       <div id="cebSettings" class="ceb-settings" style="display:none">
@@ -116,6 +130,12 @@ function buildUI() {
   const panel = container.querySelector('#cebAssistantPanel');
   fab.addEventListener('click', () => togglePanel(true));
   container.querySelector('#cebPanelClose').addEventListener('click', () => togglePanel(false));
+  const hamburger = container.querySelector('#cebHamburger');
+  if (hamburger) hamburger.addEventListener('click', () => toggleDrawer(true));
+  const drawerClose = container.querySelector('#cebDrawerClose');
+  if (drawerClose) drawerClose.addEventListener('click', () => toggleDrawer(false));
+  const backdrop = container.querySelector('#cebDrawerBackdrop');
+  if (backdrop) backdrop.addEventListener('click', () => toggleDrawer(false));
   container.querySelector('#cebPanelToggleSize').addEventListener('click', () => {
     const panel = container.querySelector('#cebAssistantPanel');
     panel.classList.toggle('ceb-panel-fullscreen');
@@ -162,6 +182,7 @@ function buildUI() {
 
 function togglePanel(open) {
   isOpen = open;
+  if (!open) toggleDrawer(false);
   const panel = container.querySelector('#cebAssistantPanel');
   panel.classList.toggle('open', open);
   panel.setAttribute('aria-hidden', String(!open));
@@ -188,6 +209,15 @@ function togglePanel(open) {
   }
 }
 
+function toggleDrawer(open) {
+  drawerOpen = open;
+  const drawer = container.querySelector('#cebDrawer');
+  const backdrop = container.querySelector('#cebDrawerBackdrop');
+  if (drawer) drawer.classList.toggle('open', open);
+  if (backdrop) backdrop.classList.toggle('open', open);
+  if (drawer) drawer.setAttribute('aria-hidden', String(!open));
+}
+
 function renderSessions() {
   const el = container.querySelector('#cebSessions');
   el.innerHTML = `<button id="cebNewSession" class="ceb-new-session" type="button">+ Nouvelle session</button>` +
@@ -205,9 +235,9 @@ function renderSessions() {
     btn.addEventListener('click', () => {
       currentSessionId = btn.dataset.id;
       agent.resetSession();
-      // replay memory? keep simple
       renderSessions();
       renderChat();
+      toggleDrawer(false);
     });
   });
 }
@@ -264,6 +294,19 @@ function addMessage(role, text) {
   renderSessions();
 }
 
+function setMissionStatus(status) {
+  missionStatus = status || '';
+  const el = container.querySelector('#cebStatus');
+  if (!el) return;
+  if (missionStatus) {
+    el.style.display = 'block';
+    el.textContent = missionStatus;
+  } else {
+    el.style.display = 'none';
+    el.textContent = '';
+  }
+}
+
 async function sendMessage() {
   const input = container.querySelector('#cebInput');
   const text = input.value.trim();
@@ -271,6 +314,7 @@ async function sendMessage() {
   input.value = '';
   input.style.height = 'auto';
   addMessage('user', text);
+  setMissionStatus('Réflexion...');
   // show typing
   const chat = container.querySelector('#cebChat');
   const typing = document.createElement('div');
@@ -279,14 +323,17 @@ async function sendMessage() {
   chat.appendChild(typing);
   chat.scrollTop = chat.scrollHeight;
 
+  setMissionStatus('Exécution...');
   try {
     const results = await agent.processMessage(text);
     typing.remove();
     (results || []).forEach(r => addMessage('assistant', r));
+    setMissionStatus('');
     // refresh view if data changed
     if (renderRef) renderRef();
   } catch (e) {
     typing.remove();
+    setMissionStatus('');
     addMessage('assistant', 'Erreur : ' + (e && e.message ? e.message : e));
   }
 }
@@ -396,6 +443,25 @@ function injectStyles() {
   .ceb-settings input,.ceb-settings select{width:100%;margin-bottom:6px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px}
   .ceb-btn{background:#047857;color:#fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px}
   @media (max-width:768px){.ceb-panel.open{top:auto;left:0;right:0;bottom:0;width:100vw;height:44vh;max-height:44vh;border-radius:18px 18px 0 0;transform:translateX(0)} .ceb-panel.open.ceb-panel-fullscreen{height:100dvh;border-radius:0} .ceb-panel-header{padding-top:calc(env(safe-area-inset-top,0px)+14px) !important}}
+  .ceb-hamburger{display:flex;flex-direction:column;gap:3px;padding:6px 8px}
+  .ceb-hamburger-line{display:block;width:18px;height:2px;background:#fff;border-radius:2px}
+  .ceb-drawer{position:absolute;top:0;left:0;width:260px;max-width:80vw;height:100%;background:#fff;box-shadow:2px 0 12px rgba(0,0,0,.15);transform:translateX(-100%);transition:transform .25s ease;z-index:10;display:flex;flex-direction:column}
+  .ceb-drawer.open{transform:translateX(0)}
+  .ceb-drawer-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .25s ease;z-index:9}
+  .ceb-drawer-backdrop.open{opacity:1;pointer-events:auto}
+  .ceb-drawer-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #e2e8f0;background:#047857;color:#fff}
+  .ceb-drawer-title{font-weight:700;font-size:15px}
+  .ceb-drawer-close{color:#fff}
+  .ceb-drawer .ceb-sessions{flex:1;max-height:none;flex-direction:column;flex-wrap:nowrap;overflow:auto;padding:10px}
+  .ceb-drawer .ceb-session-item{width:100%;text-align:left}
+  .ceb-status{padding:6px 12px;font-size:12px;color:#065f46;background:#dcfce7;border-bottom:1px solid #bbf7d0}
+  .ceb-composer{display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:1px solid #e2e8f0;background:#fff;border-radius:0 0 12px 12px}
+  .ceb-composer-icon{background:transparent;border:none;cursor:pointer;font-size:18px;color:#64748b;padding:4px 6px;border-radius:8px}
+  .ceb-composer-icon:hover{background:#f1f5f9}
+  .ceb-input{flex:1;border:1px solid #cbd5e1;border-radius:999px;padding:8px 14px;font-size:14px;resize:none;max-height:120px;font-family:inherit;background:#f8fafc}
+  .ceb-send-btn{background:#047857;color:#fff;border:none;border-radius:999px;padding:8px 10px;cursor:pointer;display:flex;align-items:center;justify-content:center;min-width:36px;min-height:36px}
+  .ceb-send-btn:hover{background:#065f46}
+  @media (max-width:768px){.ceb-drawer{width:85vw}}
   `;
   document.head.appendChild(style);
 }

@@ -6,7 +6,63 @@ import { normalizeText } from './text.js';
 import { sortStudents } from '../utils/students.js';
 import { loadClassNotes } from '../utils/notes.js';
 import { normalizeTerm, normalizeNotes, pickValue } from '../utils/format.js';
-import { isSchoolYearLocked } from '../utils/school-year.js';
+import { WRITE_ROLES, isSchoolYearLocked, canWrite as canWriteState } from '../utils/permissions.js';
+import { normalizeRole, getDataScope, canAccessView, canAccessModule, listModules, listViews, filterByScope } from './assistantPermissions.js';
+import { SCHEMA_CATALOG, listTables, describeTable, relationsOf, isKnownTable } from './schemaCatalog.js';
+
+const VOLATILE_COLUMNS = new Set(['created_at','updated_at','created_by','updated_by','modified_at','version','etag']);
+const SENSITIVE_COLUMNS = new Set(['photo_url','contact_urgence','whatsapp_phone','password','email','phone','token']);
+const SPECIALIZED_MODULE_TABLES = new Set(['mutuelle_cotisations','mutuelle_operations','grades','exam_blancs','exam_blanc_students','notes_examens_blancs','notes_sport_examens_blancs','examens_blancs']);
+
+function isVolatileColumn(col) { return VOLATILE_COLUMNS.has(col); }
+
+function sanitizeSummary(input) {
+  if (input == null) return null;
+  if (Array.isArray(input)) return input.map(sanitizeSummary);
+  if (typeof input === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(input)) {
+      if (SENSITIVE_COLUMNS.has(k)) continue;
+      out[k] = sanitizeSummary(v);
+    }
+    return out;
+  }
+  return input;
+}
+
+function relevantColumns(row) {
+  return Object.keys(row || {}).filter(k => !VOLATILE_COLUMNS.has(k));
+}
+
+function rowsDifferRelevant(a, b) {
+  const cols = new Set([...Object.keys(a || {}), ...Object.keys(b || {})].filter(k => !VOLATILE_COLUMNS.has(k)));
+  for (const k of cols) {
+    if (JSON.stringify((a || {})[k]) !== JSON.stringify((b || {})[k])) return true;
+  }
+  return false;
+}
+
+export async function recordAudit(ctx, entry) {
+  const e = entry || {};
+  try {
+    const profile = (ctx.state && ctx.state.profile) || {};
+    const row = {
+      user_id: e.userId || profile.id || null,
+      role: e.role || profile.role || null,
+      table_name: e.table || e.tableName || null,
+      operation: e.operation || 'unknown',
+      target_ids: Array.isArray(e.targetIds) ? e.targetIds.map(String) : (e.targetId != null ? [String(e.targetId)] : (e.targetIds != null ? [String(e.targetIds)] : [])),
+      before_summary: sanitizeSummary(e.before),
+      after_summary: sanitizeSummary(e.after),
+      status: e.status || 'unknown',
+      error_type: e.errorType || null,
+      metadata: e.metadata || {},
+      created_at: new Date().toISOString()
+    };
+    await ctx.supabase.from('assistant_audit_log').insert(row);
+  } catch (_) {}
+  return true;
+}
 
 function profile(ctx) { return ctx.state.profile || {}; }
 function schoolId(ctx) { const p = profile(ctx); return p.school_id || p.ecole_id || null; }
@@ -14,13 +70,10 @@ function classId(ctx) { const p = profile(ctx); return p.class_id || p.classe_id
 function schoolYear(ctx) { return ctx.state.activeSchoolYear || '2026-2027'; }
 
 function role(ctx) { return profile(ctx).role || ''; }
-const WRITE_ROLES = new Set(['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb','mutuelle']);
 const ADMIN_ROLES = new Set(['chef_ceb','super_admin','chef_personnel']);
 
 function canWrite(ctx) {
-  if (!WRITE_ROLES.has(role(ctx))) return false;
-  if (isSchoolYearLocked(schoolYear(ctx))) return false;
-  return true;
+  return canWriteState(ctx.state, schoolYear(ctx));
 }
 
 async function fetchStudents(ctx, clsId) {
@@ -43,12 +96,14 @@ async function fetchSubjects(ctx, clsId) {
   const { data } = await ctx.supabase.from('matieres').select('*').eq('class_id', id);
   if (Array.isArray(data) && data.length) return data.slice();
   const r2 = await ctx.supabase.from('matieres').select('*').eq('classe_id', id);
-  return (r2.data || []).slice();
+  if (Array.isArray(r2.data) && r2.data.length) return r2.data.slice();
+  const r3 = await ctx.supabase.from('matieres').select('*');
+  return (r3.data || []).slice();
 }
 
-function findStudent(students, query) {
+function findStudentResolution(students, query) {
   const q = normalizeText(query);
-  if (!q) return null;
+  if (!q) return { student: null, candidates: [], ambiguous: false };
   const ordinals = { 'premier':1,'premiere':1,'1er':1,'1ere':1,'deuxieme':2,'2eme':2,'troisieme':3,'3eme':3,'quatrieme':4,'4eme':4,'cinquieme':5,'5eme':5 };
   let rank = null;
   for (const k in ordinals) if (q.includes(k)) { rank = ordinals[k]; break; }
@@ -56,26 +111,55 @@ function findStudent(students, query) {
   if (rank == null && numMatch) rank = parseInt(numMatch[1], 10);
   if (rank != null && rank >= 1 && rank <= students.length) {
     const sorted = sortStudents(students.slice());
-    return sorted[rank - 1];
+    const pick = sorted[rank - 1];
+    return { student: pick || null, candidates: pick ? [pick] : [], ambiguous: false };
   }
   const scored = students.map(s => {
-    const name = normalizeText((s.full_name || s.nom + ' ' + s.prenom));
+    const name = normalizeText((s.full_name || (s.nom || '') + ' ' + (s.prenom || '')));
+    const haystack = normalizeText([s.id, s.full_name, s.nom, s.prenom, s.matricule, s.identifiant, s.numero].filter(Boolean).join(' '));
     let score = 0;
-    q.split(/\s+/).forEach(tok => { if (name.includes(tok)) score += 1; });
+    q.split(/\s+/).forEach(tok => { if (name.includes(tok)) score += 1; if (haystack.includes(tok)) score += 1; });
+    if (name.includes(q) || q.includes(name)) score += 5;
+    if (String(s.id) === String(query) || (s.matricule != null && String(s.matricule) === String(query)) || (s.identifiant != null && String(s.identifiant) === String(query))) score += 10;
     return { s, score };
   }).filter(x => x.score > 0).sort((a,b) => b.score - a.score);
-  return scored.length ? scored[0].s : null;
+  if (!scored.length) return { student: null, candidates: [], ambiguous: false };
+  const topScore = scored[0].score;
+  const topCandidates = scored.filter(x => x.score === topScore).map(x => x.s);
+  if (topCandidates.length > 1) {
+    return { student: null, candidates: topCandidates, ambiguous: true };
+  }
+  return { student: scored[0].s, candidates: [scored[0].s], ambiguous: false };
+}
+function findStudent(students, query) {
+  const r = findStudentResolution(students, query);
+  return r.ambiguous ? null : r.student;
 }
 
-function subjectByName(subjects, name) {
+function subjectResolution(subjects, name) {
   const q = normalizeText(name);
-  if (!q) return null;
-  const q4 = q.slice(0,4);
-  const found = subjects.find(s => {
+  if (!q) return { subject: null, candidates: [], ambiguous: false };
+  const q4 = q.slice(0, 4);
+  const scored = (subjects || []).map(s => {
     const n = normalizeText(s.nom || s.name);
-    return n.includes(q) || q.includes(n) || (q4.length>=3 && n.startsWith(q4));
-  });
-  return found || null;
+    const haystack = normalizeText([s.id, s.nom, s.name, s.code, s.matricule].filter(Boolean).join(' '));
+    let score = 0;
+    if (n === q) score = 100;
+    else if (n.includes(q) || q.includes(n)) score = 80;
+    else if (q4.length >= 3 && n.startsWith(q4)) score = 50;
+    q.split(/\s+/).forEach(tok => { if (n.includes(tok)) score += 10; if (haystack.includes(tok)) score += 2; });
+    if (String(s.id) === String(name)) score += 10;
+    return { s, score };
+  }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+  if (!scored.length) return { subject: null, candidates: [], ambiguous: false };
+  const topScore = scored[0].score;
+  const topCandidates = scored.filter(x => x.score === topScore).map(x => x.s);
+  if (topCandidates.length > 1) return { subject: null, candidates: topCandidates, ambiguous: true };
+  return { subject: scored[0].s, candidates: [scored[0].s], ambiguous: false };
+}
+function subjectByName(subjects, name) {
+  const r = subjectResolution(subjects, name);
+  return r.ambiguous ? null : r.subject;
 }
 
 // ---------- DOM helpers (universal interface) ----------
@@ -186,24 +270,78 @@ function normalizeNoteItems(args) {
 // ---------- Generic data helpers ----------
 const ORDINALS = { 'premier':1,'premiere':1,'1er':1,'1ere':1,'deuxieme':2,'2eme':2,'troisieme':3,'3eme':3,'quatrieme':4,'4eme':4,'cinquieme':5,'5eme':5,'dernier':-1 };
 
-export async function queryTable(ctx, table, filters) {
-  let q = ctx.supabase.from(table).select('*');
+export async function verifyExists(ctx, table, filters) {
+  try {
+    const rows = await queryTable(ctx, table, filters || {});
+    return Array.isArray(rows) && rows.length > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+function scopeAllowedUniversal(ctx, table, row) {
+  const profile = (ctx.state && ctx.state.profile) || {};
+  const role = profile.role || '';
+  if (role === 'chef_ceb' || role === 'super_admin' || role === 'chef_personnel') return true;
+  const schoolId = profile.school_id || profile.ecole_id;
+  const classId = profile.class_id || profile.classe_tenue || profile.classe_id;
+  const rowSchool = row.school_id || row.ecole_id || row.ecole;
+  if (rowSchool != null && schoolId != null && String(rowSchool) !== String(schoolId)) return false;
+  const rowClass = row.class_id || row.classe_id || row.classe;
+  if (rowClass != null && classId != null && role === 'titulaire' && String(rowClass) !== String(classId)) return false;
+  return true;
+}
+
+export async function queryTable(ctx, table, filters, options) {
+  const opts = options || {};
+  const cols = opts.columns && Array.isArray(opts.columns) && opts.columns.length ? opts.columns.join(',') : '*';
+  let q = ctx.supabase.from(table).select(cols);
   const f = filters || {};
   for (const [k, v] of Object.entries(f)) {
-    q = q.eq(k, v);
+    if (Array.isArray(v)) q = q.in(k, v);
+    else q = q.eq(k, v);
+  }
+  if (opts.search && opts.searchColumn) {
+    q = q.ilike(opts.searchColumn, `%${opts.search}%`);
+  }
+  if (opts.orderBy) {
+    q = q.order(opts.orderBy, { ascending: opts.ascending !== false });
+  }
+  if (opts.limit != null || opts.offset != null) {
+    const from = opts.offset || 0;
+    const to = from + ((opts.limit != null ? opts.limit : 50) - 1);
+    q = q.range(from, to);
   }
   const { data, error } = await q;
   if (error) return [];
-  return (data || []).slice();
+  let rows = (data || []).slice();
+  try { rows = filterByScope(rows, ctx.state.profile || {}, ['school_id','ecole_id','ecole','school']); } catch (_) {}
+  return rows;
 }
 
-export async function resolveEntity(ctx, table, query) {
+function entityLabel(r) {
+  return r.full_name || (r.nom ? (r.nom + ' ' + (r.prenom || '')).trim() : '') || r.name || r.titre || r.label || r.libelle || r.identifiant || r.matricule || r.code || String(r.id || '');
+}
+
+function entitySearchable(r) {
+  const parts = [];
+  const push = (v) => { if (v != null && v !== '') parts.push(String(v)); };
+  push(r.id); push(r.full_name); push(r.nom); push(r.prenom); push(r.name); push(r.titre); push(r.label); push(r.libelle);
+  push(r.identifiant); push(r.matricule); push(r.numero); push(r.code); push(r.email);
+  // include any string/number scalar fields that may be relevant
+  for (const [k, v] of Object.entries(r || {})) {
+    if (typeof v === 'string' || typeof v === 'number') push(v);
+  }
+  return normalizeText(parts.join(' '));
+}
+
+export async function resolveEntityResolution(ctx, table, query) {
   const rows = await queryTable(ctx, table, {});
-  if (!rows.length) return null;
+  if (!rows.length) return { entity: null, candidates: [], ambiguous: false };
   const q = normalizeText(query);
-  // by id
+  // by id exact
   const byId = rows.find(r => String(r.id) === String(query));
-  if (byId && !q) return byId;
+  if (byId && (!q || q === normalizeText(byId.id))) return { entity: byId, candidates: [byId], ambiguous: false };
   // ordinal
   let idx = null;
   for (const k in ORDINALS) if (q.includes(k)) { idx = ORDINALS[k]; break; }
@@ -213,23 +351,43 @@ export async function resolveEntity(ctx, table, query) {
   if (table === 'students') {
     try { sorted = sortStudents(sorted); } catch (_) {}
   } else {
-    sorted.sort((a, b) => String(a.full_name || a.nom || a.name || a.titre || a.label || a.id).localeCompare(String(b.full_name || b.nom || b.name || b.titre || b.label || b.id)));
+    sorted.sort((a, b) => String(entityLabel(a)).localeCompare(String(entityLabel(b))));
   }
-  if (idx === -1) return sorted[sorted.length - 1];
-  if (idx != null && idx >= 1 && idx <= sorted.length) return sorted[idx - 1];
-  // name approx
+  if (idx === -1) { const pick = sorted[sorted.length - 1]; return { entity: pick || null, candidates: pick ? [pick] : [], ambiguous: false }; }
+  if (idx != null && idx >= 1 && idx <= sorted.length) { const pick = sorted[idx - 1]; return { entity: pick || null, candidates: pick ? [pick] : [], ambiguous: false }; }
+  // search approx across all attributes
   if (q) {
     const scored = sorted.map(r => {
-      const label = normalizeText(r.full_name || (r.nom ? r.nom + ' ' + (r.prenom||'') : '') || r.name || r.titre || r.label || r.id);
+      const haystack = entitySearchable(r);
+      const label = normalizeText(entityLabel(r));
       let score = 0;
-      q.split(/\s+/).filter(Boolean).forEach(tok => { if (label.includes(tok)) score += 1; });
+      const toks = q.split(/\s+/).filter(Boolean);
+      toks.forEach(tok => { if (haystack.includes(tok)) score += 1; if (label.includes(tok)) score += 1; });
+      if (label === q) score += 10;
       if (label.includes(q) || q.includes(label)) score += 5;
+      if (String(r.id) === String(query)) score += 10;
+      // matricule/identifiant exact boost
+      if (r.matricule != null && String(r.matricule) === String(query)) score += 10;
+      if (r.identifiant != null && String(r.identifiant) === String(query)) score += 10;
       return { r, score };
     }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
-    if (scored.length) return scored[0].r;
+    if (scored.length) {
+      const topScore = scored[0].score;
+      const topCandidates = scored.filter(x => x.score === topScore).map(x => x.r);
+      if (topCandidates.length > 1) {
+        return { entity: null, candidates: topCandidates, ambiguous: true };
+      }
+      return { entity: scored[0].r, candidates: [scored[0].r], ambiguous: false };
+    }
   }
-  if (byId) return byId;
-  return null;
+  if (byId) return { entity: byId, candidates: [byId], ambiguous: false };
+  return { entity: null, candidates: [], ambiguous: false };
+}
+
+export async function resolveEntity(ctx, table, query) {
+  const res = await resolveEntityResolution(ctx, table, query);
+  if (res.ambiguous) return null;
+  return res.entity;
 }
 
 export async function aggregateStats(ctx, table, field, operation, filters) {
@@ -270,8 +428,13 @@ export async function computeClassMetrics(ctx, term) {
   }).sort((a,b) => b.avg - a.avg);
   const major = rows[0];
   const majorName = major ? (major.s.full_name || (major.s.nom+' '+major.s.prenom)) : '';
-  const msg = major ? `Major de classe T${t} : ${majorName} avec ${major.avg}/10. ${rows.length} eleves classes.` : `Pas de classement pour le T${t}.`;
-  return { message: msg, data: rows };
+  const weak = rows.filter(r => r.avg < 5);
+  const noNotes = rows.filter(r => r.count === 0);
+  let msg = major ? `Major de classe T${t} : ${majorName} avec ${major.avg}/10. ${rows.length} eleves classes.` : `Pas de classement pour le T${t}.`;
+  if (weak.length) msg += ` ${weak.length} eleve(s) en difficulte (moyenne < 5).`;
+  if (noNotes.length) msg += ` ${noNotes.length} eleve(s) sans notes.`;
+  if (weak.length) msg += ` Recommandation : soutien cible pour ${weak.map(w => w.s.full_name || (w.s.nom+' '+w.s.prenom)).slice(0,3).join(', ')}.`;
+  return { message: msg, data: rows, weak, noNotes };
 }
 
 export async function summarizeActiveData(ctx) {
@@ -289,11 +452,21 @@ export async function summarizeActiveData(ctx) {
 
 export async function confirmGenericWrite(pc, ctx) {
   const __role = (ctx.state.profile || {}).role || '';
-  if (!WRITE_ROLES.has(__role)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
-  if (isSchoolYearLocked(ctx.state.activeSchoolYear)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  const currentSchool = (ctx.state.profile || {}).school_id || (ctx.state.profile || {}).ecole_id || null;
+  const currentClass = (ctx.state.profile || {}).class_id || (ctx.state.profile || {}).classe_id || null;
+  const currentYear = ctx.state.activeSchoolYear || null;
+  if (!WRITE_ROLES.has(__role)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  if (isSchoolYearLocked(ctx.state.activeSchoolYear)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  if (pc.expiresAt && Date.now() > pc.expiresAt) return { ok:false, status:'failed', errorType:'validation', message:'Confirmation expiree. Nouvelle preparation requise.', expired: true };
+  if (pc.preparedRole && pc.preparedRole !== __role) return { ok:false, status:'failed', errorType:'permission', message:'Permissions changees depuis la preparation. Nouvelle preparation requise.' };
+  if (pc.preparedSchoolId != null && String(pc.preparedSchoolId) !== String(currentSchool)) return { ok:false, status:'failed', errorType:'permission', message:'Perimetre ecole change depuis la preparation. Nouvelle preparation requise.' };
+  if (pc.preparedClassId != null && String(pc.preparedClassId) !== String(currentClass) && __role === 'titulaire') return { ok:false, status:'failed', errorType:'permission', message:'Perimetre classe change depuis la preparation. Nouvelle preparation requise.' };
+  if (pc.preparedYear != null && String(pc.preparedYear) !== String(currentYear)) return { ok:false, status:'failed', errorType:'permission', message:'Annee scolaire changee depuis la preparation. Nouvelle preparation requise.' };
   const { operation, table, target, values, filters } = pc;
-  const op = String(operation || 'insert').toLowerCase();
   const tb = table || 'students';
+  if (SPECIALIZED_MODULE_TABLES.has(tb)) return { ok:false, status:'failed', errorType:'permission', message:'Module specialise : utiliser les outils dedies (mutuelle/examens).' };
+  const op = String(operation || 'insert').toLowerCase();
+  let insertedId = null;
   try {
     if (op === 'delete') {
       let q = ctx.supabase.from(tb).delete();
@@ -306,13 +479,223 @@ export async function confirmGenericWrite(pc, ctx) {
       else if (filters) for (const [k,v] of Object.entries(filters)) q = q.eq(k, v);
       await q;
     } else {
-      await ctx.supabase.from(tb).insert(values || {});
+      const res = await ctx.supabase.from(tb).insert(values || {}).select().single();
+      if (res && res.data && res.data.id) insertedId = res.data.id;
+      if (res && res.error) throw res.error;
     }
   } catch (e) {
-    return { ok:false, message:'Erreur ecriture : ' + (e && e.message ? e.message : e) };
+    return { ok:false, status:'failed', errorType:'database', message:'Erreur ecriture : ' + (e && e.message ? e.message : e) };
+  }
+  // verification
+  if (op === 'delete') {
+    if (target && target.id) {
+      const stillThere = await verifyExists(ctx, tb, { id: target.id });
+      if (stillThere) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${target.id} toujours present.` };
+    }
+  } else if (op === 'update') {
+    if (target && target.id) {
+      const exists = await verifyExists(ctx, tb, { id: target.id });
+      if (!exists) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : cible introuvable.` };
+    }
+  } else {
+    if (insertedId) {
+      const exists = await verifyExists(ctx, tb, { id: insertedId });
+      if (!exists) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : enregistrement non verifie.` };
+    }
   }
   if (ctx.render) ctx.render();
-  return { ok:true, message:`${op} ${tb} effectue.` };
+  return { ok:true, status:'verified', message:`${op} ${tb} effectue.` };
+}
+
+export async function confirmUniversalWrite(pc, ctx) {
+  const currentRole = (ctx.state.profile || {}).role || '';
+  const currentSchool = (ctx.state.profile || {}).school_id || (ctx.state.profile || {}).ecole_id || null;
+  const currentClass = (ctx.state.profile || {}).class_id || (ctx.state.profile || {}).classe_id || null;
+  const currentYear = ctx.state.activeSchoolYear || null;
+  if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  // expired confirmation
+  if (pc.expiresAt && Date.now() > pc.expiresAt) {
+    const r = { ok:false, status:'failed', errorType:'validation', message:'Confirmation expiree. Nouvelle preparation requise.', expired: true };
+    await recordAudit(ctx, { table: pc.table, operation: pc.operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, status: 'expired', errorType: 'validation', metadata: { reason: 'expired' } });
+    return r;
+  }
+  // permission change detection
+  if (pc.preparedRole && pc.preparedRole !== currentRole) {
+    const r = { ok:false, status:'failed', errorType:'permission', message:'Permissions changees depuis la preparation. Nouvelle preparation requise.' };
+    await recordAudit(ctx, { table: pc.table, operation: pc.operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'permission', metadata: { reason: 'permission_changed' } });
+    return r;
+  }
+  // scope change detection
+  if (pc.preparedSchoolId != null && String(pc.preparedSchoolId) !== String(currentSchool) ) {
+    const r = { ok:false, status:'failed', errorType:'permission', message:'Perimetre ecole change depuis la preparation. Nouvelle preparation requise.' };
+    await recordAudit(ctx, { table: pc.table, operation: pc.operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'permission', metadata: { reason: 'school_scope_changed' } });
+    return r;
+  }
+  if (pc.preparedClassId != null && String(pc.preparedClassId) !== String(currentClass) && currentRole === 'titulaire') {
+    const r = { ok:false, status:'failed', errorType:'permission', message:'Perimetre classe change depuis la preparation. Nouvelle preparation requise.' };
+    await recordAudit(ctx, { table: pc.table, operation: pc.operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'permission', metadata: { reason: 'class_scope_changed' } });
+    return r;
+  }
+  if (pc.preparedYear != null && String(pc.preparedYear) !== String(currentYear)) {
+    const r = { ok:false, status:'failed', errorType:'permission', message:'Annee scolaire changee depuis la preparation. Nouvelle preparation requise.' };
+    await recordAudit(ctx, { table: pc.table, operation: pc.operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'permission', metadata: { reason: 'year_changed' } });
+    return r;
+  }
+  const operation = String(pc.operation || 'insert').toLowerCase();
+  const table = pc.table;
+  if (!isKnownTable(table)) return { ok:false, status:'failed', errorType:'validation', message:`Table inconnue: ${table}.` };
+  if (SPECIALIZED_MODULE_TABLES.has(table)) {
+    const r = { ok:false, status:'failed', errorType:'permission', message:'Module specialise : utiliser les outils dedies (mutuelle/examens).' };
+    await recordAudit(ctx, { table, operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'permission', metadata: { reason: 'specialized_module' } });
+    return r;
+  }
+  const values = pc.values;
+  const targetIds = pc.targetIds || [];
+  // re-fetch current targets
+  let current = [];
+  if (operation !== 'insert') {
+    for (const iid of targetIds) {
+      const rows = await queryTable(ctx, table, { id: iid });
+      if (rows.length) current.push(rows[0]);
+    }
+    if (!current.length) {
+      const r = { ok:false, status:'failed', errorType:'validation', message:'Cibles introuvables.' };
+      await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'validation', metadata: { reason: 'targets_not_found' } });
+      return r;
+    }
+    for (const r of current) {
+      if (!scopeAllowedUniversal(ctx, table, r)) {
+        const rr = { ok:false, status:'failed', errorType:'permission', message:'Operation hors perimetre autorise.' };
+        await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, status: 'failed', errorType: 'permission', metadata: { reason: 'scope_denied' } });
+        return rr;
+      }
+    }
+  }
+  // check data changes since preview (relevant columns only)
+  if (operation !== 'insert' && pc.snapshot && pc.snapshot.length === current.length) {
+    const changed = pc.snapshot.some((s, i) => rowsDifferRelevant(s, current[i]));
+    if (changed) {
+      const newPending = { ...pc, targets: current.map(r => ({ id: r.id })), targetIds: current.map(r => r.id), snapshot: current.map(r => ({ ...r })), before: current.map(r => ({ ...r })), preparedRole: currentRole, preparedSchoolId: currentSchool, preparedClassId: currentClass, preparedYear: currentYear, expiresAt: Date.now() + 5*60*1000 };
+      const r = { ok:false, requiresConfirmation:true, pending: newPending, status:'uncertain', errorType:'verification', message:`Donnees changees depuis l apercu. Nouvel apercu: ${current.length} enregistrement(s) dans ${table}. Confirmer ?` };
+      await recordAudit(ctx, { table, operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, after: current, status: 'revalidation_required', errorType: 'verification' });
+      return r;
+    }
+  }
+  // duplicate prevention for inserts
+  if (operation === 'insert') {
+    const payload = Array.isArray(values) ? values : [values || {}];
+    for (const v of payload) {
+      const filters = {};
+      for (const [k, val] of Object.entries(v || {})) {
+        if (!VOLATILE_COLUMNS.has(k) && val != null) filters[k] = val;
+      }
+      // scope filters already in values
+      if (Object.keys(filters).length) {
+        const existing = await queryTable(ctx, table, filters);
+        if (existing.length) {
+          const r = { ok:false, status:'failed', errorType:'validation', message:'Doublon detecte : enregistrement deja existant.' };
+          await recordAudit(ctx, { table, operation, before: null, after: v, status: 'failed', errorType: 'validation', metadata: { reason: 'duplicate' } });
+          return r;
+        }
+      }
+    }
+  }
+  // execute
+  let insertedIds = [];
+  let executedIds = [];
+  try {
+    if (operation === 'delete') {
+      for (const iid of targetIds) {
+        let q = ctx.supabase.from(table).delete();
+        q = q.eq('id', iid);
+        await q;
+        executedIds.push(iid);
+      }
+    } else if (operation === 'update') {
+      for (const iid of targetIds) {
+        let q = ctx.supabase.from(table).update(values || {});
+        q = q.eq('id', iid);
+        await q;
+        executedIds.push(iid);
+      }
+    } else {
+      const payload = Array.isArray(values) ? values : [values || {}];
+      const res = await ctx.supabase.from(table).insert(payload).select();
+      const data = res && res.data ? res.data : null;
+      if (Array.isArray(data)) data.forEach(r => { if (r && r.id) insertedIds.push(r.id); });
+      else if (data && data.id) insertedIds.push(data.id);
+      if (res && res.error) throw res.error;
+    }
+  } catch (e) {
+    const r = { ok:false, status:'failed', errorType:'database', message:'Erreur ecriture : ' + (e && e.message ? e.message : e) + (executedIds.length ? ' Operation partielle: ' + executedIds.join(',') : '') };
+    await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: null, status: 'failed', errorType: 'database', metadata: { executedIds, partial: executedIds.length > 0 && executedIds.length < targetIds.length } });
+    return r;
+  }
+  // verify
+  if (operation === 'delete') {
+    for (const iid of targetIds) {
+      const still = await verifyExists(ctx, table, { id: iid });
+      if (still) {
+        const r = { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${iid} toujours present.` };
+        await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: null, status: 'uncertain', errorType: 'verification', metadata: { unverified: iid } });
+        return r;
+      }
+    }
+  } else if (operation === 'update') {
+    for (const iid of targetIds) {
+      const exists = await verifyExists(ctx, table, { id: iid });
+      if (!exists) {
+        const r = { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : cible introuvable ${iid}.` };
+        await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: null, status: 'uncertain', errorType: 'verification', metadata: { unverified: iid } });
+        return r;
+      }
+    }
+    // verify values applied if possible
+    if (values && Object.keys(values).length) {
+      for (const iid of targetIds) {
+        const rows = await queryTable(ctx, table, { id: iid });
+        if (rows.length) {
+          const row = rows[0];
+          for (const [k, v] of Object.entries(values)) {
+            if (row[k] != null && String(row[k]) !== String(v)) {
+              const r = { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : valeur non verifiee pour ${k}.` };
+              await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: row, status: 'uncertain', errorType: 'verification', metadata: { column: k } });
+              return r;
+            }
+          }
+        }
+      }
+    }
+  } else {
+    for (const iid of insertedIds) {
+      const exists = await verifyExists(ctx, table, { id: iid });
+      if (!exists) {
+        const r = { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : enregistrement non verifie.` };
+        await recordAudit(ctx, { table, operation, targetIds: insertedIds, before: null, after: null, status: 'uncertain', errorType: 'verification' });
+        return r;
+      }
+    }
+  }
+  // after summary
+  let afterSummary = null;
+  if (operation !== 'insert') {
+    const afterRows = [];
+    for (const iid of targetIds) {
+      const rows = await queryTable(ctx, table, { id: iid });
+      if (rows.length) afterRows.push(rows[0]);
+    }
+    afterSummary = afterRows.length ? (afterRows.length === 1 ? afterRows[0] : afterRows) : null;
+  } else {
+    const afterRows = [];
+    for (const iid of insertedIds) {
+      const rows = await queryTable(ctx, table, { id: iid });
+      if (rows.length) afterRows.push(rows[0]);
+    }
+    afterSummary = afterRows.length ? (afterRows.length === 1 ? afterRows[0] : afterRows) : null;
+  }
+  await recordAudit(ctx, { table, operation, targetIds: operation === 'insert' ? insertedIds : targetIds, before: pc.before || pc.snapshot, after: afterSummary, status: 'verified', errorType: null, metadata: { count: operation === 'insert' ? insertedIds.length : targetIds.length } });
+  if (ctx.render) ctx.render();
+  return { ok:true, status:'verified', message:`${operation} ${table} effectue (${operation === 'insert' ? insertedIds.length : targetIds.length}).` };
 }
 
 export function createSchoolTools({ state, supabase, render }) {
@@ -329,6 +712,10 @@ export function createSchoolTools({ state, supabase, render }) {
         const map = { 'registre':'titulaire', 'cahier':'titulaire', 'notes':'titulaire', 'bulletins':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examens':'titulaire', 'effectifs':'directeur', 'agents':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal', 'statistiques':'statisticien', 'fiche synthese':'titulaire', 'synthese':'titulaire', 'proposition':'titulaire' };
         const target = allowed.includes(v) ? v : (map[v] || null);
         if (!target) return { ok:false, message:'Vue inconnue.' };
+        const role = (ctx.state.profile || {}).role || '';
+        if (!canAccessView(role, target)) {
+          return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : la vue ${target} n est pas disponible pour le profil ${role}.` };
+        }
         state.view = target;
         if (render) render();
         return { ok:true, message:`Navigation vers ${target}.` };
@@ -376,7 +763,11 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async ({ query }) => {
         const students = await fetchStudents(ctx);
         const sorted = sortStudents(students.slice());
-        const s = findStudent(sorted, query);
+        const resolution = findStudentResolution(sorted, query);
+        if (resolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: resolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${resolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = resolution.student;
         if (!s) return { ok:false, message:'Eleve introuvable.' };
         ctx.state.assistantMemory = ctx.state.assistantMemory || {};
         ctx.state.assistantMemory.lastStudent = s;
@@ -388,15 +779,19 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Ajouter un eleve dans la classe.',
       params: { nom: 'string', prenom: 'string', genre: 'M|F', status: 'string?' },
       run: async ({ nom, prenom, genre, status }) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const cid = classId(ctx); const sid = schoolId(ctx);
-        if (!cid) return { ok:false, message:'Aucune classe selectionnee.' };
+        if (!cid) return { ok:false, status:'failed', errorType:'validation', message:'Aucune classe selectionnee.' };
+        if (!nom) return { ok:false, status:'failed', errorType:'validation', message:'Nom manquant.' };
         const payload = { class_id: cid, school_id: sid, full_name: `${nom} ${prenom}`.trim(), nom, prenom, gender: genre === 'F' ? 'F' : 'M', status: status || 'Nouveau' };
         payload.classe_id = cid; payload.ecole_id = sid;
         const { data, error } = await ctx.supabase.from('students').insert(payload).select().single();
-        if (error) return { ok:false, message:'Erreur ajout eleve : ' + error.message };
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur ajout eleve : ' + error.message };
+        // verification post-operation
+        const verified = data && data.id ? await verifyExists(ctx, 'students', { id: data.id }) : await verifyExists(ctx, 'students', { full_name: payload.full_name });
+        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : eleve ${nom} ${prenom} non retrouve apres enregistrement.` };
         if (render) render();
-        return { ok:true, message:`Eleve ${nom} ${prenom} ajoute.` , data };
+        return { ok:true, status:'verified', message:`Eleve ${nom} ${prenom} ajoute.` , data };
       }
     },
     {
@@ -405,7 +800,11 @@ export function createSchoolTools({ state, supabase, render }) {
       params: { query: 'string' },
       run: async ({ query }) => {
         const students = await fetchStudents(ctx);
-        const s = findStudent(students, query);
+        const studentResolution = findStudentResolution(students, query);
+        if (studentResolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: studentResolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${studentResolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = studentResolution.student;
         if (!s) return { ok:false, message:'Eleve introuvable.' };
         return { ok:false, requiresConfirmation:true, pending: { type:'delete_student', id: s.id, name: s.full_name || (s.nom+' '+s.prenom) }, message:`Confirmer la suppression de ${s.full_name || (s.nom+' '+s.prenom)} ? Reponds oui pour confirmer.` };
       }
@@ -416,16 +815,18 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Ajouter une matiere (nom, bareme, coefficient).',
       params: { nom: 'string', bareme: 'number?', coefficient: 'number?' },
       run: async ({ nom, name, bareme, coefficient, coef }) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const cid = classId(ctx); const sid = schoolId(ctx);
-        if (!cid) return { ok:false, message:'Aucune classe selectionnee.' };
+        if (!cid) return { ok:false, status:'failed', errorType:'validation', message:'Aucune classe selectionnee.' };
         const subjectName = nom || name;
-        if (!subjectName) return { ok:false, message:'Nom de matiere manquant.' };
+        if (!subjectName) return { ok:false, status:'failed', errorType:'validation', message:'Nom de matiere manquant.' };
         const payload = { class_id: cid, classe_id: cid, school_id: sid, ecole_id: sid, nom: subjectName, name: subjectName, bareme: bareme != null ? Number(bareme) : 10, coefficient: (coefficient != null ? Number(coefficient) : (coef != null ? Number(coef) : 1)) };
         const { data, error } = await ctx.supabase.from('matieres').insert(payload).select().single();
-        if (error) return { ok:false, message:'Erreur ajout matiere : ' + error.message };
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur ajout matiere : ' + error.message };
+        const verified = data && data.id ? await verifyExists(ctx, 'matieres', { id: data.id }) : await verifyExists(ctx, 'matieres', { nom: subjectName });
+        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : matiere ${subjectName} non retrouvee apres enregistrement.` };
         if (render) render();
-        return { ok:true, message:`Matiere ${subjectName} ajoutee.` , data };
+        return { ok:true, status:'verified', message:`Matiere ${subjectName} ajoutee.` , data };
       }
     },
     {
@@ -433,13 +834,19 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Modifier/renommer une matiere.',
       params: { matiere: 'string?', nom: 'string?', nouveau: 'string?', bareme: 'number?', coefficient: 'number?' },
       run: async (args) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const subjects = await fetchSubjects(ctx);
         const current = args.matiere || args.ancien || args.old || args.subject || args.id;
         let sub = null;
         if (args.id) sub = subjects.find(s => String(s.id) === String(args.id));
-        else if (typeof current === 'string') sub = subjectByName(subjects, current);
-        if (!sub) return { ok:false, message:'Matiere introuvable.' };
+        else if (typeof current === 'string') {
+          const subjectResolutionResult = subjectResolution(subjects, current);
+          if (subjectResolutionResult.ambiguous) {
+            return { ok:false, requiresClarification:true, candidates: subjectResolutionResult.candidates, field:'matiere', message:`Plusieurs matieres correspondent : ${subjectResolutionResult.candidates.map(s=>s.nom||s.name).join(', ')}. Precise laquelle.` };
+          }
+          sub = subjectResolutionResult.subject;
+        }
+        if (!sub) return { ok:false, status:'failed', errorType:'validation', message:'Matiere introuvable.' };
         const newName = args.nouveau || args.nouveauNom || args.newName || args.nom || sub.nom;
         const payload = {};
         if (newName) { payload.nom = newName; payload.name = newName; }
@@ -447,9 +854,14 @@ export function createSchoolTools({ state, supabase, render }) {
         if (args.coefficient != null) payload.coefficient = Number(args.coefficient);
         if (args.coef != null) payload.coefficient = Number(args.coef);
         const { error } = await ctx.supabase.from('matieres').update(payload).eq('id', sub.id);
-        if (error) return { ok:false, message:'Erreur modification matiere : ' + error.message };
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur modification matiere : ' + error.message };
+        // verify
+        const updated = await fetchSubjects(ctx);
+        const found = updated.find(s => String(s.id) === String(sub.id));
+        const verified = !!found && (newName ? (found.nom === newName || found.name === newName) : true);
+        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : matiere ${sub.nom || sub.name} non verifiee.` };
         if (render) render();
-        return { ok:true, message:`Matiere ${sub.nom || sub.name} modifiee.` };
+        return { ok:true, status:'verified', message:`Matiere ${sub.nom || sub.name} modifiee.` };
       }
     },
     {
@@ -460,15 +872,23 @@ export function createSchoolTools({ state, supabase, render }) {
         // delegate
         const tool = null;
         const subjects = await fetchSubjects(ctx);
-        const sub = subjectByName(subjects, args.matiere || args.ancien || args.old || args.nom);
+        const subjectResolutionResult = subjectResolution(subjects, args.matiere || args.ancien || args.old || args.nom);
+        if (subjectResolutionResult.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: subjectResolutionResult.candidates, field:'matiere', message:`Plusieurs matieres correspondent : ${subjectResolutionResult.candidates.map(s=>s.nom||s.name).join(', ')}. Precise laquelle.` };
+        }
+        const sub = subjectResolutionResult.subject;
         if (!sub) return { ok:false, message:'Matiere introuvable.' };
         const newName = args.nouveau || args.nouveauNom || args.newName || args.nom;
         if (!newName) return { ok:false, message:'Nouveau nom manquant.' };
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const { error } = await ctx.supabase.from('matieres').update({ nom: newName, name: newName }).eq('id', sub.id);
-        if (error) return { ok:false, message:'Erreur renommage matiere : ' + error.message };
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur renommage matiere : ' + error.message };
+        const updated = await fetchSubjects(ctx);
+        const found = updated.find(s => String(s.id) === String(sub.id));
+        const verified = !!found && (found.nom === newName || found.name === newName);
+        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : matiere non verifiee.` };
         if (render) render();
-        return { ok:true, message:`Matiere renommee en ${newName}.` };
+        return { ok:true, status:'verified', message:`Matiere renommee en ${newName}.` };
       }
     },
     {
@@ -477,7 +897,11 @@ export function createSchoolTools({ state, supabase, render }) {
       params: { matiere: 'string' },
       run: async ({ matiere, nom, name }) => {
         const subjects = await fetchSubjects(ctx);
-        const sub = subjectByName(subjects, matiere || nom || name);
+        const subjectResolutionResult = subjectResolution(subjects, matiere || nom || name);
+        if (subjectResolutionResult.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: subjectResolutionResult.candidates, field:'matiere', message:`Plusieurs matieres correspondent : ${subjectResolutionResult.candidates.map(s=>s.nom||s.name).join(', ')}. Precise laquelle.` };
+        }
+        const sub = subjectResolutionResult.subject;
         if (!sub) return { ok:false, message:'Matiere introuvable.' };
         return { ok:false, requiresConfirmation:true, pending: { type:'delete_subject', subjectId: sub.id, subjectName: sub.nom || sub.name }, message:`Confirmer la suppression de la matiere ${sub.nom || sub.name} ? Reponds oui pour confirmer.` };
       }
@@ -488,13 +912,21 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Saisir ou remplacer une note (trimestre).',
       params: { eleve: 'string', matiere: 'string', note: 'number', trimestre: 'number?' },
       run: async ({ eleve, matiere, note, trimestre }) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const students = await fetchStudents(ctx);
-        const s = findStudent(students, eleve);
-        if (!s) return { ok:false, message:'Eleve introuvable.' };
+        const studentResolution = findStudentResolution(students, eleve);
+        if (studentResolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: studentResolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${studentResolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = studentResolution.student;
+        if (!s) return { ok:false, status:'failed', errorType:'validation', message:'Eleve introuvable.' };
         const subjects = await fetchSubjects(ctx);
-        const sub = subjectByName(subjects, matiere);
-        if (!sub) return { ok:false, message:'Matiere introuvable.' };
+        const subjectResolutionResult = subjectResolution(subjects, matiere);
+        if (subjectResolutionResult.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: subjectResolutionResult.candidates, field:'matiere', message:`Plusieurs matieres correspondent : ${subjectResolutionResult.candidates.map(s=>s.nom||s.name).join(', ')}. Precise laquelle.` };
+        }
+        const sub = subjectResolutionResult.subject;
+        if (!sub) return { ok:false, status:'failed', errorType:'validation', message:'Matiere introuvable.' };
         const term = trimestre ? Number(trimestre) : (ctx.state.assistantMemory?.lastTerm || 1);
         const bareme = sub.bareme || 10;
         const studentName = s.full_name || (s.nom + ' ' + s.prenom);
@@ -519,10 +951,16 @@ export function createSchoolTools({ state, supabase, render }) {
         const cid = classId(ctx);
         const payload = { eleve_id: s.id, student_id: s.id, matiere_id: sub.id, subject_id: sub.id, trimestre: term, term, note: Number(note), valeur: Number(note), classe_id: cid, class_id: cid };
         try { await ctx.supabase.from('notes').delete().eq('eleve_id', s.id).eq('matiere_id', sub.id).eq('trimestre', term); } catch (_) {}
-        const { error } = await ctx.supabase.from('notes').insert(payload);
-        if (error) return { ok:false, message:'Erreur saisie note : ' + error.message };
+        const { data, error } = await ctx.supabase.from('notes').insert(payload).select().single();
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur saisie note : ' + error.message };
+        const verified = data && data.id ? await verifyExists(ctx, 'notes', { id: data.id }) : await verifyExists(ctx, 'notes', { eleve_id: s.id, matiere_id: sub.id, trimestre: term });
+        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : note non verifiee.` };
+        ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+        ctx.state.assistantMemory.lastStudent = s;
+        ctx.state.assistantMemory.lastSubject = subjectName;
+        ctx.state.assistantMemory.lastTerm = term;
         if (render) render();
-        return { ok:true, message:`Note ${note} enregistree pour ${studentName} en ${subjectName}, T${term}.`, data: s };
+        return { ok:true, status:'verified', message:`Note ${note} enregistree pour ${studentName} en ${subjectName}, T${term}.`, data: s };
       }
     },
     {
@@ -530,10 +968,14 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Dicter plusieurs notes pour un eleve.',
       params: { eleve: 'string', notes: 'array?', trimestre: 'number?' },
       run: async (args) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const students = await fetchStudents(ctx);
-        const s = findStudent(students, args.eleve || args.student || args.nom);
-        if (!s) return { ok:false, message:'Eleve introuvable.' };
+        const studentResolution = findStudentResolution(students, args.eleve || args.student || args.nom);
+        if (studentResolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: studentResolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${studentResolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = studentResolution.student;
+        if (!s) return { ok:false, status:'failed', errorType:'validation', message:'Eleve introuvable.' };
         const subjects = await fetchSubjects(ctx);
         const term = args.trimestre ? Number(args.trimestre) : (ctx.state.assistantMemory?.lastTerm || 1);
         const items = normalizeNoteItems(args);
@@ -541,8 +983,13 @@ export function createSchoolTools({ state, supabase, render }) {
         const studentName = s.full_name || (s.nom + ' ' + s.prenom);
         const inserted = [];
         const pending = [];
+        let lastInsertedSubject = null;
         for (const it of items) {
-          const sub = subjectByName(subjects, it.matiere || it.subject || it.nom);
+          const subjectResolutionResult = subjectResolution(subjects, it.matiere || it.subject || it.nom);
+          if (subjectResolutionResult.ambiguous) {
+            return { ok:false, requiresClarification:true, candidates: subjectResolutionResult.candidates, field:'matiere', message:`Plusieurs matieres correspondent : ${subjectResolutionResult.candidates.map(s=>s.nom||s.name).join(', ')}. Precise laquelle.` };
+          }
+          const sub = subjectResolutionResult.subject;
           if (!sub) { inserted.push(`matiere introuvable: ${it.matiere}`); continue; }
           const noteVal = Number(it.note ?? it.valeur ?? it.score);
           const bareme = sub.bareme || 10;
@@ -566,16 +1013,30 @@ export function createSchoolTools({ state, supabase, render }) {
             const cid = classId(ctx);
             const payload = { eleve_id: s.id, student_id: s.id, matiere_id: sub.id, subject_id: sub.id, trimestre: term, term, note: noteVal, valeur: noteVal, classe_id: cid, class_id: cid };
             try { await ctx.supabase.from('notes').delete().eq('eleve_id', s.id).eq('matiere_id', sub.id).eq('trimestre', term); } catch (_) {}
-            const { error } = await ctx.supabase.from('notes').insert(payload);
+            const { data: insData, error } = await ctx.supabase.from('notes').insert(payload).select().single();
             if (error) inserted.push(`erreur ${subjectName}: ${error.message}`);
-            else inserted.push(`${subjectName} ${noteVal}`);
+            else {
+              const verified = insData && insData.id ? await verifyExists(ctx, 'notes', { id: insData.id }) : await verifyExists(ctx, 'notes', { eleve_id: s.id, matiere_id: sub.id, trimestre: term });
+              if (!verified) inserted.push(`non verifie ${subjectName}`);
+              else { inserted.push(`${subjectName} ${noteVal}`); lastInsertedSubject = subjectName; }
+            }
           }
         }
         if (pending.length) {
           return { ok:false, requiresConfirmation:true, pending: { type:'overwrite_notes', studentId: s.id, studentName, term, items: pending }, message: `Notes existantes pour ${pending.map(p=>p.subjectName).join(', ')}. Voulez-vous remplacer ? Confirmer / Annuler` };
         }
+        const hasUnverified = inserted.some(x => /^non verifie/.test(x));
+        const hasError = inserted.some(x => /^erreur/.test(x));
+        ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+        ctx.state.assistantMemory.lastStudent = s;
+        ctx.state.assistantMemory.lastSubject = lastInsertedSubject || ctx.state.assistantMemory.lastSubject || null;
+        ctx.state.assistantMemory.lastTerm = term;
+        if (hasUnverified) {
+          if (render) render();
+          return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${inserted.join(', ')}.` };
+        }
         if (render) render();
-        return { ok:true, message:`Notes enregistrees pour ${studentName} : ${inserted.join(', ')}.` };
+        return { ok:true, status:'verified', message:`Notes enregistrees pour ${studentName} : ${inserted.join(', ')}.` };
       }
     },
     {
@@ -583,17 +1044,25 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Pointer un eleve absent (matin/apres-midi/journee).',
       params: { eleve: 'string', demi: 'string?' },
       run: async ({ eleve, demi }) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
         const students = await fetchStudents(ctx);
-        const s = findStudent(students, eleve);
+        const studentResolution = findStudentResolution(students, eleve);
+        if (studentResolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: studentResolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${studentResolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = studentResolution.student;
         if (!s) return { ok:false, message:'Eleve introuvable.' };
         const cid = classId(ctx); const sid = schoolId(ctx);
         const today = new Date().toISOString().slice(0,10);
         const payload = { classe_id: cid, class_id: cid, ecole_id: sid, school_id: sid, eleve_id: s.id, student_id: s.id, date_jour: today, demi_journee: demi || 'matin', statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' }) };
-        const { error } = await ctx.supabase.from('presences').insert(payload);
-        if (error) return { ok:false, message:'Erreur pointage : ' + error.message };
+        const { data, error } = await ctx.supabase.from('presences').insert(payload).select().single();
+        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur pointage : ' + error.message };
+        const verified = data && data.id ? await verifyExists(ctx, 'presences', { id: data.id }) : await verifyExists(ctx, 'presences', { eleve_id: s.id, date_jour: today });
+        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : absence non verifiee.` };
+        ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+        ctx.state.assistantMemory.lastStudent = s;
         if (render) render();
-        return { ok:true, message:`${s.full_name || (s.nom+' '+s.prenom)} pointe absent (${demi || 'matin'}).` };
+        return { ok:true, status:'verified', message:`${s.full_name || (s.nom+' '+s.prenom)} pointe absent (${demi || 'matin'}).` };
       }
     },
     {
@@ -728,7 +1197,648 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async () => {
         const p = profile(ctx);
         const locked = isSchoolYearLocked(schoolYear(ctx));
-        return { ok:true, message:`Role : ${p.role || '?'} ; Ecole : ${p.ecole_nom || p.school_id || '?'} ; Classe : ${p.classe_tenue || p.class_id || '?'} ; Annee : ${schoolYear(ctx)}${locked ? ' (verrouillee)' : ''}.` };
+        const scope = getDataScope(p);
+        const mods = listModules(p.role);
+        const views = listViews(p.role);
+        return { ok:true, message:`Role : ${p.role || '?'} ; Ecole : ${p.ecole_nom || p.school_id || '?'} ; Classe : ${p.classe_tenue || p.class_id || '?'} ; Annee : ${schoolYear(ctx)}${locked ? ' (verrouillee)' : ''}. Perimetre : ${scope.global ? 'CEB (toutes ecoles)' : (scope.encadreur ? 'ecoles encadrees' : 'ecole/classe')}. Modules : ${mods.join(', ')}. Vues : ${views.join(', ')}.`, data: { role: p.role, scope, modules: mods, views } };
+      }
+    },
+    {
+      name: 'permissions',
+      description: 'Lister les permissions, modules et perimetres accessibles pour le profil courant.',
+      params: { module: 'string?' },
+      run: async ({ module }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        const mods = listModules(role);
+        const views = listViews(role);
+        const scope = getDataScope(p);
+        if (module) {
+          const m = String(module).trim().toLowerCase();
+          const ok = canAccessModule(role, m);
+          return { ok: true, message: `Module ${m} : ${ok ? 'accessible' : 'non accessible'} pour ${role}.`, data: { module: m, accessible: ok, role } };
+        }
+        return { ok: true, message: `Profil ${role} : modules [${mods.join(', ')}] ; vues [${views.join(', ')}] ; perimetre ${scope.global ? 'global CEB' : (scope.encadreur ? 'ecoles encadrees' : 'ecole/classe')}.`, data: { role, modules: mods, views, scope } };
+      }
+    },
+    {
+      name: 'verifier_permission',
+      description: 'Verifier si une action ou vue est autorisee pour le profil courant.',
+      params: { cible: 'string' },
+      run: async ({ cible }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        const t = String(cible || '').trim().toLowerCase();
+        if (!t) return { ok: false, message: 'Precise une vue ou un module.' };
+        if (canAccessView(role, t)) return { ok: true, message: `Vue ${t} : autorisee pour ${role}.`, data: { type: 'view', cible: t, allowed: true } };
+        if (canAccessModule(role, t)) return { ok: true, message: `Module ${t} : autorise pour ${role}.`, data: { type: 'module', cible: t, allowed: true } };
+        return { ok: false, status: 'failed', errorType: 'permission', message: `Acces refuse : ${t} n est pas disponible pour ${role}.`, data: { cible: t, allowed: false } };
+      }
+    },
+    {
+      name: 'perimetre_donnees',
+      description: 'Indiquer le perimetre de donnees accessible (ecole, classe, ecoles encadrees, global).',
+      params: {},
+      run: async () => {
+        const p = profile(ctx);
+        const scope = getDataScope(p);
+        return { ok: true, message: `Perimetre : ${scope.global ? 'toutes les ecoles de la CEB' : (scope.encadreur ? `ecoles encadrees (${scope.followedSchools.join(', ') || 'aucune'})` : `ecole ${scope.schoolId || '?'} / classe ${scope.classId || '?'}`)}.`, data: scope };
+      }
+    },
+    // ---------- Modules specialises : examens blancs ----------
+    {
+      name: 'examens_blancs',
+      description: 'Lister les examens blancs accessibles.',
+      params: { ecole: 'string?' },
+      run: async ({ ecole }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${role}.` };
+        const tables = ['examens_blancs', 'exam_blancs'];
+        let rows = [];
+        for (const tb of tables) {
+          try {
+            const r = await ctx.supabase.from(tb).select('*');
+            if (!r.error && Array.isArray(r.data)) { rows = r.data.slice(); break; }
+          } catch (_) {}
+        }
+        if (ecole) rows = rows.filter(r => String(r.ecole_id || r.school_id || r.ecole || '').includes(String(ecole)) || String(r.ecole_nom || '').toLowerCase().includes(String(ecole).toLowerCase()));
+        rows = filterByScope(rows, p, ['school_id','ecole_id','ecole']);
+        const preview = rows.slice(0, 5).map(r => r.titre || r.nom || r.libelle || r.id).join(', ');
+        return { ok:true, message:`${rows.length} examen(s) blanc(s)${preview ? ' : ' + preview : ''}.`, data: rows };
+      }
+    },
+    {
+      name: 'notes_examens_blancs',
+      description: 'Lister les notes d examens blancs.',
+      params: { examen: 'string?' },
+      run: async ({ examen }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${role}.` };
+        const tables = ['notes_examens_blancs', 'grades'];
+        let rows = [];
+        for (const tb of tables) {
+          try {
+            const r = await ctx.supabase.from(tb).select('*');
+            if (!r.error && Array.isArray(r.data)) { rows = r.data.slice(); break; }
+          } catch (_) {}
+        }
+        if (examen) rows = rows.filter(r => String(r.exam_blanc_id || r.examen_id || r.exam_id || '') === String(examen) || String(r.exam_blanc_id || '') .includes(String(examen)));
+        rows = filterByScope(rows, p, ['school_id','ecole_id','ecole']);
+        return { ok:true, message:`${rows.length} note(s) d examen blanc.`, data: rows };
+      }
+    },
+    // ---------- Modules specialises : mutuelle ----------
+    {
+      name: 'mutuelle_cotisations',
+      description: 'Lister les cotisations de la mutuelle.',
+      params: {},
+      run: async () => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!canAccessModule(role, 'mutuelle')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : mutuelle non disponible pour ${role}.` };
+        const { data } = await ctx.supabase.from('mutuelle_cotisations').select('*');
+        let rows = (data || []).slice();
+        rows = filterByScope(rows, p, ['school_id','ecole_id','ecole']);
+        const total = rows.reduce((a,b)=>a+Number(b.montant||0),0);
+        return { ok:true, message:`${rows.length} cotisation(s), total ${total} FCFA.`, data: rows };
+      }
+    },
+    {
+      name: 'mutuelle_operations',
+      description: 'Lister les operations de la mutuelle (dons, depenses).',
+      params: {},
+      run: async () => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!canAccessModule(role, 'mutuelle')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : mutuelle non disponible pour ${role}.` };
+        const { data } = await ctx.supabase.from('mutuelle_operations').select('*');
+        let rows = (data || []).slice();
+        rows = filterByScope(rows, p, ['school_id','ecole_id','ecole']);
+        const dons = rows.filter(o=>o.type_operation==='don').reduce((a,b)=>a+Number(b.montant||0),0);
+        const dep = rows.filter(o=>o.type_operation==='depense').reduce((a,b)=>a+Number(b.montant||0),0);
+        return { ok:true, message:`${rows.length} operation(s), dons ${dons} FCFA, depenses ${dep} FCFA.`, data: rows };
+      }
+    },
+    // ---------- Modules specialises : ecritures mutuelle ----------
+    {
+      name: 'mutuelle_ajouter_cotisation',
+      description: 'Preparer l enregistrement d une cotisation mutuelle (confirmation requise).',
+      params: { agent: 'string', school: 'string?', montant: 'number?' },
+      run: async ({ agent, school, montant }) => {
+        const p = profile(ctx);
+        const bureau = String(p.role_mutuelle || '').toLowerCase();
+        if (bureau !== 'president' && bureau !== 'tresorier') return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : bureau de la mutuelle requis.' };
+        if (isSchoolYearLocked(schoolYear(ctx))) return { ok:false, status:'failed', errorType:'permission', message:'Annee scolaire verrouillee : ecriture impossible.' };
+        const agentName = String(agent || '').trim();
+        if (!agentName) return { ok:false, status:'failed', errorType:'validation', message:'Precise le nom de l agent.' };
+        const year = schoolYear(ctx);
+        const { data } = await ctx.supabase.from('mutuelle_cotisations').select('*');
+        const existing = (data||[]).find(r => String(r.agent_name||'') === agentName && String(r.annee_scolaire||'') === String(year));
+        if (existing) return { ok:false, status:'failed', errorType:'validation', message:`Cotisation deja enregistree pour ${agentName} (${year}).` };
+        const amt = Number(montant) > 0 ? Number(montant) : 3000;
+        const schoolId = school ? String(school) : (p.school_id || p.ecole_id || null);
+        const payload = {
+          profile_id: null,
+          agent_name: agentName,
+          school_id: schoolId,
+          school_name: school ? String(school) : (p.ecole_nom || ''),
+          montant: amt,
+          date_paiement: new Date().toISOString().slice(0, 10),
+          annee_scolaire: year,
+          recorded_by: p.id || null
+        };
+        return { ok:true, requiresConfirmation:true, pending: { type:'mutuelle_cotisation', payload, preparedRole: p.role, preparedBureau: bureau, preparedYear: year, expiresAt: Date.now() + 5*60*1000 }, message:`Confirmer l enregistrement de la cotisation de ${amt} FCFA pour ${agentName} ?` };
+      }
+    },
+    {
+      name: 'mutuelle_ajouter_operation',
+      description: 'Preparer l enregistrement d une operation mutuelle (don ou depense, confirmation requise).',
+      params: { type: 'string', school: 'string', member: 'string', montant: 'number', note: 'string?', categorie: 'string?' },
+      run: async ({ type, school, member, montant, note, categorie }) => {
+        const p = profile(ctx);
+        const bureau = String(p.role_mutuelle || '').toLowerCase();
+        if (bureau !== 'president' && bureau !== 'tresorier') return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : bureau de la mutuelle requis.' };
+        if (isSchoolYearLocked(schoolYear(ctx))) return { ok:false, status:'failed', errorType:'permission', message:'Annee scolaire verrouillee : ecriture impossible.' };
+        const opType = /depense|dep/i.test(String(type||'')) ? 'depense' : 'don';
+        const schoolName = String(school || '').trim();
+        if (!schoolName) return { ok:false, status:'failed', errorType:'validation', message:'Choisissez une ecole.' };
+        const memberName = String(member || '').trim();
+        if (!memberName) return { ok:false, status:'failed', errorType:'validation', message:'Indiquez le nom du membre.' };
+        const amt = Number(montant);
+        if (!Number.isFinite(amt) || amt <= 0) return { ok:false, status:'failed', errorType:'validation', message:'Montant invalide (superieur a 0).' };
+        const category = String(categorie || (opType === 'depense' ? 'Maladie / Autre depense' : 'Don')).trim();
+        const payload = {
+          type_operation: opType,
+          categorie: category,
+          school_id: schoolName,
+          school_name: schoolName,
+          member_name: memberName,
+          montant: amt,
+          date_operation: new Date().toISOString().slice(0, 10),
+          note: String(note || '').trim(),
+          annee_scolaire: schoolYear(ctx),
+          recorded_by: p.id || null
+        };
+        return { ok:true, requiresConfirmation:true, pending: { type:'mutuelle_operation', payload, preparedRole: p.role, preparedBureau: bureau, preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000 }, message:`Confirmer l enregistrement ${opType === 'don' ? 'du don' : 'de la depense'} de ${amt} FCFA pour ${memberName} ?` };
+      }
+    },
+    {
+      name: 'mutuelle_annuler_cotisation',
+      description: 'Preparer l annulation d une cotisation mutuelle (confirmation requise).',
+      params: { agent: 'string' },
+      run: async ({ agent }) => {
+        const p = profile(ctx);
+        const bureau = String(p.role_mutuelle || '').toLowerCase();
+        if (bureau !== 'president' && bureau !== 'tresorier') return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : bureau de la mutuelle requis.' };
+        if (isSchoolYearLocked(schoolYear(ctx))) return { ok:false, status:'failed', errorType:'permission', message:'Annee scolaire verrouillee : ecriture impossible.' };
+        const agentName = String(agent || '').trim();
+        if (!agentName) return { ok:false, status:'failed', errorType:'validation', message:'Precise le nom de l agent.' };
+        const year = schoolYear(ctx);
+        const { data } = await ctx.supabase.from('mutuelle_cotisations').select('*');
+        const existing = (data||[]).find(r => String(r.agent_name||'') === agentName && String(r.annee_scolaire||'') === String(year));
+        if (!existing) return { ok:false, status:'failed', errorType:'validation', message:`Aucune cotisation trouvee pour ${agentName}.` };
+        return { ok:true, requiresConfirmation:true, pending: { type:'mutuelle_annuler_cotisation', targetId: existing.id, agentName, preparedRole: p.role, preparedBureau: bureau, preparedYear: year, expiresAt: Date.now() + 5*60*1000 }, message:`Confirmer l annulation de la cotisation de ${agentName} ?` };
+      }
+    },
+    // ---------- Modules specialises : ecritures examens blancs ----------
+    {
+      name: 'examens_blancs_saisir_note',
+      description: 'Preparer la saisie ou la correction d une note d examen blanc (confirmation requise).',
+      params: { examen: 'string', eleve: 'string', matiere: 'string', note: 'number' },
+      run: async ({ examen, eleve, matiere, note }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!['titulaire','directeur','super_admin'].includes(role)) return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : saisie des examens blancs non autorisee.' };
+        if (isSchoolYearLocked(schoolYear(ctx))) return { ok:false, status:'failed', errorType:'permission', message:'Annee scolaire verrouillee : ecriture impossible.' };
+        const tables = ['examens_blancs', 'exam_blancs'];
+        let exams = [];
+        for (const tb of tables) {
+          try { const r = await ctx.supabase.from(tb).select('*'); if (!r.error && Array.isArray(r.data)) { exams = r.data.slice(); break; } } catch (_) {}
+        }
+        const exam = exams.find(e => String(e.id) === String(examen) || String(e.titre||e.nom||e.libelle||'').toLowerCase() === String(examen||'').toLowerCase());
+        if (!exam) return { ok:false, status:'failed', errorType:'validation', message:'Examen blanc introuvable.' };
+        const scope = getDataScope(p);
+        const examSchool = exam.school_id || exam.ecole_id || exam.ecole;
+        if (examSchool) {
+          const allowedSchools = scope.global ? null : new Set([String(scope.schoolId), ...(scope.followedSchools||[]).map(String)]);
+          if (allowedSchools && !allowedSchools.has(String(examSchool))) return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : examen hors perimetre.' };
+        } else {
+          return { ok:false, status:'failed', errorType:'permission', message:'Périmetre inconnu pour cet examen : operation refusee.' };
+        }
+        const students = await (async () => { const { data } = await ctx.supabase.from('students').select('*'); return (data||[]).slice(); })();
+        const sorted = students.slice().sort((a,b)=>String(a.full_name||a.nom||'').localeCompare(String(b.full_name||b.nom||'')));
+        const student = sorted.find(s => String(s.id) === String(eleve) || String(s.full_name|| (s.nom+' '+s.prenom)).toLowerCase() === String(eleve||'').toLowerCase());
+        if (!student) return { ok:false, status:'failed', errorType:'validation', message:'Eleve introuvable.' };
+        const { data: subjectsData } = await ctx.supabase.from('matieres').select('*');
+        const subjects = (subjectsData||[]).slice();
+        const subject = subjects.find(s => String(s.id) === String(matiere) || String(s.nom||s.name||'').toLowerCase() === String(matiere||'').toLowerCase());
+        if (!subject) return { ok:false, status:'failed', errorType:'validation', message:'Matiere introuvable.' };
+        const val = Number(note);
+        const bareme = Number(subject.bareme) > 0 ? Number(subject.bareme) : 10;
+        if (!Number.isFinite(val) || val < 0 || val > bareme) return { ok:false, status:'failed', errorType:'validation', message:`Note invalide (0 a ${bareme}).` };
+        const { data: notesData } = await ctx.supabase.from('notes_examens_blancs').select('*');
+        const existing = (notesData||[]).find(n => String(n.exam_blanc_id) === String(exam.id) && String(n.eleve_id) === String(student.id) && String(n.matiere_id) === String(subject.id));
+        const operation = existing ? 'update' : 'insert';
+        const payload = {
+          exam_blanc_id: exam.id,
+          eleve_id: student.id,
+          matiere_id: subject.id,
+          note: val,
+          id: existing ? existing.id : null
+        };
+        const label = (student.full_name || (student.nom + ' ' + (student.prenom||''))).trim();
+        return { ok:true, requiresConfirmation:true, pending: { type:'examen_blanc_note', operation, payload, preparedRole: role, preparedSchoolId: examSchool, preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000 }, message:`Confirmer la ${operation === 'update' ? 'correction' : 'saisie'} de la note ${val}/${bareme} pour ${label} en ${subject.nom||subject.name} ?` };
+      }
+    },
+    {
+      name: 'examens_blancs_moyennes',
+      description: 'Calculer les moyennes des notes d un examen blanc.',
+      params: { examen: 'string' },
+      run: async ({ examen }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${role}.` };
+        const tables = ['examens_blancs', 'exam_blancs'];
+        let exams = [];
+        for (const tb of tables) {
+          try { const r = await ctx.supabase.from(tb).select('*'); if (!r.error && Array.isArray(r.data)) { exams = r.data.slice(); break; } } catch (_) {}
+        }
+        const exam = exams.find(e => String(e.id) === String(examen) || String(e.titre||e.nom||e.libelle||'').toLowerCase() === String(examen||'').toLowerCase());
+        if (!exam) return { ok:false, status:'failed', errorType:'validation', message:'Examen blanc introuvable.' };
+        const { data: notesData } = await ctx.supabase.from('notes_examens_blancs').select('*');
+        const notes = (notesData||[]).filter(n => String(n.exam_blanc_id) === String(exam.id));
+        const { data: studentsData } = await ctx.supabase.from('students').select('*');
+        const students = (studentsData||[]).slice();
+        const byStudent = {};
+        notes.forEach(n => {
+          const sid = String(n.eleve_id);
+          if (!byStudent[sid]) byStudent[sid] = [];
+          byStudent[sid].push(Number(n.note));
+        });
+        const lines = Object.keys(byStudent).map(sid => {
+          const st = students.find(s => String(s.id) === sid);
+          const name = st ? (st.full_name || (st.nom + ' ' + (st.prenom||''))) : sid;
+          const vals = byStudent[sid].filter(v => !isNaN(v));
+          const avg = vals.length ? (vals.reduce((a,b)=>a+b,0)/vals.length) : 0;
+          return `${name}: ${Math.round(avg*100)/100}`;
+        });
+        return { ok:true, message: lines.length ? `Moyennes examen ${exam.titre||exam.nom||exam.id} : ${lines.join('; ')}.` : 'Aucune note pour cet examen.', data: byStudent };
+      }
+    },
+    // ---------- Lot 8 : analyse avancee ----------
+    {
+      name: 'analyser_classe',
+      description: 'Analyser les resultats d une classe (moyennes, difficultes, anomalies, recommandations).',
+      params: { trimestre: 'number?', classe: 'string?' },
+      run: async ({ trimestre, classe }) => {
+        const p = profile(ctx);
+        const role = p.role || '';
+        if (!canAccessModule(role, 'analyse')) {} // no-op guard
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const classId = classe || p.class_id || p.classe_id || null;
+        if (!classId) return { ok:false, status:'failed', errorType:'validation', message:'Classe non determinee.' };
+        const students = await (async () => {
+          const { data } = await ctx.supabase.from('students').select('*').eq('class_id', classId);
+          if (Array.isArray(data) && data.length) return data.slice();
+          const r2 = await ctx.supabase.from('students').select('*').eq('classe_id', classId);
+          return (r2.data || []).slice();
+        })();
+        const subjects = await fetchSubjects(ctx);
+        const notes = normalizeNotes(await loadClassNotes(ctx.supabase, classId, students, t));
+        const active = students.filter(s => s.status !== 'A' && s.status !== 'archive');
+        const rows = active.map(s => {
+          let sumPN=0, sumCoef=0, count=0;
+          notes.filter(n => String(n.eleve_id)===String(s.id) && n.trimestre===t && n.note!=null).forEach(n => {
+            const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
+            const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+            const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
+            sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+          });
+          const avg = (count>0 && sumCoef>0) ? (sumPN/sumCoef)*10 : null;
+          return { student: s, avg: avg==null?null:Math.round(avg*100)/100, count };
+        });
+        const withNotes = rows.filter(r=>r.avg!=null);
+        const classAvg = withNotes.length ? Math.round((withNotes.reduce((a,b)=>a+b.avg,0)/withNotes.length)*100)/100 : null;
+        const weak = rows.filter(r=>r.avg!=null && r.avg < 5);
+        const noNotes = rows.filter(r=>r.count===0);
+        const top = rows.filter(r=>r.avg!=null).sort((a,b)=>b.avg-a.avg).slice(0,3);
+        // subject averages
+        const subjectStats = subjects.map(sub => {
+          const vals = notes.filter(n=>String(n.matiere_id)===String(sub.id) && n.trimestre===t && n.note!=null).map(n=>parseFloat(n.note));
+          const bareme = parseFloat(sub.bareme)||10;
+          const avg = vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : null;
+          return { subject: sub.nom || sub.name, avg: avg==null?null:Math.round(avg*100)/100, count: vals.length, bareme };
+        }).filter(s=>s.count>0).sort((a,b)=> (a.avg||0)-(b.avg||0));
+        const weakSubjects = subjectStats.filter(s=> (s.avg||0) < ( (s.bareme||10)*0.5 ));
+        // anomalies
+        const anomalies = [];
+        if (noNotes.length) anomalies.push({ type:'notes_manquantes', certain:true, detail:`${noNotes.length} eleve(s) sans notes au T${t}.` });
+        const extreme = notes.filter(n=> n.note!=null && (parseFloat(n.note) < 0 || parseFloat(n.note) > (subjects.find(s=>String(s.id)===String(n.matiere_id))?.bareme||10)));
+        if (extreme.length) anomalies.push({ type:'note_extreme', certain:true, detail:`${extreme.length} note(s) hors bareme.` });
+        // duplicates
+        const seen = new Set();
+        const dups = [];
+        notes.forEach(n => { const key = `${n.eleve_id}|${n.matiere_id}|${n.trimestre}`; if (seen.has(key)) dups.push(key); seen.add(key); });
+        if (dups.length) anomalies.push({ type:'doublon', certain:false, detail:`${dups.length} doublon(s) possible(s) de notes.` });
+        if (weak.length > active.length*0.5 && active.length>0) anomalies.push({ type:'classe_faible', certain:false, detail:'Plus de la moitie de la classe est en difficulte.' });
+        // recommendations
+        const recs = [];
+        if (weak.length) recs.push(`Soutien cible pour ${weak.slice(0,5).map(w=>w.student.full_name || (w.student.nom+' '+w.student.prenom)).join(', ')}.`);
+        if (weakSubjects.length) recs.push(`Renforcer les matieres : ${weakSubjects.map(s=>s.subject).join(', ')}.`);
+        if (noNotes.length) recs.push('Completer les notes manquantes avant bilan definitif.');
+        if (!recs.length) recs.push('Maintenir les acquis et poursuivre le suivi.');
+        let msg = `Bilan classe T${t} : ${active.length} eleves, moyenne ${classAvg==null?'N/A':classAvg}/10.`;
+        if (top.length) msg += ` Major : ${top[0].student.full_name || (top[0].student.nom+' '+top[0].student.prenom)} (${top[0].avg}).`;
+        if (weak.length) msg += ` ${weak.length} eleve(s) en difficulte.`;
+        if (noNotes.length) msg += ` ${noNotes.length} sans notes.`;
+        if (weakSubjects.length) msg += ` Matieres faibles : ${weakSubjects.map(s=>s.subject).join(', ')}.`;
+        msg += ` Recommandations : ${recs.join(' ')}`;
+        return { ok:true, message: msg, data: { classAvg, rows, subjectStats, weak, noNotes, anomalies, recommendations: recs } };
+      }
+    },
+    {
+      name: 'analyser_ecole',
+      description: 'Analyser les resultats d une ecole (classes, moyennes, anomalies, recommandations).',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const p = profile(ctx);
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const schoolId = p.school_id || p.ecole_id || null;
+        const scope = getDataScope(p);
+        const schoolIds = scope.global ? null : [String(scope.schoolId), ...(scope.followedSchools||[]).map(String)].filter(Boolean);
+        // fetch classes
+        const { data: classesData } = await ctx.supabase.from('classes').select('*');
+        const classes = (classesData||[]).slice().filter(c => {
+          if (scope.global) return true;
+          const cid = c.school_id || c.ecole_id || c.school;
+          return !cid || (schoolIds && schoolIds.includes(String(cid)));
+        });
+        const classResults = [];
+        for (const c of classes) {
+          const cid = c.id;
+          const { data: studs } = await ctx.supabase.from('students').select('*').eq('class_id', cid);
+          const students = (studs && studs.length) ? studs.slice() : (await ctx.supabase.from('students').select('*').eq('classe_id', cid)).data || [];
+          const active = students.filter(s => s.status !== 'A');
+          const notes = normalizeNotes(await loadClassNotes(ctx.supabase, cid, students, t));
+          const subjects = await fetchSubjects(ctx);
+          const avgs = active.map(s => {
+            let sumPN=0, sumCoef=0, count=0;
+            notes.filter(n=>String(n.eleve_id)===String(s.id) && n.trimestre===t && n.note!=null).forEach(n=>{
+              const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
+              const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+              const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
+              sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+            });
+            return (count>0 && sumCoef>0) ? (sumPN/sumCoef)*10 : null;
+          }).filter(v=>v!=null);
+          const classAvg = avgs.length ? Math.round((avgs.reduce((a,b)=>a+b,0)/avgs.length)*100)/100 : null;
+          classResults.push({ classe: c.nom || c.name || cid, classId: cid, avg: classAvg, effectif: active.length, notesCount: notes.length });
+        }
+        const valid = classResults.filter(c=>c.avg!=null);
+        const schoolAvg = valid.length ? Math.round((valid.reduce((a,b)=>a+b.avg,0)/valid.length)*100)/100 : null;
+        const weakClasses = classResults.filter(c=> c.avg!=null && c.avg < 5).sort((a,b)=> (a.avg||0)-(b.avg||0));
+        const anomalies = [];
+        if (weakClasses.length) anomalies.push({ type:'classes_faibles', certain:false, detail:`${weakClasses.length} classe(s) sous 5/10.` });
+        const noNotesClasses = classResults.filter(c=> c.notesCount===0);
+        if (noNotesClasses.length) anomalies.push({ type:'pas_de_notes', certain:true, detail:`${noNotesClasses.length} classe(s) sans notes.` });
+        const recs = [];
+        if (weakClasses.length) recs.push(`Accompagnement prioritaire pour : ${weakClasses.map(c=>c.classe).join(', ')}.`);
+        if (noNotesClasses.length) recs.push('Completer la saisie des notes.');
+        if (!recs.length) recs.push('Resultats globalement satisfaisants ; poursuivre le suivi.');
+        let msg = `Bilan ecole T${t} : ${classes.length} classe(s), moyenne ${schoolAvg==null?'N/A':schoolAvg}/10.`;
+        if (weakClasses.length) msg += ` Classes faibles : ${weakClasses.map(c=>c.classe).join(', ')}.`;
+        msg += ` Recommandations : ${recs.join(' ')}`;
+        return { ok:true, message: msg, data: { schoolAvg, classResults, weakClasses, anomalies, recommendations: recs } };
+      }
+    },
+    {
+      name: 'comparer_trimestres',
+      description: 'Comparer les moyennes de deux trimestres pour une classe.',
+      params: { t1: 'number?', t2: 'number?', classe: 'string?' },
+      run: async ({ t1, t2, classe }) => {
+        const p = profile(ctx);
+        const a = Number(t1) || 1;
+        const b = Number(t2) || 2;
+        const classId = classe || p.class_id || p.classe_id || null;
+        if (!classId) return { ok:false, status:'failed', errorType:'validation', message:'Classe non determinee.' };
+        const students = await (async () => {
+          const { data } = await ctx.supabase.from('students').select('*').eq('class_id', classId);
+          if (Array.isArray(data) && data.length) return data.slice();
+          const r2 = await ctx.supabase.from('students').select('*').eq('classe_id', classId);
+          return (r2.data || []).slice();
+        })();
+        const subjects = await fetchSubjects(ctx);
+        async function classAvgFor(t) {
+          const notes = normalizeNotes(await loadClassNotes(ctx.supabase, classId, students, t));
+          const active = students.filter(s => s.status !== 'A');
+          const avgs = active.map(s => {
+            let sumPN=0, sumCoef=0, count=0;
+            notes.filter(n=>String(n.eleve_id)===String(s.id) && n.trimestre===t && n.note!=null).forEach(n=>{
+              const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
+              const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+              const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
+              sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+            });
+            return (count>0 && sumCoef>0) ? (sumPN/sumCoef)*10 : null;
+          }).filter(v=>v!=null);
+          return avgs.length ? Math.round((avgs.reduce((x,y)=>x+y,0)/avgs.length)*100)/100 : null;
+        }
+        const avgA = await classAvgFor(a);
+        const avgB = await classAvgFor(b);
+        if (avgA==null || avgB==null) return { ok:false, status:'failed', errorType:'validation', message:'Donnees insuffisantes pour comparer.' };
+        const delta = Math.round((avgB-avgA)*100)/100;
+        const trend = delta > 0 ? 'progression' : (delta < 0 ? 'regression' : 'stabilite');
+        return { ok:true, message: `Comparaison T${a} (${avgA}/10) vs T${b} (${avgB}/10) : ${trend} de ${Math.abs(delta)} point(s).`, data: { avgA, avgB, delta, trend } };
+      }
+    },
+    {
+      name: 'tendances_eleves',
+      description: 'Identifier les eleves en progression ou regression entre deux trimestres.',
+      params: { t1: 'number?', t2: 'number?', classe: 'string?' },
+      run: async ({ t1, t2, classe }) => {
+        const p = profile(ctx);
+        const a = Number(t1) || 1;
+        const b = Number(t2) || 2;
+        const classId = classe || p.class_id || p.classe_id || null;
+        if (!classId) return { ok:false, status:'failed', errorType:'validation', message:'Classe non determinee.' };
+        const students = await (async () => {
+          const { data } = await ctx.supabase.from('students').select('*').eq('class_id', classId);
+          if (Array.isArray(data) && data.length) return data.slice();
+          const r2 = await ctx.supabase.from('students').select('*').eq('classe_id', classId);
+          return (r2.data || []).slice();
+        })();
+        const subjects = await fetchSubjects(ctx);
+        async function avgFor(student, t) {
+          const { data } = await ctx.supabase.from('notes').select('*').eq('eleve_id', student.id);
+          const notes = normalizeNotes(data||[]).filter(n=>n.trimestre===t && n.note!=null);
+          let sumPN=0, sumCoef=0, count=0;
+          notes.forEach(n=>{
+            const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
+            const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+            const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
+            sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+          });
+          return (count>0 && sumCoef>0) ? Math.round((sumPN/sumCoef)*10*100)/100 : null;
+        }
+        const prog = [], reg = [], stable = [];
+        for (const s of students.filter(x=>x.status!=='A')) {
+          const a1 = await avgFor(s, a);
+          const a2 = await avgFor(s, b);
+          if (a1==null || a2==null) continue;
+          const d = Math.round((a2-a1)*100)/100;
+          const name = s.full_name || (s.nom+' '+s.prenom);
+          if (d > 0.5) prog.push({ name, delta: d });
+          else if (d < -0.5) reg.push({ name, delta: d });
+          else stable.push({ name, delta: d });
+        }
+        let msg = `Tendances T${a}->T${b} : ${prog.length} progression(s), ${reg.length} regression(s), ${stable.length} stable(s).`;
+        if (prog.length) msg += ` Progression : ${prog.slice(0,5).map(x=>x.name).join(', ')}.`;
+        if (reg.length) msg += ` Regression : ${reg.slice(0,5).map(x=>x.name).join(', ')}.`;
+        return { ok:true, message: msg, data: { progression: prog, regression: reg, stable } };
+      }
+    },
+    {
+      name: 'detecter_anomalies',
+      description: 'Detecter les anomalies et incoherences dans les donnees scolaires.',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const p = profile(ctx);
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const scope = getDataScope(p);
+        const classId = p.class_id || p.classe_id;
+        const schoolId = p.school_id || p.ecole_id;
+        // fetch students in scope
+        let students = [];
+        if (classId) {
+          const { data } = await ctx.supabase.from('students').select('*').eq('class_id', classId);
+          students = (data && data.length) ? data.slice() : ((await ctx.supabase.from('students').select('*').eq('classe_id', classId)).data || []).slice();
+        } else {
+          const { data } = await ctx.supabase.from('students').select('*');
+          students = (data||[]).slice();
+        }
+        const subjects = await fetchSubjects(ctx);
+        const anomalies = [];
+        // students without notes
+        const noNotes = [];
+        for (const s of students.filter(x=>x.status!=='A')) {
+          const { data } = await ctx.supabase.from('notes').select('*').eq('eleve_id', s.id);
+          const ns = (data||[]).filter(n=>n.trimestre===t);
+          if (!ns.length) noNotes.push(s.full_name || (s.nom+' '+s.prenom));
+        }
+        if (noNotes.length) anomalies.push({ type:'eleves_sans_notes', certain:true, detail:`${noNotes.length} eleve(s) sans notes au T${t}.`, items: noNotes });
+        // extreme notes
+        const { data: allNotes } = await ctx.supabase.from('notes').select('*');
+        const notesT = (allNotes||[]).filter(n=>n.trimestre===t);
+        const extreme = notesT.filter(n => {
+          const sub = subjects.find(s=>String(s.id)===String(n.matiere_id));
+          const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+          const v = parseFloat(n.note);
+          return !isNaN(v) && (v < 0 || v > max);
+        });
+        if (extreme.length) anomalies.push({ type:'notes_extremes', certain:true, detail:`${extreme.length} note(s) hors bareme.`, items: extreme.map(n=>n.id) });
+        // duplicates
+        const seen = new Set(); const dups = [];
+        notesT.forEach(n => { const key = `${n.eleve_id}|${n.matiere_id}|${n.trimestre}`; if (seen.has(key)) dups.push(key); seen.add(key); });
+        if (dups.length) anomalies.push({ type:'doublons', certain:false, detail:`${dups.length} doublon(s) possible(s).` });
+        // incoherent averages: student avg > 10 or <0 already covered
+        // missing notes count vs subjects
+        const missingCounts = students.filter(x=>x.status!=='A').map(s => {
+          const ns = notesT.filter(n=>String(n.eleve_id)===String(s.id));
+          return { name: s.full_name || (s.nom+' '+s.prenom), count: ns.length, expected: subjects.length };
+        }).filter(x => x.count > 0 && x.count < x.expected);
+        if (missingCounts.length) anomalies.push({ type:'notes_incompletes', certain:true, detail:`${missingCounts.length} eleve(s) avec notes incompletes.` });
+        // inconsistent counts: students count vs notes
+        if (!anomalies.length) anomalies.push({ type:'aucune', certain:true, detail:'Aucune anomalie majeure detectee.' });
+        let msg = `Detection d anomalies T${t} : ${anomalies.filter(a=>a.type!=='aucune').length} anomalie(s). ` + anomalies.map(a=>a.detail).join(' ');
+        return { ok:true, message: msg, data: { anomalies, noNotes, missingCounts } };
+      }
+    },
+    {
+      name: 'recommandations',
+      description: 'Generer des recommandations pedagogiques et administratives a partir des donnees.',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const p = profile(ctx);
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const role = p.role || '';
+        const a = await (async () => {
+          // reuse analyser_classe if class available
+          if (p.class_id || p.classe_id) {
+            const tool = (ctx._tools || []).find? null : null;
+            return null;
+          }
+          return null;
+        })();
+        const recs = [];
+        if (role === 'titulaire') recs.push('Priorite : soutien aux eleves en difficulte et completion des notes manquantes.');
+        if (role === 'directeur') recs.push('Priorite : accompagnement des classes faibles et suivi des titulaires.');
+        if (role === 'encadreur') recs.push('Priorite : harmonisation pedagogique entre ecoles du secteur.');
+        if (role === 'chef_ceb') recs.push('Priorite : allocation de ressources vers les ecoles en difficulte.');
+        if (role === 'statisticien') recs.push('Priorite : consolidation et verification des donnees statistiques.');
+        if (role === 'responsable_examens') recs.push('Priorite : verification des notes d examens blancs et calcul des moyennes.');
+        if (!recs.length) recs.push('Poursuivre le suivi pedagogique.');
+        return { ok:true, message: `Recommandations (${role||'profil'}) T${t} : ${recs.join(' ')}`, data: { recommendations: recs } };
+      }
+    },
+    {
+      name: 'synthese_ceb',
+      description: 'Synthese globale de la CEB (classes, anomalies, recommandations).',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const p = profile(ctx);
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const tool = null;
+        const { data: classesData } = await ctx.supabase.from('classes').select('*');
+        const classes = (classesData||[]).slice();
+        let totalStudents = 0;
+        for (const c of classes) {
+          const { data } = await ctx.supabase.from('students').select('*').eq('class_id', c.id);
+          totalStudents += (data||[]).length || ( (await ctx.supabase.from('students').select('*').eq('classe_id', c.id)).data||[] ).length;
+        }
+        return { ok:true, message: `Synthese CEB T${t} : ${classes.length} classe(s), ${totalStudents} eleve(s). Consultez analyser_ecole pour le detail.`, data: { classes: classes.length, totalStudents } };
+      }
+    },
+    {
+      name: 'comparer_ecoles',
+      description: 'Comparer les resultats des ecoles dans le perimetre.',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const p = profile(ctx);
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const { data: schools } = await ctx.supabase.from('schools').select('*');
+        const list = (schools||[]).slice();
+        const results = [];
+        for (const sch of list) {
+          const { data: classes } = await ctx.supabase.from('classes').select('*');
+          const schClasses = (classes||[]).filter(c => String(c.school_id||c.ecole_id||c.school) === String(sch.id));
+          let sum=0, n=0;
+          for (const c of schClasses) {
+            const { data: studs } = await ctx.supabase.from('students').select('*').eq('class_id', c.id);
+            const students = (studs && studs.length) ? studs.slice() : [];
+            const subjects = await fetchSubjects(ctx);
+            const notes = normalizeNotes(await loadClassNotes(ctx.supabase, c.id, students, t));
+            const avgs = students.filter(s=>s.status!=='A').map(s=>{
+              let sumPN=0,sumCoef=0,count=0;
+              notes.filter(nn=>String(nn.eleve_id)===String(s.id) && nn.trimestre===t && nn.note!=null).forEach(nn=>{
+                const sub=subjects.find(x=>String(x.id)===String(nn.matiere_id));
+                const max=sub?(parseFloat(sub.bareme)||10):10;
+                const coef=sub?(parseFloat(sub.coefficient)||1):1;
+                sumPN+=(parseFloat(nn.note)/max)*coef; sumCoef+=coef; count++;
+              });
+              return (count>0 && sumCoef>0)? (sumPN/sumCoef)*10 : null;
+            }).filter(v=>v!=null);
+            if (avgs.length) { sum += avgs.reduce((a,b)=>a+b,0)/avgs.length; n++; }
+          }
+          const avg = n ? Math.round((sum/n)*100)/100 : null;
+          if (avg != null) results.push({ ecole: sch.nom || sch.name || sch.id, moyenne: avg });
+        }
+        results.sort((a,b)=>b.moyenne-a.moyenne);
+        let msg = `Comparaison des ecoles T${t} : ${results.length} ecole(s).`;
+        if (results.length) msg += ' ' + results.map(r=>`${r.ecole}: ${r.moyenne}/10`).join('; ') + '.';
+        if (!results.length) msg += ' Donnees insuffisantes.';
+        return { ok:true, message: msg, data: results };
       }
     },
     // ---------- Generic data engine ----------
@@ -737,19 +1847,80 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Resoudre une entite par nom ou position (premier, dernier, numero N) dans une table.',
       params: { table: 'string', query: 'string' },
       run: async ({ table, query }) => {
-        const rec = await resolveEntity(ctx, table || 'students', query);
+        const res = await resolveEntityResolution(ctx, table || 'students', query);
+        if (res.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: res.candidates, field:'entity', message:`Plusieurs correspondances : ${res.candidates.map(c => entityLabel(c)).join(', ')}. Precise.` };
+        }
+        const rec = res.entity;
         if (!rec) return { ok:false, message:'Entite introuvable.' };
         ctx.state.assistantMemory = ctx.state.assistantMemory || {};
-        return { ok:true, message:`Entite resolue : ${rec.full_name || rec.nom || rec.name || rec.id}.`, data: rec };
+        return { ok:true, message:`Entite resolue : ${entityLabel(rec)}.`, data: rec };
       }
     },
     {
       name: 'lire_table',
-      description: 'Lire/filtrer une table du schema.',
-      params: { table: 'string', filters: 'object?' },
-      run: async ({ table, filters }) => {
-        const rows = await queryTable(ctx, table || 'students', filters || {});
-        return { ok:true, message:`${rows.length} enregistrement(s) dans ${table}.`, data: rows };
+      description: 'Lire/filtrer/trier/paginer une table du schema.',
+      params: { table: 'string', filters: 'object?', columns: 'array?', orderBy: 'string?', ascending: 'boolean?', limit: 'number?', offset: 'number?', search: 'string?', searchColumn: 'string?' },
+      run: async ({ table, filters, columns, orderBy, ascending, limit, offset, search, searchColumn }) => {
+        const t = table || 'students';
+        if (!isKnownTable(t)) return { ok:false, status:'failed', errorType:'validation', message:`Table inconnue: ${t}.` };
+        const rows = await queryTable(ctx, t, filters || {}, { columns, orderBy, ascending, limit, offset, search, searchColumn });
+        return { ok:true, message:`${rows.length} enregistrement(s) dans ${t}.`, data: rows };
+      }
+    },
+    {
+      name: 'decouvrir_schema',
+      description: 'Lister les tables accessibles et leur description.',
+      params: {},
+      run: async () => {
+        const tables = listTables();
+        return { ok:true, message:`${tables.length} tables connues.`, data: tables.map(t => ({ table: t, description: (describeTable(t) || {}).description })) };
+      }
+    },
+    {
+      name: 'decrire_table',
+      description: 'Decrire une table: colonnes, cle primaire, relations.',
+      params: { table: 'string' },
+      run: async ({ table }) => {
+        const t = table || '';
+        const d = describeTable(t);
+        if (!d) return { ok:false, status:'failed', errorType:'validation', message:`Table inconnue: ${t}.` };
+        return { ok:true, message:`Table ${t}: ${d.columns.length} colonnes.`, data: d };
+      }
+    },
+    {
+      name: 'rechercher_croise',
+      description: 'Croiser deux tables via une relation connue (cle etrangere).',
+      params: { tableA: 'string', tableB: 'string', fkColumn: 'string?', value: 'string?', search: 'string?', columnsA: 'array?', columnsB: 'array?' },
+      run: async ({ tableA, tableB, fkColumn, value, search, columnsA, columnsB, filtersA, filtersB }) => {
+        const a = tableA || '';
+        const b = tableB || '';
+        if (!isKnownTable(a) || !isKnownTable(b)) return { ok:false, status:'failed', errorType:'validation', message:'Table inconnue.' };
+        const rels = relationsOf(a);
+        let fk = fkColumn;
+        if (!fk) {
+          for (const [col, ref] of Object.entries(rels)) {
+            if (String(ref).split('.')[0] === b) { fk = col; break; }
+          }
+        }
+        if (!fk) return { ok:false, status:'failed', errorType:'validation', message:`Aucune relation connue entre ${a} et ${b}.` };
+        let rowsA = await queryTable(ctx, a, filtersA || {}, { columns: columnsA });
+        if (search) {
+          const qn = normalizeText(search);
+          rowsA = rowsA.filter(r => entitySearchable(r).includes(qn));
+        }
+        const ids = (value ? [value] : rowsA.map(r => r[fk]).filter(Boolean));
+        const rowsB = await queryTable(ctx, b, filtersB || {}, { columns: columnsB });
+        const refTable = String(relationsOf(a)[fk] || '').split('.')[0];
+        let filteredB = rowsB;
+        if (refTable === b && ids.length) {
+          filteredB = rowsB.filter(r => ids.map(String).includes(String(r.id)));
+        }
+        if (search && refTable !== b) {
+          const qn = normalizeText(search);
+          filteredB = filteredB.filter(r => entitySearchable(r).includes(qn));
+        }
+        return { ok:true, message:`Croisement ${a} x ${b}: ${rowsA.length} + ${filteredB.length}.`, data: { tableA: a, tableB: b, fk, rowsA, rowsB: filteredB } };
       }
     },
     {
@@ -784,35 +1955,125 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Creer/modifier/supprimer un enregistrement (validation generique requise).',
       params: { table: 'string', operation: 'string?', id: 'string?', query: 'string?', values: 'object?' },
       run: async ({ table, operation, id, query, values, filters }) => {
-        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const tb = table || 'students';
+        if (SPECIALIZED_MODULE_TABLES.has(tb)) return { ok:false, status:'failed', errorType:'permission', message:'Module specialise : utiliser les outils dedies (mutuelle/examens).' };
         const op = String(operation || 'insert').toLowerCase();
         const target = (id || query) ? await resolveEntity(ctx, table || 'students', id || query) : null;
-        const pending = { type:'generic_write', operation: op, table: table || 'students', target, values: values || {}, filters: filters || {} };
+        const pending = { type:'generic_write', operation: op, table: tb, target, values: values || {}, filters: filters || {}, preparedRole: (ctx.state.profile || {}).role || '', preparedSchoolId: schoolId(ctx), preparedClassId: classId(ctx), preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000 };
         const label = target ? (target.full_name || target.nom || target.name || target.id) : (id || query || '');
         return { ok:false, requiresConfirmation:true, pending, message:`Confirmer ${op} sur ${table}${label ? ' ('+label+')' : ''} ? Valeurs : ${JSON.stringify(values || {})}. Reponds oui pour confirmer.` };
+      }
+    },
+    {
+      name: 'preparer_ecriture',
+      description: 'Preparer une ecriture universelle (insert/update/delete) avec apercu, sans executer.',
+      params: { table: 'string', operation: 'string?', values: 'object?', id: 'string?', ids: 'array?', filters: 'object?' },
+      run: async ({ table, operation, values, id, ids, filters }) => {
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const tb = table || '';
+        if (!isKnownTable(tb)) return { ok:false, status:'failed', errorType:'validation', message:`Table inconnue: ${tb}.` };
+        if (SPECIALIZED_MODULE_TABLES.has(tb)) return { ok:false, status:'failed', errorType:'permission', message:'Module specialise : utiliser les outils dedies (mutuelle/examens).' };
+        const catalog = describeTable(tb);
+        const cols = new Set(catalog.columns || []);
+        const forbidden = new Set(['id','created_at','updated_at','created_by']);
+        const op = String(operation || 'insert').toLowerCase();
+        if (!['insert','update','delete'].includes(op)) return { ok:false, status:'failed', errorType:'validation', message:'Operation inconnue.' };
+        // validate values columns
+        const valueList = Array.isArray(values) ? values : (values && typeof values === 'object' ? [values] : []);
+        if (op !== 'delete' && valueList.length === 0 && op !== 'insert') {}
+        for (const v of valueList) {
+          for (const k of Object.keys(v || {})) {
+            if (!cols.has(k)) return { ok:false, status:'failed', errorType:'validation', message:`Colonne inconnue: ${k}.` };
+            if (forbidden.has(k)) return { ok:false, status:'failed', errorType:'validation', message:`Colonne interdite: ${k}.` };
+          }
+        }
+        // inject scope for inserts
+        if (op === 'insert') {
+          valueList.forEach(v => {
+            const prof = ctx.state.profile || {};
+            if (cols.has('school_id') && v.school_id == null && prof.school_id) v.school_id = prof.school_id;
+            if (cols.has('ecole_id') && v.ecole_id == null && prof.school_id) v.ecole_id = prof.school_id;
+            if (cols.has('class_id') && v.class_id == null && prof.class_id) v.class_id = prof.class_id;
+            if (cols.has('classe_id') && v.classe_id == null && prof.class_id) v.classe_id = prof.class_id;
+          });
+        }
+        // identify targets for update/delete
+        let targets = [];
+        if (op !== 'insert') {
+          if (Array.isArray(ids) && ids.length) {
+            for (const iid of ids) {
+              const rows = await queryTable(ctx, tb, { id: iid });
+              if (rows.length) targets.push(rows[0]);
+            }
+          } else if (id || (filters && (filters.id || filters.query))) {
+            const q = id || (filters && (filters.id || filters.query));
+            const r = await resolveEntity(ctx, tb, q);
+            if (r) targets.push(r);
+          } else if (filters && Object.keys(filters).length) {
+            targets = await queryTable(ctx, tb, filters);
+          } else {
+            return { ok:false, status:'failed', errorType:'validation', message:'Cible requise (id, ids ou filters).' };
+          }
+          if (!targets.length) return { ok:false, status:'failed', errorType:'validation', message:'Aucun enregistrement cible.' };
+          if (targets.length > 25) return { ok:false, status:'failed', errorType:'validation', message:'Trop d enregistrements cibles (max 25).' };
+          for (const r of targets) {
+            if (!scopeAllowedUniversal(ctx, tb, r)) return { ok:false, status:'failed', errorType:'permission', message:'Operation hors perimetre autorise.' };
+          }
+        }
+        const snapshot = targets.map(r => ({ ...r }));
+        const pending = {
+          type: 'universal_write',
+          operation: op,
+          table: tb,
+          values: op === 'insert' ? (Array.isArray(values) ? values : valueList) : (values || {}),
+          targets: targets.map(r => ({ id: r.id })),
+          targetIds: targets.map(r => r.id),
+          filters: filters || {},
+          snapshot,
+          before: snapshot,
+          preparedRole: (ctx.state.profile || {}).role || '',
+          preparedSchoolId: schoolId(ctx),
+          preparedClassId: classId(ctx),
+          preparedYear: schoolYear(ctx),
+          preparedAt: Date.now(),
+          expiresAt: Date.now() + 5*60*1000
+        };
+        const idsStr = targets.map(r => r.id).join(', ');
+        const preview = op === 'insert'
+          ? `Insertion de ${valueList.length} enregistrement(s) dans ${tb}. Valeurs: ${JSON.stringify(pending.values)}.`
+          : op === 'update'
+            ? `Modification de ${targets.length} enregistrement(s) dans ${tb} (${idsStr}). Nouvelles valeurs: ${JSON.stringify(values || {})}.`
+            : `Suppression de ${targets.length} enregistrement(s) dans ${tb} (${idsStr}).`;
+        await recordAudit(ctx, { table: tb, operation: 'prepare_' + op, targetIds: pending.targetIds, before: null, after: pending.values, status: 'prepared', metadata: { operation: op } });
+        return { ok:false, requiresConfirmation:true, pending, message: preview + ' Confirmer ? Reponds oui pour confirmer, non pour annuler.' };
       }
     }
   ];
 
   // confirm helpers
   async function confirmDeleteStudent(id, name) {
-    if (!canWrite(ctx)) return { ok:false, message:'Suppression impossible (droits/verrou).' };
+    if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Suppression impossible (droits/verrou).' };
     const { error } = await ctx.supabase.from('students').delete().eq('id', id);
-    if (error) return { ok:false, message:'Erreur suppression : ' + error.message };
+    if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur suppression : ' + error.message };
+    const stillThere = await verifyExists(ctx, 'students', { id });
+    if (stillThere) return { ok:false, status:'uncertain', errorType:'verification', message:`Suppression incertaine : eleve ${name} toujours present.` };
     if (render) render();
-    return { ok:true, message:`Eleve ${name} supprime.` };
+    return { ok:true, status:'verified', message:`Eleve ${name} supprime.` };
   }
 
   async function confirmDeleteSubject(pc) {
-    if (!canWrite(ctx)) return { ok:false, message:'Suppression impossible (droits/verrou).' };
+    if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Suppression impossible (droits/verrou).' };
     const { error } = await ctx.supabase.from('matieres').delete().eq('id', pc.subjectId);
-    if (error) return { ok:false, message:'Erreur suppression matiere : ' + error.message };
+    if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur suppression matiere : ' + error.message };
+    const stillThere = await verifyExists(ctx, 'matieres', { id: pc.subjectId });
+    if (stillThere) return { ok:false, status:'uncertain', errorType:'verification', message:`Suppression incertaine : matiere ${pc.subjectName} toujours presente.` };
     if (render) render();
-    return { ok:true, message:`Matiere ${pc.subjectName} supprimee.` };
+    return { ok:true, status:'verified', message:`Matiere ${pc.subjectName} supprimee.` };
   }
 
   async function confirmOverwriteNote(pc) {
-    if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+    if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
     for (const studentCol of ['eleve_id', 'student_id']) {
       for (const subjectCol of ['matiere_id', 'subject_id']) {
         for (const termCol of ['trimestre', 'trimester', 'term']) {
@@ -822,14 +2083,16 @@ export function createSchoolTools({ state, supabase, render }) {
     }
     const cid = classId(ctx);
     const payload = { eleve_id: pc.studentId, student_id: pc.studentId, matiere_id: pc.subjectId, subject_id: pc.subjectId, trimestre: pc.term, term: pc.term, note: Number(pc.note), valeur: Number(pc.note), classe_id: cid, class_id: cid };
-    const { error } = await ctx.supabase.from('notes').insert(payload);
-    if (error) return { ok:false, message:'Erreur saisie note : ' + error.message };
+    const { data, error } = await ctx.supabase.from('notes').insert(payload).select().single();
+    if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur saisie note : ' + error.message };
+    const verified = data && data.id ? await verifyExists(ctx, 'notes', { id: data.id }) : await verifyExists(ctx, 'notes', { eleve_id: pc.studentId, matiere_id: pc.subjectId, trimestre: pc.term });
+    if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : note non verifiee.` };
     if (render) render();
-    return { ok:true, message:`Note ${pc.note} enregistree pour ${pc.studentName} en ${pc.subjectName}, T${pc.term}.` };
+    return { ok:true, status:'verified', message:`Note ${pc.note} enregistree pour ${pc.studentName} en ${pc.subjectName}, T${pc.term}.` };
   }
 
   async function confirmOverwriteNotes(pc) {
-    if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+    if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
     const items = pc.items || [];
     const messages = [];
     for (const it of items) {
@@ -842,12 +2105,19 @@ export function createSchoolTools({ state, supabase, render }) {
       }
       const cid = classId(ctx);
       const payload = { eleve_id: it.studentId, student_id: it.studentId, matiere_id: it.subjectId, subject_id: it.subjectId, trimestre: it.term, term: it.term, note: Number(it.note), valeur: Number(it.note), classe_id: cid, class_id: cid };
-      const { error } = await ctx.supabase.from('notes').insert(payload);
+      const { data: insData, error } = await ctx.supabase.from('notes').insert(payload).select().single();
       if (error) messages.push(`erreur ${it.subjectName}: ${error.message}`);
-      else messages.push(`${it.subjectName} ${it.note}`);
+      else {
+        const verified = insData && insData.id ? await verifyExists(ctx, 'notes', { id: insData.id }) : await verifyExists(ctx, 'notes', { eleve_id: it.studentId, matiere_id: it.subjectId, trimestre: it.term });
+        if (!verified) messages.push(`non verifie ${it.subjectName}`);
+        else messages.push(`${it.subjectName} ${it.note}`);
+      }
     }
+    const hasUnverified = messages.some(m => /^non verifie/.test(m));
+    const hasError = messages.some(m => /^erreur/.test(m));
     if (render) render();
-    return { ok:true, message:`Notes enregistrees pour ${pc.studentName} : ${messages.join(', ')}.` };
+    if (hasUnverified || hasError) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${messages.join(', ')}.` };
+    return { ok:true, status:'verified', message:`Notes enregistrees pour ${pc.studentName} : ${messages.join(', ')}.` };
   }
 
   async function confirmClickElement(pc) {
@@ -855,5 +2125,5 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, message:`${pc.text} ouvert.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmGenericWrite, scanCurrentInterface, openOrClickUiElement };
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement };
 }
