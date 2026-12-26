@@ -1,13 +1,11 @@
 /**
  * Outils métier de l'Assistant CEB Bagré.
- * Chaque outil expose un nom, une description, des paramètres et une fonction
- * `run(args, ctx)` qui renvoie { ok, message, data?, requiresConfirmation? }.
  */
 
 import { normalizeText } from './text.js';
 import { sortStudents } from '../utils/students.js';
 import { loadClassNotes } from '../utils/notes.js';
-import { normalizeTerm, normalizeNotes } from '../utils/format.js';
+import { normalizeTerm, normalizeNotes, pickValue } from '../utils/format.js';
 import { isSchoolYearLocked } from '../utils/school-year.js';
 
 function profile(ctx) { return ctx.state.profile || {}; }
@@ -16,7 +14,7 @@ function classId(ctx) { const p = profile(ctx); return p.class_id || p.classe_id
 function schoolYear(ctx) { return ctx.state.activeSchoolYear || '2026-2027'; }
 
 function role(ctx) { return profile(ctx).role || ''; }
-const WRITE_ROLES = new Set(['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin']);
+const WRITE_ROLES = new Set(['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb']);
 const ADMIN_ROLES = new Set(['chef_ceb','super_admin','chef_personnel']);
 
 function canWrite(ctx) {
@@ -38,15 +36,19 @@ async function fetchStudents(ctx, clsId) {
 
 async function fetchSubjects(ctx, clsId) {
   const id = clsId || classId(ctx);
-  if (!id) return [];
+  if (!id) {
+    const { data } = await ctx.supabase.from('matieres').select('*');
+    return (data || []).slice();
+  }
   const { data } = await ctx.supabase.from('matieres').select('*').eq('class_id', id);
-  return (data || []).slice();
+  if (Array.isArray(data) && data.length) return data.slice();
+  const r2 = await ctx.supabase.from('matieres').select('*').eq('classe_id', id);
+  return (r2.data || []).slice();
 }
 
 function findStudent(students, query) {
   const q = normalizeText(query);
   if (!q) return null;
-  // numéro de rang : "le premier", "le 2", "deuxième"
   const ordinals = { 'premier':1,'premiere':1,'1er':1,'1ere':1,'deuxieme':2,'2eme':2,'troisieme':3,'3eme':3,'quatrieme':4,'4eme':4,'cinquieme':5,'5eme':5 };
   let rank = null;
   for (const k in ordinals) if (q.includes(k)) { rank = ordinals[k]; break; }
@@ -56,7 +58,6 @@ function findStudent(students, query) {
     const sorted = sortStudents(students.slice());
     return sorted[rank - 1];
   }
-  // recherche par nom
   const scored = students.map(s => {
     const name = normalizeText((s.full_name || s.nom + ' ' + s.prenom));
     let score = 0;
@@ -77,6 +78,111 @@ function subjectByName(subjects, name) {
   return found || null;
 }
 
+// ---------- DOM helpers (universal interface) ----------
+export function scanCurrentInterface() {
+  const result = [];
+  if (typeof document === 'undefined') {
+    result.tabs = []; result.buttons = []; result.forms = []; result.inputs = []; result.tables = [];
+    return result;
+  }
+  const assistant = document.getElementById('cebAssistantRoot');
+  const selectors = 'button, [role="tab"], [data-tab], [data-view], .tab, .nav-item, a, .card, [data-action], form, input, textarea, select, table';
+  let nodes = [];
+  try { nodes = Array.from(document.querySelectorAll(selectors)); } catch (_) { nodes = []; }
+  const seen = new Set();
+  for (const el of nodes) {
+    if (!el) continue;
+    if (assistant && assistant.contains(el)) continue;
+    // visibility check best-effort
+    let visible = true;
+    try {
+      const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (st && (st.display === 'none' || st.visibility === 'hidden')) visible = false;
+    } catch (_) {}
+    if (!visible) continue;
+    const text = String(el.textContent || '').trim().replace(/\s+/g, ' ');
+    const isInput = ['INPUT','TEXTAREA','SELECT'].includes(el.tagName);
+    const isForm = el.tagName === 'FORM';
+    const isTable = el.tagName === 'TABLE';
+    if (!text && !isInput && !isForm && !isTable) continue;
+    const key = el === el ? (el.outerHTML || '').slice(0,80) + text : text;
+    // dedupe by element reference using a WeakSet-like via property
+    if (el.__cebScanned) continue;
+    el.__cebScanned = true;
+    const type = isForm ? 'form' : isTable ? 'table' : isInput ? 'input' : (el.matches && el.matches('.nav-item,[data-view],[role="tab"],[data-tab],.tab') ? 'tab' : 'button');
+    const descriptor = { type, text: text || (el.placeholder || el.name || el.id || ''), element: el, tag: el.tagName.toLowerCase() };
+    // clean marker later? keep
+    result.push(descriptor);
+  }
+  // remove markers
+  nodes.forEach(el => { if (el) delete el.__cebScanned; });
+
+  result.tabs = result.filter(x => x.type === 'tab');
+  result.buttons = result.filter(x => x.type === 'button');
+  result.forms = result.filter(x => x.type === 'form');
+  result.inputs = result.filter(x => x.type === 'input');
+  result.tables = result.filter(x => x.type === 'table');
+  return result;
+}
+
+export async function openOrClickUiElement(query, ctx) {
+  const q = normalizeText(query);
+  const items = scanCurrentInterface();
+  if (!items.length) {
+    // fallback navigation by keywords
+    return { ok:false, message:'Aucun element d interface trouve.' };
+  }
+  let best = null; let bestScore = -1;
+  for (const item of items) {
+    const t = normalizeText(item.text);
+    if (!t) continue;
+    let score = 0;
+    if (t === q) score = 100;
+    else if (t.includes(q) || q.includes(t)) score = 80 - Math.abs(t.length - q.length);
+    else {
+      const qtoks = q.split(/\s+/).filter(Boolean);
+      const ttoks = t.split(/\s+/).filter(Boolean);
+      qtoks.forEach(qt => { if (ttoks.some(tt => tt.includes(qt) || qt.includes(tt))) score += 10; });
+    }
+    if (score > bestScore) { bestScore = score; best = item; }
+  }
+  if (!best || bestScore < 5) {
+    return { ok:false, message:'Element introuvable dans l interface.' };
+  }
+  // dangerous action detection
+  const danger = /supprim|clotur|fermer definit|delete|effacer/i.test(normalizeText(best.text));
+  if (danger) {
+    return { ok:false, requiresConfirmation:true, pending: { type:'click_element', element: best.element, text: best.text }, message:`Confirmer le clic sur "${best.text}" ? Reponds oui pour confirmer.` };
+  }
+  // switch view if element carries data-view
+  try {
+    const view = best.element?.dataset?.view;
+    if (view && ctx && ctx.state) {
+      ctx.state.view = view;
+      if (ctx.render) ctx.render();
+    }
+  } catch (_) {}
+  try { best.element.click(); } catch (_) {}
+  return { ok:true, message:`${best.text} ouvert.` };
+}
+
+function normalizeNoteItems(args) {
+  const items = [];
+  if (Array.isArray(args.notes)) args.notes.forEach(n => items.push(n));
+  if (Array.isArray(args.items)) args.items.forEach(n => items.push(n));
+  if (Array.isArray(args.liste)) args.liste.forEach(n => items.push(n));
+  if (args.matiere && (args.note !== undefined || args.valeur !== undefined || args.score !== undefined)) {
+    items.push({ matiere: args.matiere, note: args.note ?? args.valeur ?? args.score, subject: args.matiere });
+  }
+  // if args has pairs like {lecture:8}
+  Object.keys(args || {}).forEach(k => {
+    if (/^\d/.test(String(args[k])) === false && typeof args[k] === 'number' && !['trimestre','term','bareme','coefficient'].includes(k)) {
+      items.push({ matiere: k, note: args[k] });
+    }
+  });
+  return items;
+}
+
 export function createSchoolTools({ state, supabase, render }) {
   const ctx = { state, supabase, render };
 
@@ -86,15 +192,31 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Changer de vue/onglet de l application.',
       params: { view: 'string' },
       run: async ({ view }) => {
-        const allowed = ['titulaire','directeur','encadreur','chef-ceb','chef-personnel','statisticien','responsable-examens','admin-principal','dashboard'];
+        const allowed = ['titulaire','directeur','encadreur','chef-ceb','chef-personnel','statisticien','responsable-examens','admin-principal','dashboard','agent-bureau-ceb'];
         const v = String(view || '').toLowerCase();
-        const map = { 'registre':'titulaire', 'cahier':'titulaire', 'notes':'titulaire', 'bulletins':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examens':'titulaire', 'effectifs':'directeur', 'agents':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal' };
+        const map = { 'registre':'titulaire', 'cahier':'titulaire', 'notes':'titulaire', 'bulletins':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examens':'titulaire', 'effectifs':'directeur', 'agents':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal', 'statistiques':'statisticien', 'fiche synthese':'titulaire', 'synthese':'titulaire', 'proposition':'titulaire' };
         const target = allowed.includes(v) ? v : (map[v] || null);
         if (!target) return { ok:false, message:'Vue inconnue.' };
         state.view = target;
         if (render) render();
         return { ok:true, message:`Navigation vers ${target}.` };
       }
+    },
+    {
+      name: 'scanner_interface',
+      description: 'Scanner l interface active et lister onglets/boutons/champs/tableaux.',
+      params: {},
+      run: async () => {
+        const items = scanCurrentInterface();
+        const texts = items.map(x => x.text).filter(Boolean).slice(0, 40);
+        return { ok:true, message: `Interface : ${items.length} elements (${texts.join(', ')}).`, data: items };
+      }
+    },
+    {
+      name: 'cliquer_element_ui',
+      description: 'Cliquer/ouvrir un element de l interface par son texte.',
+      params: { query: 'string' },
+      run: async ({ query }) => openOrClickUiElement(query, ctx)
     },
     {
       name: 'compter_eleves',
@@ -138,7 +260,6 @@ export function createSchoolTools({ state, supabase, render }) {
         const cid = classId(ctx); const sid = schoolId(ctx);
         if (!cid) return { ok:false, message:'Aucune classe selectionnee.' };
         const payload = { class_id: cid, school_id: sid, full_name: `${nom} ${prenom}`.trim(), nom, prenom, gender: genre === 'F' ? 'F' : 'M', status: status || 'Nouveau' };
-        // fallback alias
         payload.classe_id = cid; payload.ecole_id = sid;
         const { data, error } = await ctx.supabase.from('students').insert(payload).select().single();
         if (error) return { ok:false, message:'Erreur ajout eleve : ' + error.message };
@@ -157,9 +278,82 @@ export function createSchoolTools({ state, supabase, render }) {
         return { ok:false, requiresConfirmation:true, pending: { type:'delete_student', id: s.id, name: s.full_name || (s.nom+' '+s.prenom) }, message:`Confirmer la suppression de ${s.full_name || (s.nom+' '+s.prenom)} ? Reponds oui pour confirmer.` };
       }
     },
+    // ---------- Matières CRUD ----------
+    {
+      name: 'ajouter_matiere',
+      description: 'Ajouter une matiere (nom, bareme, coefficient).',
+      params: { nom: 'string', bareme: 'number?', coefficient: 'number?' },
+      run: async ({ nom, name, bareme, coefficient, coef }) => {
+        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const cid = classId(ctx); const sid = schoolId(ctx);
+        if (!cid) return { ok:false, message:'Aucune classe selectionnee.' };
+        const subjectName = nom || name;
+        if (!subjectName) return { ok:false, message:'Nom de matiere manquant.' };
+        const payload = { class_id: cid, classe_id: cid, school_id: sid, ecole_id: sid, nom: subjectName, name: subjectName, bareme: bareme != null ? Number(bareme) : 10, coefficient: (coefficient != null ? Number(coefficient) : (coef != null ? Number(coef) : 1)) };
+        const { data, error } = await ctx.supabase.from('matieres').insert(payload).select().single();
+        if (error) return { ok:false, message:'Erreur ajout matiere : ' + error.message };
+        if (render) render();
+        return { ok:true, message:`Matiere ${subjectName} ajoutee.` , data };
+      }
+    },
+    {
+      name: 'modifier_matiere',
+      description: 'Modifier/renommer une matiere.',
+      params: { matiere: 'string?', nom: 'string?', nouveau: 'string?', bareme: 'number?', coefficient: 'number?' },
+      run: async (args) => {
+        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const subjects = await fetchSubjects(ctx);
+        const current = args.matiere || args.ancien || args.old || args.subject || args.id;
+        let sub = null;
+        if (args.id) sub = subjects.find(s => String(s.id) === String(args.id));
+        else if (typeof current === 'string') sub = subjectByName(subjects, current);
+        if (!sub) return { ok:false, message:'Matiere introuvable.' };
+        const newName = args.nouveau || args.nouveauNom || args.newName || args.nom || sub.nom;
+        const payload = {};
+        if (newName) { payload.nom = newName; payload.name = newName; }
+        if (args.bareme != null) payload.bareme = Number(args.bareme);
+        if (args.coefficient != null) payload.coefficient = Number(args.coefficient);
+        if (args.coef != null) payload.coefficient = Number(args.coef);
+        const { error } = await ctx.supabase.from('matieres').update(payload).eq('id', sub.id);
+        if (error) return { ok:false, message:'Erreur modification matiere : ' + error.message };
+        if (render) render();
+        return { ok:true, message:`Matiere ${sub.nom || sub.name} modifiee.` };
+      }
+    },
+    {
+      name: 'renommer_matiere',
+      description: 'Renommer une matiere.',
+      params: { matiere: 'string', nouveau: 'string' },
+      run: async (args) => {
+        // delegate
+        const tool = null;
+        const subjects = await fetchSubjects(ctx);
+        const sub = subjectByName(subjects, args.matiere || args.ancien || args.old || args.nom);
+        if (!sub) return { ok:false, message:'Matiere introuvable.' };
+        const newName = args.nouveau || args.nouveauNom || args.newName || args.nom;
+        if (!newName) return { ok:false, message:'Nouveau nom manquant.' };
+        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const { error } = await ctx.supabase.from('matieres').update({ nom: newName, name: newName }).eq('id', sub.id);
+        if (error) return { ok:false, message:'Erreur renommage matiere : ' + error.message };
+        if (render) render();
+        return { ok:true, message:`Matiere renommee en ${newName}.` };
+      }
+    },
+    {
+      name: 'supprimer_matiere',
+      description: 'Supprimer une matiere (confirmation requise).',
+      params: { matiere: 'string' },
+      run: async ({ matiere, nom, name }) => {
+        const subjects = await fetchSubjects(ctx);
+        const sub = subjectByName(subjects, matiere || nom || name);
+        if (!sub) return { ok:false, message:'Matiere introuvable.' };
+        return { ok:false, requiresConfirmation:true, pending: { type:'delete_subject', subjectId: sub.id, subjectName: sub.nom || sub.name }, message:`Confirmer la suppression de la matiere ${sub.nom || sub.name} ? Reponds oui pour confirmer.` };
+      }
+    },
+    // ---------- Notes ----------
     {
       name: 'saisir_note',
-      description: 'Saisir ou remplacer une note (trimestre ou examen blanc).',
+      description: 'Saisir ou remplacer une note (trimestre).',
       params: { eleve: 'string', matiere: 'string', note: 'number', trimestre: 'number?' },
       run: async ({ eleve, matiere, note, trimestre }) => {
         if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
@@ -173,45 +367,83 @@ export function createSchoolTools({ state, supabase, render }) {
         const bareme = sub.bareme || 10;
         const studentName = s.full_name || (s.nom + ' ' + s.prenom);
         const subjectName = sub.nom || sub.name;
-        // Verifie si une note non nulle existe deja pour cet eleve/matiere/trimestre.
-        const seen = new Set();
-        const existingRows = [];
+        // check existing
+        const seen = new Set(); const existingRows = [];
         for (const studentCol of ['eleve_id', 'student_id']) {
           for (const subjectCol of ['matiere_id', 'subject_id']) {
             for (const termCol of ['trimestre', 'trimester', 'term']) {
               try {
                 const { data } = await ctx.supabase.from('notes').select('*').eq(studentCol, s.id).eq(subjectCol, sub.id).eq(termCol, term);
-                if (Array.isArray(data)) data.forEach(r => {
-                  const k = r.id != null ? String(r.id) : JSON.stringify(r);
-                  if (!seen.has(k)) { seen.add(k); existingRows.push(r); }
-                });
+                if (Array.isArray(data)) data.forEach(r => { const k = r.id != null ? String(r.id) : JSON.stringify(r); if (!seen.has(k)) { seen.add(k); existingRows.push(r); } });
               } catch (_) {}
             }
           }
         }
-        const existing = existingRows.find(r => {
-          const v = r.note ?? r.valeur ?? r.score;
-          return v !== null && v !== undefined && String(v).trim() !== '';
-        }) || null;
+        const existing = existingRows.find(r => { const v = r.note ?? r.valeur ?? r.score; return v !== null && v !== undefined && String(v).trim() !== ''; }) || null;
         if (existing) {
           const current = existing.note ?? existing.valeur ?? existing.score;
-          return {
-            ok: false,
-            requiresConfirmation: true,
-            pending: { type: 'overwrite_note', studentId: s.id, subjectId: sub.id, studentName, subjectName, term, note: Number(note), currentNote: current, bareme },
-            data: s,
-            message: `Cet eleve a deja ${current}/${bareme} en ${subjectName} au T${term} (déjà enregistree). Voulez-vous la remplacer par ${note}/${bareme} ? Confirmer / Annuler`
-          };
+          return { ok:false, requiresConfirmation:true, pending: { type:'overwrite_note', studentId: s.id, subjectId: sub.id, studentName, subjectName, term, note: Number(note), currentNote: current, bareme }, data: s, message: `Cet eleve a deja ${current}/${bareme} en ${subjectName} au T${term} (déjà enregistree). Voulez-vous la remplacer par ${note}/${bareme} ? Confirmer / Annuler` };
         }
         const cid = classId(ctx);
         const payload = { eleve_id: s.id, student_id: s.id, matiere_id: sub.id, subject_id: sub.id, trimestre: term, term, note: Number(note), valeur: Number(note), classe_id: cid, class_id: cid };
-        try {
-          await ctx.supabase.from('notes').delete().eq('eleve_id', s.id).eq('matiere_id', sub.id).eq('trimestre', term);
-        } catch (_) {}
+        try { await ctx.supabase.from('notes').delete().eq('eleve_id', s.id).eq('matiere_id', sub.id).eq('trimestre', term); } catch (_) {}
         const { error } = await ctx.supabase.from('notes').insert(payload);
         if (error) return { ok:false, message:'Erreur saisie note : ' + error.message };
         if (render) render();
         return { ok:true, message:`Note ${note} enregistree pour ${studentName} en ${subjectName}, T${term}.`, data: s };
+      }
+    },
+    {
+      name: 'saisir_notes_multiples',
+      description: 'Dicter plusieurs notes pour un eleve.',
+      params: { eleve: 'string', notes: 'array?', trimestre: 'number?' },
+      run: async (args) => {
+        if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const students = await fetchStudents(ctx);
+        const s = findStudent(students, args.eleve || args.student || args.nom);
+        if (!s) return { ok:false, message:'Eleve introuvable.' };
+        const subjects = await fetchSubjects(ctx);
+        const term = args.trimestre ? Number(args.trimestre) : (ctx.state.assistantMemory?.lastTerm || 1);
+        const items = normalizeNoteItems(args);
+        if (!items.length) return { ok:false, message:'Aucune note a enregistrer.' };
+        const studentName = s.full_name || (s.nom + ' ' + s.prenom);
+        const inserted = [];
+        const pending = [];
+        for (const it of items) {
+          const sub = subjectByName(subjects, it.matiere || it.subject || it.nom);
+          if (!sub) { inserted.push(`matiere introuvable: ${it.matiere}`); continue; }
+          const noteVal = Number(it.note ?? it.valeur ?? it.score);
+          const bareme = sub.bareme || 10;
+          const subjectName = sub.nom || sub.name;
+          // existing?
+          const seen = new Set(); const existingRows = [];
+          for (const studentCol of ['eleve_id', 'student_id']) {
+            for (const subjectCol of ['matiere_id', 'subject_id']) {
+              for (const termCol of ['trimestre', 'trimester', 'term']) {
+                try {
+                  const { data } = await ctx.supabase.from('notes').select('*').eq(studentCol, s.id).eq(subjectCol, sub.id).eq(termCol, term);
+                  if (Array.isArray(data)) data.forEach(r => { const k = r.id != null ? String(r.id) : JSON.stringify(r); if (!seen.has(k)) { seen.add(k); existingRows.push(r); } });
+                } catch (_) {}
+              }
+            }
+          }
+          const existing = existingRows.find(r => { const v = r.note ?? r.valeur ?? r.score; return v !== null && v !== undefined && String(v).trim() !== ''; }) || null;
+          if (existing) {
+            pending.push({ studentId: s.id, subjectId: sub.id, studentName, subjectName, term, note: noteVal, currentNote: existing.note ?? existing.valeur ?? existing.score, bareme });
+          } else {
+            const cid = classId(ctx);
+            const payload = { eleve_id: s.id, student_id: s.id, matiere_id: sub.id, subject_id: sub.id, trimestre: term, term, note: noteVal, valeur: noteVal, classe_id: cid, class_id: cid };
+            try { await ctx.supabase.from('notes').delete().eq('eleve_id', s.id).eq('matiere_id', sub.id).eq('trimestre', term); } catch (_) {}
+            const { error } = await ctx.supabase.from('notes').insert(payload);
+            if (error) inserted.push(`erreur ${subjectName}: ${error.message}`);
+            else inserted.push(`${subjectName} ${noteVal}`);
+          }
+        }
+        if (pending.length) {
+          return { ok:false, requiresConfirmation:true, pending: { type:'overwrite_notes', studentId: s.id, studentName, term, items: pending }, message: `Notes existantes pour ${pending.map(p=>p.subjectName).join(', ')}. Voulez-vous remplacer ? Confirmer / Annuler` };
+        }
+        if (render) render();
+        return { ok:true, message:`Notes enregistrees pour ${studentName} : ${inserted.join(', ')}.` };
       }
     },
     {
@@ -273,12 +505,40 @@ export function createSchoolTools({ state, supabase, render }) {
             const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
             sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
           });
-          if (count>0 && sumCoef>0) avgs.push((sumPN/sumCoef)*10);
+          if (count>0 && sumCoef>0) avgs.push({ s, avg: (sumPN/sumCoef)*10 });
         });
         if (!avgs.length) return { ok:true, message:`Pas de notes pour le T${term}.` };
-        const avg = Math.round((avgs.reduce((a,b)=>a+b,0)/avgs.length)*100)/100;
-        const reussite = Math.round((avgs.filter(v=>v>=5).length/avgs.length)*1000)/10;
+        const avg = Math.round((avgs.reduce((a,b)=>a+b.avg,0)/avgs.length)*100)/100;
+        const reussite = Math.round((avgs.filter(v=>v.avg>=5).length/avgs.length)*1000)/10;
         return { ok:true, message:`Moyenne classe T${term} : ${avg}/10 (taux de reussite ${reussite}%).` };
+      }
+    },
+    {
+      name: 'classement',
+      description: 'Classement et major de la classe.',
+      params: { trimestre: 'number?', top: 'number?' },
+      run: async ({ trimestre, top }) => {
+        const term = trimestre ? Number(trimestre) : 1;
+        const students = await fetchStudents(ctx);
+        const subjects = await fetchSubjects(ctx);
+        const notes = normalizeNotes(await loadClassNotes(ctx.supabase, classId(ctx), students, term));
+        const active = students.filter(s => s.status !== 'A');
+        const rows = active.map(s => {
+          let sumPN=0, sumCoef=0, count=0;
+          notes.filter(n => String(n.eleve_id)===String(s.id) && n.trimestre===term && n.note!=null).forEach(n => {
+            const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
+            const max = sub ? (parseFloat(sub.bareme)||10) : 10;
+            const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
+            sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+          });
+          const avg = (count>0 && sumCoef>0) ? (sumPN/sumCoef)*10 : 0;
+          return { s, avg: Math.round(avg*100)/100, count };
+        }).sort((a,b) => b.avg - a.avg);
+        const n = top ? Number(top) : Math.min(rows.length, 5);
+        const preview = rows.slice(0, n).map((r, i) => `${i+1}. ${r.s.full_name || (r.s.nom+' '+r.s.prenom)} (${r.avg}/10)`).join('; ');
+        const major = rows[0];
+        const majorName = major ? (major.s.full_name || (major.s.nom+' '+major.s.prenom)) : '';
+        return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10. Classement : ${preview}.` : `Pas de classement pour le T${term}.`, data: rows };
       }
     },
     {
@@ -300,9 +560,33 @@ export function createSchoolTools({ state, supabase, render }) {
       description: 'Exporter la vue courante en PDF.',
       params: { filename: 'string?' },
       run: async ({ filename }) => {
-        // delegation: trigger print
-        if (typeof window !== 'undefined') { window.print(); }
-        return { ok:true, message:'Impression/PDF lancee.' };
+        if (typeof window !== 'undefined') { try { window.print(); } catch (_) {} }
+        return { ok:true, message:'Export PDF lance.' };
+      }
+    },
+    {
+      name: 'partager_whatsapp',
+      description: 'Partager via WhatsApp.',
+      params: { text: 'string?' },
+      run: async ({ text }) => {
+        const msg = text || 'Document CEB Bagre';
+        if (typeof window !== 'undefined') {
+          try {
+            const url = 'https://wa.me/?text=' + encodeURIComponent(msg);
+            window.open(url, '_blank');
+          } catch (_) {}
+        }
+        return { ok:true, message:'Partage WhatsApp pret.' };
+      }
+    },
+    {
+      name: 'exporter_pdf_whatsapp',
+      description: 'Exporter en PDF et partager via WhatsApp.',
+      params: {},
+      run: async () => {
+        if (typeof window !== 'undefined') { try { window.print(); } catch (_) {} }
+        if (typeof window !== 'undefined') { try { window.open('https://wa.me/?text=' + encodeURIComponent('Document CEB Bagre'), '_blank'); } catch (_) {} }
+        return { ok:true, message:'Export PDF et partage WhatsApp lances.' };
       }
     },
     {
@@ -317,13 +601,21 @@ export function createSchoolTools({ state, supabase, render }) {
     }
   ];
 
-  // confirm helper executed by AgentCore
+  // confirm helpers
   async function confirmDeleteStudent(id, name) {
     if (!canWrite(ctx)) return { ok:false, message:'Suppression impossible (droits/verrou).' };
     const { error } = await ctx.supabase.from('students').delete().eq('id', id);
     if (error) return { ok:false, message:'Erreur suppression : ' + error.message };
     if (render) render();
     return { ok:true, message:`Eleve ${name} supprime.` };
+  }
+
+  async function confirmDeleteSubject(pc) {
+    if (!canWrite(ctx)) return { ok:false, message:'Suppression impossible (droits/verrou).' };
+    const { error } = await ctx.supabase.from('matieres').delete().eq('id', pc.subjectId);
+    if (error) return { ok:false, message:'Erreur suppression matiere : ' + error.message };
+    if (render) render();
+    return { ok:true, message:`Matiere ${pc.subjectName} supprimee.` };
   }
 
   async function confirmOverwriteNote(pc) {
@@ -343,5 +635,32 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, message:`Note ${pc.note} enregistree pour ${pc.studentName} en ${pc.subjectName}, T${pc.term}.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmOverwriteNote };
+  async function confirmOverwriteNotes(pc) {
+    if (!canWrite(ctx)) return { ok:false, message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+    const items = pc.items || [];
+    const messages = [];
+    for (const it of items) {
+      for (const studentCol of ['eleve_id', 'student_id']) {
+        for (const subjectCol of ['matiere_id', 'subject_id']) {
+          for (const termCol of ['trimestre', 'trimester', 'term']) {
+            try { await ctx.supabase.from('notes').delete().eq(studentCol, it.studentId).eq(subjectCol, it.subjectId).eq(termCol, it.term); } catch (_) {}
+          }
+        }
+      }
+      const cid = classId(ctx);
+      const payload = { eleve_id: it.studentId, student_id: it.studentId, matiere_id: it.subjectId, subject_id: it.subjectId, trimestre: it.term, term: it.term, note: Number(it.note), valeur: Number(it.note), classe_id: cid, class_id: cid };
+      const { error } = await ctx.supabase.from('notes').insert(payload);
+      if (error) messages.push(`erreur ${it.subjectName}: ${error.message}`);
+      else messages.push(`${it.subjectName} ${it.note}`);
+    }
+    if (render) render();
+    return { ok:true, message:`Notes enregistrees pour ${pc.studentName} : ${messages.join(', ')}.` };
+  }
+
+  async function confirmClickElement(pc) {
+    try { if (pc.element && typeof pc.element.click === 'function') pc.element.click(); } catch (_) {}
+    return { ok:true, message:`${pc.text} ouvert.` };
+  }
+
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, scanCurrentInterface, openOrClickUiElement };
 }

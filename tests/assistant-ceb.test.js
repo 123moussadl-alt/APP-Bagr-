@@ -38,6 +38,7 @@ class MockSupabase {
     this._or = null;
     this._single = false;
     this._range = null;
+    this._update = null;
   }
   from(table) {
     this._table = table;
@@ -47,6 +48,7 @@ class MockSupabase {
     this._or = null;
     this._single = false;
     this._range = null;
+    this._update = null;
     if (!this.data[table]) this.data[table] = [];
     return this;
   }
@@ -224,4 +226,91 @@ test('mutuelle solde', async () => {
   const agent = createAgentCore({ state, supabase, render: () => {} });
   const res = await agent.processMessage('solde mutuelle');
   assert.ok(res.some(m => /Mutuelle/i.test(m)));
+});
+
+test('scan et clic dynamique interface', async () => {
+  const fakeEls = [
+    { textContent: '📋 Fiche Synthèse', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '📄 Bulletins trimestriels', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '🎓 Proposition fin d’année', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '🤝 Mutuelle CEB', dataset: { view: 'chef-ceb' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '👥 Agents', dataset: { view: 'chef-personnel' }, tagName: 'BUTTON', click() { this.clicked = true; } }
+  ];
+  global.document = { getElementById: () => null, querySelectorAll: () => fakeEls };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) };
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const items = agent.scanCurrentInterface();
+  assert.ok(Array.isArray(items));
+  assert.ok(items.some(i => /Fiche Synth/i.test(i.text)));
+  const res = await agent.openOrClickUiElement('Fiche Synthèse');
+  assert.ok(res.ok);
+  assert.ok(fakeEls[0].clicked);
+  delete global.document;
+  delete global.window;
+});
+
+test('CRUD matieres', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const add = agent.toolMap['ajouter_matiere'];
+  let r = await add.run({ nom: 'Histoire', bareme: 20, coefficient: 2 });
+  assert.ok(r.ok);
+  assert.ok(supabase.data.matieres.some(m => m.nom === 'Histoire'));
+  const mod = agent.toolMap['modifier_matiere'];
+  r = await mod.run({ matiere: 'Histoire', nouveau: 'History', bareme: 15 });
+  assert.ok(r.ok);
+  assert.ok(supabase.data.matieres.some(m => m.nom === 'History'));
+  const resDel = await agent.processMessage('supprime la matiere History');
+  assert.ok(resDel.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  const r2 = await agent.processMessage('oui');
+  assert.ok(r2.some(m => /supprimee/i.test(m)));
+  assert.ok(!supabase.data.matieres.some(m => m.nom === 'History'));
+});
+
+test('dictee multiple de notes avec protection', async () => {
+  const extraSubjects = [
+    { id: 'le', nom: 'Lecture', bareme: 10, coefficient: 1, class_id: 'c1' },
+    { id: 'ca', nom: 'Calcul', bareme: 10, coefficient: 1, class_id: 'c1' },
+    { id: 'ec', nom: 'Ecriture', bareme: 10, coefficient: 1, class_id: 'c1' }
+  ];
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects: extraSubjects, notes: [
+    { id: 'n1', eleve_id: 'e2', student_id: 'e2', matiere_id: 'ca', subject_id: 'ca', trimestre: 1, note: 5, valeur: 5 }
+  ] });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res1 = await agent.processMessage('Pour OUEDRAOGO au T1 : Lecture 8, Calcul 7.5, Ecriture 9');
+  assert.ok(res1.some(m => /Confirmer/i.test(m)));
+  assert.ok(supabase.data.notes.some(n => Number(n.note) === 8));
+  assert.ok(supabase.data.notes.some(n => Number(n.note) === 9));
+  const res2 = await agent.processMessage('oui');
+  assert.ok(res2.some(m => /enregistrees/i.test(m)));
+});
+
+test('major de classe', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects, notes: [
+    { id: 'n1', eleve_id: 'e1', student_id: 'e1', matiere_id: 'ma', subject_id: 'ma', trimestre: 1, note: 9, valeur: 9 },
+    { id: 'n2', eleve_id: 'e1', student_id: 'e1', matiere_id: 'fr', subject_id: 'fr', trimestre: 1, note: 8, valeur: 8 },
+    { id: 'n3', eleve_id: 'e2', student_id: 'e2', matiere_id: 'ma', subject_id: 'ma', trimestre: 1, note: 6, valeur: 6 },
+    { id: 'n4', eleve_id: 'e2', student_id: 'e2', matiere_id: 'fr', subject_id: 'fr', trimestre: 1, note: 5, valeur: 5 }
+  ] });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('qui est le major de la classe T1');
+  assert.ok(res.some(m => /Major/i.test(m)));
+  assert.ok(res.some(m => /KABORE/i.test(m)));
+});
+
+test('export pdf et whatsapp', async () => {
+  global.window = { print() {}, open() {} };
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('exporte en PDF et envoie sur WhatsApp');
+  assert.ok(res.some(m => /PDF/i.test(m)));
+  assert.ok(res.some(m => /WhatsApp/i.test(m)));
+  delete global.window;
 });

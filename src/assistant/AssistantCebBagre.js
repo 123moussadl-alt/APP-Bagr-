@@ -378,7 +378,7 @@ function injectStyles() {
   .ceb-settings h4{margin:0 0 6px;font-size:13px}
   .ceb-settings input,.ceb-settings select{width:100%;margin-bottom:6px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px}
   .ceb-btn{background:#047857;color:#fff;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px}
-  @media (max-width:640px){.ceb-panel{width:100vw}}
+  @media (max-width:768px){.ceb-panel{inset:0 !important;top:0 !important;left:0 !important;right:0 !important;bottom:0 !important;width:100vw !important;height:100dvh !important;max-height:100dvh !important;border-radius:0 !important}.ceb-panel-header{padding-top:calc(env(safe-area-inset-top,0px)+14px) !important}}
   `;
   document.head.appendChild(style);
 }

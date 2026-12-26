@@ -10,8 +10,22 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmOverwriteNote } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   const toolMap = Object.fromEntries(tools.map(t => [t.name, t]));
+  const __aliases = {
+    scan_interface: 'scanner_interface', scan_ui: 'scanner_interface', inspecter_interface: 'scanner_interface', scanCurrentInterface: 'scanner_interface',
+    open_ui_element: 'cliquer_element_ui', openOrClickUiElement: 'cliquer_element_ui', cliquer_bouton: 'cliquer_element_ui', ouvrir_section: 'cliquer_element_ui',
+    creer_matiere: 'ajouter_matiere', maj_matiere: 'modifier_matiere',
+    saisir_notes: 'saisir_notes_multiples', dictee_notes: 'saisir_notes_multiples',
+    classement_classe: 'classement', major_classe: 'classement', premier_classe: 'classement', major: 'classement', rang_classe: 'classement',
+    partager_pdf: 'exporter_pdf', whatsapp: 'partager_whatsapp', pdf_whatsapp: 'exporter_pdf_whatsapp'
+  };
+  for (const [alias, target] of Object.entries(__aliases)) {
+    if (toolMap[target] && !toolMap[alias]) {
+      toolMap[alias] = toolMap[target];
+      tools.push({ name: alias, description: toolMap[target].description, params: toolMap[target].params, run: toolMap[target].run });
+    }
+  }
 
   const memory = {
     lastStudent: null,
@@ -49,11 +63,61 @@ export function createAgentCore({ state, supabase, render }) {
     return t;
   }
 
+  function parseMultiNotes(clause) {
+    const termMatch = String(clause).match(/t\s?(\d)|trimestre\s?(\d)/i);
+    const term = termMatch ? (termMatch[1] || termMatch[2]) : null;
+    let student = '';
+    let rest = String(clause);
+    const colonIdx = rest.indexOf(':');
+    if (colonIdx >= 0) {
+      student = rest.slice(0, colonIdx).replace(/pour|au|trimestre|t\s?\d/gi, ' ').trim();
+      rest = rest.slice(colonIdx + 1);
+    }
+    const pairs = [];
+    const segments = rest.split(/[,;]/).map(s => s.trim()).filter(Boolean);
+    const parseSeg = (seg) => {
+      const m = seg.trim().match(/^(.*?)[\s:]+(\d+(?:[.,]\d+)?)\s*$/);
+      if (m && m[1].trim()) pairs.push({ matiere: m[1].trim(), note: parseFloat(m[2].replace(',', '.')) });
+    };
+    if (segments.length) segments.forEach(parseSeg);
+    if (!pairs.length) {
+      const re = /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s]{1,}?)\s+(\d+(?:[.,]\d+)?)/g;
+      let m;
+      while ((m = re.exec(rest)) !== null) pairs.push({ matiere: m[1].trim(), note: parseFloat(m[2].replace(',', '.')) });
+    }
+    const clean = pairs.filter(p => p.matiere && !isNaN(p.note));
+    if (clean.length >= 2 || (colonIdx >= 0 && clean.length >= 1)) {
+      return { student: student.trim(), term: term ? Number(term) : undefined, items: clean };
+    }
+    return null;
+  }
+
   function detectIntent(clause) {
     const c = normalizeText(clause);
     if (!c) return null;
+    // scan interface
+    if (/scan|inspecter/.test(c) && /interface|onglet|bouton/.test(c)) return { tool:'scanner_interface', args:{} };
+    // multi notes handled above
+    const __multi = parseMultiNotes(clause);
+    if (__multi) return { tool:'saisir_notes_multiples', args:{ eleve: __multi.student, trimestre: __multi.term, notes: __multi.items } };
     // navigation
-    if (/\b(ouvre|va|affiche|montre|ouvrir)\b/.test(c)) {
+    if (/\b(ouvre|va|affiche|montre|ouvrir|clique)\b/.test(c)) {
+      // universal DOM click if available
+      if (typeof document !== 'undefined') {
+        try {
+          const items = scanCurrentInterface();
+          const q = normalizeText(clause);
+          const found = items.some(item => {
+            const t = normalizeText(item.text);
+            if (!t) return false;
+            if (t.includes(q) || q.includes(t)) return true;
+            const qtoks = q.split(/\s+/).filter(Boolean);
+            const ttoks = t.split(/\s+/).filter(Boolean);
+            return qtoks.some(qt => ttoks.some(tt => tt.includes(qt) || qt.includes(tt)));
+          });
+          if (found) return { tool:'cliquer_element_ui', args:{ query: clause } };
+        } catch (_) {}
+      }
       if (/registre/.test(c)) return { tool:'naviguer', args:{ view:'titulaire' }, note:'ouverture registre' };
       if (/cahier|note/.test(c)) return { tool:'naviguer', args:{ view:'titulaire' } };
       if (/bulletin/.test(c)) return { tool:'naviguer', args:{ view:'titulaire' } };
@@ -80,6 +144,13 @@ export function createAgentCore({ state, supabase, render }) {
       const tm = c.match(/t\s?(\d)/); 
       return { tool:'notes_manquantes', args:{ trimestre: tm ? +tm[1] : (memory.lastTerm||1) } };
     }
+    // classement / major
+    if (/major|premier de la classe|classement|rang|meilleur/.test(c)) {
+      const tm = c.match(/t\s?(\d)/);
+      return { tool:'classement', args:{ trimestre: tm ? +tm[1] : (memory.lastTerm||1) } };
+    }
+    // whatsapp
+    if (/whatsapp|wa\.me/.test(c)) return { tool:'partager_whatsapp', args:{ text: clause } };
     // moyenne
     if (/moyenne/.test(c)) {
       const tm = c.match(/t\s?(\d)/);
@@ -89,6 +160,20 @@ export function createAgentCore({ state, supabase, render }) {
     if (/mutuelle|cotisation|solde/.test(c)) return { tool:'mutuelle_solde', args:{} };
     // export pdf
     if (/export|pdf|imprim/.test(c)) return { tool:'exporter_pdf', args:{} };
+    // matieres
+    if (/matiere/.test(c)) {
+      if (/ajout|nouvelle|creer|ajouter/.test(c)) {
+        let q = clause.replace(/ajout[a-z]*|nouvelle?|creer|matiere|la|le|les|une/gi,'').trim();
+        return { tool:'ajouter_matiere', args:{ nom: q || clause } };
+      }
+      if (/supprim/.test(c)) {
+        let q = clause.replace(/supprim[a-z]*|matiere|la|le|les|une/gi,'').trim();
+        return { tool:'supprimer_matiere', args:{ matiere: q || clause } };
+      }
+      if (/renomm|modif/.test(c)) {
+        return { tool:'modifier_matiere', args:{ matiere: clause } };
+      }
+    }
     // absence / pointage
     if (/absent|absence|retard|pointer/.test(c)) {
       // extract student query: remove keywords
@@ -132,6 +217,10 @@ export function createAgentCore({ state, supabase, render }) {
 
   function planMessage(text) {
     const resolved = resolvePronouns(text, memory);
+    const __multi = parseMultiNotes(resolved);
+    if (__multi && Array.isArray(__multi.items) && __multi.items.length >= 2) {
+      return [{ tool:'saisir_notes_multiples', args:{ eleve: __multi.student, trimestre: __multi.term, notes: __multi.items } }];
+    }
     const clauses = resolved.split(SPLIT_RE).map(s => s.trim()).filter(Boolean);
     const steps = [];
     for (const cl of clauses) {
@@ -150,9 +239,9 @@ export function createAgentCore({ state, supabase, render }) {
     const tool = toolMap[step.tool];
     if (!tool) return { ok:false, message:`Outil inconnu: ${step.tool}` };
     // role/lock check for writes
-    const writeTools = new Set(['ajouter_eleve','saisir_note','pointer_absence','supprimer_eleve']);
+    const writeTools = new Set(['ajouter_eleve','saisir_note','saisir_notes_multiples','pointer_absence','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere']);
     if (writeTools.has(step.tool)) {
-      if (!['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin'].includes((state.profile||{}).role)) {
+      if (!['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb','mutuelle'].includes((state.profile||{}).role)) {
         return { ok:false, message:'Droits insuffisants pour cette action.' };
       }
       if (isSchoolYearLocked(state.activeSchoolYear)) {
@@ -165,6 +254,10 @@ export function createAgentCore({ state, supabase, render }) {
     if (step.tool === 'saisir_note') {
       if (step.args.matiere) memory.lastSubject = step.args.matiere;
       if (step.args.trimestre) memory.lastTerm = step.args.trimestre;
+    }
+    if (step.tool === 'saisir_notes_multiples') {
+      if (step.args.trimestre) memory.lastTerm = step.args.trimestre;
+      if (Array.isArray(step.args.notes) && step.args.notes.length) memory.lastSubject = step.args.notes[0].matiere || step.args.notes[0].subject;
     }
     if (step.tool === 'naviguer') memory.lastView = step.args.view;
     return res;
@@ -183,12 +276,19 @@ export function createAgentCore({ state, supabase, render }) {
         let res;
         if (pc.type === 'delete_student') {
           res = await confirmDeleteStudent(pc.id, pc.name);
+        } else if (pc.type === 'delete_subject') {
+          res = await confirmDeleteSubject(pc);
         } else if (pc.type === 'overwrite_note') {
           res = await confirmOverwriteNote(pc);
           if (res && res.ok) {
             memory.lastTerm = pc.term;
             if (pc.subjectName) memory.lastSubject = pc.subjectName;
           }
+        } else if (pc.type === 'overwrite_notes') {
+          res = await confirmOverwriteNotes(pc);
+          if (res && res.ok) { memory.lastTerm = pc.term; }
+        } else if (pc.type === 'click_element') {
+          res = await confirmClickElement(pc);
         } else {
           res = { ok:false, message:'Confirmation non geree.' };
         }
@@ -320,6 +420,8 @@ export function createAgentCore({ state, supabase, render }) {
     resolvePronouns,
     resetSession,
     setAiConfig,
+    scanCurrentInterface,
+    openOrClickUiElement: (q) => openOrClickUiElement(q, ctx),
     get memory() { return memory; },
     get pendingConfirmation() { return pendingConfirmation; },
     tools,
