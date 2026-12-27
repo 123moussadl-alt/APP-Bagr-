@@ -28,6 +28,7 @@ const MASCOT_SVG = `<svg width="44" height="56" viewBox="0 0 44 56" fill="none" 
 
 const COPY_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
 const CHECK_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+const TRASH_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
 
 let mounted = false;
 let container = null;
@@ -134,6 +135,12 @@ function buildUI() {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
         </button>
       </div>
+      <div id="cebRecordingBar" class="ceb-recording-bar" style="display:none">
+        <button id="cebRecCancel" class="ceb-rec-btn ceb-rec-cancel" type="button" aria-label="Annuler">✕</button>
+        <div class="ceb-rec-waves"><span></span><span></span><span></span><span></span><span></span></div>
+        <span id="cebRecTimer" class="ceb-rec-timer">0:00</span>
+        <button id="cebRecValidate" class="ceb-rec-btn ceb-rec-validate" type="button" aria-label="Valider">✓</button>
+      </div>
       <div id="cebSettings" class="ceb-settings" style="display:none">
         <h4>Cle API IA (optionnel)</h4>
         <select id="cebProvider"><option value="">Mode autonome (sans cle)</option><option value="gemini">Google Gemini</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option></select>
@@ -165,7 +172,7 @@ function buildUI() {
   const hamburger = container.querySelector('#cebHamburger');
   if (hamburger) hamburger.addEventListener('click', () => toggleDrawer(true));
   const drawerClose = container.querySelector('#cebDrawerClose');
-  if (drawerClose) drawerClose.addEventListener('click', () => togglePanel(false));
+  if (drawerClose) drawerClose.addEventListener('click', () => toggleDrawer(false));
   const backdrop = container.querySelector('#cebDrawerBackdrop');
   if (backdrop) backdrop.addEventListener('click', () => toggleDrawer(false));
   container.querySelector('#cebPanelToggleSize').addEventListener('click', () => {
@@ -203,6 +210,10 @@ function buildUI() {
 
   // voice
   container.querySelector('#cebVoiceBtn').addEventListener('click', toggleVoice);
+  const recCancel = container.querySelector('#cebRecCancel');
+  if (recCancel) recCancel.addEventListener('click', () => { if (listening && recognition) { recognition.stop(); } listening = false; hideRecordingBar(); });
+  const recValidate = container.querySelector('#cebRecValidate');
+  if (recValidate) recValidate.addEventListener('click', () => { if (listening && recognition) { recognition.stop(); } listening = false; hideRecordingBar(); const input = container.querySelector('#cebInput'); if (input && input.value.trim()) sendMessage(); });
 
   // settings toggle via double-click title
   container.querySelector('.ceb-panel-title').addEventListener('dblclick', () => {
@@ -310,10 +321,40 @@ function selectHelpPrompt(prompt) {
   }
 }
 
+function deleteSession(id) {
+  const idx = sessions.findIndex(s => s.id === id);
+  if (idx === -1) return;
+  sessions.splice(idx, 1);
+  if (sessions.length === 0) {
+    const ns = newSession();
+    sessions.push(ns);
+    currentSessionId = ns.id;
+  } else if (currentSessionId === id) {
+    currentSessionId = sessions[0].id;
+  }
+  agent.resetSession();
+  saveSessions(stateRef.profile.id, sessions);
+  renderSessions();
+  renderChat();
+}
+
+function deleteAllSessions() {
+  sessions = [newSession()];
+  currentSessionId = sessions[0].id;
+  agent.resetSession();
+  saveSessions(stateRef.profile.id, sessions);
+  renderSessions();
+  renderChat();
+}
+
 function renderSessions() {
   const el = container.querySelector('#cebSessions');
   el.innerHTML = `<button id="cebNewSession" class="ceb-new-session" type="button">+ Nouvelle session</button>` +
-    sessions.map(s => `<button class="ceb-session-item ${s.id===currentSessionId?'active':''}" data-id="${s.id}" type="button">${escapeHtml(s.title)}</button>`).join('');
+    `<button id="cebClearAllSessions" class="ceb-clear-all" type="button" title="Tout effacer">${TRASH_ICON} Tout effacer</button>` +
+    sessions.map(s => `<div class="ceb-session-row ${s.id===currentSessionId?'active':''}" data-id="${s.id}">
+      <button class="ceb-session-item" data-id="${s.id}" type="button">${escapeHtml(s.title)}</button>
+      <button class="ceb-session-delete" data-id="${s.id}" type="button" title="Supprimer" aria-label="Supprimer">${TRASH_ICON}</button>
+    </div>`).join('');
   el.querySelector('#cebNewSession').addEventListener('click', () => {
     const ns = newSession();
     sessions.unshift(ns);
@@ -323,6 +364,10 @@ function renderSessions() {
     renderSessions();
     renderChat();
   });
+  const clearBtn = el.querySelector('#cebClearAllSessions');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    if (confirm('Effacer toutes les conversations ?')) deleteAllSessions();
+  });
   el.querySelectorAll('.ceb-session-item').forEach(btn => {
     btn.addEventListener('click', () => {
       currentSessionId = btn.dataset.id;
@@ -330,6 +375,12 @@ function renderSessions() {
       renderSessions();
       renderChat();
       toggleDrawer(false);
+    });
+  });
+  el.querySelectorAll('.ceb-session-delete').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteSession(btn.dataset.id);
     });
   });
 }
@@ -348,7 +399,11 @@ export function normalizeCardAttributes(cards) {
   if (!Array.isArray(cards)) return [];
   return cards.map((c, i) => {
     const card = c && typeof c === 'object' ? { ...c } : {};
-    const tool = card.tool || card['data-tool'] || card.targetTool || card.type || 'compter_donnees';
+    const rawTool = card.tool || card['data-tool'] || card.targetTool || '';
+    const uiTypes = /^(profil|profile|school|ecole|pai|rank|school-progress|school-users|classe|eleve|utilisateur)$/i;
+    let tool = (typeof rawTool === 'string' && rawTool.trim() && !uiTypes.test(rawTool.trim())) ? rawTool.trim() : '';
+    if (!tool && card.type && !uiTypes.test(card.type)) tool = card.type;
+    if (!tool) tool = 'compter_donnees';
     const id = card.id != null ? card.id : (card['data-id'] != null ? card['data-id'] : (card.targetId != null ? card.targetId : ''));
     const label = card.label || card['data-label'] || card.title || card.name || '';
     card.tool = tool;
@@ -572,6 +627,28 @@ async function handleFileImport(e) {
 
 let recognition = null;
 let listening = false;
+let recTimerInterval = null;
+let recStart = 0;
+function showRecordingBar() {
+  const bar = container.querySelector('#cebRecordingBar');
+  if (bar) bar.style.display = 'flex';
+  recStart = Date.now();
+  const timer = container.querySelector('#cebRecTimer');
+  if (timer) timer.textContent = '0:00';
+  if (recTimerInterval) clearInterval(recTimerInterval);
+  recTimerInterval = setInterval(() => {
+    const t = Math.floor((Date.now() - recStart) / 1000);
+    const m = Math.floor(t / 60);
+    const s = t % 60;
+    const el = container.querySelector('#cebRecTimer');
+    if (el) el.textContent = m + ':' + String(s).padStart(2, '0');
+  }, 1000);
+}
+function hideRecordingBar() {
+  const bar = container.querySelector('#cebRecordingBar');
+  if (bar) bar.style.display = 'none';
+  if (recTimerInterval) { clearInterval(recTimerInterval); recTimerInterval = null; }
+}
 function toggleVoice() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
@@ -582,6 +659,7 @@ function toggleVoice() {
     recognition.stop();
     listening = false;
     container.querySelector('#cebVoiceBtn').classList.remove('listening');
+    hideRecordingBar();
     return;
   }
   recognition = new SpeechRecognition();
@@ -603,10 +681,12 @@ function toggleVoice() {
   recognition.onend = () => {
     listening = false;
     container.querySelector('#cebVoiceBtn')?.classList.remove('listening');
+    hideRecordingBar();
   };
   recognition.start();
   listening = true;
   container.querySelector('#cebVoiceBtn').classList.add('listening');
+  showRecordingBar();
 }
 
 function escapeHtml(s) {
@@ -700,6 +780,26 @@ function injectStyles() {
   .ceb-help-item:hover{background:#dcfce7;border-color:#86efac}
   .ceb-card-clickable{cursor:pointer;font-family:inherit;width:100%;text-align:left;transition:transform .12s ease,box-shadow .12s ease}
   .ceb-card-clickable:hover{transform:translateY(-1px);box-shadow:0 4px 10px rgba(15,23,42,.12);border-color:#86efac}
+  .ceb-session-row{display:flex;align-items:center;gap:4px;width:100%}
+  .ceb-session-row .ceb-session-item{flex:1;min-width:0}
+  .ceb-session-delete{background:transparent;border:none;cursor:pointer;color:#94a3b8;padding:4px;border-radius:6px;display:flex;align-items:center}
+  .ceb-session-delete:hover{color:#dc2626;background:#fee2e2}
+  .ceb-clear-all{background:#f1f5f9;border:none;border-radius:6px;padding:6px 10px;font-size:12px;cursor:pointer;color:#475569;display:flex;align-items:center;gap:4px;margin-bottom:6px;width:100%}
+  .ceb-clear-all:hover{background:#fee2e2;color:#dc2626}
+  .ceb-recording-bar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid #e2e8f0;background:#fef2f2}
+  .ceb-rec-btn{border:none;border-radius:999px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:16px;font-weight:700}
+  .ceb-rec-cancel{background:#e2e8f0;color:#475569}
+  .ceb-rec-cancel:hover{background:#cbd5e1}
+  .ceb-rec-validate{background:#047857;color:#fff}
+  .ceb-rec-validate:hover{background:#065f46}
+  .ceb-rec-waves{display:flex;align-items:center;gap:3px;flex:1;justify-content:center;height:24px}
+  .ceb-rec-waves span{display:block;width:3px;height:8px;background:#dc2626;border-radius:2px;animation:cebWave 1s ease-in-out infinite}
+  .ceb-rec-waves span:nth-child(2){animation-delay:.1s}
+  .ceb-rec-waves span:nth-child(3){animation-delay:.2s}
+  .ceb-rec-waves span:nth-child(4){animation-delay:.3s}
+  .ceb-rec-waves span:nth-child(5){animation-delay:.4s}
+  @keyframes cebWave{0%,100%{height:8px}50%{height:20px}}
+  .ceb-rec-timer{font-size:13px;font-weight:600;color:#dc2626;min-width:36px;text-align:center}
   `;
   document.head.appendChild(style);
 }

@@ -1910,9 +1910,9 @@ test('libelles francais propres pour le comptage des eleves', async () => {
   const msg = res.join(' ');
   assert.match(msg, /Garçons|garçons/);
   assert.match(msg, /Filles|filles/);
-  assert.match(msg, /élèves EDI/);
-  assert.match(msg, /élèves en situation de handicap/);
-  assert.match(msg, /[Éé]lèves EDI/);
+  assert.match(msg, /élèves EDF/);
+  assert.match(msg, /élèves ESH/);
+  assert.match(msg, /[Éé]lèves EDF/);
   assert.doesNotMatch(msg, /\bboy\b|\bgirl\b|\bhand\b/i);
   assert.doesNotMatch(msg, /boys|girls|hand:/i);
 });
@@ -2169,9 +2169,9 @@ test('utilisateurs filtres par ecole, avancement des ecoles et cartes UI moderne
   assert.equal(resUsers.length, 1);
   const parsed = parseAssistantMessage(resUsers[0]);
   assert.match(parsed.text, /Utilisateurs de .*Zongo\s*:\s*2/);
-  assert.match(parsed.text, /KABORE Aminata/);
-  assert.match(parsed.text, /OUEDRAOGO Moussa/);
-  assert.doesNotMatch(parsed.text, /SAWADOGO Fatou/);
+  assert.ok(parsed.cards.some(c => /KABORE Aminata/.test(c.title)), 'KABORE Aminata dans les cartes');
+  assert.ok(parsed.cards.some(c => /OUEDRAOGO Moussa/.test(c.title)), 'OUEDRAOGO Moussa dans les cartes');
+  assert.ok(!parsed.cards.some(c => /SAWADOGO Fatou/.test(c.title)), 'SAWADOGO Fatou absente');
   assert.doesNotMatch(parsed.text, /contexte/i);
   assert.doesNotMatch(parsed.text, /school_id|ecole_id|assistant_enabled|password/i);
   assert.equal(parsed.cards.length, 2);
@@ -2302,9 +2302,9 @@ test('selection interactive par ecole : cartes cliquables vers les utilisateurs 
   const res2 = await agent.processMessage(zongo.prompt);
   const parsed2 = parseAssistantMessage(res2.join(' '));
   assert.match(parsed2.text, /Utilisateurs de .*Zongo\s*:\s*2/);
-  assert.match(parsed2.text, /KABORE Aminata/);
-  assert.match(parsed2.text, /OUEDRAOGO Moussa/);
-  assert.doesNotMatch(parsed2.text, /SAWADOGO Fatou/);
+  assert.ok(parsed2.cards.some(c => /KABORE Aminata/.test(c.title)), 'KABORE dans les cartes');
+  assert.ok(parsed2.cards.some(c => /OUEDRAOGO Moussa/.test(c.title)), 'OUEDRAOGO dans les cartes');
+  assert.ok(!parsed2.cards.some(c => /SAWADOGO Fatou/.test(c.title)), 'SAWADOGO absente');
   assert.doesNotMatch(parsed2.text, /secret/);
   assert.equal(parsed2.cards.length, 2);
   // Variante noms
@@ -2535,8 +2535,7 @@ test('bilan PAI par trimestre et exports directs PDF / Excel / WhatsApp', async 
   const res = await agent.processMessage('consulte le PAI du T2');
   const parsed = parseAssistantMessage(res.join(' '));
   assert.match(parsed.text, /Synthèse PAI T2\s*:\s*1 enregistrement\(s\)/);
-  assert.match(parsed.text, /SAWADOGO Fatou/);
-  assert.doesNotMatch(parsed.text, /KABORE Aminata/);
+  assert.equal(parsed.cards[0].title, 'SAWADOGO Fatou');
   assert.equal(parsed.cards.length, 1);
   assert.equal(parsed.cards[0].title, 'SAWADOGO Fatou');
   assert.match(parsed.cards[0].subtitle, /T2/);

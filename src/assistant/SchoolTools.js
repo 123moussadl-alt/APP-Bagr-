@@ -1242,10 +1242,8 @@ export function createSchoolTools({ state, supabase, render }) {
             });
             const exact = await countTable(ctx, 'profiles', { school_id: sch.id });
             const count = Math.max(filtered.length, exact != null ? exact : 0);
-            const names = filtered.map(row => entityLabel(row)).filter(Boolean);
             const schoolLabel = /^(ecole|école)\b/i.test(schName) ? schName : `l'école ${schName}`;
             let msg = `Utilisateurs de ${schoolLabel} : ${count}.`;
-            if (names.length) msg += ' ' + names.slice(0, 50).join(', ') + (names.length > 50 ? ` ... (${names.length - 50} autres)` : '') + '.';
             const cards = filtered.slice(0, 40).map(row => {
               const name = entityLabel(row) || 'Utilisateur';
               const rl = roleLabelFr(row.role);
@@ -1331,7 +1329,7 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'compter_eleves',
-      description: 'Compter les eleves (classe, ecole ou global) : total, garcons, filles, EDI, handicap.',
+      description: 'Compter les élèves EDF et élèves ESH (classe, ecole ou global) : total, garcons, filles.',
       params: { filtre: 'string?' },
       run: async ({ filtre }) => {
         const normRole = normalizeRole(role(ctx));
@@ -1360,10 +1358,11 @@ export function createSchoolTools({ state, supabase, render }) {
           edi = await c({ edi: true });
           hand = await c({ handicap: true });
         }
-        let msg = `Élèves : ${total} (${boys} garçons, ${girls} filles)`;
-        if (edi) msg += `, ${edi} élèves EDI`;
-        if (hand) msg += `, ${hand} élèves en situation de handicap`;
-        return { ok:true, message: msg + '.', data: { total, garcons: boys, filles: girls, edi, handicap: hand } };
+        let msg = `Élèves : ${total} (${boys} garçons, ${girls} filles), ${edi} élèves EDF, ${hand} élèves ESH`;
+        if (filtre === 'EDF') msg = `Élèves EDF : ${edi}.`;
+        else if (filtre === 'ESH') msg = `Élèves ESH : ${hand}.`;
+        else msg += '.';
+        return { ok:true, message: msg, data: { total, garcons: boys, filles: girls, edf: edi, esh: hand, edi, handicap: hand } };
       }
     },
     {
@@ -1909,7 +1908,7 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'modifier_eleve',
-      description: 'Modifier un eleve (nom, prenom, genre, statut, EDI, handicap) avec confirmation.',
+      description: 'Modifier un eleve (nom, prenom, genre, statut, élèves EDF, élèves ESH) avec confirmation.',
       params: { eleve: 'string', nom: 'string?', prenom: 'string?', genre: 'string?', status: 'string?', edi: 'boolean?', handicap: 'boolean?' },
       run: async (args) => {
         if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };

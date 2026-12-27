@@ -360,7 +360,7 @@ function buildCountArgs(clause, raw, c, axes, memory) {
     return { tool: 'utilisateurs_par_ecole', args: { liste: false } };
   }
   if (table === 'students') {
-    const filtre = /\bfille/.test(c) ? 'filles' : (/\bgarcon/.test(c) ? 'garcons' : (/\bedi\b/.test(c) ? 'EDI' : ''));
+    const filtre = /\bfille/.test(c) ? 'filles' : (/\bgarcon/.test(c) ? 'garcons' : (/\b(edf|edi)\b/.test(c) ? 'EDF' : (/\b(esh|handicap)/.test(c) ? 'ESH' : '')));
     return { tool: 'compter_eleves', args: { filtre } };
   }
   // Toute table du catalogue est comptable par son nom d'entite (compter_donnees).

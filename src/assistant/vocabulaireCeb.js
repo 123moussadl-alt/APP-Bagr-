@@ -65,7 +65,8 @@ export const ACTION_VERBS = {
 // 2. Champs, sigles et concepts metier
 // ---------------------------------------------------------------------------
 export const CONCEPTS = [
-  { term: 'EDI', synonyms: ['edi', 'eleve edi', 'besoin educatif'], domain: 'eleves' },
+{ term: 'EDI', synonyms: ['edi', 'eleve edi', 'besoin educatif'], domain: 'eleves' },
+  { term: 'EDF', synonyms: ['edf', 'eleve edf', 'eleve deplace force', 'besoin educatif'], domain: 'eleves' },
   { term: 'ESH', synonyms: ['esh', 'eleve en situation de handicap', 'handicap', 'handicape'], domain: 'statistiques' },
   { term: 'EDF', synonyms: ['edf', 'eleve deplace force', 'deplace force'], domain: 'statistiques' },
   { term: 'CEP', synonyms: ['cep', 'certificat d etudes primaires', 'candidats cep', 'candidat cep', 'option cep'], domain: 'examens' },

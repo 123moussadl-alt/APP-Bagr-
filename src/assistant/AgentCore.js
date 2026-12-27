@@ -64,23 +64,50 @@ function formatResultData(data) {
   return isTechnicalValue(data) ? '' : '\n' + String(data);
 }
 
-/** Normalise toutes les cartes @@CARDS@@ : data-tool, data-id, data-label toujours presents. */
-function normalizeCards(cards) {
+/** Type UI (profil, school, pai...) jamais utilisable comme outil. */
+const CARD_UI_TYPES = /^(profil|profile|school|ecole|pai|rank|school-progress|school-users|classe|eleve|utilisateur)$/i;
+
+/** Normalise toutes les cartes @@CARDS@@ : data-tool valide (registre), data-id, data-label. */
+export function normalizeCards(cards, registryOrTools = null) {
+  const registry = registryOrTools && typeof registryOrTools.has === 'function'
+    ? registryOrTools
+    : (registryOrTools ? { has: (n) => (registryOrTools instanceof Set ? registryOrTools : new Set(registryOrTools)).has(n) } : null);
   if (!Array.isArray(cards)) return [];
-  return cards.map((c, i) => {
+  return cards.map(c => {
     const card = c && typeof c === 'object' ? { ...c } : {};
-    const tool = card.tool || card['data-tool'] || card.targetTool || card.type || 'compter_donnees';
+    const raw = card.tool || card['data-tool'] || card.targetTool || '';
+    let tool = typeof raw === 'string' ? raw.trim() : '';
+    if (registry) {
+      if (!registry.has(tool)) tool = '';
+    } else if (!tool || CARD_UI_TYPES.test(tool)) {
+      tool = '';
+    }
     const id = card.id != null ? card.id : (card['data-id'] != null ? card['data-id'] : (card.targetId != null ? card.targetId : ''));
     const label = card.label || card['data-label'] || card.title || card.name || '';
-    card.tool = tool;
+    if (tool) {
+      card.tool = tool;
+      card['data-tool'] = tool;
+    } else {
+      delete card.tool;
+      delete card['data-tool'];
+    }
     card.id = id;
     card.label = label;
-    card['data-tool'] = tool;
     card['data-id'] = id;
     card['data-label'] = label;
     if (!card.args && card.targetArgs) card.args = card.targetArgs;
     return card;
   });
+}
+
+/** En-tete court sur une ligne pour une reponse a cartes (jamais la liste en texte brut). */
+export function shortCardHeader(message, maxLen = 140) {
+  const s = String(message || '').replace(/@@CARDS@@[\s\S]*$/, '').trim().split(/\r?\n/)[0].trim();
+  if (!s) return '';
+  const first = s.match(/^[^.;!?→]+[.!?]?/);
+  let header = (first ? first[0] : s).trim();
+  if (header.length > maxLen) header = header.slice(0, maxLen - 1).trimEnd() + '…';
+  return header;
 }
 
 function hourGreeting() {
@@ -501,8 +528,9 @@ export function createAgentCore({ state, supabase, render }) {
     const res = await tool.run(step.args, ctx);
     try {
       if (res && Array.isArray(res.cards) && res.cards.length) {
-        // Cartes UI modernes : chaque carte porte data-tool / data-id / data-label.
-        res.cards = normalizeCards(res.cards);
+        // Cartes UI modernes : data-tool valide dans le registre, data-id, data-label.
+        // En-tete court d'une seule ligne : la liste n'est jamais repetee en texte brut.
+        res.cards = normalizeCards(res.cards, registry);
         res.message = (res.message || '') + '\n@@CARDS@@' + JSON.stringify(res.cards);
       } else if (res && res.data != null && !TECHNICAL_DATA_TOOLS.has(step.tool)) {
         res.message = (res.message || '') + formatResultData(res.data);
@@ -514,7 +542,8 @@ export function createAgentCore({ state, supabase, render }) {
 
   /** Clic direct sur une carte : appele l'outil cible avec { id, label }, sans parseur de texte libre. */
   async function executeDirectTool(tool, { id, label, ...rest } = {}) {
-    const toolName = String(tool || rest.targetTool || rest.type || '');
+    const toolName = String(tool || rest.targetTool || '');
+    if (!registry.has(toolName)) return ['Action indisponible.'];
     const args = { ...(rest.args || rest.targetArgs || {}), id, label };
     if (toolName === 'compter_donnees') {
       args.liste = args.liste !== undefined ? args.liste : true;
