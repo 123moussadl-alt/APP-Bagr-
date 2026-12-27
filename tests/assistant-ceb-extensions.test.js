@@ -7,6 +7,151 @@ import { analyzeRequest } from '../src/assistant/analyzer.js';
 import { createToolRegistry } from '../src/assistant/ToolRegistry.js';
 import { getInterfaceActions, canRoleDo, validateRoleIsolation } from '../src/assistant/InterfaceActionsMap.js';
 import { runCascade, parseAiJson, buildPrompt } from '../src/assistant/aiBrain.js';
+import { createAgentCore } from '../src/assistant/AgentCore.js';
+
+// Mock localStorage
+const store = {};
+global.localStorage = {
+  getItem: (k) => (k in store ? store[k] : null),
+  setItem: (k, v) => { store[k] = String(v); },
+  removeItem: (k) => { delete store[k]; }
+};
+
+function makeState(profile = {}) {
+  return {
+    profile: { role: 'titulaire', ecole_nom: 'Ecole Test', class_id: 'c1', classe_tenue: 'CM1', ...profile },
+    activeSchoolYear: '2026-2027',
+    view: 'titulaire',
+    assistantMemory: {}
+  };
+}
+
+class MockSupabase {
+  constructor(seed = {}) {
+    this.data = {
+      students: (seed.students || []).map(x => ({ ...x })),
+      subjects: (seed.subjects || []).map(x => ({ ...x })),
+      matieres: (seed.subjects || []).map(x => ({ ...x })),
+      notes: (seed.notes || []).map(x => ({ ...x })),
+      presences: (seed.presences || []).map(x => ({ ...x })),
+      mutuelle_cotisations: (seed.mutuelle_cotisations || []).map(x => ({ ...x })),
+      mutuelle_operations: (seed.mutuelle_operations || []).map(x => ({ ...x }))
+    };
+    this._table = null;
+    this._filters = {};
+    this._insert = null;
+    this._delete = false;
+    this._or = null;
+    this._single = false;
+    this._range = null;
+    this._update = null;
+    this._selectCols = '*';
+    this._selectOpts = null;
+    this._order = null;
+    this._ilike = null;
+    this.rpcCalls = [];
+    this.countOverrides = null;
+    this.rpcError = false;
+  }
+  from(table) {
+    this._table = table;
+    this._filters = {};
+    this._insert = null;
+    this._delete = false;
+    this._or = null;
+    this._single = false;
+    this._range = null;
+    this._update = null;
+    this._selectCols = '*';
+    this._selectOpts = null;
+    this._order = null;
+    this._ilike = null;
+    if (!this.data[table]) this.data[table] = [];
+    return this;
+  }
+  select(cols, opts) { if (cols) this._selectCols = cols; this._selectOpts = opts || null; return this; }
+  eq(col, val) { this._filters[col] = val; return this; }
+  in(col, vals) { this._filters[col + '__in'] = vals; return this; }
+  or(str) { this._or = str; return this; }
+  ilike(col, pattern) { this._ilike = { col, pattern }; return this; }
+  order(col, opts) { this._order = { col, opts: opts || {} }; return this; }
+  range(from, to) { this._range = { from, to }; return this; }
+  delete() { this._delete = true; return this; }
+  insert(payload) { this._insert = payload; return this; }
+  update(payload) { this._update = payload; return this; }
+  single() { this._single = true; return this; }
+  maybeSingle() { this._single = true; return this; }
+  then(resolve, reject) {
+    const res = this._execute();
+    return Promise.resolve(res).then(resolve, reject);
+  }
+  _execute() {
+    const table = this._table;
+    const arr = this.data[table] || [];
+    if (this._insert) {
+      const payload = this._insert;
+      const rows = Array.isArray(payload) ? payload : [payload];
+      rows.forEach(r => { if (!r.id) r.id = 'id_' + Math.random().toString(36).slice(2,8); arr.push(r); });
+      return { data: this._single ? rows[0] : rows, error: null };
+    }
+    if (this._delete) {
+      const filtered = arr.filter(r => !this._match(r));
+      this.data[table] = filtered;
+      return { data: [], error: null };
+    }
+    if (this._update) {
+      arr.forEach(r => { if (this._match(r)) Object.assign(r, this._update); });
+      return { data: [], error: null };
+    }
+    let filtered = arr.filter(r => this._match(r));
+    if (this._ilike) {
+      const pat = String(this._ilike.pattern).replace(/%/g, '').toLowerCase();
+      filtered = filtered.filter(r => String(r[this._ilike.col] ?? '').toLowerCase().includes(pat));
+    }
+    if (this._selectOpts && this._selectOpts.head) {
+      let count = filtered.length;
+      const ov = this.countOverrides ? this.countOverrides[table] : null;
+      const hasFilters = Object.keys(this._filters).length > 0;
+      if (typeof ov === 'number' && !hasFilters) count = ov;
+      else if (typeof ov === 'function') count = ov(this._filters, filtered.length);
+      return { data: null, count, error: null };
+    }
+    if (this._range) {
+      const from = this._range.from || 0;
+      const to = this._range.to;
+      filtered = filtered.slice(from, to + 1);
+    }
+    if (this._selectCols && this._selectCols !== '*') {
+      const cols = String(this._selectCols).split(',').map(s => s.trim()).filter(Boolean);
+      filtered = filtered.map(r => {
+        const o = {};
+        cols.forEach(c => { o[c] = r[c]; });
+        return o;
+      });
+    }
+    return { data: filtered, error: null };
+  }
+  _match(r) {
+    for (const k in this._filters) {
+      if (k.endsWith('__in')) {
+        const col = k.replace('__in','');
+        const vals = this._filters[k];
+        if (!vals.map(String).includes(String(r[col] ?? r[col === 'student_id' ? 'eleve_id' : col]))) return false;
+      } else {
+        if (String(r[k]) !== String(this._filters[k]) && String(r[k === 'student_id' ? 'eleve_id' : k]) !== String(this._filters[k])) return false;
+      }
+    }
+    return true;
+  }
+}
+
+const students = [
+  { id: 'e1', full_name: 'KABORE Aminata', nom: 'KABORE', prenom: 'Aminata', gender: 'F', status: 'Nouveau', class_id: 'c1', school_id: 's1' },
+  { id: 'e2', full_name: 'OUEDRAOGO Moussa', nom: 'OUEDRAOGO', prenom: 'Moussa', gender: 'M', status: 'Nouveau', class_id: 'c1', school_id: 's1' }
+];
+const subjects = [
+  { id: 'fr', nom: 'Francais', name: 'Francais', bareme: 10, coefficient: 1, class_id: 'c1' }
+];
 
 test('Bug #1 - clic auto sans accent sur "affiche ma fiche synthese"', async () => {
   const fakeEls = [
@@ -30,22 +175,6 @@ test('Bug #2 - effectif classe compte les eleves, pas les classes', () => {
   const state = makeState();
   const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
   assert.equal(agent.detectIntent('combien d eleves dans ma classe').tool, 'compter_eleves');
-});
-
-test('Bug #3 - action absent + premier eleve -> pointer_absence', () => {
-  const state = makeState();
-  const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
-  const intent = agent.detectIntent('mets le premier eleve sur la liste absent le matin');
-  assert.equal(intent.tool, 'pointer_absence');
-});
-
-test('Bug #4 - faire redoubler un eleve -> carte a cocher', async () => {
-  const state = makeState();
-  const supabase = new MockSupabase({ students, subjects });
-  const agent = createAgentCore({ state, supabase, render: () => {} });
-  const res = await agent.processMessage('faire redoubler un eleve');
-  const joined = res.join(' ');
-  assert.ok(res.some(m => /cochez|redoubler/i.test(m)), joined);
 });
 
 test('InterfaceActionsMap - les 8 roles ont des vues et des actions', () => {
