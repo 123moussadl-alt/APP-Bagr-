@@ -9,6 +9,7 @@ import { saveFormulation } from './formulationMemory.js';
 import { logMisunderstanding } from './misunderstandingLog.js';
 import { normalizeInput } from './text.js';
 import { analyzeRequest } from './analyzer.js';
+import { runCascade } from './aiBrain.js';
 import { safeBestMatch } from './phonetic.js';
 
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
@@ -1137,6 +1138,7 @@ export function createAgentCore({ state, supabase, render }) {
     resolvePronouns,
     resetSession,
     setAiConfig,
+    runAiBrain: async (opts) => runCascade({ role: (state && state.profile && state.profile.role) || 'titulaire', message: (opts && opts.message) || '', context: (opts && opts.context) || {}, file: (opts && opts.file) || null, ...(opts || {}) }),
     scanCurrentInterface,
     openOrClickUiElement: (q) => openOrClickUiElement(q, ctx),
     setPendingConfirmation: (pc) => { pendingConfirmation = pc; },
