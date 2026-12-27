@@ -259,6 +259,23 @@ export async function runCascade(opts) {
   const context = (opts && opts.context) || {};
   const file = (opts && opts.file) || null;
 
+  // --- MODE CONVERSATIONNEL : salutations et politesses ---
+  const greetings = /\b(salut|bonjour|bonsoir|merci|au revoir)\b/i;
+  if (greetings.test(message)) {
+    const replies = {
+      titulaire: '\u00c0 vous ! Comment puis-je vous aider dans votre classe ?',
+      directeur: 'Bonjour ! Que puis-je faire pour vous aujourd\'hui ?',
+      encadreur: 'Salut ! Quelle est votre demande ?',
+      chef_ceb: 'Bonjour ! Comment puis-je vous assister ?',
+      chef_personnel: 'Bonjour ! Que puis-je faire pour le personnel ?',
+      statisticien: 'Bonjour ! Que pouvez-vous analyser ?',
+      responsable_examens: 'Bonjour ! Comment puis-je vous aider concernant les examens ?',
+      super_admin: 'Bonjour ! Que puis-je faire en tant qu\'admin ?'
+    };
+    const reply = replies[role] || 'Bonjour ! Comment puis-je vous aider ?';
+    return { type: 'query', target: '', params: {}, reply, engine: 'local' };
+  }
+
   // VOIE RAPIDE LOCALE : moteur local d'abord (0 ms)
   const localAnalysis = analyzeRequest(message, context || {});
   const localIntent = detectIntentWithRules(message, context || {}, { role });

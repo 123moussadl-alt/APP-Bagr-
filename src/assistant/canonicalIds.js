@@ -107,6 +107,11 @@ export function detectRankMode(text) {
 }
 
 export function resolveCanonicalIds(text) {
+  const c = normalizeText(text || '');
+  // Correction : premier/major/meilleur de la classe → classement, jamais compter_eleves
+  if (/\b(premier|1er|meilleur|major)\b/.test(c) && /\b(classe)\b/.test(c)) {
+    return { actionId: 'ACT_COMPTER', objectId: 'OBJ_ELEVE', combination: 'ACT_COMPTER+OBJ_ELEVE', tool: 'classement' };
+  }
   const actionId = resolveActionId(text);
   const objectId = resolveObjectId(text);
   return {

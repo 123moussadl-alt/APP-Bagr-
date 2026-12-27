@@ -391,3 +391,52 @@ test('confirmation presence sur pointer_absence', async () => {
   assert.ok(agent.pendingConfirmation);
   assert.equal(agent.pendingConfirmation.type, 'pointer_absence');
 });
+
+test('classement T1 - premier de ma classe', async () => {
+  const state = makeState({ role: 'titulaire', class_id: 'c1', classe_tenue: 'CM1' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage("Qui est le premier de ma classe au premier trimestre ?");
+  const joined = res.join(' ');
+  assert.ok(/classement/i.test(joined) || /1er de la classe/i.test(joined) || /Major de classe/i.test(joined), 'devrait appeler classement');
+  assert.ok(!/Classes : 3/i.test(joined), 'ne devrait pas afficher Classes : 3');
+});
+
+test('salutations conversationnelles', async () => {
+  for (const greeting of ['Salut', 'Bonjour', 'Merci']) {
+    const state = makeState({ role: 'titulaire' });
+    const supabase = new MockSupabase({ students, subjects });
+    const agent = createAgentCore({ state, supabase, render: () => {} });
+    const res = await agent.processMessage(greeting);
+    const joined = res.join(' ');
+    assert.ok(joined.length > 0, `devrait repondre a ${greeting}`);
+    assert.ok(!/je ne comprends pas/i.test(joined), `ne devrait pas dire je ne comprends pas pour ${greeting}`);
+  }
+});
+
+test('salutations runCascade', async () => {
+  const r = await runCascade({ role: 'titulaire', message: 'Salut' });
+  assert.ok(r.reply && r.reply.length > 0);
+  assert.ok(!/je ne comprends pas/i.test(r.reply));
+});
+
+test('raccourcis 8 roles - aucun echec', async () => {
+  const roles = ['titulaire', 'directeur', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin'];
+  const { getRoleSuggestions } = await import('../src/assistant/roleProfiles.js');
+  for (const role of roles) {
+    const suggestions = getRoleSuggestions(role);
+    for (const s of suggestions) {
+      const state = makeState({ role });
+      const supabase = new MockSupabase({ students, subjects });
+      const agent = createAgentCore({ state, supabase, render: () => {} });
+      let res;
+      try {
+        res = await agent.processMessage(s);
+      } catch (e) {
+        assert.fail(`Erreur sur ${role}: "${s}" -> ${e && e.message ? e.message : e}`);
+      }
+      const joined = (res || []).join(' ');
+      assert.ok(joined.length > 0, `Pas de reponse pour ${role}: "${s}"`);
+    }
+  }
+});

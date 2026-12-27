@@ -354,6 +354,10 @@ function buildExportArgs(raw) {
 function buildCountArgs(clause, raw, c, axes, memory) {
   const { filters } = axes;
   const table = axes.object.table;
+  // Interdire routage vers compter_classes si la phrase demande classement/major/premier/etc.
+  if (/\b(premier|1er|meilleur|major|dernier|classement|rang)\b/.test(c) && /\b(classe)\b/.test(c)) {
+    return { tool: 'classement', args: { trimestre: filters.trimestre || 'T1', top: 1 } };
+  }
   if (/\b(avancement|saisie des notes|ecoles? (qui|sans|n ont pas|n a pas)|ecoles? les plus actives|activite des ecoles|suivi des notes|monitoring des notes|n ont pas de notes|sans aucune note)\b/.test(c) && /\b(ecole|ecoles|note|notes)\b/.test(c)) {
     return { tool: 'analyser_avancement_ecoles', args: { trimestre: filters.trimestre } };
   }
@@ -719,6 +723,22 @@ export function detectIntentWithRules(clause, memory, helpers = {}) {
   const raw = normalizeText(clause);
   const c = expandSynonyms(raw);
   if (!c) return null;
+
+  // --- CONVERSATIONNEL : salutations et politesses ---
+  if (/^(salut|bonjour|bonsoir|merci|au revoir)$/i.test(raw) || /\b(salut|bonjour|bonsoir)\b/.test(raw)) {
+    return { tool: 'aide_profil', args: {} };
+  }
+
+  // --- NOUVEAU : détecter « premier / major / meilleure classe » avant tout routage automatique ---
+  if (/\b(premier|1er|meilleur|major)\b/.test(raw) && /\b(classe)\b/.test(raw)) {
+    let term = 'T1';
+    const m = raw.match(/\bT(\d)\b/i);
+    if (m) term = 'T' + m[1];
+    else if (/premier trimestre/.test(raw)) term = 'T1';
+    else if (/deuxieme trimestre/.test(raw)) term = 'T2';
+    else if (/troisieme trimestre/.test(raw)) term = 'T3';
+    return { tool: 'classement', args: { trimestre: term, top: 1 } };
+  }
 
   if (HELP_RE.test(raw)) return { tool: 'aide_profil', args: {} };
   if (/\bprepar\w*\b/.test(raw) && /\b(ecriture|modification|suppression|insertion)\b/.test(raw)) {

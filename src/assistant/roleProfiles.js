@@ -69,13 +69,14 @@ const PROFILE_DETAILS = {
       description: 'Écrit sur sa classe ; consulte sa fiche synthèse, ses bulletins et les données de son école.'
     },
     suggestions: [
-      "combien d'élèves dans ma classe",
-      'mets 8 en lecture à KABORE Aminata T1',
-      'mets le premier élève absent ce matin',
-      "affiche le registre d'appel",
-      'bilan de ma classe au T1',
-      'affiche la fiche synthèse',
-      "prépare la proposition de fin d'année"
+      "Combien d'élèves dans ma classe ?",
+      "Qui est le premier de ma classe au T1 ?",
+      "Bilan de ma classe au T1",
+      "Affiche ma fiche synthèse",
+      "Affiche les absents",
+      "Mets le 1er élève absent ce matin",
+      "Faire redoubler un élève",
+      "Clôturer le mois"
     ],
     help: 'Gérez votre classe : élèves, matières, cahier de notes, PAI, registre d\'appel, bulletins, fiche synthèse, synoptique, proposition de fin d\'année, évaluation d\'une classe, examen blanc et mutuelle.'
   },

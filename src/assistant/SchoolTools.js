@@ -2011,15 +2011,16 @@ export function createSchoolTools({ state, supabase, render }) {
         const notes = normalizeNotes(await loadClassNotes(ctx.supabase, classId(ctx), students, term));
         const active = students.filter(s => s.status !== 'A');
         const rows = active.map(s => {
-          let sumPN=0, sumCoef=0, count=0;
+          let sumPN=0, sumCoef=0, count=0, totalPts=0;
           notes.filter(n => String(n.eleve_id)===String(s.id) && n.trimestre===term && n.note!=null).forEach(n => {
             const sub = subjects.find(x=>String(x.id)===String(n.matiere_id));
             const max = sub ? (parseFloat(sub.bareme)||10) : 10;
             const coef = sub ? (parseFloat(sub.coefficient)||1) : 1;
             sumPN += (parseFloat(n.note)/max)*coef; sumCoef += coef; count++;
+            totalPts += parseFloat(n.note) || 0;
           });
           const avg = (count>0 && sumCoef>0) ? (sumPN/sumCoef)*10 : 0;
-          return { s, avg: Math.round(avg*100)/100, count };
+          return { s, avg: Math.round(avg*100)/100, count, totalPts: Math.round(totalPts*100)/100 };
         }).sort((a,b) => b.avg - a.avg);
         const n = top ? Number(top) : Math.min(rows.length, 5);
         const preview = rows.slice(0, n).map((r, i) => `${i+1}. ${r.s.full_name || (r.s.nom+' '+r.s.prenom)} (${r.avg}/10)`).join('; ');
@@ -2030,7 +2031,10 @@ export function createSchoolTools({ state, supabase, render }) {
           return { type:'rank', title: name || 'Élève', subtitle: `Moyenne ${r.avg}/10 — ${r.count} note(s)`, badge: `#${i + 1}`, tone: i === 0 ? 'amber' : 'blue' };
         });
         if (n === 1) {
-          return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10.` : `Pas de classement pour le T${term}.`, cards: cards.length ? cards.slice(0, 1) : undefined, data: rows.slice(0, 1) };
+          const className = (ctx.state && ctx.state.profile && (ctx.state.profile.classe_tenue || ctx.state.profile.classe_nom || ctx.state.profile.classe_niveau)) || '';
+          const majorTotal = major ? major.totalPts : 0;
+          const msg = major ? `1er de la classe (${className} — T${term}) : ${majorName} avec une moyenne de ${major.avg}/10 (Total : ${majorTotal} pts).` : `Pas de classement pour le T${term}.`;
+          return { ok:true, message: msg, cards: cards.length ? cards.slice(0, 1) : undefined, data: rows.slice(0, 1) };
         }
         return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10. Classement : ${preview}.` : `Pas de classement pour le T${term}.`, cards: cards.length ? cards : undefined, data: rows };
       }

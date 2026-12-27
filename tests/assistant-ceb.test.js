@@ -381,7 +381,7 @@ test('major de classe', async () => {
   ] });
   const agent = createAgentCore({ state, supabase, render: () => {} });
   const res = await agent.processMessage('qui est le major de la classe T1');
-  assert.ok(res.some(m => /Major/i.test(m)));
+  assert.ok(res.some(m => /1er de la classe|Major/i.test(m)));
   assert.ok(res.some(m => /KABORE/i.test(m)));
 });
 

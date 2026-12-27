@@ -591,6 +591,26 @@ export function createAgentCore({ state, supabase, render }) {
   async function processMessage(text) {
     const input = String(text || '').trim();
     if (!input) return [];
+
+    // --- MODE CONVERSATIONNEL : salutations et politesses ---
+    const greetings = /\b(salut|bonjour|bonsoir|merci|au revoir)\b/i;
+    if (greetings.test(input)) {
+      const role = (state && state.profile && state.profile.role) || '';
+      const replies = {
+        titulaire: '\u00c0 vous ! Comment puis-je vous aider dans votre classe ?',
+        directeur: 'Bonjour ! Que puis-je faire pour vous aujourd\'hui ?',
+        encadreur: 'Salut ! Quelle est votre demande ?',
+        chef_ceb: 'Bonjour ! Comment puis-je vous assister ?',
+        chef_personnel: 'Bonjour ! Que puis-je faire pour le personnel ?',
+        statisticien: 'Bonjour ! Que pouvez-vous analyser ?',
+        responsable_examens: 'Bonjour ! Comment puis-je vous aider concernant les examens ?',
+        super_admin: 'Bonjour ! Que puis-je faire en tant qu\'admin ?'
+      };
+      const reply = replies[role] || 'Bonjour ! Comment puis-je vous aider ?';
+      memory.messages.push({ role:'assistant', text: reply, at: Date.now() });
+      return [reply];
+    }
+
     memory.lastActionOpened = false;
     memory.dataChanged = false;
     if (memory.context && memory.context.updatedAt && (Date.now() - memory.context.updatedAt) > 10 * 60 * 1000) {
