@@ -355,8 +355,11 @@ async function sendMessage() {
     typing.remove();
     (results || []).forEach(r => addMessage('assistant', r));
     setMissionStatus('');
-    // refresh view if data changed
-    if (renderRef) renderRef();
+    // Ne jamais re-rendre la vue pour une simple question :
+    // uniquement si une donnee a ete modifiee en base.
+    if (renderRef && agent && agent.memory && agent.memory.dataChanged) {
+      try { renderRef(); } catch (_) {}
+    }
     // Ecran ouvert par clic reel : reduire le panneau pour laisser voir l'ecran.
     if (agent && agent.memory && agent.memory.lastActionOpened) {
       setTimeout(() => { try { togglePanel(false); } catch (_) {} }, 250);

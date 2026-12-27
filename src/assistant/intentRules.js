@@ -52,13 +52,19 @@ export const INTENT_RULES = [
   { tool: 'moyenne_classe', priority: 86, test: (c) => /moyenne/.test(c) },
   { tool: 'metriques_classe', priority: 85, test: (c) => /bilan|analyse|resultat|performance|difficulte|en echec|faible/i.test(c) },
   { tool: 'notes_manquantes', priority: 84, test: (c) => /pas de note|sans note|non note/i.test(c) },
-  { tool: 'compter_eleves', priority: 79, test: (c) => /inscrit|inscription/i.test(c) },
+  // Questions de comptage / liste : chaque entite va vers sa vraie table.
+  // Les eleves ne sont comptes que si la demande parle d eleves/garcons/filles/classe.
+  { tool: 'compter_donnees', priority: 79.5, test: (c) => /(ecole|ecoles)/.test(c) && /(combien|nombre|total|effectif|liste|quelles|quels|donne|affiche|montre)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) },
+  { tool: 'compter_donnees', priority: 79.4, test: (c) => /\bnotes?\b/.test(c) && /(combien|nombre|total|effectif)/.test(c) },
+  { tool: 'compter_donnees', priority: 79.3, test: (c) => /(classe|classes)/.test(c) && /(combien|nombre|total|effectif)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) && !/effectif de la classe/.test(c) },
+  { tool: 'compter_donnees', priority: 79.2, test: (c) => /(utilisateur|utilisateurs|compte|comptes|profil|profils|directeur|directeurs|titulaire|titulaires|agent|agents|personnel|enseignant|enseignants)/.test(c) && /(combien|nombre|total|effectif|liste|quels|quelles|qui sont|donne|affiche|montre|noms?)/.test(c) },
+  { tool: 'compter_eleves', priority: 79, test: (c) => /inscrit|inscription/i.test(c) && !/(ecole|ecoles|note|notes|utilisateur)/.test(c) },
   { tool: 'notes_manquantes', priority: 84, test: (c) => /manquante|manquant/.test(c) },
   { tool: 'partager_whatsapp', priority: 82, test: (c) => /whatsapp|wa\.me/.test(c) },
   { tool: 'exporter_document', priority: 80.5, test: (c) => /(excel|xlsx|csv|word|docx)/.test(c) && /(export|telecharg|imprim|sortir|generer|enregistr|donne|veux|sous)/.test(c) },
   { tool: 'exporter_pdf', priority: 80, test: (c) => /export|pdf|imprim/.test(c) },
-  { tool: 'compter_eleves', priority: 78, test: (c) => /combien|nombre|effectif|total/.test(c) },
-  { tool: 'compter_eleves', priority: 77, test: (c) => /^et les (filles|garcons)$/.test(c) },
+  { tool: 'compter_eleves', priority: 78, test: (c) => /(combien|nombre|total|effectif)/.test(c) && (/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) || /effectif de la classe/.test(c)) },
+  { tool: 'compter_eleves', priority: 77, test: (c) => /^et les (fille|filles|garcon|garcons)$/.test(c) },
   { tool: 'pointer_absence', priority: 70, test: (c) => /absent|absence|retard|pointer/.test(c) },
   { tool: 'supprimer_eleve', priority: 68, test: (c) => /supprim|efface|delete/.test(c) && !/matiere/.test(c) },
   { tool: 'modifier_eleve', priority: 68, test: (c) => /modifi|change|corrig|mets a jour|renomm/.test(c) && /eleve/.test(c) && !/matiere|note/.test(c) },
@@ -138,6 +144,15 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
       return { text: clause };
     case 'exporter_pdf':
       return {};
+    case 'compter_donnees': {
+      let entity = 'schools';
+      if (/\bnotes?\b/.test(c)) entity = 'notes';
+      else if (/(classe|classes)/.test(c)) entity = 'classes';
+      else if (/(utilisateur|utilisateurs|compte|comptes|profil|profils|directeur|directeurs|titulaire|titulaires|agent|agents|personnel|enseignant|enseignants)/.test(c)) entity = 'profiles';
+      else if (/(ecole|ecoles)/.test(c)) entity = 'schools';
+      const liste = /(liste|noms?|quels|quelles|qui sont|donne|affiche|montre)/.test(c);
+      return { entity, liste };
+    }
     case 'compter_eleves': {
       let filtre = '';
       if (/fille/.test(c)) filtre = 'filles';

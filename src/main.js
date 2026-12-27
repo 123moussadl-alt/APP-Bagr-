@@ -4,7 +4,7 @@
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL } from './supabaseClient.js';
 import { setupOnlineSync } from './db.js';
-import { mountAssistant, unmountAssistant, closeAssistantPanel } from './assistant/AssistantCebBagre.js';
+import { mountAssistant, unmountAssistant } from './assistant/AssistantCebBagre.js';
 import { isAssistantEnabled } from './assistant/assistantAccess.js';
 import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
@@ -467,7 +467,9 @@ function syncAssistant() {
     const publicView = !state.profile || ['login','register','landing','forgot','admin-login'].includes(state.view);
     const enabled = isAssistantEnabled({ profile: state.profile, school: state.schoolAssistant, isDemoMode });
     if (!publicView && enabled) {
-      if (state.assistantAgent) closeAssistantPanel();
+      // Ne pas replier le panneau a chaque rendu : il reste ouvert pendant
+      // les questions et les saisies. Il se reduit seulement apres une
+      // ouverture explicite de module (openOrClickUiElement).
       mountAssistant({ state, render, supabase });
     } else {
       unmountAssistant();

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 // Mock localStorage
 const store = {};
@@ -238,7 +239,7 @@ test('compter eleves', async () => {
   const supabase = new MockSupabase({ students, subjects });
   const agent = createAgentCore({ state, supabase, render: () => {} });
   const res = await agent.processMessage('combien d eleves');
-  assert.ok(res.some(m => /2 eleves/i.test(m) || /eleves/i.test(m)));
+  assert.ok(res.some(m => /2 eleves/i.test(m) || /élèves|eleves/i.test(m)));
 });
 
 test('contexte', async () => {
@@ -478,7 +479,7 @@ test('continue relance derniere operation', async () => {
   const agent = createAgentCore({ state, supabase, render: () => {} });
   await agent.processMessage('combien d eleves');
   const res = await agent.processMessage('continue');
-  assert.ok(res.some(m => /eleves/i.test(m)));
+  assert.ok(res.some(m => /élèves|eleves/i.test(m)));
 });
 
 test('derniere table consultee via executeStep', async () => {
@@ -1155,7 +1156,7 @@ test('5 fonctionnement sans IA externe', async () => {
   const agent = createAgentCore({ state, supabase, render: () => {} });
   agent.setAiConfig({});
   const res = await agent.processMessage('combien d eleves');
-  assert.ok(res.some(m => /eleves/i.test(m)));
+  assert.ok(res.some(m => /élèves|eleves/i.test(m)));
 });
 
 test('5 references - et les filles', async () => {
@@ -1677,7 +1678,7 @@ test('execution autonome sans cle API (aucun appel reseau)', async () => {
     const supabase = new MockSupabase({ students, subjects });
     const agent = createAgentCore({ state, supabase, render: () => {} });
     const res = await agent.processMessage('combien d eleves');
-    assert.ok(res.some(m => /eleves/i.test(m)));
+    assert.ok(res.some(m => /élèves|eleves/i.test(m)));
     assert.equal(fetchCalls, 0, 'aucun appel API externe');
     const r2 = await agent.processMessage('mets 8 en Francais a KABORE');
     assert.ok(r2.some(m => /enregistree/i.test(m)));
@@ -1790,4 +1791,123 @@ test('planification navigation par vocabulaire phonetique', () => {
   const steps2 = agent.planMessage('affiche la sinthese');
   assert.equal(steps2[0].tool, 'naviguer');
   assert.match(String(steps2[0].args.screen), /Synth/i);
+});
+
+// ---------------------------------------------------------------------------
+// Questions de comptage multi-tables : ecoles, notes, utilisateurs
+// ---------------------------------------------------------------------------
+test('nombre d ecoles en super_admin interroge schools globalement', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [
+    { id: 's1', name: 'Ecole Alpha' },
+    { id: 's2', name: 'Ecole Beta' },
+    { id: 's3', name: 'Ecole Gamma' }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const intent = agent.detectIntent("nombre d'écoles");
+  assert.equal(intent.tool, 'compter_donnees');
+  assert.equal(intent.args.entity, 'schools');
+  const res = await agent.processMessage("nombre d'écoles");
+  const msg = res.join(' ');
+  assert.match(msg, /Écoles\s*:\s*3/);
+  assert.doesNotMatch(msg, /\bboy\b|\bgirl\b|\bhand\b/i);
+  assert.equal(agent.memory.lastActionOpened, false, 'panneau reste ouvert');
+  assert.equal(renders, 0, 'aucun rendu destructeur pour une question');
+});
+
+test('combien de notes enregistrees en super_admin interroge notes globalement', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.notes = [
+    { id: 'n1', eleve_id: 'e1', matiere_id: 'ma', trimestre: 1, note: 8 },
+    { id: 'n2', eleve_id: 'e2', matiere_id: 'ma', trimestre: 1, note: 7 },
+    { id: 'n3', eleve_id: 'e1', matiere_id: 'fr', trimestre: 2, note: 9 },
+    { id: 'n4', eleve_id: 'e2', matiere_id: 'fr', trimestre: 2, note: 6 }
+  ];
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('combien de notes enregistrées');
+  assert.equal(intent.tool, 'compter_donnees');
+  assert.equal(intent.args.entity, 'notes');
+  const res = await agent.processMessage('combien de notes enregistrées');
+  const msg = res.join(' ');
+  assert.match(msg, /Notes enregistrées\s*:\s*4/);
+  assert.doesNotMatch(msg, /\bboy\b|\bgirl\b|\bhand\b/i);
+  assert.equal(agent.memory.lastActionOpened, false, 'panneau reste ouvert');
+});
+
+test('donne les noms des utilisateurs en super_admin depuis profiles', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.profiles = [
+    { id: 'p1', full_name: 'KABORE Aminata', role: 'titulaire', identifiant: 'kabore', password: 'secret-ne-doit-pas-sortir' },
+    { id: 'p2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', identifiant: 'oued' }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const res = await agent.processMessage('donne les noms des utilisateurs');
+  const msg = res.join(' ');
+  assert.match(msg, /Utilisateurs\s*:\s*2/);
+  assert.match(msg, /KABORE Aminata/);
+  assert.match(msg, /OUEDRAOGO Moussa/);
+  assert.doesNotMatch(msg, /secret-ne-doit-pas-sortir/);
+  assert.doesNotMatch(msg, /Gestion des comptes/i);
+  assert.equal(agent.memory.lastActionOpened, false, 'panneau reste ouvert');
+  assert.equal(renders, 0);
+});
+
+test('compter_eleves reste reserve aux demandes sur les eleves', () => {
+  const state = makeState();
+  const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  assert.equal(agent.detectIntent('combien d eleves').tool, 'compter_eleves');
+  assert.equal(agent.detectIntent('effectif de la classe').tool, 'compter_eleves');
+  assert.equal(agent.detectIntent("nombre d'écoles").tool, 'compter_donnees');
+  assert.equal(agent.detectIntent('combien de classes').tool, 'compter_donnees');
+  assert.equal(agent.detectIntent('combien de notes enregistrees').tool, 'compter_donnees');
+  assert.equal(agent.detectIntent('combien d utilisateurs').tool, 'compter_donnees');
+});
+
+test('libelles francais propres pour le comptage des eleves', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.students = [
+    { id: 'e1', full_name: 'KABORE Aminata', gender: 'F', status: 'Nouveau', class_id: 'c1', edi: true },
+    { id: 'e2', full_name: 'OUEDRAOGO Moussa', gender: 'M', status: 'Nouveau', class_id: 'c1', handicap: true }
+  ];
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('combien d eleves');
+  const msg = res.join(' ');
+  assert.match(msg, /Garçons|garçons/);
+  assert.match(msg, /Filles|filles/);
+  assert.match(msg, /élèves EDI/);
+  assert.match(msg, /élèves en situation de handicap/);
+  assert.match(msg, /[Éé]lèves EDI/);
+  assert.doesNotMatch(msg, /\bboy\b|\bgirl\b|\bhand\b/i);
+  assert.doesNotMatch(msg, /boys|girls|hand:/i);
+});
+
+// ---------------------------------------------------------------------------
+// Stabilite ecran / panneau et bascule admin (verifications de source)
+// ---------------------------------------------------------------------------
+test('le panneau reste ouvert sur une question et le rendu n est declenche que sur ecriture', () => {
+  const bagre = readFileSync(new URL('../src/assistant/AssistantCebBagre.js', import.meta.url), 'utf8');
+  assert.match(bagre, /agent\.memory\.dataChanged/);
+  assert.doesNotMatch(bagre, /if \(renderRef\) renderRef\(\);/);
+  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const syncBlock = main.slice(main.indexOf('function syncAssistant()'), main.indexOf('function showToast'));
+  assert.doesNotMatch(syncBlock, /closeAssistantPanel\(\)/);
+  const core = readFileSync(new URL('../src/assistant/AgentCore.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(core, /results\.some\(r => \/enregistre\|ajoute\|pointe\|supprime\|navigation\/i\.test\(r\)\)\) render\(\)/);
+  assert.match(core, /if \(render && memory\.dataChanged\) render\(\);/);
+});
+
+test('admin-principal.js bascule assistant_enabled immediatement', () => {
+  const src = readFileSync(new URL('../src/views/admin-principal.js', import.meta.url), 'utf8');
+  assert.match(src, /data-assistant-status/);
+  assert.match(src, /profileRow\.assistant_enabled = next/);
+  assert.match(src, /target\.assistant_enabled = next/);
+  assert.match(src, /Assistant activé.*Assistant masqué/);
+  assert.match(src, /derniere_activite,assistant_enabled/);
+  assert.match(src, /directeur_telephone,ceb,assistant_enabled/);
 });

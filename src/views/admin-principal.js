@@ -608,7 +608,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     if (profilesError) {
       try {
         // Repli sans signature_url : jamais de base64 dans une liste d'utilisateurs.
-        const retry = await supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name');
+        const retry = await supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite,assistant_enabled').order('full_name');
         if (!retry.error) { profilesData = retry.data || []; profilesError = null; }
       } catch (_) {}
     }
@@ -616,7 +616,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     let schoolsError = schoolsResult.error || null;
     if (schoolsError) {
       try {
-        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb').order('name');
+        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb,assistant_enabled').order('name');
         if (!retry.error) { schoolsData = retry.data || []; schoolsError = null; }
       } catch (_) {}
     }
@@ -777,6 +777,19 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         accountStatus.style.color = '#b91c1c';
         return;
       }
+      // Mise a jour immediate en memoire et dans le tableau, sans attendre le rechargement.
+      const profileRow = profiles.find(p => String(p.id) === String(profileId));
+      if (profileRow) profileRow.assistant_enabled = next;
+      row.dataset.assistantEnabled = next ? '1' : '0';
+      const assistantBadge = row.querySelector('[data-assistant-status]');
+      if (assistantBadge) {
+        assistantBadge.textContent = next ? '🤖 Assistant activé' : '🤖 Assistant masqué';
+        assistantBadge.style.color = next ? '#15803d' : '#64748b';
+      }
+      button.textContent = next ? "🤖 Masquer l'assistant" : "🤖 Activer l'assistant";
+      button.style.background = next ? '#ecfdf5' : '#f1f5f9';
+      button.style.color = next ? '#166534' : '#334155';
+      if (state.profile && String(state.profile.id) === String(profileId)) state.profile.assistant_enabled = next;
       invalidateTable('profiles');
       accountStatus.textContent = next
         ? `🤖 Assistant IA activé pour ${name}.`
@@ -1360,6 +1373,11 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         schoolsStatus.style.color = '#b91c1c';
         return;
       }
+      // Mise a jour immediate de l ecole en memoire et du bouton.
+      target.assistant_enabled = next;
+      assistantBtn.textContent = next ? '🤖 Assistant école activé' : '🤖 Assistant école masqué';
+      assistantBtn.style.background = next ? '#ecfdf5' : '';
+      assistantBtn.style.color = next ? '#166534' : '';
       invalidateTable('schools');
       schoolsStatus.textContent = next
         ? '🤖 Assistant IA activé pour toute l’école.'

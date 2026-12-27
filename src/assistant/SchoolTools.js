@@ -831,22 +831,72 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async ({ query }) => openOrClickUiElement(query, ctx)
     },
     {
+      name: 'compter_donnees',
+      description: 'Compter ou lister les ecoles, notes, classes ou utilisateurs (global pour super_admin et chef_ceb).',
+      params: { entity: 'string', liste: 'boolean?' },
+      run: async ({ entity, liste }) => {
+        const normRole = normalizeRole(role(ctx));
+        const globalScope = normRole === 'super_admin' || normRole === 'chef_ceb';
+        const target = String(entity || 'schools').toLowerCase();
+        if (target === 'profiles' && normRole !== 'super_admin') {
+          return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : seul le super administrateur peut consulter les comptes.' };
+        }
+        const configs = {
+          schools: { table: 'schools', label: 'Écoles', columns: 'id,name' },
+          notes: { table: 'notes', label: 'Notes enregistrées', columns: 'id,eleve_id,matiere_id,trimestre,classe_id,class_id,school_id,ecole_id' },
+          classes: { table: 'classes', label: 'Classes', columns: 'id,name,school_id,ecole_id' },
+          profiles: { table: 'profiles', label: 'Utilisateurs', columns: 'id,full_name,nom,prenom,role,identifiant,matricule,school_id,ecole_id,ecole_nom' }
+        };
+        const config = configs[target];
+        if (!config) return { ok:false, status:'failed', errorType:'validation', message:'Entite inconnue. Utilise : ecoles, notes, classes ou utilisateurs.' };
+        let rows = await queryTable(ctx, config.table, {}, { columns: config.columns });
+        if (!globalScope) {
+          const sid = schoolId(ctx);
+          const cid = classId(ctx);
+          if (target === 'schools') {
+            rows = rows.filter(row => !sid || String(row.id) === String(sid));
+          } else if (normRole === 'titulaire' && cid) {
+            rows = rows.filter(row => {
+              const rowClass = row.class_id != null ? row.class_id : row.classe_id;
+              return rowClass == null || String(rowClass) === String(cid);
+            });
+          } else {
+            rows = rows.filter(row => {
+              const rowSchool = row.school_id != null ? row.school_id : row.ecole_id;
+              return rowSchool == null || !sid || String(rowSchool) === String(sid);
+            });
+          }
+        }
+        const count = rows.length;
+        let msg = `${config.label} : ${count}.`;
+        const names = rows.map(row => row.name || row.full_name || [row.nom, row.prenom].filter(Boolean).join(' ') || row.identifiant || row.matricule || '').filter(Boolean);
+        const showNames = (target === 'profiles' && liste) || (target === 'schools' && liste);
+        if (showNames && names.length) {
+          msg += ' ' + names.slice(0, 50).join(', ') + (names.length > 50 ? ` ... (${names.length - 50} autres)` : '') + '.';
+        }
+        return { ok:true, message: msg };
+      }
+    },
+    {
       name: 'compter_eleves',
       description: 'Compter les eleves de la classe (total, garcons, filles, EDI, handicap).',
       params: { filtre: 'string?' },
       run: async ({ filtre }) => {
-        const students = await fetchStudents(ctx);
+        let students = await fetchStudents(ctx);
+        const normRole = normalizeRole(role(ctx));
+        if (!students.length && !classId(ctx) && (normRole === 'super_admin' || normRole === 'chef_ceb')) {
+          students = await queryTable(ctx, 'students', {});
+        }
         const active = students.filter(s => s.status !== 'A');
         const boys = active.filter(s => s.gender === 'M').length;
         const girls = active.filter(s => s.gender === 'F').length;
         const edi = active.filter(s => s.edi).length;
         const hand = active.filter(s => s.handicap).length;
         const total = active.length;
-        let msg = `Classe : ${total} eleves (${boys} garcons, ${girls} filles)`;
-        if (edi) msg += `, ${edi} EDI`;
-        if (hand) msg += `, ${hand} en situation de handicap`;
-        if (filtre) msg += ` (filtre: ${filtre})`;
-        return { ok:true, message: msg + '.', data: { total, boys, girls, edi, hand } };
+        let msg = `Élèves : ${total} (${boys} garçons, ${girls} filles)`;
+        if (edi) msg += `, ${edi} élèves EDI`;
+        if (hand) msg += `, ${hand} élèves en situation de handicap`;
+        return { ok:true, message: msg + '.', data: { total, garcons: boys, filles: girls, edi, handicap: hand } };
       }
     },
     {

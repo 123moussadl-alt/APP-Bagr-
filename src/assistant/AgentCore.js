@@ -8,7 +8,7 @@ import { isContextFollowup, resolveFollowupTerm, updateContextFromText } from '.
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TECHNICAL_KEYS = new Set(['id','uuid','created_at','updated_at','class_id','classe_id','ecole_id','school_id','eleve_id','student_id','matiere_id','subject_id','trimestre','term','classe','school']);
+const TECHNICAL_KEYS = new Set(['id','uuid','created_at','updated_at','class_id','classe_id','ecole_id','school_id','eleve_id','student_id','matiere_id','subject_id','trimestre','term','classe','school','total','garcons','filles','edi','handicap']);
 function isTechnicalValue(v) {
   return typeof v === 'string' && UUID_RE.test(v.trim());
 }
@@ -110,6 +110,7 @@ export function createAgentCore({ state, supabase, render }) {
     lastTable: __am.lastTable || null,
     lastOperation: __am.lastOperation || null,
     lastActionOpened: false,
+    dataChanged: false,
     lastSteps: null,
     lastView: __am.lastView || null,
     contextUpdatedAt: null,
@@ -271,6 +272,7 @@ export function createAgentCore({ state, supabase, render }) {
     }
     if (step.tool === 'lire_table' || step.tool === 'ecrire_table') memory.lastTable = step.args.table || memory.lastTable;
     memory.lastActionOpened = !!(res && res.opened);
+    if (res && res.ok && !res.opened && (res.status === 'verified' || res.status === 'success')) memory.dataChanged = true;
     persistMemory();
   }
 
@@ -463,6 +465,7 @@ export function createAgentCore({ state, supabase, render }) {
     const input = String(text || '').trim();
     if (!input) return [];
     memory.lastActionOpened = false;
+    memory.dataChanged = false;
     if (memory.context && memory.context.updatedAt && (Date.now() - memory.context.updatedAt) > 10 * 60 * 1000) {
       memory.context = { topic: null, classId: memory.lastClass, term: memory.lastTerm, subject: memory.lastSubject, filters: null, updatedAt: null };
     }
@@ -649,6 +652,7 @@ export function createAgentCore({ state, supabase, render }) {
         } else {
           res = { ok:false, message:'Confirmation non geree.' };
         }
+        if (res && res.ok && ['mutuelle_cotisation','mutuelle_operation','mutuelle_annuler_cotisation','examen_blanc_note'].includes(pc.type)) memory.dataChanged = true;
         if (res && res.requiresConfirmation && res.pending) pendingConfirmation = attachExpiry(res.pending);
         // task tracking
         if (currentTask && currentTask.status === 'waiting_confirmation') {
@@ -726,7 +730,7 @@ export function createAgentCore({ state, supabase, render }) {
         }
         const final = results.join(' ');
         memory.messages.push({ role:'assistant', text: final, at: Date.now() });
-        if (render && results.some(r => /enregistre|ajoute|pointe|supprime|navigation/i.test(r))) render();
+        if (render && memory.dataChanged) render();
         return results;
       }
       const msg = 'Aucune operation precedente a continuer. Precise ta demande.';
@@ -800,7 +804,7 @@ export function createAgentCore({ state, supabase, render }) {
       }
       const final = results.join(' ');
       memory.messages.push({ role:'assistant', text: final, at: Date.now() });
-      if (render && results.some(r => /enregistre|ajoute|pointe|supprime|navigation/i.test(r))) render();
+      if (render && memory.dataChanged) render();
       return results;
     }
 
@@ -857,7 +861,7 @@ export function createAgentCore({ state, supabase, render }) {
     const final = results.join(' ');
     memory.contextUpdatedAt = Date.now();
     memory.messages.push({ role:'assistant', text: final, at: Date.now() });
-    if (render && results.some(r => /enregistre|ajoute|pointe|supprime|navigation/i.test(r))) render();
+    if (render && memory.dataChanged) render();
     return results;
   }
 
