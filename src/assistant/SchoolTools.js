@@ -4,6 +4,29 @@
 
 import { normalizeText } from './text.js';
 import { missingFeatureMessage } from './referential.js';
+import { findScreen, getScreensForRole } from './vocabulaireCeb.js';
+import { bestPhoneticMatch, matchScore } from './phonetic.js';
+// Decisions de conseil locales (meme cle que src/utils/fin-annee.js),
+// sans importer les modules d export lourds (PDF/XLSX) dans l'agent.
+function councilStorageKeyLocal(classIdValue, yearValue) {
+  return `educ_ceb_conseil_${classIdValue || 'classe'}_${yearValue || 'annee'}`;
+}
+function readCouncilDecisions(classIdValue, yearValue) {
+  try {
+    const raw = localStorage.getItem(councilStorageKeyLocal(classIdValue, yearValue));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed.decisions === 'object' && parsed.decisions ? parsed.decisions : {};
+  } catch (_) { return {}; }
+}
+function writeCouncilDecisions(classIdValue, yearValue, decisions) {
+  try {
+    localStorage.setItem(councilStorageKeyLocal(classIdValue, yearValue), JSON.stringify({
+      decisions: decisions || {},
+      saved_at: new Date().toISOString()
+    }));
+    return true;
+  } catch (_) { return false; }
+}
 import { sortStudents } from '../utils/students.js';
 import { loadClassNotes } from '../utils/notes.js';
 import { normalizeTerm, normalizeNotes, pickValue } from '../utils/format.js';
@@ -210,18 +233,17 @@ export function scanCurrentInterface() {
   return result;
 }
 
-const MODULE_VIEW_MAP = [
-  [/fiche|synthese|registre|appel|cahier|bulletin|proposition|examen|notes|eleve|matiere|bilan/i, 'titulaire'],
-  [/synoptique|mutuelle|fin annee|chef ceb|bureau/i, 'chef-ceb'],
-  [/agent|personnel/i, 'chef-personnel'],
-  [/statistique/i, 'statisticien'],
-  [/effectif|directeur/i, 'directeur'],
-  [/encadreur|ecole encadree/i, 'encadreur']
-];
+function roleOf(ctx) {
+  return (ctx && ctx.state && ctx.state.profile && ctx.state.profile.role) || '';
+}
 
-function findViewForQuery(query) {
-  const q = String(query || '');
-  for (const [re, view] of MODULE_VIEW_MAP) if (re.test(q)) return view;
+/** Retrouve la vue cible d'un ecran via le vocabulaire (+ phonetique). */
+function findViewForQuery(query, ctx) {
+  const role = roleOf(ctx);
+  const match = findScreen(query, role);
+  if (match.screen && match.screen.view) {
+    if (!role || canAccessView(role, match.screen.view)) return match.screen.view;
+  }
   return null;
 }
 
@@ -236,60 +258,88 @@ function canonicalQuery(query) {
   return query;
 }
 
+/** Meilleur element DOM : exact, inclusion, phonetique francaise, Levenshtein. */
 function pickBestElement(query, items) {
-  const q = normalizeText(canonicalQuery(query));
-  if (!q) return { best: null, bestScore: -1 };
+  const q = String(query || '');
+  if (!normalizeText(q)) return { best: null, bestScore: -1 };
   let best = null; let bestScore = -1;
-  for (const item of items) {
-    const t = normalizeText(item.text);
-    if (!t) continue;
-    let score = 0;
-    if (t === q) score = 100;
-    else if (t.includes(q) || q.includes(t)) score = 80 - Math.abs(t.length - q.length);
-    else {
-      const qtoks = q.split(/\s+/).filter(Boolean);
-      const ttoks = t.split(/\s+/).filter(Boolean);
-      qtoks.forEach(qt => { if (qtoks.length && ttoks.some(tt => tt.includes(qt) || qt.includes(tt))) score += 10; });
-    }
+  for (const item of items || []) {
+    const t = String(item.text || '');
+    if (!normalizeText(t)) continue;
+    let score = matchScore(canonicalQuery(q), t);
+    const qn = normalizeText(canonicalQuery(q));
+    const tn = normalizeText(t.replace(/^[^\p{L}\p{N}]+/u, ''));
+    if (tn === qn) score = 100;
     if (score > bestScore) { bestScore = score; best = item; }
   }
   return { best, bestScore };
 }
 
+function screenLabel(text) {
+  return String(text || '').replace(/^[^\p{L}\p{N}]+/u, '').trim() || 'ecran';
+}
+
 export async function openOrClickUiElement(query, ctx) {
+  const role = roleOf(ctx);
   const resolvedQuery = canonicalQuery(query);
-  let { best, bestScore } = pickBestElement(resolvedQuery, scanCurrentInterface());
+  const vocab = findScreen(resolvedQuery, role);
+  const vocabScreen = vocab.screen;
+  const targetQuery = vocabScreen && vocab.score >= 45 ? vocabScreen.label : resolvedQuery;
+
+  let { best, bestScore } = pickBestElement(targetQuery, scanCurrentInterface());
+  if (targetQuery !== resolvedQuery) {
+    // Requete brute parfois plus proche du libelle reel (ex. « Statistiques »).
+    const raw = pickBestElement(resolvedQuery, scanCurrentInterface());
+    if (raw.best && raw.bestScore > bestScore) { best = raw.best; bestScore = raw.bestScore; }
+  }
+
   // Si l'element n'est pas dans la vue active, basculer vers la vue attendue et rescanner.
-  if ((!best || bestScore < 5) && ctx && ctx.state && ctx.render) {
-    const targetView = findViewForQuery(resolvedQuery);
-    if (targetView && ctx.state.view !== targetView) {
+  if ((!best || bestScore < 35) && vocabScreen && ctx && ctx.state && ctx.render) {
+    const targetView = vocabScreen.view;
+    if (targetView && ctx.state.view !== targetView && (!role || canAccessView(role, targetView))) {
       try {
         ctx.state.view = targetView;
         ctx.render();
-        const retry = pickBestElement(resolvedQuery, scanCurrentInterface());
-        if (retry.best && retry.bestScore >= 5) { best = retry.best; bestScore = retry.bestScore; }
+        const retry = pickBestElement(targetQuery, scanCurrentInterface());
+        if (retry.best && retry.bestScore >= 35) { best = retry.best; bestScore = retry.bestScore; }
       } catch (_) {}
     }
   }
-  if (!best || bestScore < 5) {
+
+  // Repli : aucun element DOM (vue non montee) mais ecran connu du vocabulaire.
+  if ((!best || bestScore < 35) && vocabScreen && ctx && ctx.state) {
+    const targetView = vocabScreen.view;
+    if (targetView && (!role || canAccessView(role, targetView))) {
+      if (ctx.state.view !== targetView) {
+        ctx.state.view = targetView;
+        try { if (ctx.render) ctx.render(); } catch (_) {}
+      }
+      return { ok:true, opened:true, view: targetView, screen: vocabScreen.screen, message:`J'ai ouvert le module ${screenLabel(vocabScreen.label)}.` };
+    }
     return { ok:false, message:'Ecran introuvable dans l interface active.' };
   }
+
+  if (!best || bestScore < 35) {
+    return { ok:false, message:'Ecran introuvable dans l interface active.' };
+  }
+
   // dangerous action detection
   const danger = /supprim|clotur|fermer definit|delete|effacer/i.test(normalizeText(best.text));
   if (danger) {
     return { ok:false, requiresConfirmation:true, pending: { type:'click_element', element: best.element, text: best.text }, message:`Confirmer le clic sur "${best.text}" ? Reponds oui pour confirmer.` };
   }
-  // switch view if element carries data-view
+
+  // changement de vue uniquement si le role y a droit (protection anti-page vide)
   try {
     const view = best.element?.dataset?.view;
-    if (view && ctx && ctx.state && ctx.state.view !== view) {
+    if (view && ctx && ctx.state && ctx.state.view !== view && (!role || canAccessView(role, view))) {
       ctx.state.view = view;
     }
   } catch (_) {}
   try { best.element.click(); } catch (_) {}
   try { if (ctx && ctx.render) ctx.render(); } catch (_) {}
-  const label = String(best.text || '').replace(/^[^\p{L}\p{N}]+/u, '').trim() || 'ecran';
-  return { ok:true, message:`J'ai ouvert le module ${label}.`, opened: true };
+  const label = screenLabel(best.text);
+  return { ok:true, opened: true, message:`J'ai ouvert le module ${label}.` };
 }
 
 function normalizeNoteItems(args) {
@@ -746,9 +796,11 @@ export function createSchoolTools({ state, supabase, render }) {
   const tools = [
     {
       name: 'naviguer',
-      description: 'Changer de vue/onglet de l application.',
-      params: { view: 'string' },
-      run: async ({ view }) => {
+      description: 'Changer de vue/onglet ou ouvrir un ecran par son nom (clic reel).',
+      params: { view: 'string?', screen: 'string?' },
+      run: async ({ view, screen }) => {
+        // Ouverture reelle : vocabulaire + phonetique + clic DOM.
+        if (screen) return openOrClickUiElement(screen, ctx);
         const allowed = ['titulaire','directeur','encadreur','chef-ceb','chef-personnel','statisticien','responsable-examens','admin-principal','dashboard','agent-bureau-ceb'];
         const v = String(view || '').toLowerCase();
         const map = { 'registre':'titulaire', 'cahier':'titulaire', 'notes':'titulaire', 'bulletins':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examens':'titulaire', 'effectifs':'directeur', 'agents':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal', 'statistiques':'statisticien', 'fiche synthese':'titulaire', 'synthese':'titulaire', 'proposition':'titulaire' };
@@ -760,7 +812,7 @@ export function createSchoolTools({ state, supabase, render }) {
         }
         state.view = target;
         if (render) render();
-        return { ok:true, message:`Navigation vers ${target}.` };
+        return { ok:true, opened:true, view: target, message:`J'ai ouvert le module ${target}.` };
       }
     },
     {
@@ -1287,6 +1339,89 @@ export function createSchoolTools({ state, supabase, render }) {
         if (typeof window !== 'undefined') { try { window.print(); } catch (_) {} }
         if (typeof window !== 'undefined') { try { window.open('https://wa.me/?text=' + encodeURIComponent('Document CEB Bagre'), '_blank'); } catch (_) {} }
         return { ok:true, message:'Export PDF et partage WhatsApp lances.' };
+      }
+    },
+    {
+      name: 'modifier_eleve',
+      description: 'Modifier un eleve (nom, prenom, genre, statut, EDI, handicap) avec confirmation.',
+      params: { eleve: 'string', nom: 'string?', prenom: 'string?', genre: 'string?', status: 'string?', edi: 'boolean?', handicap: 'boolean?' },
+      run: async (args) => {
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const students = await fetchStudents(ctx);
+        const resolution = findStudentResolution(students, args.eleve || args.query || args.nom || '');
+        if (resolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: resolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${resolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = resolution.student;
+        if (!s) return { ok:false, message:'Eleve introuvable.' };
+        const values = {};
+        if (args.nom || args.prenom) {
+          const nom = args.nom || s.nom || '';
+          const prenom = args.prenom || s.prenom || '';
+          values.nom = nom; values.prenom = prenom; values.full_name = `${nom} ${prenom}`.trim();
+        }
+        if (args.genre) values.gender = String(args.genre).toUpperCase().startsWith('F') ? 'F' : 'M';
+        if (args.status) { values.status = args.status; values.statut = args.status; }
+        if (args.edi !== undefined) values.edi = !!args.edi;
+        if (args.handicap !== undefined) values.handicap = !!args.handicap;
+        if (!Object.keys(values).length) return { ok:false, status:'failed', errorType:'validation', message:'Aucune modification precisee.' };
+        const pending = {
+          type:'generic_write', table:'students', operation:'update',
+          target: s, targets: [{ id: s.id }], targetIds: [s.id],
+          snapshot: [{ ...s }], before: { ...s }, values,
+          preparedRole: (ctx.state.profile || {}).role || '',
+          preparedSchoolId: schoolId(ctx), preparedClassId: classId(ctx), preparedYear: schoolYear(ctx),
+          expiresAt: Date.now() + 5*60*1000
+        };
+        return { ok:false, requiresConfirmation:true, pending, message:`Confirmer la modification de ${s.full_name || (s.nom+' '+s.prenom)} ? Reponds oui pour confirmer.` };
+      }
+    },
+    {
+      name: 'decision_fin_annee',
+      description: 'Enregistrer la decision de conseil de fin d annee pour un eleve (passe, redouble, abandon, transfere, decede, admis) avec confirmation.',
+      params: { eleve: 'string', decision: 'string' },
+      run: async ({ eleve, decision }) => {
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const VALID = ['passe','redouble','abandon','transfere','decede','admis'];
+        const dec = normalizeText(decision).replace(/e$/, '');
+        const normalized = VALID.includes(dec) ? dec : (dec.startsWith('redoubl') ? 'redouble' : (dec.startsWith('transf') ? 'transfere' : (dec.startsWith('deced') || dec.startsWith('deces') ? 'decede' : (dec.startsWith('abandon') ? 'abandon' : (dec.startsWith('admis') ? 'admis' : (dec.startsWith('pass') ? 'passe' : ''))))));
+        if (!normalized) return { ok:false, status:'failed', errorType:'validation', message:'Decision invalide. Utilise : passe, redouble, abandon, transfere, decede ou admis.' };
+        const students = await fetchStudents(ctx);
+        const resolution = findStudentResolution(students, eleve || '');
+        if (resolution.ambiguous) {
+          return { ok:false, requiresClarification:true, candidates: resolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${resolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
+        }
+        const s = resolution.student;
+        if (!s) return { ok:false, message:'Eleve introuvable.' };
+        const cid = classId(ctx);
+        const pending = { type:'decision_fin_annee', classId: cid, schoolYear: schoolYear(ctx), studentId: s.id, decision: normalized, studentName: s.full_name || (s.nom+' '+s.prenom) };
+        return { ok:false, requiresConfirmation:true, pending, message:`Confirmer la decision "${normalized}" pour ${pending.studentName} ? Reponds oui pour confirmer.` };
+      }
+    },
+    {
+      name: 'exporter_document',
+      description: 'Exporter l ecran courant en PDF, Excel/CSV ou Word (clic reel sur le bouton d export).',
+      params: { format: 'string?' },
+      run: async ({ format }) => {
+        const f = normalizeText(format || 'pdf');
+        if (f === 'whatsapp') {
+          if (typeof window !== 'undefined') {
+            try { window.open('https://wa.me/?text=' + encodeURIComponent('Document CEB Bagre'), '_blank'); } catch (_) {}
+          }
+          return { ok:true, message:'Partage WhatsApp pret.' };
+        }
+        if (f === 'pdf' || f === 'imprimer' || f === 'print') {
+          if (typeof window !== 'undefined') { try { window.print(); } catch (_) {} }
+          return { ok:true, message:'Export PDF lance.' };
+        }
+        const wanted = f === 'word' || f === 'doc' || f === 'docx' ? 'word' : 'excel';
+        const items = scanCurrentInterface();
+        const { best } = bestPhoneticMatch(wanted === 'word' ? 'Word' : 'Excel', items, { getText: (i) => i.text || '', threshold: 35 });
+        if (best && best.element && typeof best.element.click === 'function') {
+          try { best.element.click(); } catch (_) {}
+          return { ok:true, message:`Export ${wanted === 'word' ? 'Word' : 'Excel'} lance.` };
+        }
+        return { ok:false, status:'failed', errorType:'validation', message:`Bouton d export ${wanted === 'word' ? 'Word' : 'Excel'} introuvable sur cet ecran.` };
       }
     },
     {
@@ -2234,5 +2369,21 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, message:`${pc.text} ouvert.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement };
+  async function confirmDecisionFinAnnee(pc) {
+    if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+    const cid = pc.classId || classId(ctx);
+    if (!cid) return { ok:false, status:'failed', errorType:'validation', message:'Classe non determinee.' };
+    const year = pc.schoolYear || schoolYear(ctx);
+    const decisions = readCouncilDecisions(cid, year);
+    decisions[pc.studentId] = pc.decision;
+    const saved = writeCouncilDecisions(cid, year, decisions);
+    if (!saved) return { ok:false, status:'uncertain', errorType:'verification', message:'Ecriture incertaine : decision non enregistree.' };
+    const check = readCouncilDecisions(cid, year);
+    if (check[pc.studentId] !== pc.decision) return { ok:false, status:'uncertain', errorType:'verification', message:'Ecriture incertaine : decision non verifiee.' };
+    await recordAudit(ctx, { table:'fin_annee_decisions', operation:'update', targetIds:[pc.studentId], before:null, after:{ eleve: pc.studentName, decision: pc.decision }, status:'verified' });
+    if (render) render();
+    return { ok:true, status:'verified', message:`Decision ${pc.decision} enregistree pour ${pc.studentName}.` };
+  }
+
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement };
 }

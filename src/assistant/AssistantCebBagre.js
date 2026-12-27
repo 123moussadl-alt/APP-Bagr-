@@ -357,6 +357,10 @@ async function sendMessage() {
     setMissionStatus('');
     // refresh view if data changed
     if (renderRef) renderRef();
+    // Ecran ouvert par clic reel : reduire le panneau pour laisser voir l'ecran.
+    if (agent && agent.memory && agent.memory.lastActionOpened) {
+      setTimeout(() => { try { togglePanel(false); } catch (_) {} }, 250);
+    }
   } catch (e) {
     typing.remove();
     setMissionStatus('');

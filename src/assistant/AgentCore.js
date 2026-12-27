@@ -53,7 +53,7 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
   const __aliases = {
     scan_interface: 'scanner_interface', scan_ui: 'scanner_interface', inspecter_interface: 'scanner_interface', scanCurrentInterface: 'scanner_interface',
@@ -109,6 +109,7 @@ export function createAgentCore({ state, supabase, render }) {
     lastClass: __am.lastClass || (state && state.profile ? (state.profile.class_id || state.profile.classe_id || null) : null),
     lastTable: __am.lastTable || null,
     lastOperation: __am.lastOperation || null,
+    lastActionOpened: false,
     lastSteps: null,
     lastView: __am.lastView || null,
     contextUpdatedAt: null,
@@ -191,7 +192,11 @@ export function createAgentCore({ state, supabase, render }) {
   }
 
   function detectIntent(clause) {
-    return detectIntentWithRules(clause, memory, { scanCurrentInterface, parseMultiNotes });
+    return detectIntentWithRules(clause, memory, {
+      scanCurrentInterface,
+      parseMultiNotes,
+      role: (state && state.profile && state.profile.role) || ''
+    });
   }
 
   function planMessage(text) {
@@ -265,6 +270,7 @@ export function createAgentCore({ state, supabase, render }) {
       if (am.lastStudent) memory.lastStudent = am.lastStudent;
     }
     if (step.tool === 'lire_table' || step.tool === 'ecrire_table') memory.lastTable = step.args.table || memory.lastTable;
+    memory.lastActionOpened = !!(res && res.opened);
     persistMemory();
   }
 
@@ -437,7 +443,7 @@ export function createAgentCore({ state, supabase, render }) {
     const cid = state && state.profile ? (state.profile.class_id || state.profile.classe_id || null) : null;
     if (cid) memory.lastClass = cid;
     // role/lock check for writes
-    const writeTools = new Set(['ajouter_eleve','saisir_note','saisir_notes_multiples','pointer_absence','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere','ecrire_table','preparer_ecriture']);
+    const writeTools = new Set(['ajouter_eleve','modifier_eleve','saisir_note','saisir_notes_multiples','pointer_absence','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere','decision_fin_annee','ecrire_table','preparer_ecriture']);
     if (writeTools.has(step.tool)) {
       const __role = (state.profile || {}).role || '';
       if (!WRITE_ROLES.has(__role)) {
@@ -456,6 +462,7 @@ export function createAgentCore({ state, supabase, render }) {
   async function processMessage(text) {
     const input = String(text || '').trim();
     if (!input) return [];
+    memory.lastActionOpened = false;
     if (memory.context && memory.context.updatedAt && (Date.now() - memory.context.updatedAt) > 10 * 60 * 1000) {
       memory.context = { topic: null, classId: memory.lastClass, term: memory.lastTerm, subject: memory.lastSubject, filters: null, updatedAt: null };
     }
@@ -553,6 +560,8 @@ export function createAgentCore({ state, supabase, render }) {
           if (res && res.ok) { memory.lastTerm = pc.term; persistMemory(); }
         } else if (pc.type === 'click_element') {
           res = await confirmClickElement(pc);
+        } else if (pc.type === 'decision_fin_annee') {
+          res = await confirmDecisionFinAnnee(pc);
         } else if (pc.type === 'generic_write') {
           res = await confirmGenericWrite(pc, ctx);
         } else if (pc.type === 'universal_write') {

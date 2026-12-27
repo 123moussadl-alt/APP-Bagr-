@@ -11,6 +11,10 @@ global.localStorage = {
 
 import { createAgentCore } from '../src/assistant/AgentCore.js';
 import { WRITE_ROLES, canWrite } from '../src/utils/permissions.js';
+import { vocabularyStats, INTERFACES, SCREENS, CONCEPTS, ACTION_VERBS, findScreen, hasScreenKeyword, getProfileVocabulary } from '../src/assistant/vocabulaireCeb.js';
+import { frenchPhonetic, phoneticKey, matchScore, phoneticSimilarity, bestPhoneticMatch } from '../src/assistant/phonetic.js';
+import { resolveSafeView } from '../src/utils/viewGuard.js';
+import { isAssistantEnabled } from '../src/assistant/assistantAccess.js';
 
 function makeState(profile = {}) {
   return {
@@ -1559,4 +1563,231 @@ test('direct - pointer une absence par numero d ordre et rafraichir', async () =
   assert.equal(supabase.data.presences.length, 1);
   assert.equal(supabase.data.presences[0].statut, 'absent');
   assert.ok(renders >= 1, 'la vue doit etre rafraichie');
+});
+
+// ---------------------------------------------------------------------------
+// Vocabulaire exhaustif des 8+ interfaces (CARTOGRAPHIE_INTERFACES_CEB_BAGRE.md)
+// ---------------------------------------------------------------------------
+test('vocabulaire exhaustif des interfaces (cartographie CEB Bagre)', () => {
+  const stats = vocabularyStats();
+  const expected = {
+    titulaire: { navigation: 16, actionsMin: 70 },
+    directeur: { navigation: 17, actionsMin: 40 },
+    encadreur: { navigation: 11, actionsMin: 15 },
+    chef_ceb: { navigation: 11, actionsMin: 15 },
+    chef_personnel: { navigation: 3, actionsMin: 6 },
+    statisticien: { navigation: 2, actionsMin: 5 },
+    responsable_examens: { navigation: 2, actionsMin: 7 },
+    super_admin: { navigation: 7, actionsMin: 20 },
+    agent_bureau_ceb: { navigation: 1, actionsMin: 0 }
+  };
+  for (const [role, exp] of Object.entries(expected)) {
+    assert.ok(INTERFACES[role], `profil ${role} present`);
+    assert.ok(stats.perProfile[role].navigation >= exp.navigation, `${role} navigation`);
+    assert.ok(stats.perProfile[role].actions >= exp.actionsMin, `${role} actions`);
+  }
+  // Libelles exacts issus de la cartographie
+  const labels = SCREENS.map(s => s.label);
+  ['🏠 Ma classe', "📅 Registre d'appel", '📋 Fiche Synthèse', "🎓 Proposition fin d'année", '🤝 Mutuelle CEB', '📊 Synoptique de la classe', '👥 Présence des agents', '🏃 Épreuve de Sport (EPS) — CM1 / CM2', "🪪 Cartes d'Identité Scolaires (CM2)", '🤝 Bureau de la Mutuelle CEB', '📊 ESH / EDF'].forEach(l => {
+    assert.ok(labels.some(s => s.includes(l)), `ecran ${l}`);
+  });
+  // Actions cles par profil
+  const hasAction = (role, action) => INTERFACES[role].actions.includes(action);
+  assert.ok(hasAction('titulaire', 'synth-pdf'));
+  assert.ok(hasAction('titulaire', 'save-pai'));
+  assert.ok(hasAction('titulaire', 'visa-jour-directeur'));
+  assert.ok(hasAction('directeur', 'dir-exam-create'));
+  assert.ok(hasAction('directeur', 'visa-directeur'));
+  assert.ok(hasAction('encadreur', 'visa-encadreur'));
+  assert.ok(hasAction('chef_ceb', 'mutuelle-bureau-validate'));
+  assert.ok(hasAction('chef_personnel', 'agent-report-excel'));
+  assert.ok(hasAction('statisticien', 'toggle-nominative'));
+  assert.ok(hasAction('responsable_examens', 're-export-word'));
+  assert.ok(hasAction('super_admin', 'toggle-access'));
+  assert.ok(hasAction('super_admin', 'toggle-assistant'));
+  assert.ok(hasAction('super_admin', 'closureConfirmBtn'));
+  // Concepts metier et sigles
+  const conceptTerms = CONCEPTS.map(c => c.term).join(' | ');
+  ['EDI','ESH','EDF','CEP','PV','T1','T2','T3','matin','soir','journee','admis','passe','redouble','abandon','PAI','cotisation','don','depense','mariage','bapteme','deces','maladie','vitesse','saut','fiche A','fiche B','visa','cachet','annee verrouillee','cloture','report'].forEach(t => {
+    assert.ok(conceptTerms.includes(t), `concept ${t}`);
+  });
+  // Verbes d'action
+  const verbKeys = Object.keys(ACTION_VERBS);
+  ['ouvrir','ajouter','noter','pointer','modifier','supprimer','calculer','exporter','partager','valider'].forEach(v => {
+    assert.ok(verbKeys.includes(v), `verbe ${v}`);
+  });
+  const vocab = getProfileVocabulary('chef_ceb');
+  assert.ok(vocab.screens.some(s => /Bureau de la Mutuelle/.test(s.label)));
+});
+
+// ---------------------------------------------------------------------------
+// Moteur phonetique francais autonome
+// ---------------------------------------------------------------------------
+test('moteur phonetique francais autonome (sans cle API)', () => {
+  assert.equal(frenchPhonetic('synthese'), frenchPhonetic('sinthese'));
+  assert.equal(frenchPhonetic('pharmacie'), frenchPhonetic('farmacie'));
+  assert.equal(phoneticKey('fiche synthese'), phoneticKey('fiche sinthese'));
+  assert.ok(phoneticSimilarity('mutuelle', 'muttuelle') >= 0.8);
+  assert.ok(matchScore('fiche sinthese', '📋 Fiche Synthèse') >= 45);
+  assert.ok(matchScore('muttuelle', '🤝 Mutuelle CEB') >= 35);
+  const scr = findScreen('sinthese', 'titulaire');
+  assert.ok(scr.screen && /Synth/i.test(scr.screen.label));
+  const mut = findScreen('la mutuelle', 'titulaire');
+  assert.ok(mut.screen && /Mutuelle/.test(mut.screen.label));
+  assert.equal(hasScreenKeyword('affiche les absents'), false);
+  const best = bestPhoneticMatch('bulletins', ['📄 Bulletins trimestriels', '📋 Fiche Synthèse']);
+  assert.ok(best.best && /Bulletins/.test(best.best));
+});
+
+// ---------------------------------------------------------------------------
+// Protection de l'ecran (state.view)
+// ---------------------------------------------------------------------------
+test('protection state.view contre les vues absentes de viewModules', () => {
+  const views = { titulaire: () => {}, directeur: () => {}, dashboard: () => {}, login: () => {} };
+  assert.equal(resolveSafeView('vue-inconnue', 'titulaire', views), 'titulaire');
+  assert.equal(resolveSafeView('', 'directeur', views), 'directeur');
+  assert.equal(resolveSafeView('vue-inconnue', 'inconnue', views), 'dashboard');
+  assert.equal(resolveSafeView('directeur', 'titulaire', views), 'directeur');
+  assert.equal(resolveSafeView('titulaire', 'dashboard', views), 'titulaire');
+});
+
+// ---------------------------------------------------------------------------
+// Activation / masquage par abonnement (assistant_enabled)
+// ---------------------------------------------------------------------------
+test('masquage et activation de l assistant par compte ou ecole', () => {
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' } }), false);
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire', assistant_enabled: true } }), true);
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, school: { assistant_enabled: true } }), true);
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, school: { assistant_enabled: false } }), false);
+  assert.equal(isAssistantEnabled({ profile: { role: 'super_admin' } }), true);
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, isDemoMode: true }), true);
+  assert.equal(isAssistantEnabled({}), false);
+});
+
+// ---------------------------------------------------------------------------
+// Execution autonome sans cle API externe
+// ---------------------------------------------------------------------------
+test('execution autonome sans cle API (aucun appel reseau)', async () => {
+  delete store['ceb_assistant_ai'];
+  let fetchCalls = 0;
+  const originalFetch = global.fetch;
+  global.fetch = async () => { fetchCalls += 1; return { ok: false }; };
+  try {
+    const state = makeState();
+    const supabase = new MockSupabase({ students, subjects });
+    const agent = createAgentCore({ state, supabase, render: () => {} });
+    const res = await agent.processMessage('combien d eleves');
+    assert.ok(res.some(m => /eleves/i.test(m)));
+    assert.equal(fetchCalls, 0, 'aucun appel API externe');
+    const r2 = await agent.processMessage('mets 8 en Francais a KABORE');
+    assert.ok(r2.some(m => /enregistree/i.test(m)));
+    assert.equal(fetchCalls, 0, 'aucun appel API externe');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Ouverture reelle des ecrans de toutes les interfaces
+// ---------------------------------------------------------------------------
+test('ouverture reelle des ecrans (mutuelle, synoptique, agents, bureau) et panneau reduit', async () => {
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) };
+  try {
+    // Titulaire -> Mutuelle (clic reel)
+    let els = [{ textContent: '🤝 Mutuelle CEB', dataset: { view: 'mutuelle' }, tagName: 'BUTTON', click() { this.clicked = true; } }];
+    global.document = { getElementById: () => null, querySelectorAll: () => els };
+    let state = makeState();
+    let agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+    let res = await agent.processMessage('ouvre la mutuelle');
+    assert.ok(els[0].clicked, 'le bouton Mutuelle CEB doit etre clique');
+    assert.ok(res.some(m => /J'ai ouvert le module Mutuelle CEB/i.test(m)));
+    assert.equal(res.some(m => /cotisation|solde|FCFA/i.test(m)), false, 'aucun dump de donnees dans le chat');
+    assert.equal(agent.memory.lastActionOpened, true, 'signal de reduction du panneau');
+
+    // Directeur -> Presence des agents (clic reel)
+    els = [{ textContent: '👥 Présence des agents', dataset: { view: 'agents' }, tagName: 'BUTTON', click() { this.clicked = true; } }];
+    global.document = { getElementById: () => null, querySelectorAll: () => els };
+    state = makeState({ role: 'directeur', class_id: null });
+    agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+    res = await agent.processMessage('affiche la presence des agents');
+    assert.ok(els[0].clicked, 'le bouton Presence des agents doit etre clique');
+
+    // Chef CEB -> Bureau de la mutuelle sans DOM (repli vue, jamais de page vide)
+    delete global.document;
+    state = makeState({ role: 'chef_ceb', class_id: null });
+    agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+    res = await agent.processMessage('ouvre le bureau de la mutuelle');
+    assert.ok(res.some(m => /J'ai ouvert le module Bureau de la Mutuelle CEB/i.test(m)));
+    assert.equal(state.view, 'chef-ceb');
+    assert.equal(agent.memory.lastActionOpened, true);
+
+    // Titulaire -> Synoptique de la classe sans DOM
+    state = makeState();
+    agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+    res = await agent.processMessage('affiche le synoptique de la classe');
+    assert.ok(res.some(m => /J'ai ouvert le module Synoptique de la classe/i.test(m)));
+    assert.equal(agent.memory.lastActionOpened, true);
+  } finally {
+    delete global.window;
+    delete global.document;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Exports et operations metier avec validation
+// ---------------------------------------------------------------------------
+test('export Excel par clic reel sur le bouton de l interface', async () => {
+  const fakeEls = [{ textContent: '📥 Exporter en Excel', dataset: {}, tagName: 'BUTTON', click() { this.clicked = true; } }];
+  global.document = { getElementById: () => null, querySelectorAll: () => fakeEls };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), open() {} };
+  try {
+    const state = makeState();
+    const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+    const res = await agent.processMessage('exporte en Excel');
+    assert.ok(res.some(m => /Export Excel lance/i.test(m)));
+    assert.ok(fakeEls[0].clicked, 'le bouton Excel doit etre clique');
+  } finally {
+    delete global.document;
+    delete global.window;
+  }
+});
+
+test('modification d eleve avec carte de validation', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const tool = agent.toolMap['modifier_eleve'];
+  const r = await tool.run({ eleve: 'KABORE', genre: 'M', status: 'Redoublant' });
+  assert.ok(r.requiresConfirmation);
+  agent.setPendingConfirmation(r.pending);
+  const res = await agent.processMessage('oui');
+  assert.ok(res.some(m => /effectue/i.test(m)));
+  const updated = supabase.data.students.find(s => s.id === 'e1');
+  assert.equal(updated.gender, 'M');
+  assert.equal(updated.status, 'Redoublant');
+});
+
+test('decision de fin d annee avec carte de validation et verification', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res1 = await agent.processMessage('enregistre la décision passe pour KABORE');
+  assert.ok(res1.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  const res2 = await agent.processMessage('oui');
+  assert.ok(res2.some(m => /Decision passe enregistree/i.test(m)));
+  const key = 'educ_ceb_conseil_c1_2026-2027';
+  const saved = JSON.parse(store[key] || '{}');
+  assert.equal(saved.decisions.e1, 'passe');
+});
+
+test('planification navigation par vocabulaire phonetique', () => {
+  const state = makeState();
+  const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  const steps = agent.planMessage('ouvre la mutuelle');
+  assert.equal(steps[0].tool, 'naviguer');
+  assert.match(String(steps[0].args.screen), /Mutuelle CEB/);
+  const steps2 = agent.planMessage('affiche la sinthese');
+  assert.equal(steps2[0].tool, 'naviguer');
+  assert.match(String(steps2[0].args.screen), /Synth/i);
 });

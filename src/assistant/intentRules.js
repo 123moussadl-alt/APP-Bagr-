@@ -1,5 +1,6 @@
 import { normalizeText } from './text.js';
 import { expandSynonyms as expandRef, missingFeatureMessage, resolveFollowupTerm, isContextFollowup } from './referential.js';
+import { findScreen, hasScreenKeyword } from './vocabulaireCeb.js';
 
 /**
  * Règles d'intention (priorité décroissante).
@@ -12,7 +13,9 @@ const MODULE_SCREEN_RE = /\b(fiche|feuille synthese|synthese|registre|appel du j
 
 export const INTENT_RULES = [
   // Ouverture reelle d'un ecran/module : prioritaire sur les consultations textuelles.
-  { tool: 'naviguer', priority: 99.5, test: (c) => OPEN_VERB_RE.test(c) && MODULE_SCREEN_RE.test(c) },
+  { tool: 'naviguer', priority: 99.5, test: (c) => OPEN_VERB_RE.test(c) && (MODULE_SCREEN_RE.test(c) || hasScreenKeyword(c)) },
+  // Decision de conseil de fin d annee (ecriture sensible, confirmation)
+  { tool: 'decision_fin_annee', priority: 98.5, test: (c) => (/^(mets|met|enregistre|enregistrer|decide|decider|marque|marquer|donne|donner|passe|redouble|abandon|transfere|decede|admis)\b/.test(c) && /(passe|redouble|abandon|transfere|decede|admis)/.test(c)) || /(decision|conseil).*(passe|redouble|abandon|transfere|decede|admis)|(passe|redouble|abandon|transfere|decede|admis).*(decision|conseil)/.test(c) },
   { tool: 'preparer_ecriture', priority: 101, test: (c) => /prepar|prepare/.test(c) && /ecriture|modification|suppression|insertion/.test(c) },
   // Consultation des absences (lecture, pas de pointage)
   { tool: 'consulter_absences', priority: 83, test: (c) => (/absent|absence|manque|manquant|pas present|presents|repondu a l appel/.test(c)) && !/mets|mettre|pointe|pointer|marqu|marque/.test(c) },
@@ -52,11 +55,13 @@ export const INTENT_RULES = [
   { tool: 'compter_eleves', priority: 79, test: (c) => /inscrit|inscription/i.test(c) },
   { tool: 'notes_manquantes', priority: 84, test: (c) => /manquante|manquant/.test(c) },
   { tool: 'partager_whatsapp', priority: 82, test: (c) => /whatsapp|wa\.me/.test(c) },
+  { tool: 'exporter_document', priority: 80.5, test: (c) => /(excel|xlsx|csv|word|docx)/.test(c) && /(export|telecharg|imprim|sortir|generer|enregistr|donne|veux|sous)/.test(c) },
   { tool: 'exporter_pdf', priority: 80, test: (c) => /export|pdf|imprim/.test(c) },
   { tool: 'compter_eleves', priority: 78, test: (c) => /combien|nombre|effectif|total/.test(c) },
   { tool: 'compter_eleves', priority: 77, test: (c) => /^et les (filles|garcons)$/.test(c) },
   { tool: 'pointer_absence', priority: 70, test: (c) => /absent|absence|retard|pointer/.test(c) },
   { tool: 'supprimer_eleve', priority: 68, test: (c) => /supprim|efface|delete/.test(c) && !/matiere/.test(c) },
+  { tool: 'modifier_eleve', priority: 68, test: (c) => /modifi|change|corrig|mets a jour|renomm/.test(c) && /eleve/.test(c) && !/matiere|note/.test(c) },
   { tool: 'ajouter_matiere', priority: 66, test: (c) => /matiere/.test(c) && /ajout|nouvelle|creer|ajouter/.test(c) },
   { tool: 'supprimer_matiere', priority: 66, test: (c) => /matiere/.test(c) && /supprim/.test(c) },
   { tool: 'modifier_matiere', priority: 64, test: (c) => /matiere/.test(c) && /renomm|modif/.test(c) },
@@ -143,14 +148,33 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     case 'analyser_classe':
       return { trimestre: term };
     case 'pointer_absence': {
-      let q = clause.replace(/absent|absence|retard|pointer|pointe|marque|marquer|mets|mettre|ce matin|cet apres.midi|aujourd'hui/gi, '').trim();
-      const demi = /apres.midi|midi/i.test(c) ? 'apres-midi' : 'matin';
+      let q = clause.replace(/absent|absence|retard|pointer|pointe|marque|marquer|mets|mettre|ce matin|cet apres.midi|aujourd'hui|journee|toute la journee/gi, '').trim();
+      const demi = /journee/i.test(c) ? 'journee' : (/apres.midi|midi/i.test(c) ? 'apres-midi' : 'matin');
       if (!q && memory.lastStudent) q = memory.lastStudent.full_name || (memory.lastStudent.nom + ' ' + memory.lastStudent.prenom);
       return { eleve: q, demi };
     }
     case 'supprimer_eleve': {
       let q = clause.replace(/supprim[a-z]*|efface[a-z]*|delete/gi, '').trim();
       return { query: q };
+    }
+    case 'modifier_eleve': {
+      const genre = /fille|feminin|\bF\b/i.test(c) ? 'F' : (/garcon|masculin|\bM\b/i.test(c) ? 'M' : undefined);
+      let status;
+      if (/redoublant|\bR\b/.test(c)) status = 'Redoublant';
+      else if (/nouveau|\bN\b/.test(c)) status = 'Nouveau';
+      let q = clause.replace(/modifi[a-z]*|change[a-z]*|corrig[a-z]*|renomm[a-z]*|mets a jour|eleve|fille|garcon|feminin|masculin|redoublant|nouveau/gi, '').trim();
+      return { eleve: q || clause, genre, status };
+    }
+    case 'decision_fin_annee': {
+      const decMatch = c.match(/\b(passe|redouble|abandon|transfere|decede|admis)\b/);
+      const decision = decMatch ? decMatch[1] : '';
+      let q = normalizeText(clause).replace(/mets|met|enregistre[a-z]*|decide[a-z]*|marque[a-z]*|donne[a-z]*|decision|conseil|fin d annee|passe|redouble|abandon|transfere|decede|admis|eleve|pour|la|le|les|de/gi, '').replace(/\s+/g, ' ').trim();
+      if (!q && memory.lastStudent) q = memory.lastStudent.full_name || (memory.lastStudent.nom + ' ' + memory.lastStudent.prenom);
+      return { eleve: q, decision };
+    }
+    case 'exporter_document': {
+      const format = /word|docx/.test(c) ? 'word' : (/csv/.test(c) ? 'excel' : (/excel|xlsx/.test(c) ? 'excel' : 'pdf'));
+      return { format };
     }
     case 'ajouter_matiere': {
       let q = clause.replace(/ajout[a-z]*|nouvelle?|creer|matiere|la|le|les|une/gi, '').trim();
@@ -163,8 +187,13 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     case 'modifier_matiere':
       return { matiere: clause };
     case 'ajouter_eleve': {
-      const m = c.match(/ajout[a-z]*\s+(.+?)\s+(garcon|fille|m|f)?$/i);
-      return { nom: (m ? m[1] : '').trim(), prenom: '', genre: /fille|f/i.test(c) ? 'F' : 'M' };
+      let q = clause.replace(/ajout[a-z]*|ajouter|nouveau eleve|nouvel eleve|inscri[a-z]*|creer|eleve/gi, '').trim();
+      const genre = /fille|feminin/i.test(c) ? 'F' : (/garcon|masculin/i.test(c) ? 'M' : 'M');
+      q = q.replace(/\b(fille|garcon|feminin|masculin|m|f)\b/gi, '').replace(/\s+/g, ' ').trim();
+      const parts = q.split(/\s+/).filter(Boolean);
+      const nom = parts[0] || '';
+      const prenom = parts.slice(1).join(' ');
+      return { nom, prenom, genre };
     }
     case 'rechercher_eleve': {
       let q = clause.replace(/trouve|recherche|cherche|eleve/gi, '').trim();
@@ -173,11 +202,20 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     case 'naviguer': {
       let cleaned = String(clause || '').replace(OPEN_VERB_RE, '').replace(/^\s*(ma|mon|mes|le|la|les|un|une|l'|l’)\s+/i, '').trim();
       if (!cleaned) cleaned = String(clause || '').trim();
+      // Vocabulaire exhaustif des interfaces + phonetique (fonctionne aussi sans DOM).
+      const role = (helpers && helpers.role) || '';
+      const cleanedNorm = normalizeText(cleaned)
+        .replace(/\b(de ma classe|de la classe|de mon ecole|de l ecole|pour ma classe|pour la classe)\b/g, '')
+        .replace(/\s+/g, ' ').trim();
+      const vocab = findScreen(cleanedNorm || cleaned, role);
+      if (vocab.screen && vocab.score >= 45) {
+        return { screen: vocab.screen.label, view: vocab.screen.view };
+      }
       if (typeof document !== 'undefined') {
         try {
           const items = helpers.scanCurrentInterface();
-          const q = normalizeText(cleaned);
-          const found = items.some(item => {
+          const q = normalizeText(cleanedNorm || cleaned);
+          const found = items.find(item => {
             const t = normalizeText(item.text);
             if (!t) return false;
             if (t.includes(q) || q.includes(t)) return true;
@@ -185,7 +223,7 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
             const ttoks = t.split(/\s+/).filter(Boolean);
             return qtoks.some(qt => ttoks.some(tt => tt.includes(qt) || qt.includes(tt)));
           });
-          if (found) return { __click: cleaned };
+          if (found) return { __click: found.text };
         } catch (_) {}
       }
       const map = { 'registre':'titulaire', 'cahier':'titulaire', 'note':'titulaire', 'bulletin':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examen':'titulaire', 'effectif':'directeur', 'agent':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal', 'statistique':'statisticien', 'fiche':'titulaire', 'synthese':'titulaire', 'proposition':'titulaire' };

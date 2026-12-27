@@ -5,6 +5,8 @@
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL } from './supabaseClient.js';
 import { setupOnlineSync } from './db.js';
 import { mountAssistant, unmountAssistant, closeAssistantPanel } from './assistant/AssistantCebBagre.js';
+import { isAssistantEnabled } from './assistant/assistantAccess.js';
+import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
@@ -99,6 +101,7 @@ const state = {
   students: [],
   grades: [],
   examBlancs: [],
+  schoolAssistant: null,
   forgotPrefill: ''
 };
 
@@ -377,6 +380,18 @@ async function loadProfile() {
       } catch (e) { console.warn('Auto-resolve class failed:', e); }
     }
   }
+  // Option assistant IA par ecole (colonne optionnelle assistant_enabled).
+  try {
+    const sid = state.profile && (state.profile.school_id || state.profile.ecole_id);
+    if (sid) {
+      const { data: schoolRow } = await supabase
+        .from('schools')
+        .select('id, assistant_enabled')
+        .eq('id', sid)
+        .maybeSingle();
+      state.schoolAssistant = schoolRow || null;
+    }
+  } catch (_) { state.schoolAssistant = null; }
   state.activeSchoolYear = await fetchActiveSchoolYear(supabase);
   startPresenceTracking();
 }
@@ -449,7 +464,9 @@ window.switchToDirectionMode = () => {
 
 function syncAssistant() {
   try {
-    if (state.profile && !['login','register','landing','forgot','admin-login'].includes(state.view)) {
+    const publicView = !state.profile || ['login','register','landing','forgot','admin-login'].includes(state.view);
+    const enabled = isAssistantEnabled({ profile: state.profile, school: state.schoolAssistant, isDemoMode });
+    if (!publicView && enabled) {
       if (state.assistantAgent) closeAssistantPanel();
       mountAssistant({ state, render, supabase });
     } else {
@@ -621,6 +638,11 @@ function render() {
     state.view = 'dashboard';
     showToast('Accès réservé à l’Administrateur Principal.');
   }
+
+  // Protection de l'ecran : aucune vue absente de viewModules ne peut etre rendue.
+  const fallbackView = viewForRole((state.profile || {}).role) || 'dashboard';
+  const safeView = resolveSafeView(state.view, fallbackView, viewModules);
+  if (state.view !== safeView) state.view = safeView;
 
   const view = state.view;
   const loader = viewModules[view];

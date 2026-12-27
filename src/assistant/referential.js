@@ -24,7 +24,7 @@ export const COMMON_SYNONYMS = {
   operation: ['don', 'depense', 'recette', 'mouvement'],
   agent: ['personnel', 'enseignant', 'directeur', 'agent de bureau'],
   presence: ['present', 'appel'],
-  proposition: ['proposition de fin d annee', 'decision', 'passe', 'redouble'],
+  proposition: ['proposition de fin d annee', 'decision fin d annee', 'conseil de classe'],
   difficulte: ['difficultes', 'difficulte rencontree', 'probleme eleve'],
   suggestion: ['suggestions', 'piste', 'conseil pedagogique'],
   annee: ['annee scolaire', 'annee en cours'],
