@@ -1216,8 +1216,8 @@ export async function confirmPointerAbsencesGroupees(pc, ctx) {
   const uncertain = [];
   for (const el of (pc.eleves || [])) {
     const payload = {
-      classe_id: cid, class_id: cid, ecole_id: sid, school_id: sid,
-      eleve_id: el.id, student_id: el.id, date_jour: today, demi_journee: demi,
+      classe_id: cid, ecole_id: sid,
+      eleve_id: el.id, date_jour: today, demi_journee: demi,
       statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' })
     };
     try {
@@ -1470,8 +1470,11 @@ export function createSchoolTools({ state, supabase, render }) {
     {
       name: 'compter_eleves',
       description: 'Compter les élèves EDF et élèves ESH (classe, ecole ou global) : total, garcons, filles.',
-      params: { filtre: 'string?' },
-      run: async ({ filtre }) => {
+      params: { filtre: 'string?', sexe: 'string?' },
+      run: async ({ filtre, sexe }) => {
+        // Normaliser sexe en filtre si besoin
+        if (sexe === 'F' && !filtre) filtre = 'filles';
+        if (sexe === 'M' && !filtre) filtre = 'garcons';
         const normRole = normalizeRole(role(ctx));
         const globalScope = normRole === 'super_admin' || normRole === 'chef_ceb';
         const cid = classId(ctx);
@@ -1812,7 +1815,7 @@ export function createSchoolTools({ state, supabase, render }) {
         if (!s) return { ok:false, message:'Eleve introuvable.' };
         const cid = classId(ctx); const sid = schoolId(ctx);
         const today = new Date().toISOString().slice(0,10);
-        const payload = { classe_id: cid, class_id: cid, ecole_id: sid, school_id: sid, eleve_id: s.id, student_id: s.id, date_jour: today, demi_journee: demi || 'matin', statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' }) };
+        const payload = { classe_id: cid, ecole_id: sid, eleve_id: s.id, date_jour: today, demi_journee: demi || 'matin', statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' }) };
         const { data, error } = await ctx.supabase.from('presences').insert(payload).select().single();
         if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur pointage : ' + error.message };
         const verified = data && data.id ? await verifyExists(ctx, 'presences', { id: data.id }) : await verifyExists(ctx, 'presences', { eleve_id: s.id, date_jour: today });

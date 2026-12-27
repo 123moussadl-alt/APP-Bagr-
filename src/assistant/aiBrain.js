@@ -20,8 +20,8 @@ import { getInterfaceActions } from './InterfaceActionsMap.js';
 
 const VALID_TYPES = new Set(['navigate', 'action_card', 'query', 'clarify', 'forbidden']);
 
-const PUTER_TIMEOUT_MS = 5000;
-const POLLINATIONS_TIMEOUT_MS = 5000;
+const PUTER_TIMEOUT_MS = 2500;
+const POLLINATIONS_TIMEOUT_MS = 2500;
 
 /**
  * Construit le prompt strict pour les moteurs IA.
@@ -234,6 +234,8 @@ function offlineFallback(role, iface, context, message, file) {
 /**
  * Lance la cascade Puter.js → Pollinations.ai → secours hors-ligne.
  *
+ * Modifié pour essayer d'abord le moteur local (0 ms), puis le réseau seulement si nécessaire.
+ *
  * @param {Object} opts
  * @param {string} opts.role - rôle connecté
  * @param {string} opts.message - message libre (écrit ou dicté)
@@ -249,6 +251,33 @@ export async function runCascade(opts) {
   const context = (opts && opts.context) || {};
   const file = (opts && opts.file) || null;
 
+  // VOIE RAPIDE LOCALE : moteur local d'abord (0 ms)
+  const localAnalysis = analyzeRequest(message, context || {});
+  const localIntent = detectIntentWithRules(message, context || {}, { role });
+
+  const confidenceThreshold = 0.75;
+
+  // Si la confiance locale est suffisante, exécuter immédiatement
+  if (localIntent && localIntent.tool) {
+    const confidence = localAnalysis && typeof localAnalysis.confidence === 'number'
+      ? localAnalysis.confidence : 0.7;
+    if (confidence >= confidenceThreshold) {
+      const tool = localIntent.tool;
+      const args = localIntent.args || {};
+      const type = tool === 'compter_eleves' || tool === 'compter_donnees' ? 'query' :
+                    tool === 'pointer_absence' || tool === 'pointer_absences_groupees' ? 'action_card' :
+                    tool === 'naviguer' || tool === 'ouvrir_ecran' ? 'navigate' : 'action_card';
+      return {
+        type,
+        target: tool || '',
+        params: args,
+        reply: 'Action exécutée localement (moteur rapide).',
+        engine: 'local'
+      };
+    }
+  }
+
+  // Voie IA cloud (Puter.js → Pollinations.ai) réservée aux phrases complexes/ambiguës (confidence < 0.75)
   const iface = getInterfaceActions(role) || { views: [], actions: [] };
   const views = (opts && opts.views) || iface.views || [];
   const actions = (opts && opts.actions) || iface.actions || [];
@@ -272,19 +301,17 @@ export async function runCascade(opts) {
 }
 
 /**
- * Vérifie si Puter.js est disponible.
- * @returns {boolean}
+ * Vérifie si Puter.js est disponible
  */
-export function isPuterAvailable() {
-  return typeof window !== 'undefined' && !!window.puter && !!window.puter.ai && typeof window.puter.ai.chat === 'function';
+function isPuterAvailable() {
+  return typeof window !== 'undefined' && !!(window.puter && window.puter.ai && typeof window.puter.ai.chat === 'function');
 }
 
 /**
- * Vérifie si Pollinations.ai est joignable (réseau disponible).
- * @returns {boolean}
+ * Vérifie si le réseau est disponible
  */
-export function isNetworkAvailable() {
-  return typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+function isNetworkAvailable() {
+  return typeof fetch === 'undefined' || typeof AbortController !== 'undefined';
 }
 
 export default { runCascade, buildPrompt, parseAiJson, isPuterAvailable, isNetworkAvailable };

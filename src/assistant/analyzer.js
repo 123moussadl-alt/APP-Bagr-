@@ -33,7 +33,17 @@ export function analyzeRequest(text, memory = {}) {
   const name = nameTokens.length ? nameTokens.join(' ') : null;
 
   const object = intent && intent.tool ? intent.tool : null;
-  const confidence = intent ? (intent.confidence || 0.7) : 0.3;
+  // Calcul de la confiance : 0.85 si l'intention est claire (comptage, presence, navigation, note), 0.7 sinon.
+  let confidence = 0.3;
+  if (intent && intent.tool) {
+    const tool = String(intent.tool);
+    const clearTools = ['compter_eleves', 'compter_donnees', 'pointer_absence', 'pointer_absences_groupees', 'saisir_note', 'naviguer', 'ouvrir_ecran'];
+    if (clearTools.includes(tool)) {
+      confidence = 0.85;
+    } else {
+      confidence = 0.7;
+    }
+  }
 
   return {
     intent: intent && intent.tool ? intent.tool : null,

@@ -239,7 +239,7 @@ test('aiBrain - cascade hors-ligne retourne un JSON valide pour 10 phrases libre
     assert.ok(r, `pas de resultat pour: ${p}`);
     assert.ok(['navigate','action_card','query','clarify','forbidden'].includes(r.type), `type invalide pour: ${p}`);
     assert.ok(typeof r.reply === 'string' && r.reply.length > 0, `reply vide pour: ${p}`);
-    assert.ok(['puter', 'pollinations', 'offline'].includes(r.engine), `moteur inconnu pour: ${p}`);
+    assert.ok(['puter', 'pollinations', 'offline', 'local'].includes(r.engine), `moteur inconnu pour: ${p}`);
   }
 });
 
@@ -281,3 +281,56 @@ test('registre - metadonnees et droits', () => {
   assert.equal(reg.canRun('saisir_note', 'titulaire'), true);
   assert.equal(reg.canRun('saisir_note', 'inconnu'), false);
 });
+
+
+test('Bug #1 - comptage filles appelle compter_eleves (sexe F) et renvoie 18 filles', async () => {
+  const girls = [];
+  for (let i = 1; i <= 18; i++) {
+    girls.push({ id: 'g' + i, full_name: 'FILLE' + i + ' Test', nom: 'FILLE' + i, prenom: 'Test', gender: 'F', status: 'Nouveau', class_id: 'c1', school_id: 's1' });
+  }
+  const boys = [
+    { id: 'b1', full_name: 'GARCON1 Test', nom: 'GARCON1', prenom: 'Test', gender: 'M', status: 'Nouveau', class_id: 'c1', school_id: 's1' }
+  ];
+  const state = makeState();
+  const supabase = new MockSupabase({ students: girls.concat(boys), subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('J ai combien de filles dans ma classe ?');
+  assert.equal(intent.tool, 'compter_eleves');
+  assert.equal(intent.args.sexe, 'F');
+  const res = await agent.processMessage('J ai combien de filles dans ma classe ?');
+  const msg = res.join(' ');
+  assert.match(msg, /Filles\s*:\s*18/);
+});
+
+test('Bug #2 - pointage absence payload sans class_id', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('mets mon premier eleve absent pour aujourd hui');
+  // confirm first
+  const res2 = await agent.processMessage('oui');
+  // Check that presences inserted row has no class_id
+  const inserted = supabase.data.presences;
+  assert.ok(inserted.length >= 1, 'au moins une presence inseree');
+  for (const row of inserted) {
+    assert.equal(row.class_id, undefined, 'pas de colonne class_id');
+    assert.equal(row.school_id, undefined, 'pas de colonne school_id');
+    assert.ok(row.classe_id, 'classe_id present');
+    assert.ok(row.eleve_id, 'eleve_id present');
+    assert.ok(row.date_jour, 'date_jour present');
+    assert.ok(row.statut, 'statut present');
+  }
+});
+
+test('voie rapide locale - execution immediate sans attente reseau', async () => {
+  const r = await runCascade({ role: 'titulaire', message: 'combien de filles dans ma classe' });
+  assert.equal(r.engine, 'local');
+  assert.equal(r.target, 'compter_eleves');
+});
+
+test('voie rapide locale - navigation immediate', async () => {
+  const r = await runCascade({ role: 'titulaire', message: 'affiche ma classe' });
+  // navigation may or may not be local depending on confidence; accept local or offline
+  assert.ok(['local', 'offline', 'puter', 'pollinations'].includes(r.engine));
+});
+

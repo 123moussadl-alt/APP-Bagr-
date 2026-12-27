@@ -360,15 +360,33 @@ function buildCountArgs(clause, raw, c, axes, memory) {
   if (table === 'profiles' && /\b(par ecole|repartition|chaque ecole|toutes les ecoles|par etablissement)\b/.test(c)) {
     return { tool: 'utilisateurs_par_ecole', args: { liste: false } };
   }
+  // Correctif Bug #1 : toute question de comptage mentionnant filles/garcons/EDF/ESH/edi/eleves
+  // doit appeler compter_eleves (avec sexe pour filles/garcons, filtre pour EDF/ESH), jamais compter_classes.
+  const isCountQuestion = /\b(combien|nombre|effectif|total|compt)\b/.test(c);
+  const mentionsStudentCount = /\b(eleve|eleves|fille|filles|garcon|garcons|edf|edi|esh|handicap)\b/.test(c);
+  if (isCountQuestion && mentionsStudentCount) {
+    if (/\bfille/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'filles', sexe: 'F' } };
+    if (/\bgarcon/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'garcons', sexe: 'M' } };
+    if (/\b(edf|edi)\b/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'EDF' } };
+    if (/\b(esh|handicap)/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'ESH' } };
+    return { tool: 'compter_eleves', args: { filtre: '' } };
+  }
   if (table === 'students') {
-    const filtre = /\bfille/.test(c) ? 'filles' : (/\bgarcon/.test(c) ? 'garcons' : (/\b(edf|edi)\b/.test(c) ? 'EDF' : (/\b(esh|handicap)/.test(c) ? 'ESH' : '')));
+    if (/\bfille/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'filles', sexe: 'F' } };
+    if (/\bgarcon/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'garcons', sexe: 'M' } };
+    if (/\b(edf|edi)\b/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'EDF' } };
+    if (/\b(esh|handicap)/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'ESH' } };
+    const filtre = '';
     return { tool: 'compter_eleves', args: { filtre } };
   }
-  // Bug #2: Si la phrase demande le nombre d'eleves dans une classe,
-  // forcer compter_eleves avec le filtre de classe actif.
-  if (/\b(combien|effectif|nombre)\b/.test(c) && /\b(eleve|eleves)\b/.test(c) && table !== 'students') {
-    const filtre = /\bfille/.test(c) ? 'filles' : (/\bgarcon/.test(c) ? 'garcons' : (/\b(edf|edi)\b/.test(c) ? 'EDF' : (/\b(esh|handicap)/.test(c) ? 'ESH' : '')));
-    return { tool: 'compter_eleves', args: { filtre } };
+  // Correctif Bug #1 (suite) : si la phrase mentionne eleves/filles/garcons/EDF/ESH/edi
+  // avec un mot de comptage, forcer compter_eleves meme si table !== 'students'.
+  if (/\b(combien|effectif|nombre|total)\b/.test(c) && /\b(eleve|eleves|fille|filles|garcon|garcons|edf|edi|esh|handicap)\b/.test(c) && table !== 'students') {
+    if (/\bfille/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'filles', sexe: 'F' } };
+    if (/\bgarcon/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'garcons', sexe: 'M' } };
+    if (/\b(edf|edi)\b/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'EDF' } };
+    if (/\b(esh|handicap)/.test(c)) return { tool: 'compter_eleves', args: { filtre: 'ESH' } };
+    return { tool: 'compter_eleves', args: { filtre: '' } };
   }
   // Toute table du catalogue est comptable par son nom d'entite (compter_donnees).
   const entity = table && SCHEMA_CATALOG[table] ? table : 'schools';
