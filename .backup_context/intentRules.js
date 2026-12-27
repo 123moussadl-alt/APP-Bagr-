@@ -1,0 +1,246 @@
+import { normalizeText } from './text.js';
+import { expandSynonyms as expandRef, missingFeatureMessage, resolveFollowupTerm, isContextFollowup } from './referential.js';
+
+/**
+ * Règles d'intention (priorité décroissante).
+ * Chaque règle : { tool, priority, test(c), build(clause, c, memory, helpers) }.
+ * Les tests sont des expressions régulières souples, pas des exemples figés.
+ */
+
+export const INTENT_RULES = [
+  { tool: 'preparer_ecriture', priority: 101, test: (c) => /prepar|prepare/.test(c) && /ecriture|modification|suppression|insertion/.test(c) },
+  { tool: 'decouvrir_schema', priority: 99, test: (c) => /schema|tables|colonnes|structure|decouvrir/.test(c) },
+  { tool: 'decrire_table', priority: 98, test: (c) => /decrire/.test(c) && /table/.test(c) },
+  { tool: 'rechercher_croise', priority: 97, test: (c) => /croise|joindre|relation/.test(c) },
+  { tool: 'scanner_interface', priority: 100, test: (c) => /scan|inspecter/.test(c) && /interface|onglet|bouton/.test(c) },
+  { tool: 'permissions', priority: 96, test: (c) => /permission|droit|acces|module/.test(c) && /mon|mes|profil|role/.test(c) },
+  { tool: 'verifier_permission', priority: 95, test: (c) => /verif/.test(c) && /permission|acces|droit/.test(c) },
+  { tool: 'perimetre_donnees', priority: 94, test: (c) => /perimetre|scope|donnees accessibles/.test(c) },
+  { tool: 'info_contexte', priority: 95, test: (c) => /contexte|qui suis je|mon role|mon ecole/.test(c) },
+  { tool: 'mutuelle_solde', priority: 90, test: (c) => /mutuelle|cotisation|solde/.test(c) },
+  { tool: 'mutuelle_ajouter_cotisation', priority: 93, test: (c) => /cotisation/.test(c) && /enregistr|ajout|payer|prepar/.test(c) },
+  { tool: 'mutuelle_ajouter_operation', priority: 93, test: (c) => /mutuelle/.test(c) && /operation|don|depense/.test(c) && /enregistr|ajout|prepar/.test(c) },
+  { tool: 'examens_blancs_saisir_note', priority: 92, test: (c) => /examen blanc/.test(c) && /note|saisir|corriger/.test(c) },
+  { tool: 'mutuelle_cotisations', priority: 89, test: (c) => /mutuelle/.test(c) && /cotisation|liste/.test(c) },
+  { tool: 'analyser_classe', priority: 92, test: (c) => /bilan|analyse/.test(c) && /classe/.test(c) },
+  { tool: 'analyser_ecole', priority: 92, test: (c) => /bilan|analyse/.test(c) && /ecole/.test(c) },
+  { tool: 'synthese_ceb', priority: 93, test: (c) => /bilan general|bilan ceb|synthese/.test(c) },
+  { tool: 'detecter_anomalies', priority: 91, test: (c) => /anomalie/.test(c) },
+  { tool: 'recommandations', priority: 90, test: (c) => /recommandation|actions? a envisager/.test(c) },
+  { tool: 'comparer_trimestres', priority: 90, test: (c) => /compar/.test(c) && /trimestre/.test(c) },
+  { tool: 'comparer_ecoles', priority: 90, test: (c) => /compar/.test(c) && /ecole/.test(c) },
+  { tool: 'tendances_eleves', priority: 90, test: (c) => /progression|regression|tendance/.test(c) },
+  { tool: 'mutuelle_operations', priority: 89, test: (c) => /mutuelle/.test(c) && /operation|don|depense/.test(c) },
+  { tool: 'examens_blancs', priority: 87, test: (c) => /examen blanc/.test(c) && /liste|quels|quelles/.test(c) },
+  { tool: 'classement', priority: 88, test: (c) => /major|premier de la classe|classement|rang|meilleur/.test(c) },
+  { tool: 'moyenne_classe', priority: 86, test: (c) => /moyenne/.test(c) },
+  { tool: 'metriques_classe', priority: 85, test: (c) => /bilan|analyse|resultat|performance|difficulte|en echec|faible/i.test(c) },
+  { tool: 'notes_manquantes', priority: 84, test: (c) => /pas de note|sans note|non note/i.test(c) },
+  { tool: 'compter_eleves', priority: 79, test: (c) => /inscrit|inscription/i.test(c) },
+  { tool: 'notes_manquantes', priority: 84, test: (c) => /manquante|manquant/.test(c) },
+  { tool: 'partager_whatsapp', priority: 82, test: (c) => /whatsapp|wa\.me/.test(c) },
+  { tool: 'exporter_pdf', priority: 80, test: (c) => /export|pdf|imprim/.test(c) },
+  { tool: 'compter_eleves', priority: 78, test: (c) => /combien|nombre|effectif|total/.test(c) },
+  { tool: 'compter_eleves', priority: 77, test: (c) => /^et les (filles|garcons)$/.test(c) },
+  { tool: 'pointer_absence', priority: 70, test: (c) => /absent|absence|retard|pointer/.test(c) },
+  { tool: 'supprimer_eleve', priority: 68, test: (c) => /supprim|efface|delete/.test(c) && !/matiere/.test(c) },
+  { tool: 'ajouter_matiere', priority: 66, test: (c) => /matiere/.test(c) && /ajout|nouvelle|creer|ajouter/.test(c) },
+  { tool: 'supprimer_matiere', priority: 66, test: (c) => /matiere/.test(c) && /supprim/.test(c) },
+  { tool: 'modifier_matiere', priority: 64, test: (c) => /matiere/.test(c) && /renomm|modif/.test(c) },
+  { tool: 'ajouter_eleve', priority: 62, test: (c) => /ajoute|ajouter|nouveau eleve|nouvel eleve/.test(c) },
+  { tool: 'rechercher_eleve', priority: 60, test: (c) => /eleve/.test(c) },
+  { tool: 'naviguer', priority: 50, test: (c) => /\b(ouvre|va|affiche|montre|ouvrir|clique|aller|acceder)\b/.test(c) },
+  { tool: 'saisir_note', priority: 40, test: (c) => /\d/.test(c) && /(mets|mettre|saisir|note|donne).*(en|matiere)|\w+\s+\d+(?:[.,]\d+)?\s+en\s+\w+/.test(c) }
+];
+
+export function buildIntentArgs(tool, clause, c, memory, helpers) {
+  const tm = c.match(/t\s?(\d)|trimestre\s?(\d)/);
+  const term = tm ? +(tm[1] || tm[2]) : (memory.lastTerm || 1);
+  switch (tool) {
+    case 'decouvrir_schema':
+      return {};
+    case 'decrire_table': {
+      const m = c.match(/table\s+(\w+)/);
+      return { table: m ? m[1] : '' };
+    }
+    case 'rechercher_croise': {
+      const m = c.match(/entre\s+(\w+)\s+et\s+(\w+)/);
+      return { tableA: m ? m[1] : '', tableB: m ? m[2] : '' };
+    }
+    case 'scanner_interface':
+      return {};
+    case 'permissions':
+      return {};
+    case 'verifier_permission': {
+      const m = c.match(/(?:vue|module|acces)\s+(\w[\w-]*)/);
+      return { cible: m ? m[1] : clause };
+    }
+    case 'perimetre_donnees':
+      return {};
+    case 'mutuelle_cotisations':
+    case 'mutuelle_operations':
+    case 'examens_blancs':
+    case 'notes_examens_blancs':
+      return {};
+    case 'mutuelle_ajouter_cotisation': {
+      const m = c.match(/cotisation.*pour\s+(.+)/i);
+      return { agent: m ? m[1].trim() : '', school: '', montant: 3000 };
+    }
+    case 'mutuelle_ajouter_operation': {
+      return { type: /depense/.test(c) ? 'depense' : 'don', school: '', member: '', montant: 0, note: '', categorie: '' };
+    }
+    case 'examens_blancs_saisir_note': {
+      const noteMatch = c.match(/(\d+(?:[.,]\d+)?)/);
+      return { examen: '', eleve: '', matiere: '', note: noteMatch ? parseFloat(noteMatch[1].replace(',', '.')) : 0 };
+    }
+    case 'analyser_classe':
+    case 'analyser_ecole':
+    case 'detecter_anomalies':
+    case 'recommandations':
+    case 'synthese_ceb':
+    case 'comparer_ecoles':
+      return { trimestre: 1 };
+    case 'comparer_trimestres':
+    case 'tendances_eleves':
+      return { t1: 1, t2: 2 };
+    case 'info_contexte':
+      return {};
+    case 'mutuelle_solde':
+      return {};
+    case 'classement':
+      return { trimestre: term };
+    case 'moyenne_classe':
+      return { trimestre: term };
+    case 'notes_manquantes':
+      return { trimestre: term };
+    case 'partager_whatsapp':
+      return { text: clause };
+    case 'exporter_pdf':
+      return {};
+    case 'compter_eleves': {
+      let filtre = '';
+      if (/fille/.test(c)) filtre = 'filles';
+      if (/garcon/.test(c)) filtre = 'garcons';
+      if (/edi/.test(c)) filtre = 'EDI';
+      return { filtre };
+    }
+    case 'analyser_classe':
+      return { trimestre: term };
+    case 'pointer_absence': {
+      let q = clause.replace(/absent|absence|retard|pointer|ce matin|cet apres.midi|aujourd'hui/gi, '').trim();
+      const demi = /apres.midi|midi/i.test(c) ? 'apres-midi' : 'matin';
+      if (!q && memory.lastStudent) q = memory.lastStudent.full_name || (memory.lastStudent.nom + ' ' + memory.lastStudent.prenom);
+      return { eleve: q, demi };
+    }
+    case 'supprimer_eleve': {
+      let q = clause.replace(/supprim[a-z]*|efface[a-z]*|delete/gi, '').trim();
+      return { query: q };
+    }
+    case 'ajouter_matiere': {
+      let q = clause.replace(/ajout[a-z]*|nouvelle?|creer|matiere|la|le|les|une/gi, '').trim();
+      return { nom: q || clause };
+    }
+    case 'supprimer_matiere': {
+      let q = clause.replace(/supprim[a-z]*|matiere|la|le|les|une/gi, '').trim();
+      return { matiere: q || clause };
+    }
+    case 'modifier_matiere':
+      return { matiere: clause };
+    case 'ajouter_eleve': {
+      const m = c.match(/ajout[a-z]*\s+(.+?)\s+(garcon|fille|m|f)?$/i);
+      return { nom: (m ? m[1] : '').trim(), prenom: '', genre: /fille|f/i.test(c) ? 'F' : 'M' };
+    }
+    case 'rechercher_eleve': {
+      let q = clause.replace(/trouve|recherche|cherche|eleve/gi, '').trim();
+      return { query: q };
+    }
+    case 'naviguer': {
+      if (typeof document !== 'undefined') {
+        try {
+          const items = helpers.scanCurrentInterface();
+          const q = normalizeText(clause);
+          const found = items.some(item => {
+            const t = normalizeText(item.text);
+            if (!t) return false;
+            if (t.includes(q) || q.includes(t)) return true;
+            const qtoks = q.split(/\s+/).filter(Boolean);
+            const ttoks = t.split(/\s+/).filter(Boolean);
+            return qtoks.some(qt => ttoks.some(tt => tt.includes(qt) || qt.includes(tt)));
+          });
+          if (found) return { __click: clause };
+        } catch (_) {}
+      }
+      const map = { 'registre':'titulaire', 'cahier':'titulaire', 'note':'titulaire', 'bulletin':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examen':'titulaire', 'effectif':'directeur', 'agent':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal', 'statistique':'statisticien', 'fiche':'titulaire', 'synthese':'titulaire', 'proposition':'titulaire' };
+      let target = null;
+      for (const k in map) if (c.includes(k)) { target = map[k]; break; }
+      return { view: target || 'titulaire' };
+    }
+    case 'saisir_note': {
+      const noteMatch = c.match(/(?:mets|mettre|saisir|note|donne)\s+(\d+(?:[.,]\d+)?)\s*(?:a|à|pour)?\s*(.+?)(?:\s+en\s+|\s+matiere\s+)(.+)/i)
+        || c.match(/(.+?)\s+(\d+(?:[.,]\d+)?)\s+en\s+(.+)/i);
+      if (!noteMatch) return {};
+      const noteVal = parseFloat(noteMatch[1].replace(',', '.'));
+      let student = noteMatch[2].trim();
+      let subject = noteMatch[3].trim().replace(/\s+t\s?\d\b.*$/i, '').replace(/\s+trimestre\s*\d.*$/i, '').trim();
+      return { eleve: student, matiere: subject, note: noteVal, trimestre: term };
+    }
+    default:
+      return {};
+  }
+}
+
+function expandSynonyms(c) {
+  let s = expandRef(c);
+  // conserver les regles historiques en complement
+  const reps = [
+    [/faire le point|faire un point|point sur/i, 'bilan'],
+    [/a la traine|en retard|faibles|faible/i, 'difficulte'],
+    [/pas encore evalue|sans note|non note|pas de note/i, 'notes manquantes'],
+    [/risquent de ne pas reussir|risque d echec|risque dechec/i, 'difficulte'],
+    [/comment se porte/i, 'bilan'],
+    [/resultats/i, 'resultat'],
+    [/absences?/i, 'absence'],
+    [/inscriptions?/i, 'inscrit'],
+    [/filles/i, 'fille'],
+    [/garcons/i, 'garcon']
+  ];
+  reps.forEach(([re, rep]) => { s = s.replace(re, rep); });
+  // simple typo correction for key words
+  const dict = ['bilan','resultat','difficulte','absence','eleve','classe','matiere','note','moyenne','analyse'];
+  s = s.split(/(\s+)/).map(tok => {
+    if (tok.trim().length < 4) return tok;
+    let best = tok; let bestD = 2;
+    dict.forEach(w => {
+      if (Math.abs(w.length - tok.length) <= 2) {
+        let d = 0; const L = Math.max(w.length, tok.length);
+        for (let i = 0; i < L; i++) if (w[i] !== tok[i]) d++;
+        if (d < bestD) { bestD = d; best = w; }
+      }
+    });
+    return bestD <= 2 ? best : tok;
+  }).join('');
+  return s;
+}
+
+export function detectIntentWithRules(clause, memory, helpers) {
+  const raw = normalizeText(clause);
+  const c = expandSynonyms(raw);
+  if (!c) return null;
+  // navigation with DOM click handled in build step returns special marker
+  const sorted = INTENT_RULES.slice().sort((a, b) => b.priority - a.priority);
+  for (const rule of sorted) {
+    try {
+      if (!rule.test(c)) continue;
+    } catch (_) { continue; }
+    const args = buildIntentArgs(rule.tool, clause, c, memory, helpers);
+    if (args && args.__click) {
+      return { tool: 'cliquer_element_ui', args: { query: args.__click } };
+    }
+    return { tool: rule.tool, args };
+  }
+  const missing = missingFeatureMessage(clause);
+  if (missing) {
+    return { tool: 'signaler_fonctionnalite_absente', args: { texte: clause } };
+  }
+  return null;
+}

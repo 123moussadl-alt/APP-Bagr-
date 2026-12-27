@@ -210,13 +210,35 @@ export function scanCurrentInterface() {
   return result;
 }
 
-export async function openOrClickUiElement(query, ctx) {
-  const q = normalizeText(query);
-  const items = scanCurrentInterface();
-  if (!items.length) {
-    // fallback navigation by keywords
-    return { ok:false, message:'Aucun element d interface trouve.' };
-  }
+const MODULE_VIEW_MAP = [
+  [/fiche|synthese|registre|appel|cahier|bulletin|proposition|examen|notes|eleve|matiere|bilan/i, 'titulaire'],
+  [/synoptique|mutuelle|fin annee|chef ceb|bureau/i, 'chef-ceb'],
+  [/agent|personnel/i, 'chef-personnel'],
+  [/statistique/i, 'statisticien'],
+  [/effectif|directeur/i, 'directeur'],
+  [/encadreur|ecole encadree/i, 'encadreur']
+];
+
+function findViewForQuery(query) {
+  const q = String(query || '');
+  for (const [re, view] of MODULE_VIEW_MAP) if (re.test(q)) return view;
+  return null;
+}
+
+function canonicalQuery(query) {
+  const n = normalizeText(query);
+  const maps = [
+    [/registre d appel( journalier)?|appel journalier|registre appel/, 'appel du jour'],
+    [/fiche synthese|feuille synthese/, 'fiche synthese'],
+    [/proposition( de)? fin( d)? annee/, 'proposition fin annee']
+  ];
+  for (const [re, v] of maps) if (re.test(n)) return v;
+  return query;
+}
+
+function pickBestElement(query, items) {
+  const q = normalizeText(canonicalQuery(query));
+  if (!q) return { best: null, bestScore: -1 };
   let best = null; let bestScore = -1;
   for (const item of items) {
     const t = normalizeText(item.text);
@@ -227,12 +249,30 @@ export async function openOrClickUiElement(query, ctx) {
     else {
       const qtoks = q.split(/\s+/).filter(Boolean);
       const ttoks = t.split(/\s+/).filter(Boolean);
-      qtoks.forEach(qt => { if (ttoks.some(tt => tt.includes(qt) || qt.includes(tt))) score += 10; });
+      qtoks.forEach(qt => { if (qtoks.length && ttoks.some(tt => tt.includes(qt) || qt.includes(tt))) score += 10; });
     }
     if (score > bestScore) { bestScore = score; best = item; }
   }
+  return { best, bestScore };
+}
+
+export async function openOrClickUiElement(query, ctx) {
+  const resolvedQuery = canonicalQuery(query);
+  let { best, bestScore } = pickBestElement(resolvedQuery, scanCurrentInterface());
+  // Si l'element n'est pas dans la vue active, basculer vers la vue attendue et rescanner.
+  if ((!best || bestScore < 5) && ctx && ctx.state && ctx.render) {
+    const targetView = findViewForQuery(resolvedQuery);
+    if (targetView && ctx.state.view !== targetView) {
+      try {
+        ctx.state.view = targetView;
+        ctx.render();
+        const retry = pickBestElement(resolvedQuery, scanCurrentInterface());
+        if (retry.best && retry.bestScore >= 5) { best = retry.best; bestScore = retry.bestScore; }
+      } catch (_) {}
+    }
+  }
   if (!best || bestScore < 5) {
-    return { ok:false, message:'Element introuvable dans l interface.' };
+    return { ok:false, message:'Ecran introuvable dans l interface active.' };
   }
   // dangerous action detection
   const danger = /supprim|clotur|fermer definit|delete|effacer/i.test(normalizeText(best.text));
@@ -242,13 +282,14 @@ export async function openOrClickUiElement(query, ctx) {
   // switch view if element carries data-view
   try {
     const view = best.element?.dataset?.view;
-    if (view && ctx && ctx.state) {
+    if (view && ctx && ctx.state && ctx.state.view !== view) {
       ctx.state.view = view;
-      if (ctx.render) ctx.render();
     }
   } catch (_) {}
   try { best.element.click(); } catch (_) {}
-  return { ok:true, message:`${best.text} ouvert.` };
+  try { if (ctx && ctx.render) ctx.render(); } catch (_) {}
+  const label = String(best.text || '').replace(/^[^\p{L}\p{N}]+/u, '').trim() || 'ecran';
+  return { ok:true, message:`J'ai ouvert le module ${label}.`, opened: true };
 }
 
 function normalizeNoteItems(args) {
@@ -728,8 +769,7 @@ export function createSchoolTools({ state, supabase, render }) {
       params: {},
       run: async () => {
         const items = scanCurrentInterface();
-        const texts = items.map(x => x.text).filter(Boolean).slice(0, 40);
-        return { ok:true, message: `Interface : ${items.length} elements (${texts.join(', ')}).`, data: items };
+        return { ok:true, message: `Interface analysee : ${items.length} elements disponibles.` };
       }
     },
     {

@@ -7,7 +7,12 @@ import { expandSynonyms as expandRef, missingFeatureMessage, resolveFollowupTerm
  * Les tests sont des expressions régulières souples, pas des exemples figés.
  */
 
+const OPEN_VERB_RE = /^(affiche|ouvre|montre|va sur|va a|accede a|acceder a|clique sur|ouvre moi|affiche moi|montre moi)\b/;
+const MODULE_SCREEN_RE = /\b(fiche|feuille synthese|synthese|registre|appel du jour|appel journalier|cahier|bulletin|synoptique|moyennes annuelles|moyenne annuelle|proposition|examen blanc|examens blancs|mutuelle|matieres|statistiques|agents|eleves|tableau|dashboard|emploi du temps)\b/;
+
 export const INTENT_RULES = [
+  // Ouverture reelle d'un ecran/module : prioritaire sur les consultations textuelles.
+  { tool: 'naviguer', priority: 99.5, test: (c) => OPEN_VERB_RE.test(c) && MODULE_SCREEN_RE.test(c) },
   { tool: 'preparer_ecriture', priority: 101, test: (c) => /prepar|prepare/.test(c) && /ecriture|modification|suppression|insertion/.test(c) },
   // Consultation des absences (lecture, pas de pointage)
   { tool: 'consulter_absences', priority: 83, test: (c) => (/absent|absence|manque|manquant|pas present|presents|repondu a l appel/.test(c)) && !/mets|mettre|pointe|pointer|marqu|marque/.test(c) },
@@ -58,7 +63,7 @@ export const INTENT_RULES = [
   { tool: 'ajouter_eleve', priority: 62, test: (c) => /ajoute|ajouter|nouveau eleve|nouvel eleve/.test(c) },
   { tool: 'rechercher_eleve', priority: 60, test: (c) => /eleve/.test(c) },
   { tool: 'naviguer', priority: 50, test: (c) => /\b(ouvre|va|affiche|montre|ouvrir|clique|aller|acceder)\b/.test(c) },
-  { tool: 'saisir_note', priority: 40, test: (c) => /\d/.test(c) && /(mets|mettre|saisir|note|donne).*(en|matiere)|\w+\s+\d+(?:[.,]\d+)?\s+en\s+\w+/.test(c) }
+  { tool: 'saisir_note', priority: 67, test: (c) => /\d/.test(c) && (/(mets|mettre|saisir|note|donne).*(en|matiere)/.test(c) || /\w+\s+\d+(?:[.,]\d+)?\s+en\s+\w+/.test(c)) }
 ];
 
 export function buildIntentArgs(tool, clause, c, memory, helpers) {
@@ -138,7 +143,7 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     case 'analyser_classe':
       return { trimestre: term };
     case 'pointer_absence': {
-      let q = clause.replace(/absent|absence|retard|pointer|ce matin|cet apres.midi|aujourd'hui/gi, '').trim();
+      let q = clause.replace(/absent|absence|retard|pointer|pointe|marque|marquer|mets|mettre|ce matin|cet apres.midi|aujourd'hui/gi, '').trim();
       const demi = /apres.midi|midi/i.test(c) ? 'apres-midi' : 'matin';
       if (!q && memory.lastStudent) q = memory.lastStudent.full_name || (memory.lastStudent.nom + ' ' + memory.lastStudent.prenom);
       return { eleve: q, demi };
@@ -166,10 +171,12 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
       return { query: q };
     }
     case 'naviguer': {
+      let cleaned = String(clause || '').replace(OPEN_VERB_RE, '').replace(/^\s*(ma|mon|mes|le|la|les|un|une|l'|l’)\s+/i, '').trim();
+      if (!cleaned) cleaned = String(clause || '').trim();
       if (typeof document !== 'undefined') {
         try {
           const items = helpers.scanCurrentInterface();
-          const q = normalizeText(clause);
+          const q = normalizeText(cleaned);
           const found = items.some(item => {
             const t = normalizeText(item.text);
             if (!t) return false;
@@ -178,7 +185,7 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
             const ttoks = t.split(/\s+/).filter(Boolean);
             return qtoks.some(qt => ttoks.some(tt => tt.includes(qt) || qt.includes(tt)));
           });
-          if (found) return { __click: clause };
+          if (found) return { __click: cleaned };
         } catch (_) {}
       }
       const map = { 'registre':'titulaire', 'cahier':'titulaire', 'note':'titulaire', 'bulletin':'titulaire', 'bilan':'titulaire', 'fin':'titulaire', 'examen':'titulaire', 'effectif':'directeur', 'agent':'chef-personnel', 'mutuelle':'chef-ceb', 'admin':'admin-principal', 'statistique':'statisticien', 'fiche':'titulaire', 'synthese':'titulaire', 'proposition':'titulaire' };
@@ -187,6 +194,17 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
       return { view: target || 'titulaire' };
     }
     case 'saisir_note': {
+      // Formulation directe : "mets 8 en lecture a 1er eleve" / "mets 8 en lecture a KABORE"
+      const direct = c.match(/(?:mets|mettre|saisir|note|donne)\s+(\d+(?:[.,]\d+)?)\s+en\s+([a-zà-ÿ][a-zà-ÿ\s]*?)\s+(?:a|à|pour)\s+(.+?)(?:\s+t\s?\d|\s+trimestre\s*\d)?\s*$/i);
+      if (direct) {
+        const noteVal = parseFloat(direct[1].replace(',', '.'));
+        const subject = direct[2].trim();
+        let student = direct[3].trim();
+        if (!student || /^(cet eleve|cette eleve|le meme eleve|la meme eleve|lui|elle)$/i.test(student)) {
+          student = (memory && memory.lastStudent) ? (memory.lastStudent.full_name || ((memory.lastStudent.nom || '') + ' ' + (memory.lastStudent.prenom || '')).trim()) : student;
+        }
+        return { eleve: student, matiere: subject, note: noteVal, trimestre: term };
+      }
       const noteMatch = c.match(/(?:mets|mettre|saisir|note|donne)\s+(\d+(?:[.,]\d+)?)\s*(?:a|à|pour)?\s*(.+?)(?:\s+en\s+|\s+matiere\s+)(.+)/i)
         || c.match(/(.+?)\s+(\d+(?:[.,]\d+)?)\s+en\s+(.+)/i);
       if (!noteMatch) return {};

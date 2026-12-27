@@ -7,6 +7,14 @@ import { isContextFollowup, resolveFollowupTerm, updateContextFromText } from '.
 
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TECHNICAL_KEYS = new Set(['id','uuid','created_at','updated_at','class_id','classe_id','ecole_id','school_id','eleve_id','student_id','matiere_id','subject_id','trimestre','term','classe','school']);
+function isTechnicalValue(v) {
+  return typeof v === 'string' && UUID_RE.test(v.trim());
+}
+function isStudentLike(v) {
+  return v && typeof v === 'object' && !Array.isArray(v) && (v.full_name || (v.nom && v.prenom));
+}
 function formatResultData(data) {
   if (data == null) return '';
   if (Array.isArray(data)) {
@@ -15,16 +23,25 @@ function formatResultData(data) {
     const lines = rows.map((r, i) => {
       if (typeof r === 'string' || typeof r === 'number') return `${i + 1}. ${r}`;
       if (r && typeof r === 'object') {
-        const pairs = Object.entries(r).filter(([k]) => !['id','created_at','updated_at'].includes(k)).slice(0, 6);
+        if (r.element || r.text !== undefined && r.tag !== undefined) return null;
+        const pairs = Object.entries(r)
+          .filter(([k, v]) => !TECHNICAL_KEYS.has(k) && !isTechnicalValue(v) && typeof v !== 'object' && v !== null && v !== '')
+          .slice(0, 6);
+        if (!pairs.length) return null;
         return `${i + 1}. ` + pairs.map(([k, v]) => `${k}: ${v}`).join(' | ');
       }
       return `${i + 1}. ${r}`;
-    });
+    }).filter(Boolean);
+    if (!lines.length) return '';
     const suffix = data.length > 20 ? `\n... (${data.length - 20} autres)` : '';
     return '\n' + lines.join('\n') + suffix;
   }
   if (typeof data === 'object') {
-    const pairs = Object.entries(data).slice(0, 12);
+    if (isStudentLike(data) || data.element) return '';
+    const pairs = Object.entries(data)
+      .filter(([k, v]) => !TECHNICAL_KEYS.has(k) && !isTechnicalValue(v) && typeof v !== 'object' && v !== null && v !== '')
+      .slice(0, 12);
+    if (!pairs.length) return '';
     return '\n' + pairs.map(([k, v]) => `${k}: ${v}`).join('\n');
   }
   return '\n' + String(data);
@@ -183,7 +200,8 @@ export function createAgentCore({ state, supabase, render }) {
       return memory.lastSteps.map(s => ({ tool: s.tool, args: { ...(s.args || {}) } }));
     }
     const resolved = resolvePronouns(text, memory);
-    const __multi = parseMultiNotes(resolved);
+    const singleNoteDirect = /^\s*(?:mets|mettre|saisir|donne|note)\s+\d+(?:[.,]\d+)?\s+en\s+[a-zà-ÿ][a-zà-ÿ\s]*?\s+(?:a|à|pour)\s+/i.test(resolved);
+    const __multi = singleNoteDirect ? null : parseMultiNotes(resolved);
     if (__multi && Array.isArray(__multi.items) && __multi.items.length >= 2) {
       return [{ tool:'saisir_notes_multiples', args:{ eleve: __multi.student, trimestre: __multi.term, notes: __multi.items } }];
     }
@@ -857,13 +875,16 @@ export function createAgentCore({ state, supabase, render }) {
           try { args = JSON.parse(tc.function?.arguments || '{}'); } catch {}
           const tool = toolMap[name];
           if (!tool) { outputs.push(`Outil inconnu ${name}`); continue; }
-          const r = await tool.run(args, ctx);
-          if (r.requiresConfirmation) { pendingConfirmation = attachExpiry(r.pending); }
-          outputs.push(r.message);
+          const r = await executeStep({ tool: name, args: args || {} });
+          if (r && r.requiresConfirmation) { pendingConfirmation = attachExpiry(r.pending); }
+          if (r && r.requiresClarification) { pendingClarification = { type:'clarify', field: r.field || 'entity', candidates: r.candidates || [], originalStep: { tool: name, args: args || {} } }; }
+          outputs.push((r && r.message) || 'OK');
         }
         return outputs.length ? outputs : [msg.content || 'OK'];
       }
-      return [msg.content || 'OK'];
+      const content = msg.content || 'OK';
+      try { if (render) render(); } catch (_) {}
+      return [content];
     } catch (e) {
       return null;
     }

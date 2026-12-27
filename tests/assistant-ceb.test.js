@@ -1492,3 +1492,71 @@ test('ref - consultation notes', async () => {
   const res = await agent.processMessage('Affiche les notes');
   assert.ok(res.some(m => /note/i.test(m)));
 });
+
+test('direct - affiche ma fiche synthese clique reellement le module', async () => {
+  const fakeEls = [
+    { textContent: '📋 Fiche Synthèse', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '📅 Appel du jour', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: 'Contenu brut de page avec UUID 123e4567-e89b-12d3-a456-426614174000', dataset: {}, tagName: 'DIV', click() {} }
+  ];
+  global.document = { getElementById: () => null, querySelectorAll: () => fakeEls };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) };
+  try {
+    const state = makeState();
+    const supabase = new MockSupabase({ students, subjects });
+    const agent = createAgentCore({ state, supabase, render: () => {} });
+    const res = await agent.processMessage('Affiche ma fiche synthèse');
+    assert.ok(fakeEls[0].clicked, 'le bouton Fiche Synthèse doit être cliqué');
+    assert.ok(res.some(m => /J'ai ouvert le module Fiche Synth/i.test(m)));
+    assert.equal(res.some(m => /Contenu brut|123e4567/i.test(m)), false, 'aucun texte brut dans la réponse');
+  } finally {
+    delete global.document;
+    delete global.window;
+  }
+});
+
+test('direct - affiche mon registre d appel journalier ouvre Appel du jour sans UUID', async () => {
+  const fakeEls = [
+    { textContent: '📋 Fiche Synthèse', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '📅 Appel du jour', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } }
+  ];
+  global.document = { getElementById: () => null, querySelectorAll: () => fakeEls };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) };
+  try {
+    const state = makeState();
+    const supabase = new MockSupabase({ students, subjects, presences: [{ id:'p1', classe_id:'c1', ecole_id:'e1', eleve_id:'123e4567-e89b-12d3-a456-426614174000', statut:'absent', demi_journee:'matin' }] });
+    const agent = createAgentCore({ state, supabase, render: () => {} });
+    const res = await agent.processMessage('Affiche mon registre d appel journalier');
+    assert.ok(fakeEls[1].clicked, 'le bouton Appel du jour doit être cliqué');
+    assert.ok(res.some(m => /J'ai ouvert le module Appel du jour/i.test(m)));
+    assert.equal(res.some(m => /123e4567-e89b|eleve_id/i.test(m)), false, 'aucun UUID dans la réponse');
+  } finally {
+    delete global.document;
+    delete global.window;
+  }
+});
+
+test('direct - saisir une note par numero d ordre et rafraichir', async () => {
+  let renders = 0;
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects, notes: [] });
+  const agent = createAgentCore({ state, supabase, render: () => { renders++; } });
+  const res = await agent.processMessage('mets 8 en Francais a 1er eleve');
+  assert.ok(res.some(m => /Note 8 enregistree/i.test(m)));
+  assert.equal(supabase.data.notes.length, 1);
+  assert.equal(supabase.data.notes[0].note, 8);
+  assert.equal(supabase.data.notes[0].matiere_id, 'fr');
+  assert.ok(renders >= 1, 'la vue doit etre rafraichie');
+});
+
+test('direct - pointer une absence par numero d ordre et rafraichir', async () => {
+  let renders = 0;
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects, presences: [] });
+  const agent = createAgentCore({ state, supabase, render: () => { renders++; } });
+  const res = await agent.processMessage('mets 1er eleve absent');
+  assert.ok(res.some(m => /pointe absent/i.test(m)));
+  assert.equal(supabase.data.presences.length, 1);
+  assert.equal(supabase.data.presences[0].statut, 'absent');
+  assert.ok(renders >= 1, 'la vue doit etre rafraichie');
+});
