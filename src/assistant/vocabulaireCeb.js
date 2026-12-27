@@ -604,3 +604,8 @@ for (const key of PROFILE_KEYS) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// IDs canoniques (ACT_* / OBJ_*) — cf. canonicalIds.js
+// ---------------------------------------------------------------------------
+export { ACTION_IDS, OBJECT_IDS, CANONICAL_MATRIX, resolveActionId, resolveObjectId, resolveCombination, resolveCanonicalIds, detectRankMode } from './canonicalIds.js';

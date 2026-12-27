@@ -1,5 +1,6 @@
 import { normalizeText, normalizeInput } from './text.js';
 import { detectIntentWithRules } from './intentRules.js';
+import { resolveCanonicalIds } from './canonicalIds.js';
 
 export function analyzeRequest(text, memory = {}) {
   const raw = String(text || '');
@@ -33,6 +34,8 @@ export function analyzeRequest(text, memory = {}) {
   const name = nameTokens.length ? nameTokens.join(' ') : null;
 
   const object = intent && intent.tool ? intent.tool : null;
+  // IDs canoniques : Synonymes -> ACT_* / OBJ_* -> combinaison
+  const canonical = resolveCanonicalIds(raw);
   // Calcul de la confiance : 0.85 si l'intention est claire (comptage, presence, navigation, note), 0.7 sinon.
   let confidence = 0.3;
   if (intent && intent.tool) {
@@ -48,6 +51,10 @@ export function analyzeRequest(text, memory = {}) {
   return {
     intent: intent && intent.tool ? intent.tool : null,
     object,
+    actionId: canonical.actionId,
+    objectId: canonical.objectId,
+    combination: canonical.combination,
+    canonicalTool: canonical.tool,
     name,
     className,
     date,

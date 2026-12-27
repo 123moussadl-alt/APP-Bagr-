@@ -126,7 +126,9 @@ async function fetchSubjects(ctx, clsId) {
   return (r3.data || []).slice();
 }
 
-function findStudentResolution(students, query) {
+function findStudentResolution(students, query, options) {
+  const opts = options || {};
+  const mode = opts.mode || 'liste';
   const q = normalizeText(query);
   if (!q) return { student: null, candidates: [], ambiguous: false };
   const ordinals = { 'premier':1,'premiere':1,'1er':1,'1ere':1,'deuxieme':2,'2eme':2,'troisieme':3,'3eme':3,'quatrieme':4,'4eme':4,'cinquieme':5,'5eme':5 };
@@ -135,9 +137,19 @@ function findStudentResolution(students, query) {
   const numMatch = q.match(/(\d+)/);
   if (rank == null && numMatch) rank = parseInt(numMatch[1], 10);
   if (rank != null && rank >= 1 && rank <= students.length) {
-    const sorted = sortStudents(students.slice());
-    const pick = sorted[rank - 1];
-    return { student: pick || null, candidates: pick ? [pick] : [], ambiguous: false };
+    let sorted;
+    if (mode === 'merite' && Array.isArray(opts.ranked) && opts.ranked.length) {
+      sorted = opts.ranked.slice();
+    } else if (mode === 'merite') {
+      // fallback: sort by name (caller should pass ranked); default to appel order
+      sorted = sortStudents(students.slice());
+    } else {
+      sorted = sortStudents(students.slice());
+    }
+    const pick = (rank === -1 || rank === students.length + 1) ? sorted[sorted.length - 1] : sorted[rank - 1];
+    // explicit label for ambiguous ordinal without precision
+    const label = (mode === 'ambiguous') ? 'N°1 de la liste d\'appel' : null;
+    return { student: pick || null, candidates: pick ? [pick] : [], ambiguous: false, mode, label };
   }
   const scored = students.map(s => {
     const name = normalizeText((s.full_name || (s.nom || '') + ' ' + (s.prenom || '')));
@@ -1343,7 +1355,7 @@ export function createSchoolTools({ state, supabase, render }) {
           classes: { table: 'classes', label: 'Classes', columns: 'id,name,nom,school_id,ecole_id' },
           profiles: { table: 'profiles', label: 'Utilisateurs', columns: 'id,full_name,nom,prenom,role,identifiant,matricule,school_id,ecole_id,ecole_nom,classe_tenue,assistant_enabled' },
           students: { table: 'students', label: 'Élèves', columns: 'id,full_name,nom,prenom,gender,status,class_id,classe_id,school_id,ecole_id' },
-          presences: { table: 'presences', label: 'Présences', columns: 'id,eleve_id,class_id,classe_id,school_id,ecole_id,date,statut' }
+          presences: { table: 'presences', label: 'Présences', columns: 'id,eleve_id,classe_id,ecole_id,date_jour,demi_journee,statut,mois' }
         };
         // Table du catalogue hors des 6 entites historiques : comptage SQL exact universel.
         if (!configs[target] && isKnownTable(target)) {
