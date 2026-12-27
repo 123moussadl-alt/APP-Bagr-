@@ -344,6 +344,23 @@ export function initialsFor(name) {
 }
 
 /** Separe le texte court et les cartes structurees d'un message assistant. */
+export function normalizeCardAttributes(cards) {
+  if (!Array.isArray(cards)) return [];
+  return cards.map((c, i) => {
+    const card = c && typeof c === 'object' ? { ...c } : {};
+    const tool = card.tool || card['data-tool'] || card.targetTool || card.type || 'compter_donnees';
+    const id = card.id != null ? card.id : (card['data-id'] != null ? card['data-id'] : (card.targetId != null ? card.targetId : ''));
+    const label = card.label || card['data-label'] || card.title || card.name || '';
+    card.tool = tool;
+    card.id = id;
+    card.label = label;
+    card['data-tool'] = tool;
+    card['data-id'] = id;
+    card['data-label'] = label;
+    return card;
+  });
+}
+
 export function parseAssistantMessage(text) {
   const raw = String(text ?? '');
   const idx = raw.indexOf(CARDS_MARKER);
@@ -351,30 +368,34 @@ export function parseAssistantMessage(text) {
   const summary = raw.slice(0, idx).trim();
   let cards = [];
   try { cards = JSON.parse(raw.slice(idx + CARDS_MARKER.length)); } catch (_) { cards = []; }
-  return { text: summary, cards: Array.isArray(cards) ? cards : [] };
+  return { text: summary, cards: normalizeCardAttributes(cards) };
 }
 
 /** Rend une liste structuree en cartes modernes (avatar, nom, badge, sous-titre). */
 export function renderCardsHtml(cards) {
   if (!Array.isArray(cards) || !cards.length) return '';
-  const items = cards.map(c => {
-    const card = c || {};
+  const items = normalizeCardAttributes(cards).map(c => {
+    const card = c;
     const title = escapeHtml(card.title || '');
     const subtitle = escapeHtml(card.subtitle || '');
     const badge = escapeHtml(card.badge || '');
     const tone = /^[a-z]+$/.test(String(card.tone || '')) ? String(card.tone) : 'blue';
     const initials = escapeHtml(card.initials || initialsFor(card.title || ''));
     const prompt = card.prompt || card.action || '';
+    const tool = escapeAttr(card['data-tool'] || card.tool || '');
+    const id = escapeAttr(card['data-id'] != null ? card['data-id'] : (card.id != null ? card.id : ''));
+    const label = escapeAttr(card['data-label'] || card.label || card.title || '');
     const inner = `<div class="ceb-card-avatar ceb-card-avatar-${tone}">${initials}</div>
       <div class="ceb-card-body">
         <div class="ceb-card-title">${title}</div>
         ${subtitle ? `<div class="ceb-card-subtitle">${subtitle}</div>` : ''}
       </div>
       ${badge ? `<span class="ceb-card-badge ceb-card-badge-${tone}">${badge}</span>` : ''}`;
-    if (prompt) {
-      return `<button type="button" class="ceb-card ceb-card-${tone} ceb-card-clickable" data-prompt="${escapeAttr(prompt)}">${inner}</button>`;
+    if (tool || prompt) {
+      const attrs = `${prompt ? `data-prompt="${escapeAttr(prompt)}" ` : ''}data-tool="${tool}" data-id="${id}" data-label="${label}"`;
+      return `<button type="button" class="ceb-card ceb-card-${tone} ceb-card-clickable" ${attrs}>${inner}</button>`;
     }
-    return `<div class="ceb-card ceb-card-${tone}">${inner}</div>`;
+    return `<div class="ceb-card ceb-card-${tone}" data-tool="${tool}" data-id="${id}" data-label="${label}">${inner}</div>`;
   }).join('');
   return `<div class="ceb-cards">${items}</div>`;
 }
@@ -425,8 +446,25 @@ function renderChat() {
       setTimeout(() => { btn.innerHTML = COPY_ICON; }, 1500);
     });
   });
-  // cartes cliquables : le clic lance la question associee
-  el.querySelectorAll('.ceb-card[data-prompt]').forEach(card => {
+  // Cartes @@CARDS@@ : clic direct par ID vers l'outil cible, sans parseur de texte libre.
+  el.querySelectorAll('.ceb-card[data-tool]').forEach(card => {
+    card.addEventListener('click', async () => {
+      if (!agent || typeof agent.executeDirectTool !== 'function') return;
+      const tool = card.dataset.tool;
+      const id = card.dataset.id;
+      const label = card.dataset.label;
+      setMissionStatus('Exécution...');
+      try {
+        const results = await agent.executeDirectTool(tool, { id, label, targetArgs: card._cardArgs });
+        (results || []).forEach(r => addMessage('assistant', r));
+      } catch (e) {
+        addMessage('assistant', 'Erreur : ' + (e && e.message ? e.message : e));
+      }
+      setMissionStatus('');
+    });
+  });
+  // Guide et cartes sans outil : le clic lance la question associee
+  el.querySelectorAll('.ceb-card[data-prompt]:not([data-tool])').forEach(card => {
     card.addEventListener('click', () => selectHelpPrompt(card.dataset.prompt));
   });
   // boutons de confirmation si une action est en attente

@@ -9,12 +9,28 @@ import { getRoleSuggestions } from './roleProfiles.js';
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TECHNICAL_KEYS = new Set(['id','uuid','created_at','updated_at','class_id','classe_id','ecole_id','school_id','eleve_id','student_id','matiere_id','subject_id','trimestre','term','classe','school','total','garcons','filles','edi','handicap']);
+const TECHNICAL_KEYS = new Set([
+  'id','uuid','created_at','updated_at','class_id','classe_id','ecole_id','school_id','eleve_id','student_id',
+  'matiere_id','subject_id','trimestre','term','classe','school','total','garcons','filles','edi','handicap',
+  'global','encadreur','scope','role','modules','views','table','tableA','tableB','fk','pk','columns',
+  'element','tag','text','dataset','outerHTML','raw','data','type'
+]);
+const TECHNICAL_DATA_TOOLS = new Set([
+  'info_contexte','permissions','verifier_permission','perimetre_donnees','scanner_interface',
+  'decouvrir_schema','decrire_table','rechercher_croise','agreger','classement','compter_eleves'
+]);
 function isTechnicalValue(v) {
-  return typeof v === 'string' && UUID_RE.test(v.trim());
+  if (typeof v !== 'string') return false;
+  const s = v.trim();
+  if (UUID_RE.test(s)) return true;
+  if (/^(super_admin|chef_ceb|chef_personnel|agent_bureau_ceb|titulaire|directeur|encadreur|statisticien|responsable_examens|mutuelle)$/i.test(s)) return true;
+  return false;
 }
 function isStudentLike(v) {
   return v && typeof v === 'object' && !Array.isArray(v) && (v.full_name || (v.nom && v.prenom));
+}
+function isDomDescriptor(v) {
+  return v && typeof v === 'object' && (v.element || v.dataset || (v.text !== undefined && v.tag !== undefined));
 }
 function formatResultData(data) {
   if (data == null) return '';
@@ -22,9 +38,9 @@ function formatResultData(data) {
     if (!data.length) return '';
     const rows = data.slice(0, 20);
     const lines = rows.map((r, i) => {
-      if (typeof r === 'string' || typeof r === 'number') return `${i + 1}. ${r}`;
+      if (typeof r === 'string' || typeof r === 'number') return isTechnicalValue(r) ? null : `${i + 1}. ${r}`;
       if (r && typeof r === 'object') {
-        if (r.element || r.text !== undefined && r.tag !== undefined) return null;
+        if (isDomDescriptor(r)) return null;
         const pairs = Object.entries(r)
           .filter(([k, v]) => !TECHNICAL_KEYS.has(k) && !isTechnicalValue(v) && typeof v !== 'object' && v !== null && v !== '')
           .slice(0, 6);
@@ -38,14 +54,33 @@ function formatResultData(data) {
     return '\n' + lines.join('\n') + suffix;
   }
   if (typeof data === 'object') {
-    if (isStudentLike(data) || data.element) return '';
+    if (isStudentLike(data) || isDomDescriptor(data)) return '';
     const pairs = Object.entries(data)
       .filter(([k, v]) => !TECHNICAL_KEYS.has(k) && !isTechnicalValue(v) && typeof v !== 'object' && v !== null && v !== '')
       .slice(0, 12);
     if (!pairs.length) return '';
     return '\n' + pairs.map(([k, v]) => `${k}: ${v}`).join('\n');
   }
-  return '\n' + String(data);
+  return isTechnicalValue(data) ? '' : '\n' + String(data);
+}
+
+/** Normalise toutes les cartes @@CARDS@@ : data-tool, data-id, data-label toujours presents. */
+function normalizeCards(cards) {
+  if (!Array.isArray(cards)) return [];
+  return cards.map((c, i) => {
+    const card = c && typeof c === 'object' ? { ...c } : {};
+    const tool = card.tool || card['data-tool'] || card.targetTool || card.type || 'compter_donnees';
+    const id = card.id != null ? card.id : (card['data-id'] != null ? card['data-id'] : (card.targetId != null ? card.targetId : ''));
+    const label = card.label || card['data-label'] || card.title || card.name || '';
+    card.tool = tool;
+    card.id = id;
+    card.label = label;
+    card['data-tool'] = tool;
+    card['data-id'] = id;
+    card['data-label'] = label;
+    if (!card.args && card.targetArgs) card.args = card.targetArgs;
+    return card;
+  });
 }
 
 function hourGreeting() {
@@ -57,7 +92,6 @@ export function createAgentCore({ state, supabase, render }) {
   const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
   const __aliases = {
-    scan_interface: 'scanner_interface', scan_ui: 'scanner_interface', inspecter_interface: 'scanner_interface', scanCurrentInterface: 'scanner_interface',
     open_ui_element: 'cliquer_element_ui', openOrClickUiElement: 'cliquer_element_ui', cliquer_bouton: 'cliquer_element_ui', ouvrir_section: 'cliquer_element_ui',
     creer_matiere: 'ajouter_matiere', maj_matiere: 'modifier_matiere',
     saisir_notes: 'saisir_notes_multiples', dictee_notes: 'saisir_notes_multiples',
@@ -196,8 +230,8 @@ export function createAgentCore({ state, supabase, render }) {
   }
 
   function detectIntent(clause) {
+    // Routage conversationnel 100 % semantique : aucun scan DOM, aucun dump technique.
     return detectIntentWithRules(clause, memory, {
-      scanCurrentInterface,
       parseMultiNotes,
       role: (state && state.profile && state.profile.role) || ''
     });
@@ -467,14 +501,46 @@ export function createAgentCore({ state, supabase, render }) {
     const res = await tool.run(step.args, ctx);
     try {
       if (res && Array.isArray(res.cards) && res.cards.length) {
-        // Cartes UI modernes : le panneau les rend en HTML a partir du marqueur.
+        // Cartes UI modernes : chaque carte porte data-tool / data-id / data-label.
+        res.cards = normalizeCards(res.cards);
         res.message = (res.message || '') + '\n@@CARDS@@' + JSON.stringify(res.cards);
-      } else if (res && res.data != null) {
+      } else if (res && res.data != null && !TECHNICAL_DATA_TOOLS.has(step.tool)) {
         res.message = (res.message || '') + formatResultData(res.data);
       }
     } catch (_) {}
     updateMemoryFromStep(step, res);
     return res;
+  }
+
+  /** Clic direct sur une carte : appele l'outil cible avec { id, label }, sans parseur de texte libre. */
+  async function executeDirectTool(tool, { id, label, ...rest } = {}) {
+    const toolName = String(tool || rest.targetTool || rest.type || '');
+    const args = { ...(rest.args || rest.targetArgs || {}), id, label };
+    if (toolName === 'compter_donnees') {
+      args.liste = args.liste !== undefined ? args.liste : true;
+      args.ecole = args.ecole || label || '';
+      args.schoolId = args.schoolId !== undefined ? args.schoolId : id;
+      args.count = 'exact';
+      if (!args.entity) args.entity = rest.cardType === 'school-progress' ? 'notes' : 'profiles';
+    } else if (toolName === 'gerer_acces_assistant') {
+      args.cible = label || '';
+      args.id = id;
+      args.targetType = args.targetType || rest.targetType || 'profile';
+      if (args.enabled === undefined && rest.enabled !== undefined) args.enabled = rest.enabled;
+    } else if (toolName === 'gerer_acces_compte') {
+      args.action = args.action || 'activate';
+      args.cible = label || '';
+      args.id = id;
+    } else if (toolName === 'lire_table') {
+      args.filters = args.filters || (id ? { id } : {});
+    }
+    const res = await executeStep({ tool: toolName, args });
+    if (res && res.requiresConfirmation) pendingConfirmation = attachExpiry(res.pending);
+    if (res && res.requiresClarification) pendingClarification = { type:'clarify', field: res.field || 'entity', candidates: res.candidates || [], originalStep: { tool: toolName, args } };
+    const out = [res ? res.message : 'Action indisponible.'];
+    memory.messages.push({ role:'assistant', text: out.join(' '), at: Date.now() });
+    if (render && res && res.ok) { try { render(); } catch (_) {} }
+    return out;
   }
 
   async function processMessage(text) {
@@ -980,6 +1046,7 @@ export function createAgentCore({ state, supabase, render }) {
   // expose for tests
   const api = {
     executeStep,
+    executeDirectTool,
     processMessage,
     planMessage,
     detectIntent,

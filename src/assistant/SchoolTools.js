@@ -524,6 +524,43 @@ function roleLabelFr(roleName) {
   return ROLE_LABELS_FR[k] || String(roleName || 'Utilisateur');
 }
 
+const TABLE_LABELS_FR = {
+  app_settings: 'Paramètres de l application',
+  annees_scolaires: 'Années scolaires',
+  classes: 'Classes',
+  schools: 'Écoles',
+  profiles: 'Utilisateurs',
+  students: 'Élèves',
+  grades: 'Notes d examens blancs',
+  exam_blancs: 'Examens blancs',
+  exam_blanc_students: 'Élèves aux examens blancs',
+  evaluator_codes: 'Codes évaluateurs',
+  convocations: 'Convocations',
+  sync_queue: 'File de synchronisation',
+  matieres: 'Matières',
+  notes: 'Notes scolaires',
+  presences: 'Présences',
+  pai: 'Paramètres annuels individuels',
+  registre_configs: 'Configurations du registre',
+  notes_examens_blancs: 'Notes d examens blancs',
+  notes_sport_examens_blancs: 'Résultats sportifs des examens blancs',
+  mutuelle_cotisations: 'Cotisations de la mutuelle',
+  mutuelle_operations: 'Opérations de la mutuelle',
+  presences_agents: 'Présences des agents',
+  bilans_agents_mensuels: 'Bilans mensuels des agents',
+  class_teachers: 'Affectations des enseignants',
+  examens_blancs: 'Examens blancs',
+  fin_annee_decisions: 'Décisions de fin d année'
+};
+
+function tableLabelFr(table) {
+  return TABLE_LABELS_FR[table] || String(table || 'Données');
+}
+
+function isTechnicalValue(v) {
+  return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.trim());
+}
+
 function schoolName(s) {
   return (s && (s.name || s.nom || s.etablissement || s.ecole_nom)) || '';
 }
@@ -729,7 +766,7 @@ export async function confirmGenericWrite(pc, ctx) {
     }
   }
   if (ctx.render) ctx.render();
-  return { ok:true, status:'verified', message:`${op} ${tb} effectue.` };
+  return { ok:true, status:'verified', message:`${op === 'insert' ? 'Ajout' : op === 'update' ? 'Modification' : 'Suppression'} effectue sur ${tableLabelFr(tb)}.` };
 }
 
 export async function confirmUniversalWrite(pc, ctx) {
@@ -801,7 +838,7 @@ export async function confirmUniversalWrite(pc, ctx) {
     const changed = pc.snapshot.some((s, i) => rowsDifferRelevant(s, current[i]));
     if (changed) {
       const newPending = { ...pc, targets: current.map(r => ({ id: r.id })), targetIds: current.map(r => r.id), snapshot: current.map(r => ({ ...r })), before: current.map(r => ({ ...r })), preparedRole: currentRole, preparedSchoolId: currentSchool, preparedClassId: currentClass, preparedYear: currentYear, expiresAt: Date.now() + 5*60*1000 };
-      const r = { ok:false, requiresConfirmation:true, pending: newPending, status:'uncertain', errorType:'verification', message:`Donnees changees depuis l apercu. Nouvel apercu: ${current.length} enregistrement(s) dans ${table}. Confirmer ?` };
+      const r = { ok:false, requiresConfirmation:true, pending: newPending, status:'uncertain', errorType:'verification', message:`Donnees changees depuis l apercu. Nouvel apercu : ${current.length} enregistrement(s) — ${tableLabelFr(table)}. → [ Valider ] | [ Annuler ]` };
       await recordAudit(ctx, { table, operation, targetIds: pc.targetIds, before: pc.before || pc.snapshot, after: current, status: 'revalidation_required', errorType: 'verification' });
       return r;
     }
@@ -852,7 +889,7 @@ export async function confirmUniversalWrite(pc, ctx) {
       if (res && res.error) throw res.error;
     }
   } catch (e) {
-    const r = { ok:false, status:'failed', errorType:'database', message:'Erreur ecriture : ' + (e && e.message ? e.message : e) + (executedIds.length ? ' Operation partielle: ' + executedIds.join(',') : '') };
+    const r = { ok:false, status:'failed', errorType:'database', message:'Erreur ecriture : ' + (e && e.message ? e.message : e) + (executedIds.length ? ` Operation partielle (${executedIds.length} enregistrement(s)).` : '') };
     await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: null, status: 'failed', errorType: 'database', metadata: { executedIds, partial: executedIds.length > 0 && executedIds.length < targetIds.length } });
     return r;
   }
@@ -861,7 +898,7 @@ export async function confirmUniversalWrite(pc, ctx) {
     for (const iid of targetIds) {
       const still = await verifyExists(ctx, table, { id: iid });
       if (still) {
-        const r = { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${iid} toujours present.` };
+        const r = { ok:false, status:'uncertain', errorType:'verification', message:'Ecriture incertaine : une cible reste present.' };
         await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: null, status: 'uncertain', errorType: 'verification', metadata: { unverified: iid } });
         return r;
       }
@@ -870,7 +907,7 @@ export async function confirmUniversalWrite(pc, ctx) {
     for (const iid of targetIds) {
       const exists = await verifyExists(ctx, table, { id: iid });
       if (!exists) {
-        const r = { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : cible introuvable ${iid}.` };
+        const r = { ok:false, status:'uncertain', errorType:'verification', message:'Ecriture incertaine : cible introuvable.' };
         await recordAudit(ctx, { table, operation, targetIds, before: pc.before || pc.snapshot, after: null, status: 'uncertain', errorType: 'verification', metadata: { unverified: iid } });
         return r;
       }
@@ -920,7 +957,7 @@ export async function confirmUniversalWrite(pc, ctx) {
   }
   await recordAudit(ctx, { table, operation, targetIds: operation === 'insert' ? insertedIds : targetIds, before: pc.before || pc.snapshot, after: afterSummary, status: 'verified', errorType: null, metadata: { count: operation === 'insert' ? insertedIds.length : targetIds.length } });
   if (ctx.render) ctx.render();
-  return { ok:true, status:'verified', message:`${operation} ${table} effectue (${operation === 'insert' ? insertedIds.length : targetIds.length}).` };
+  return { ok:true, status:'verified', message:`Opération effectue sur ${tableLabelFr(table)} (${operation === 'insert' ? insertedIds.length : targetIds.length} enregistrement(s)).` };
 }
 
 /**
@@ -1121,7 +1158,7 @@ export function createSchoolTools({ state, supabase, render }) {
         if (!target) return { ok:false, message:'Vue inconnue.' };
         const role = (ctx.state.profile || {}).role || '';
         if (!canAccessView(role, target)) {
-          return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : la vue ${target} n est pas disponible pour le profil ${role}.` };
+          return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : la vue ${target} n est pas disponible pour le profil ${roleLabelFr(role)}.` };
         }
         state.view = target;
         if (render) render();
@@ -1146,12 +1183,17 @@ export function createSchoolTools({ state, supabase, render }) {
     {
       name: 'compter_donnees',
       description: 'Compter ou lister les ecoles, notes, eleves, classes, utilisateurs ou presences (comptage SQL exact).',
-      params: { entity: 'string', liste: 'boolean?', ecole: 'string?' },
-      run: async ({ entity, liste, ecole }) => {
+      params: { entity: 'string', table: 'string?', liste: 'boolean?', ecole: 'string?', schoolId: 'string?', count: 'string?', filters: 'object?' },
+      run: async ({ entity, table, liste, ecole, schoolId: schoolIdValue, count: countMode, filters }) => {
         const normRole = normalizeRole(role(ctx));
         const globalScope = normRole === 'super_admin' || normRole === 'chef_ceb';
-        let target = String(entity || 'schools').toLowerCase();
+        let target = String(table || entity || 'schools').toLowerCase();
         if (target === 'eleves') target = 'students';
+        if (target === 'utilisateurs') target = 'profiles';
+        if (target === 'ecoles') target = 'schools';
+        if (target === 'classes') target = 'classes';
+        if (target === 'notes') target = 'notes';
+        if (target === 'presences') target = 'presences';
         if (target === 'profiles' && normRole !== 'super_admin') {
           return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : seul le super administrateur peut consulter les comptes.' };
         }
@@ -1163,21 +1205,33 @@ export function createSchoolTools({ state, supabase, render }) {
           students: { table: 'students', label: 'Élèves', columns: 'id,full_name,nom,prenom,gender,status,class_id,classe_id,school_id,ecole_id' },
           presences: { table: 'presences', label: 'Présences', columns: 'id,eleve_id,class_id,classe_id,school_id,ecole_id,date,statut' }
         };
+        // Table du catalogue hors des 6 entites historiques : comptage SQL exact universel.
+        if (!configs[target] && isKnownTable(target)) {
+          const exact = await countTable(ctx, target, filters || {});
+          const n = exact != null ? exact : 0;
+          return { ok:true, message: `${tableLabelFr(target)} : ${n}.`, count: 'exact', data: { count: n } };
+        }
         const config = configs[target];
         if (!config) return { ok:false, status:'failed', errorType:'validation', message:'Entite inconnue. Utilise : ecoles, notes, eleves, classes, utilisateurs ou presences.' };
         const sid = schoolId(ctx);
         const cid = classId(ctx);
 
-        // ---- Utilisateurs d'une ecole precise ----
+        // ---- Utilisateurs d'une ecole precise (par ID ou par nom) ----
         if (target === 'profiles') {
           const rows = await queryTable(ctx, 'profiles', {}, { columns: config.columns });
-          if (ecole) {
-            const resS = await resolveSchoolByName(ctx, ecole);
-            if (resS.ambiguous) {
-              return { ok:false, requiresClarification:true, candidates: resS.candidates, field:'cible', message:`Plusieurs ecoles correspondent : ${resS.candidates.map(c => schoolName(c) || 'École').join(', ')}. Precise laquelle.` };
+          if (schoolIdValue || ecole) {
+            let sch = null;
+            if (schoolIdValue) {
+              const schools = await queryTable(ctx, 'schools', {});
+              sch = schools.find(s => String(s.id) === String(schoolIdValue)) || null;
+            } else {
+              const resS = await resolveSchoolByName(ctx, ecole);
+              if (resS.ambiguous) {
+                return { ok:false, requiresClarification:true, candidates: resS.candidates, field:'cible', message:`Plusieurs ecoles correspondent : ${resS.candidates.map(c => schoolName(c) || 'École').join(', ')}. Precise laquelle.` };
+              }
+              sch = resS.school;
             }
-            if (!resS.school) return { ok:false, status:'failed', errorType:'validation', message:`Ecole introuvable : ${ecole}.` };
-            const sch = resS.school;
+            if (!sch) return { ok:false, status:'failed', errorType:'validation', message:`Ecole introuvable : ${ecole || '?'}.` };
             const schName = schoolName(sch);
             const schNorm = normalizeText(schName);
             const filtered = rows.filter(row => {
@@ -1196,7 +1250,7 @@ export function createSchoolTools({ state, supabase, render }) {
               const name = entityLabel(row) || 'Utilisateur';
               const rl = roleLabelFr(row.role);
               const sub = [rl, schName, row.classe_tenue || ''].filter(Boolean).join(' — ');
-              return { type: 'profile', title: name, subtitle: sub, badge: rl, tone: ROLE_TONES[normalizeRole(row.role)] || 'blue' };
+              return { type: 'profile', tool: 'lire_table', id: row.id, label: name, table: 'profiles', title: name, subtitle: sub, badge: rl, tone: ROLE_TONES[normalizeRole(row.role)] || 'blue' };
             });
             return { ok:true, message: msg, cards: cards.length ? cards : undefined };
           }
@@ -1956,8 +2010,7 @@ export function createSchoolTools({ state, supabase, render }) {
         const locked = isSchoolYearLocked(schoolYear(ctx));
         const scope = getDataScope(p);
         const mods = listModules(p.role);
-        const views = listViews(p.role);
-        return { ok:true, message:`Role : ${p.role || '?'} ; Ecole : ${p.ecole_nom || p.school_id || '?'} ; Classe : ${p.classe_tenue || p.class_id || '?'} ; Annee : ${schoolYear(ctx)}${locked ? ' (verrouillee)' : ''}. Perimetre : ${scope.global ? 'CEB (toutes ecoles)' : (scope.encadreur ? 'ecoles encadrees' : 'ecole/classe')}. Modules : ${mods.join(', ')}. Vues : ${views.join(', ')}.`, data: { role: p.role, scope, modules: mods, views } };
+        return { ok:true, message:`Role : ${roleLabelFr(p.role)} ; Ecole : ${p.ecole_nom || 'non renseignee'} ; Classe : ${p.classe_tenue || 'non renseignee'} ; Annee : ${schoolYear(ctx)}${locked ? ' (verrouillee)' : ''}. Perimetre : ${scope.global ? 'toutes les écoles de la CEB' : (scope.encadreur ? 'écoles encadrées' : 'votre école et votre classe')}. Modules accessibles : ${mods.length}.` };
       }
     },
     {
@@ -1968,14 +2021,13 @@ export function createSchoolTools({ state, supabase, render }) {
         const p = profile(ctx);
         const role = p.role || '';
         const mods = listModules(role);
-        const views = listViews(role);
         const scope = getDataScope(p);
         if (module) {
           const m = String(module).trim().toLowerCase();
           const ok = canAccessModule(role, m);
-          return { ok: true, message: `Module ${m} : ${ok ? 'accessible' : 'non accessible'} pour ${role}.`, data: { module: m, accessible: ok, role } };
+          return { ok: true, message: `Module ${m} : ${ok ? 'accessible' : 'non accessible'} pour ${roleLabelFr(role)}.` };
         }
-        return { ok: true, message: `Profil ${role} : modules [${mods.join(', ')}] ; vues [${views.join(', ')}] ; perimetre ${scope.global ? 'global CEB' : (scope.encadreur ? 'ecoles encadrees' : 'ecole/classe')}.`, data: { role, modules: mods, views, scope } };
+        return { ok: true, message: `Profil ${roleLabelFr(role)} : ${mods.length} module(s) accessible(s) ; perimetre ${scope.global ? 'toutes les écoles de la CEB' : (scope.encadreur ? 'écoles encadrées' : 'votre école et votre classe')}.` };
       }
     },
     {
@@ -1987,9 +2039,9 @@ export function createSchoolTools({ state, supabase, render }) {
         const role = p.role || '';
         const t = String(cible || '').trim().toLowerCase();
         if (!t) return { ok: false, message: 'Precise une vue ou un module.' };
-        if (canAccessView(role, t)) return { ok: true, message: `Vue ${t} : autorisee pour ${role}.`, data: { type: 'view', cible: t, allowed: true } };
-        if (canAccessModule(role, t)) return { ok: true, message: `Module ${t} : autorise pour ${role}.`, data: { type: 'module', cible: t, allowed: true } };
-        return { ok: false, status: 'failed', errorType: 'permission', message: `Acces refuse : ${t} n est pas disponible pour ${role}.`, data: { cible: t, allowed: false } };
+        if (canAccessView(role, t)) return { ok: true, message: `Vue ${t} : autorisee pour ${roleLabelFr(role)}.` };
+        if (canAccessModule(role, t)) return { ok: true, message: `Module ${t} : autorise pour ${roleLabelFr(role)}.` };
+        return { ok: false, status: 'failed', errorType: 'permission', message: `Acces refuse : ${t} n est pas disponible pour ${roleLabelFr(role)}.` };
       }
     },
     {
@@ -1999,7 +2051,7 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async () => {
         const p = profile(ctx);
         const scope = getDataScope(p);
-        return { ok: true, message: `Perimetre : ${scope.global ? 'toutes les ecoles de la CEB' : (scope.encadreur ? `ecoles encadrees (${scope.followedSchools.join(', ') || 'aucune'})` : `ecole ${scope.schoolId || '?'} / classe ${scope.classId || '?'}`)}.`, data: scope };
+        return { ok: true, message: `Perimetre : ${scope.global ? 'toutes les écoles de la CEB' : (scope.encadreur ? `écoles encadrées (${(scope.followedSchools || []).length})` : 'votre école et votre classe')}.` };
       }
     },
     // ---------- Modules specialises : examens blancs ----------
@@ -2010,7 +2062,7 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async ({ ecole }) => {
         const p = profile(ctx);
         const role = p.role || '';
-        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${role}.` };
+        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${roleLabelFr(role)}.` };
         const tables = ['examens_blancs', 'exam_blancs'];
         let rows = [];
         for (const tb of tables) {
@@ -2032,7 +2084,7 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async ({ examen }) => {
         const p = profile(ctx);
         const role = p.role || '';
-        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${role}.` };
+        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${roleLabelFr(role)}.` };
         const tables = ['notes_examens_blancs', 'grades'];
         let rows = [];
         for (const tb of tables) {
@@ -2054,7 +2106,7 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async () => {
         const p = profile(ctx);
         const role = p.role || '';
-        if (!canAccessModule(role, 'mutuelle')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : mutuelle non disponible pour ${role}.` };
+        if (!canAccessModule(role, 'mutuelle')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : mutuelle non disponible pour ${roleLabelFr(role)}.` };
         const { data } = await ctx.supabase.from('mutuelle_cotisations').select('*');
         let rows = (data || []).slice();
         rows = filterByScope(rows, p, ['school_id','ecole_id','ecole']);
@@ -2069,7 +2121,7 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async () => {
         const p = profile(ctx);
         const role = p.role || '';
-        if (!canAccessModule(role, 'mutuelle')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : mutuelle non disponible pour ${role}.` };
+        if (!canAccessModule(role, 'mutuelle')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : mutuelle non disponible pour ${roleLabelFr(role)}.` };
         const { data } = await ctx.supabase.from('mutuelle_operations').select('*');
         let rows = (data || []).slice();
         rows = filterByScope(rows, p, ['school_id','ecole_id','ecole']);
@@ -2216,7 +2268,7 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async ({ examen }) => {
         const p = profile(ctx);
         const role = p.role || '';
-        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${role}.` };
+        if (!canAccessModule(role, 'examens_blancs')) return { ok:false, status:'failed', errorType:'permission', message:`Acces refuse : examens blancs non disponibles pour ${roleLabelFr(role)}.` };
         const tables = ['examens_blancs', 'exam_blancs'];
         let exams = [];
         for (const tb of tables) {
@@ -2620,7 +2672,7 @@ export function createSchoolTools({ state, supabase, render }) {
         const t = table || 'students';
         if (!isKnownTable(t)) return { ok:false, status:'failed', errorType:'validation', message:`Table inconnue: ${t}.` };
         const rows = await queryTable(ctx, t, filters || {}, { columns, orderBy, ascending, limit, offset, search, searchColumn });
-        return { ok:true, message:`${rows.length} enregistrement(s) dans ${t}.`, data: rows };
+        return { ok:true, message:`${tableLabelFr(t)} : ${rows.length} enregistrement(s).`, data: rows };
       }
     },
     {
@@ -2684,7 +2736,7 @@ export function createSchoolTools({ state, supabase, render }) {
       params: { table: 'string', field: 'string?', operation: 'string?' },
       run: async ({ table, field, operation, filters }) => {
         const val = await aggregateStats(ctx, table || 'students', field || 'id', operation || 'count', filters || {});
-        return { ok:true, message:`${operation || 'count'} ${field || ''} sur ${table} = ${val}.`, data: val };
+        return { ok:true, message:`${tableLabelFr(table || 'students')} : ${val}.`, data: val };
       }
     },
     {
@@ -2717,7 +2769,7 @@ export function createSchoolTools({ state, supabase, render }) {
         const target = (id || query) ? await resolveEntity(ctx, table || 'students', id || query) : null;
         const pending = { type:'generic_write', operation: op, table: tb, target, values: values || {}, filters: filters || {}, preparedRole: (ctx.state.profile || {}).role || '', preparedSchoolId: schoolId(ctx), preparedClassId: classId(ctx), preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000 };
         const label = target ? (target.full_name || target.nom || target.name || target.id) : (id || query || '');
-        return { ok:false, requiresConfirmation:true, pending, message:`Confirmer ${op} sur ${table}${label ? ' ('+label+')' : ''} ? Valeurs : ${JSON.stringify(values || {})}. Reponds oui pour confirmer.` };
+        return { ok:false, requiresConfirmation:true, pending, message:`Confirmer ${op} sur ${tableLabelFr(table)}${label ? ' ('+label+')' : ''} ? → [ Valider ] | [ Annuler ]` };
       }
     },
     {
@@ -2794,14 +2846,18 @@ export function createSchoolTools({ state, supabase, render }) {
           preparedAt: Date.now(),
           expiresAt: Date.now() + 5*60*1000
         };
-        const idsStr = targets.map(r => r.id).join(', ');
+        const targetLabels = targets.map(r => entityLabel(r)).filter(Boolean).join(', ') || `${targets.length} enregistrement(s)`;
+        const label = tableLabelFr(tb);
+        const valSummary = Object.entries(values || {})
+          .filter(([k, v]) => !isTechnicalValue(v) && typeof v !== 'object')
+          .map(([k, v]) => `${k} : ${v}`).join(', ');
         const preview = op === 'insert'
-          ? `Insertion de ${valueList.length} enregistrement(s) dans ${tb}. Valeurs: ${JSON.stringify(pending.values)}.`
+          ? `Ajout de ${valueList.length} enregistrement(s) — ${label}${valSummary ? ` (${valSummary})` : ''}.`
           : op === 'update'
-            ? `Modification de ${targets.length} enregistrement(s) dans ${tb} (${idsStr}). Nouvelles valeurs: ${JSON.stringify(values || {})}.`
-            : `Suppression de ${targets.length} enregistrement(s) dans ${tb} (${idsStr}).`;
+            ? `Modification de ${targets.length} enregistrement(s) — ${label} : ${targetLabels}${valSummary ? ` → ${valSummary}` : ''}.`
+            : `Suppression de ${targets.length} enregistrement(s) — ${label} : ${targetLabels}.`;
         await recordAudit(ctx, { table: tb, operation: 'prepare_' + op, targetIds: pending.targetIds, before: null, after: pending.values, status: 'prepared', metadata: { operation: op } });
-        return { ok:false, requiresConfirmation:true, pending, message: preview + ' Confirmer ? Reponds oui pour confirmer, non pour annuler.' };
+        return { ok:false, requiresConfirmation:true, pending, message: preview + ' → [ Valider ] | [ Annuler ]' };
       }
     }
   ,
@@ -2816,8 +2872,8 @@ export function createSchoolTools({ state, supabase, render }) {
     {
       name: 'gerer_acces_assistant',
       description: 'Activer ou masquer l Assistant IA pour un utilisateur ou une ecole (super_admin uniquement, validation requise).',
-      params: { targetType: 'string', cible: 'string', enabled: 'boolean?' },
-      run: async ({ targetType, cible, enabled }) => {
+      params: { targetType: 'string', cible: 'string', enabled: 'boolean?', id: 'string?' },
+      run: async ({ targetType, cible, enabled, id }) => {
         if (normalizeRole(role(ctx)) !== 'super_admin') {
           return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : reserve au super administrateur.' };
         }
@@ -2830,6 +2886,20 @@ export function createSchoolTools({ state, supabase, render }) {
         const labelOf = (r) => type === 'school'
           ? (schoolName(r) || '')
           : (r.full_name || [r.nom, r.prenom].filter(Boolean).join(' ') || r.identifiant || r.matricule || '');
+        // Clic direct par ID : aucun parsing du libelle.
+        if (id != null && String(id) !== '') {
+          const direct = rows.find(r => String(r.id) === String(id));
+          if (!direct) return { ok:false, status:'failed', errorType:'validation', message:'Cible introuvable.' };
+          const name = labelOf(direct);
+          const want = enabled === undefined ? true : !!enabled;
+          const pending = {
+            type: 'assistant_access', targetType: type, table, id: direct.id, name, enabled: want,
+            before: { assistant_enabled: direct.assistant_enabled },
+            preparedRole: role(ctx), preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000
+          };
+          const actionLabel = want ? "Activer l'Assistant IA" : "Masquer l'Assistant IA";
+          return { ok:false, requiresConfirmation:true, pending, message: `Cible : ${name} — Action : ${actionLabel} → [ Valider ] | [ Annuler ]` };
+        }
         const q = normalizeText(cible);
         // Aucun nom fourni : selection interactive cliquable (cartes).
         const generique = !q || /^(un|une|des|l|le|la|les)\s*(utilisateur|utilisateurs|compte|comptes|profil|profils|agent|agents|enseignant|enseignants|ecole|ecoles)\b/.test(q) || /^(utilisateur|utilisateurs|compte|comptes|profil|profils|agent|agents|enseignant|enseignants|ecole|ecoles)$/.test(q) || /quelqu un|n importe/.test(q);
@@ -2844,7 +2914,14 @@ export function createSchoolTools({ state, supabase, render }) {
               ? ((r.directeur_nom || r.director_name) ? `Directeur : ${r.directeur_nom || r.director_name}` : 'École de la CEB')
               : [rl, r.ecole_nom || ''].filter(Boolean).join(' — ');
             const prompt = type === 'school' ? `${verb} l'assistant pour l'école ${name}` : `${verb} l'assistant pour ${name}`;
-            return { type: type === 'school' ? 'school' : 'profile', title: name, subtitle: sub, badge: on ? 'Assistant activé' : 'Assistant masqué', tone: on ? 'green' : 'gray', prompt };
+            return {
+              type: type === 'school' ? 'school' : 'profile',
+              tool: 'gerer_acces_assistant', id: r.id, label: name,
+              'data-tool': 'gerer_acces_assistant', 'data-id': r.id, 'data-label': name,
+              targetType: type, enabled: want,
+              args: { targetType: type, cible: name, id: r.id, enabled: want },
+              title: name, subtitle: sub, badge: on ? 'Assistant activé' : 'Assistant masqué', tone: on ? 'green' : 'gray', prompt
+            };
           });
           const label = type === 'school' ? 'une école' : 'un utilisateur';
           return { ok:true, message: `Choisissez ${label} pour ${want ? 'activer' : 'masquer'} l'Assistant IA :`, cards: cards.length ? cards : undefined };
@@ -2972,6 +3049,9 @@ export function createSchoolTools({ state, supabase, render }) {
         msg += liste ? ' Choisissez une école pour afficher les noms :' : ' Choisissez une école pour afficher ses utilisateurs :';
         const cards = rows.map(r => ({
           type: 'school-users',
+          tool: 'compter_donnees', id: r.id, label: r.name,
+          'data-tool': 'compter_donnees', 'data-id': r.id, 'data-label': r.name,
+          args: { entity: 'profiles', liste: true, ecole: r.name, schoolId: r.id, count: 'exact' },
           title: r.name,
           subtitle: `${r.count} utilisateur(s)`,
           badge: 'Voir',
@@ -2984,12 +3064,25 @@ export function createSchoolTools({ state, supabase, render }) {
     {
       name: 'gerer_acces_compte',
       description: 'Lister les comptes en attente (est_actif = false) ou verifier et activer l acces d un utilisateur (super_admin uniquement).',
-      params: { cible: 'string?', action: 'string?' },
-      run: async ({ cible, action }) => {
+      params: { cible: 'string?', action: 'string?', id: 'string?' },
+      run: async ({ cible, action, id }) => {
         if (normalizeRole(role(ctx)) !== 'super_admin') {
           return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : reserve au super administrateur.' };
         }
         const profiles = await queryTable(ctx, 'profiles', {});
+        // Clic direct par ID : aucun parsing du libelle.
+        if (id != null && String(id) !== '') {
+          const direct = profiles.find(r => String(r.id) === String(id));
+          if (!direct) return { ok:false, status:'failed', errorType:'validation', message:'Utilisateur introuvable.' };
+          const name = profileDisplayName(direct);
+          if (isAccountActive(direct)) return { ok:true, message: `${name} a déjà accès (compte actif).` };
+          const pending = {
+            type: 'account_access', table: 'profiles', id: direct.id, name,
+            before: { est_actif: direct.est_actif },
+            preparedRole: role(ctx), preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000
+          };
+          return { ok:false, requiresConfirmation:true, pending, message: `Activer le compte de ${name} → [ Valider ] | [ Annuler ]` };
+        }
         const normCible = normalizeText(cible);
         const act = (action === 'list' || action === 'list_pending') ? 'list' : 'activate';
         const generiqueCible = !normCible || /^(un|une|les|le|la)\s*(compte|comptes|utilisateur|utilisateurs|profil|profils)$/.test(normCible) || /^(compte|comptes|utilisateur|utilisateurs|profil|profils)$/.test(normCible);
@@ -3000,6 +3093,9 @@ export function createSchoolTools({ state, supabase, render }) {
             const name = profileDisplayName(r);
             return {
               type: 'profile',
+              tool: 'gerer_acces_compte', id: r.id, label: name,
+              'data-tool': 'gerer_acces_compte', 'data-id': r.id, 'data-label': name,
+              args: { action: 'activate', cible: name, id: r.id },
               title: name,
               subtitle: [roleLabelFr(r.role), r.ecole_nom || ''].filter(Boolean).join(' — '),
               badge: 'En attente',

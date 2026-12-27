@@ -2642,3 +2642,113 @@ test('guide interactif 💡 Exemples adapte a chaque role et questions cliquable
   assert.match(profiles, /export function getRoleGuide/);
   assert.match(profiles, /ROLE_GUIDES/);
 });
+
+// ----------------------------------------------------
+// Moteur universel Action + Table/Objet + Filtre (sans cle API)
+// ----------------------------------------------------
+
+test('clic direct par data-tool + data-id sur une carte ecole sans parseur de texte', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null, id: 'admin1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [
+    { id: 's1', name: 'Ecole Zongo' },
+    { id: 's2', name: 'Ecole Alpha' }
+  ];
+  supabase.data.profiles = [
+    { id: 'u1', full_name: 'KABORE Aminata', role: 'titulaire', school_id: 's1', ecole_nom: 'Ecole Zongo' },
+    { id: 'u2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', school_id: 's1', ecole_nom: 'Ecole Zongo' },
+    { id: 'u3', full_name: 'SAWADOGO Fatou', role: 'titulaire', school_id: 's2', ecole_nom: 'Ecole Alpha' }
+  ];
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const parsed = parseAssistantMessage((await agent.processMessage("le nombre d'utilisateurs par école")).join(' '));
+  const zongo = parsed.cards.find(c => c.title === 'Ecole Zongo');
+  assert.ok(zongo, 'carte Ecole Zongo presentee');
+  assert.equal(zongo['data-tool'], 'compter_donnees');
+  assert.equal(zongo['data-id'], 's1');
+  assert.equal(zongo['data-label'], 'Ecole Zongo');
+  const html = renderCardsHtml(parsed.cards);
+  assert.match(html, /data-tool="compter_donnees"/);
+  assert.match(html, /data-id="s1"/);
+  assert.match(html, /data-label="Ecole Zongo"/);
+
+  // Clic direct : l'outil cible est appele avec { id, label }, sans repasser par processMessage.
+  const before = agent.memory.messages.length;
+  const out = await agent.executeDirectTool(zongo['data-tool'], {
+    id: zongo['data-id'], label: zongo['data-label'], args: zongo.args
+  });
+  assert.equal(agent.memory.messages.length, before + 1, 'un seul message ajoute, aucun parseur de texte libre');
+  assert.match(out.join(' '), /Utilisateurs de (?:l'école )?Ecole Zongo\s*:\s*2/);
+  assert.match(out.join(' '), /KABORE Aminata/);
+  assert.match(out.join(' '), /OUEDRAOGO Moussa/);
+  assert.doesNotMatch(out.join(' '), /SAWADOGO Fatou/);
+
+  // Clic direct sur un compte utilisateur : resolution par ID, confirmation avant ecriture.
+  const cardUser = { tool: 'gerer_acces_compte', id: 'u1', label: 'KABORE Aminata' };
+  const access = await agent.executeDirectTool(cardUser.tool, { id: cardUser.id, label: cardUser.label });
+  assert.match(access.join(' '), /\[ Valider \] \| \[ Annuler \]/);
+  assert.ok(agent.pendingConfirmation, 'confirmation requise avant toute modification');
+  assert.equal(supabase.data.profiles[0].est_actif, undefined, 'aucune ecriture avant validation');
+});
+
+test('zero dump technique : ni global true, encadreur false, role brut, UUID ou descriptor DOM', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null, id: 'admin1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [{ id: 's1', name: 'Ecole Zongo' }];
+  supabase.data.profiles = [{ id: 'u1', full_name: 'KABORE Aminata', role: 'titulaire', school_id: 's1', ecole_nom: 'Ecole Zongo' }];
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const responses = [];
+  for (const msg of ['mon contexte', 'mes permissions', 'perimetre des donnees', 'combien de notes enregistrées', "le nombre d'utilisateurs par école"]) {
+    responses.push((await agent.processMessage(msg)).join(' '));
+  }
+  const all = responses.join('\n');
+  assert.doesNotMatch(all, /global\s*[:=]\s*true|encadreur\s*[:=]\s*false/i);
+  assert.doesNotMatch(all, /\bsuper_admin\b|\bchef_ceb\b|\btitulaire\b/);
+  assert.doesNotMatch(all, /123e4567-e89b|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  assert.doesNotMatch(all, /school_id|ecole_id|eleve_id|assistant_enabled|outerHTML|dataset/i);
+  // Le scanner d'interface n'est jamais declenche par le routage conversationnel.
+  assert.notEqual(agent.detectIntent("scanne l'interface et les boutons")?.tool, 'scanner_interface');
+  assert.equal(agent.detectIntent('xyzzy inconnu'), null);
+});
+
+test('resolution universelle Action + Objet + Filtres sur plusieurs tables sans cle API', () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  assert.equal(store['ceb_assistant_ai']?.apiKey, undefined, 'aucune cle API requise');
+
+  // Meme axe Action(count), objets varies, tournures multiples -> comptage exact sur la bonne table.
+  const cases = [
+    ["combien d'écoles", 'compter_donnees', 'schools'],
+    ['présente-moi le total des écoles', 'compter_donnees', 'schools'],
+    ['nombre de classes actives', 'compter_donnees', 'classes'],
+    ['combien de classes actives', 'compter_donnees', 'classes'],
+    ["nombre d'utilisateurs", 'compter_donnees', 'profiles'],
+    ['est-ce que tu peux me donner le total des utilisateurs', 'compter_donnees', 'profiles'],
+    ['combien de notes enregistrées', 'compter_donnees', 'notes'],
+    ['donne-moi le nombre de notes', 'compter_donnees', 'notes'],
+    ['combien de présences', 'compter_donnees', 'presences'],
+    ['combien de cotisations', 'compter_donnees', 'mutuelle_cotisations'],
+    ['combien de matières', 'compter_donnees', 'matieres'],
+    ['total des élèves', 'compter_eleves', undefined],
+    ['combien d élèves', 'compter_eleves', undefined],
+    ['effectif de la classe', 'compter_eleves', undefined]
+  ];
+  for (const [phrase, tool, entity] of cases) {
+    const intent = agent.detectIntent(phrase);
+    assert.equal(intent?.tool, tool, phrase);
+    if (entity) assert.equal(intent.args.entity, entity, phrase);
+    if (tool === 'compter_donnees') assert.equal(intent.args.count, 'exact', phrase);
+  }
+
+  // Filtres : ecole + trimestre + format + ordre, sur differentes actions.
+  const usersZongo = agent.detectIntent("utilisateurs de l'école Zongo");
+  assert.equal(usersZongo.tool, 'compter_donnees');
+  assert.equal(usersZongo.args.entity, 'profiles');
+  assert.match(usersZongo.args.ecole, /zongo/i);
+  const paiT2 = agent.detectIntent('consulte le PAI du T2');
+  assert.equal(paiT2.tool, 'consulter_pai');
+  assert.equal(paiT2.args.trimestre, 2);
+  assert.equal(agent.detectIntent('exporte en PDF')?.tool, 'exporter_pdf');
+  assert.equal(agent.detectIntent('télécharge en Excel')?.args.format, 'excel');
+  assert.equal(agent.detectIntent("active l'assistant pour KABORE Aminata")?.tool, 'gerer_acces_assistant');
+  assert.equal(agent.detectIntent('supprime la matiere History')?.tool, 'supprimer_matiere');
+});
