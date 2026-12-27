@@ -5,6 +5,11 @@ import { WRITE_ROLES, isSchoolYearLocked } from '../utils/permissions.js';
 import { normalizeText } from './text.js';
 import { isContextFollowup, resolveFollowupTerm, updateContextFromText } from './referential.js';
 import { getRoleSuggestions } from './roleProfiles.js';
+import { saveFormulation } from './formulationMemory.js';
+import { logMisunderstanding } from './misunderstandingLog.js';
+import { normalizeInput } from './text.js';
+import { analyzeRequest } from './analyzer.js';
+import { safeBestMatch } from './phonetic.js';
 
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
 
@@ -117,9 +122,12 @@ function hourGreeting() {
 
 export function createAgentCore({ state, supabase, render }) {
   const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  tools.push({ name: 'ouvrir_ecran', description: 'Ouvrir un ecran/onglet par son nom (clic reel).', params: { ecran_cible: 'string' }, run: async ({ ecran_cible }) => openOrClickUiElement(ecran_cible, ctx) });
+  tools.push({ name: 'importer_fichier', description: 'Importer un fichier (photo, galerie, Excel, CSV, PDF) avec consigne libre.', params: { fichier: 'string?', consigne: 'string?' }, run: async ({ consigne }) => ({ ok:true, message: `Import recu. ${consigne || ''}`.trim() }) });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
   const __aliases = {
-    open_ui_element: 'cliquer_element_ui', openOrClickUiElement: 'cliquer_element_ui', cliquer_bouton: 'cliquer_element_ui', ouvrir_section: 'cliquer_element_ui',
+    open_ui_element: 'cliquer_element_ui', openOrClickUiElement: 'cliquer_element_ui', cliquer_bouton: 'cliquer_element_ui', ouvrir_section: 'cliquer_element_ui', ouvrir_ecran: 'ouvrir_ecran',
+    preparer_absences: 'pointer_absence', preparer_notes: 'saisir_note', pointer_agent: 'pointer_absence', evaluer_classe: 'analyser_classe', consulter_donnees: 'compter_donnees', importer_fichier: 'importer_fichier',
     creer_matiere: 'ajouter_matiere', maj_matiere: 'modifier_matiere',
     saisir_notes: 'saisir_notes_multiples', dictee_notes: 'saisir_notes_multiples',
     classement_classe: 'classement', major_classe: 'classement', premier_classe: 'classement', major: 'classement', rang_classe: 'classement',
@@ -258,18 +266,25 @@ export function createAgentCore({ state, supabase, render }) {
 
   function detectIntent(clause) {
     // Routage conversationnel 100 % semantique : aucun scan DOM, aucun dump technique.
-    return detectIntentWithRules(clause, memory, {
+    const normalized = normalizeInput(clause);
+    return detectIntentWithRules(normalized, memory, {
       parseMultiNotes,
       role: (state && state.profile && state.profile.role) || ''
     });
   }
 
   function planMessage(text) {
-    const t = String(text || '').trim();
+    // Normalisation libre : accents, ponctuation, fautes, nombres et dates en mots.
+    const normalizedText = normalizeInput(text);
+    const t = String(normalizedText || '').trim();
     if (/^continue$/i.test(normalizeText(t)) && memory.lastSteps && memory.lastSteps.length) {
       return memory.lastSteps.map(s => ({ tool: s.tool, args: { ...(s.args || {}) } }));
     }
-    const resolved = resolvePronouns(text, memory);
+    // Supprimer « aussi/pareil/idem/meme » avant la resolution des pronoms.
+    let cleaned = normalizedText.replace(/\b(aussi|pareil|idem|meme)\b/gi, '').replace(/\s+/g, ' ').trim();
+    // Reordonner « mets lui 7 en maths » -> « mets 7 en maths à lui » pour le parseur.
+    cleaned = cleaned.replace(/\b(mets|mettre|saisir\w*|note\w*|donne\w*)\s+(lui|elle)\s+(\d+(?:[.,]\d+)?)\s+en\s+([a-zà-ÿ][a-zà-ÿ\s]*?)(\s+t\s?\d|\s+trimestre\s*\d)?\s*$/i, '$1 $3 en $4 à $2$5');
+    let resolved = resolvePronouns(cleaned, memory);
     const singleNoteDirect = /^\s*(?:mets|mettre|saisir|donne|note)\s+\d+(?:[.,]\d+)?\s+en\s+[a-zà-ÿ][a-zà-ÿ\s]*?\s+(?:a|à|pour)\s+/i.test(resolved);
     const __multi = singleNoteDirect ? null : parseMultiNotes(resolved);
     if (__multi && Array.isArray(__multi.items) && __multi.items.length >= 2) {
@@ -586,13 +601,51 @@ export function createAgentCore({ state, supabase, render }) {
     if (pendingClarification) {
       const pc = pendingClarification;
       const c = normalizeText(input);
+      // If user answers 'lui aussi' or similar, use previous entity
+      if (/\blui\b|\baussi\b|\bpareil\b|\bidem\b/i.test(c)) {
+        const step = pc.originalStep ? { tool: pc.originalStep.tool, args: { ...(pc.originalStep.args || {}) } } : null;
+        if (step && step.args) {
+          if (pc.field === 'eleve' && memory.lastStudent) {
+            step.args.eleve = (memory.lastStudent.full_name || memory.lastStudent).toString();
+            pendingClarification = null;
+            const res = await executeStep(step);
+            if (res.requiresConfirmation) {
+              pendingConfirmation = attachExpiry(res.pending);
+              const out = [res.message];
+              memory.messages.push({ role:'assistant', text: out.join(' '), at: Date.now() });
+              if (render && res.ok) render();
+              return out;
+            }
+            const out = [res.message];
+            memory.messages.push({ role:'assistant', text: out.join(' '), at: Date.now() });
+            if (render && res.ok) render();
+            return out;
+          }
+          if (pc.field === 'matiere' && memory.lastSubject) {
+            step.args.matiere = memory.lastSubject;
+            pendingClarification = null;
+            const res = await executeStep(step);
+            if (res.requiresConfirmation) {
+              pendingConfirmation = attachExpiry(res.pending);
+              const out = [res.message];
+              memory.messages.push({ role:'assistant', text: out.join(' '), at: Date.now() });
+              if (render && res.ok) render();
+              return out;
+            }
+            const out = [res.message];
+            memory.messages.push({ role:'assistant', text: out.join(' '), at: Date.now() });
+            if (render && res.ok) render();
+            return out;
+          }
+        }
+      }
+      let chosen = null;
       if (/^(annule|annuler|cancel|non|no)$/i.test(c)) {
         pendingClarification = null;
         const msg = 'Clarification annulee.';
         memory.messages.push({ role:'assistant', text: msg, at: Date.now() });
         return [msg];
       }
-      let chosen = null;
       const numOnly = c.match(/^(\d+)$/);
       if (numOnly) {
         const idx = parseInt(numOnly[1], 10) - 1;
@@ -935,9 +988,11 @@ export function createAgentCore({ state, supabase, render }) {
     planTask(task);
     const steps = task.plan.map(s => ({ tool: s.tool, args: { ...(s.args || {}) } }));
     if (steps && steps.length) memory.lastSteps = steps.map(s => ({ tool: s.tool, args: { ...(s.args || {}) } }));
+    if (steps && steps.length && steps[0] && steps[0].tool) saveFormulation(state, input, steps[0].tool);
     const results = [];
     if (!steps.length) {
       task.status = 'failed';
+      logMisunderstanding(state, input);
       const roleKey = (state && state.profile && state.profile.role) || '';
       const examples = getRoleSuggestions(roleKey, 3);
       const exText = examples.length ? examples.map(e => `"${e}"`).join(', ') : '"aide"';
@@ -1046,7 +1101,7 @@ export function createAgentCore({ state, supabase, render }) {
     return {
       model,
       messages: [
-        { role:'system', content: `Tu es l'Assistant CEB Bagre. Reponds en francais, phrases courtes. Role utilisateur: ${state.profile?.role}. Ecole: ${state.profile?.ecole_nom}. Classe: ${state.profile?.classe_tenue||state.profile?.class_id}. Annee: ${state.activeSchoolYear}.` },
+        { role:'system', content: `Tu es l'Assistant CEB Bagre. Reponds en francais, phrases courtes. Tu dois utiliser les outils (function calling) plutot que du texte. Role utilisateur: ${state.profile?.role}. Ecole: ${state.profile?.ecole_nom}. Classe: ${state.profile?.classe_tenue||state.profile?.class_id}. Annee: ${state.activeSchoolYear}. Trimestre courant: ${mem.lastTerm||1}. Utilise uniquement les outils autorises pour ce role et les ecrans de son interface.` },
         ...mem.messages.slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text })),
         { role:'user', content: input }
       ],

@@ -51,7 +51,7 @@ export const COMMON_SYNONYMS = {
 export const ABBREVIATIONS = {
   t1: 'trimestre 1', t2: 'trimestre 2', t3: 'trimestre 3',
   edf: 'eleve deplace force', esh: 'eleve en situation de handicap',
-  edi: 'eleve edi', eps: 'epreuve de sport', cep: 'certificat d etudes primaires',
+  edi: 'eleve deplace force', eps: 'epreuve de sport', cep: 'certificat d etudes primaires',
   ceb: 'circonscription de l education de base', pai: 'parametres annuels individuels',
   pdf: 'portable document format', csv: 'comma separated values'
 };
@@ -200,6 +200,8 @@ export function updateContextFromText(text, memory) {
 export function isContextFollowup(text) {
   const c = normalizeText(text);
   if (!c) return false;
+  // Si la phrase contient une action explicite de saisie de note, ce n'est pas un suivi contextuel.
+  if (/\b(mets|mettre|saisir\w*|note\w*|donne\w*)\b/.test(c) && /\d/.test(c)) return false;
   if (/^(et|aussi|pareil|idem|meme|compare)\b/.test(c)) return true;
   if (/pour le t\d|pour le trimestre|pour l examen|pour la classe/.test(c)) return true;
   if (/\b(aussi|pareil|idem|meme|encore|maintenant|de meme)\b/.test(c)) return true;

@@ -127,19 +127,13 @@ function buildUI() {
         <div id="cebChat" class="ceb-chat"></div>
       </div>
       <div class="ceb-composer">
-        <button id="cebFileBtn" class="ceb-composer-icon" type="button" title="Importer fichier" aria-label="Importer">+</button>
-        <input id="cebFileInput" type="file" accept=".xlsx,.xls,.csv" style="display:none">
+        <button id="cebFileBtn" class="ceb-composer-icon" type="button" title="Importer fichier (photo, galerie, Excel, CSV, PDF)" aria-label="Importer">📎</button>
+        <input id="cebFileInput" type="file" accept="image/*,.xlsx,.xls,.csv,application/pdf" capture="environment" style="display:none">
         <textarea id="cebInput" class="ceb-input" rows="1" placeholder="Ecris ton message..."></textarea>
         <button id="cebVoiceBtn" class="ceb-composer-icon" type="button" title="Dictée vocale" aria-label="Dictée">🎤</button>
         <button id="cebSendBtn" class="ceb-send-btn" type="button" aria-label="Envoyer">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
         </button>
-      </div>
-      <div id="cebRecordingBar" class="ceb-recording-bar" style="display:none">
-        <button id="cebRecCancel" class="ceb-rec-btn ceb-rec-cancel" type="button" aria-label="Annuler">✕</button>
-        <div class="ceb-rec-waves"><span></span><span></span><span></span><span></span><span></span></div>
-        <span id="cebRecTimer" class="ceb-rec-timer">0:00</span>
-        <button id="cebRecValidate" class="ceb-rec-btn ceb-rec-validate" type="button" aria-label="Valider">✓</button>
       </div>
       <div id="cebSettings" class="ceb-settings" style="display:none">
         <h4>Cle API IA (optionnel)</h4>
@@ -208,12 +202,8 @@ function buildUI() {
   fileBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', handleFileImport);
 
-  // voice
+  // voice (simple dictation directe dans le champ texte)
   container.querySelector('#cebVoiceBtn').addEventListener('click', toggleVoice);
-  const recCancel = container.querySelector('#cebRecCancel');
-  if (recCancel) recCancel.addEventListener('click', () => { if (listening && recognition) { recognition.stop(); } listening = false; hideRecordingBar(); });
-  const recValidate = container.querySelector('#cebRecValidate');
-  if (recValidate) recValidate.addEventListener('click', () => { if (listening && recognition) { recognition.stop(); } listening = false; hideRecordingBar(); const input = container.querySelector('#cebInput'); if (input && input.value.trim()) sendMessage(); });
 
   // settings toggle via double-click title
   container.querySelector('.ceb-panel-title').addEventListener('dblclick', () => {
@@ -528,14 +518,13 @@ function renderChat() {
     btns.style.cssText = 'display:flex;gap:8px;margin:8px 0;padding-left:4px';
     const yes = document.createElement('button');
     yes.type = 'button';
-    yes.textContent = 'Confirmer';
-    yes.className = 'ceb-btn';
+    yes.textContent = '✓ Valider';
+    yes.className = 'ceb-btn ceb-btn-validate';
     yes.addEventListener('click', () => { const inp = container.querySelector('#cebInput'); inp.value = 'oui'; sendMessage(); });
     const no = document.createElement('button');
     no.type = 'button';
-    no.textContent = 'Annuler';
-    no.className = 'ceb-btn';
-    no.style.background = '#64748b';
+    no.textContent = '✕ Annuler';
+    no.className = 'ceb-btn ceb-btn-cancel';
     no.addEventListener('click', () => { const inp = container.querySelector('#cebInput'); inp.value = 'non'; sendMessage(); });
     btns.appendChild(yes);
     btns.appendChild(no);
@@ -613,6 +602,15 @@ async function handleFileImport(e) {
   if (!file) return;
   addMessage('user', `Import fichier : ${file.name}`);
   try {
+    const name = String(file.name || '').toLowerCase();
+    if (file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
+      addMessage('assistant', `Image importee (${file.name}). Decris librement ce que tu veux en faire (ex. "ajoute ces eleves").`);
+      return;
+    }
+    if (file.type === 'application/pdf' || name.endsWith('.pdf')) {
+      addMessage('assistant', `PDF importe (${file.name}). Decris librement ce que tu veux en faire.`);
+      return;
+    }
     // dynamic import xlsx
     const XLSX = await import('xlsx');
     const buf = await file.arrayBuffer();
@@ -627,39 +625,21 @@ async function handleFileImport(e) {
 
 let recognition = null;
 let listening = false;
-let recTimerInterval = null;
-let recStart = 0;
-function showRecordingBar() {
-  const bar = container.querySelector('#cebRecordingBar');
-  if (bar) bar.style.display = 'flex';
-  recStart = Date.now();
-  const timer = container.querySelector('#cebRecTimer');
-  if (timer) timer.textContent = '0:00';
-  if (recTimerInterval) clearInterval(recTimerInterval);
-  recTimerInterval = setInterval(() => {
-    const t = Math.floor((Date.now() - recStart) / 1000);
-    const m = Math.floor(t / 60);
-    const s = t % 60;
-    const el = container.querySelector('#cebRecTimer');
-    if (el) el.textContent = m + ':' + String(s).padStart(2, '0');
-  }, 1000);
-}
-function hideRecordingBar() {
-  const bar = container.querySelector('#cebRecordingBar');
-  if (bar) bar.style.display = 'none';
-  if (recTimerInterval) { clearInterval(recTimerInterval); recTimerInterval = null; }
-}
+let voiceBaseText = '';
+let voiceFinalText = '';
 function toggleVoice() {
+  if (!container) return;
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = container.querySelector('#cebVoiceBtn');
   if (!SpeechRecognition) {
     addMessage('assistant', 'Dictée vocale non supportée par ce navigateur.');
     return;
   }
   if (listening && recognition) {
-    recognition.stop();
+    try { recognition.stop(); } catch (_) {}
     listening = false;
-    container.querySelector('#cebVoiceBtn').classList.remove('listening');
-    hideRecordingBar();
+    btn?.classList.remove('listening');
+    btn?.setAttribute('aria-pressed', 'false');
     return;
   }
   recognition = new SpeechRecognition();
@@ -667,26 +647,43 @@ function toggleVoice() {
   recognition.interimResults = true;
   recognition.lang = 'fr-FR';
   const input = container.querySelector('#cebInput');
+  voiceBaseText = (input && input.value.trim()) ? input.value.trim() + ' ' : '';
+  voiceFinalText = '';
+  const paintInput = () => {
+    if (!input) return;
+    input.value = voiceBaseText + voiceFinalText;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  };
   recognition.onresult = (ev) => {
-    let transcript = '';
+    let interim = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
-      transcript += ev.results[i][0].transcript;
+      const piece = ev.results[i][0].transcript || '';
+      if (ev.results[i].isFinal) voiceFinalText += piece;
+      else interim += piece;
     }
-    if (transcript) {
-      input.value = (input.value ? input.value + ' ' : '') + transcript;
+    if (input) {
+      input.value = voiceBaseText + voiceFinalText + interim;
       input.style.height = 'auto';
       input.style.height = Math.min(input.scrollHeight, 120) + 'px';
     }
   };
+  recognition.onerror = () => {
+    listening = false;
+    btn?.classList.remove('listening');
+    btn?.setAttribute('aria-pressed', 'false');
+    paintInput();
+  };
   recognition.onend = () => {
     listening = false;
-    container.querySelector('#cebVoiceBtn')?.classList.remove('listening');
-    hideRecordingBar();
+    btn?.classList.remove('listening');
+    btn?.setAttribute('aria-pressed', 'false');
+    paintInput();
   };
-  recognition.start();
+  try { recognition.start(); } catch (_) { return; }
   listening = true;
-  container.querySelector('#cebVoiceBtn').classList.add('listening');
-  showRecordingBar();
+  btn?.classList.add('listening');
+  btn?.setAttribute('aria-pressed', 'true');
 }
 
 function escapeHtml(s) {
@@ -732,6 +729,12 @@ function injectStyles() {
   .ceb-input{flex:1;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:14px;resize:none;max-height:120px;font-family:inherit}
   .ceb-send-btn{background:#047857;color:#fff;border:none;border-radius:10px;padding:8px 10px;cursor:pointer;display:flex;align-items:center}
   .ceb-send-btn:hover{background:#065f46}
+  .ceb-composer-icon.listening{color:#dc2626;animation:cebPulse 1.2s ease-in-out infinite}
+  @keyframes cebPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+  .ceb-btn-validate{background:#16a34a;min-height:44px;min-width:120px;font-size:15px;font-weight:700;border-radius:10px}
+  .ceb-btn-validate:hover{background:#15803d}
+  .ceb-btn-cancel{background:#64748b;min-height:44px;min-width:120px;font-size:15px;font-weight:700;border-radius:10px}
+  .ceb-btn-cancel:hover{background:#475569}
   .ceb-icon-btn.listening{color:#dc2626}
   .ceb-typing{opacity:.6;font-style:italic}
   .ceb-bubble-has-cards{max-width:100%;width:100%}

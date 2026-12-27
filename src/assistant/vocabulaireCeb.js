@@ -65,8 +65,9 @@ export const ACTION_VERBS = {
 // 2. Champs, sigles et concepts metier
 // ---------------------------------------------------------------------------
 export const CONCEPTS = [
-{ term: 'EDI', synonyms: ['edi', 'eleve edi', 'besoin educatif'], domain: 'eleves' },
-  { term: 'EDF', synonyms: ['edf', 'eleve edf', 'eleve deplace force', 'besoin educatif'], domain: 'eleves' },
+  { term: 'EDF', synonyms: ['edf', 'edi', 'eleve edf', 'eleve edi', 'eleve deplace force', 'deplace force'], domain: 'eleves' },
+  { term: 'EDI', synonyms: ['edi', 'eleve edi', 'eleve deplace force'], domain: 'eleves' },
+  { term: 'ESH', synonyms: ['esh', 'eleve en situation de handicap', 'handicap', 'handicape'], domain: 'statistiques' },
   { term: 'ESH', synonyms: ['esh', 'eleve en situation de handicap', 'handicap', 'handicape'], domain: 'statistiques' },
   { term: 'EDF', synonyms: ['edf', 'eleve deplace force', 'deplace force'], domain: 'statistiques' },
   { term: 'CEP', synonyms: ['cep', 'certificat d etudes primaires', 'candidats cep', 'candidat cep', 'option cep'], domain: 'examens' },
@@ -535,7 +536,7 @@ export function findScreen(query, role) {
 export function hasScreenKeyword(text) {
   const c = normalizeText(text);
   if (!c) return false;
-  if (/\b(synoptique|mutuelle|registre|appel|bulletin|bulletins|synthese|proposition|examen|examens|matiere|matieres|eleve|eleves|agent|agents|personnel|directeur|directeurs|effectif|effectifs|esh|edf|candidat|candidats|cep|sport|cartes?|classe|classes|ecole|ecoles|notes?|saisie|annee|cloture|report|comptes?|utilisateurs?|code|parametres?|statistiques?|dashboard|tableau|fiche|presence|bureau|arrets?|cotisations?|dons?|depenses?|module)\b/i.test(c)) return true;
+  if (/\b(synoptique|mutuelle|registre|appel|bulletin|bulletins|synthese|proposition|examen|examens|matiere|matieres|eleve|eleves|agent|agents|personnel|directeur|directeurs|effectif|effectifs|esh|edf|candidat|candidats|cep|sport|cartes?|classe|classes|ecole|ecoles|notes?|saisie|annee|cloture|report|comptes?|utilisateurs?|code|parametres?|statistiques?|graphiques?|comparaisons?|dashboard|tableau|fiche|presence|bureau|arrets?|cotisations?|dons?|depenses?|module)\b/i.test(c)) return true;
   return Boolean(findScreen(c)?.screen);
 }
 
@@ -572,3 +573,34 @@ export function vocabularyStats() {
 }
 
 export { bestPhoneticMatch, matchScore };
+
+/** Table de routage par rôle : chaque bouton/onglet réel avec synonymes. */
+export const ROLE_ROUTES = {};
+for (const key of PROFILE_KEYS) {
+  const iface = INTERFACES[key];
+  ROLE_ROUTES[key] = [];
+  for (const nav of iface.navigation || []) {
+    ROLE_ROUTES[key].push({
+      id: nav.view,
+      label: nav.label,
+      synonyms: (nav.synonyms || []),
+      source: 'navigation',
+    });
+  }
+  for (const tab of iface.tabs || []) {
+    ROLE_ROUTES[key].push({
+      id: tab.id,
+      label: tab.label,
+      synonyms: tab.synonyms || [],
+      source: 'tab',
+    });
+  }
+  for (const modal of iface.modals || []) {
+    ROLE_ROUTES[key].push({
+      id: modal.id,
+      label: modal.label,
+      synonyms: modal.synonyms || [],
+      source: 'modal',
+    });
+  }
+}

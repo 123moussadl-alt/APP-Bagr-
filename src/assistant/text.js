@@ -53,6 +53,38 @@ export function correctToken(tok) {
   return bestD <= 2 ? best : t;
 }
 
+const NUMBER_WORDS = {
+  zero:0, un:1, une:1, deux:2, trois:3, quatre:4, cinq:5, six:6, sept:7, huit:8, neuf:9, dix:10,
+  onze:11, douze:12, treize:13, quatorze:14, quinze:15, seize:16, dixsept:17, dixhuit:18, dixneuf:19, vingt:20
+};
+
+const DATE_WORDS = {
+  premier:1, premiere:1, '1er':1, '1ere':1, deuxieme:2, deuxieme:2, troisieme:3, troisieme:3
+};
+
+export function normalizeInput(value) {
+  // Normalise accents et ponctuation mais conserve la casse pour les noms propres.
+  let s = String(value == null ? '' : value)
+    .replace(/['’`´]/g, ' ')
+    .replace(/-/g, ' ')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ').trim();
+  // Nettoyage ponctuation simple (garder les virgules, deux-points et points-virgules pour le decoupage)
+  s = s.replace(/[!?]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Correction fautes frequentes
+  s = s.replace(/\babsan\b/g, 'absent').replace(/\bnotee\b/g, 'note').replace(/\bmatier\b/g, 'matiere').replace(/\blabsence\b/g, 'l absence');
+  // Nombres dits en mots -> chiffres (notes simples), sauf articles (un/une)
+  s = s.replace(/\b(deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze)\b/g, (m) => {
+    const n = NUMBER_WORDS[m];
+    return n !== undefined ? String(n) : m;
+  });
+  // Trimestre dit en mots
+  s = s.replace(/\bpremier trimestre\b/g, 'trimestre 1')
+       .replace(/\bdeuxieme trimestre\b/g, 'trimestre 2')
+       .replace(/\btroisieme trimestre\b/g, 'trimestre 3');
+  return s;
+}
+
 export function correctTypos(text) {
   const raw = String(text || '');
   return raw.split(/(\s+)/).map(tok => {

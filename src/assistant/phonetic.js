@@ -108,6 +108,16 @@ export function matchScore(query, candidate) {
  * Meilleur candidat par phonetique + Levenshtein.
  * `candidates` = tableau d'objets ; `getText` = acceseur du libelle.
  */
+/** Choix prudent : null si les deux meilleurs candidats sont trop proches (pas d'invention). */
+export function safeBestMatch(query, candidates, options = {}) {
+  const ranked = rankPhoneticMatches(query, candidates, { ...options, limit: 2 });
+  if (!ranked.length) return { best: null, score: 0, ambiguous: false };
+  if (ranked.length >= 2 && (ranked[0].score - ranked[1].score) < 5) {
+    return { best: null, score: ranked[0].score, ambiguous: true, candidates: ranked.map(r => r.item) };
+  }
+  return { best: ranked[0].item, score: ranked[0].score, ambiguous: false };
+}
+
 export function bestPhoneticMatch(query, candidates, options = {}) {
   const { getText, threshold = 35 } = options;
   const textOf = typeof getText === 'function'

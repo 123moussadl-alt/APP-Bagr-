@@ -363,6 +363,58 @@ function normalizeNoteItems(args) {
 // ---------- Generic data helpers ----------
 const ORDINALS = { 'premier':1,'premiere':1,'1er':1,'1ere':1,'deuxieme':2,'2eme':2,'troisieme':3,'3eme':3,'quatrieme':4,'4eme':4,'cinquieme':5,'5eme':5,'dernier':-1 };
 
+/** Archive un eleve (statut A) au lieu de le supprimer definitivement.
+ *  Conserve l'ancien statut dans la colonne archived_from (si elle existe)
+ *  pour pouvoir le restaurer a l'identique. */
+export async function archiveStudent(ctx, studentId) {
+  if (!studentId) return { ok: false, message: 'ID eleve manquant.' };
+  try {
+    const { data: before } = await ctx.supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+    const rowBefore = Array.isArray(before) ? before[0] : before;
+    const oldStatus = (rowBefore && rowBefore.status) ? rowBefore.status : 'Nouveau';
+    // Tente d'enregistrer l'ancien statut (colonne archived_from optionnelle).
+    let error = null;
+    const res = await ctx.supabase.from('students').update({ status: 'A', archived_from: oldStatus }).eq('id', studentId);
+    error = res && res.error ? res.error : null;
+    if (error) {
+      // Colonne absente : archivage sans conservation de l'ancien statut.
+      const res2 = await ctx.supabase.from('students').update({ status: 'A' }).eq('id', studentId);
+      error = res2 && res2.error ? res2.error : null;
+    }
+    if (error) throw error;
+    const { data } = await ctx.supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || row.status !== 'A') throw new Error('Archivage non verifie');
+    return { ok: true, message: `Eleve archive (statut A). Restauration possible.` };
+  } catch (e) {
+    return { ok: false, message: `Echec archivage : ${e && e.message ? e.message : e}` };
+  }
+}
+
+/** Restaurer un eleve archive (statut A -> ancien statut, sinon Nouveau). */
+export async function restoreStudent(ctx, studentId) {
+  if (!studentId) return { ok: false, message: 'ID eleve manquant.' };
+  try {
+    const { data: before } = await ctx.supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+    const rowBefore = Array.isArray(before) ? before[0] : before;
+    const targetStatus = (rowBefore && rowBefore.archived_from) ? rowBefore.archived_from : 'Nouveau';
+    let error = null;
+    const res = await ctx.supabase.from('students').update({ status: targetStatus, archived_from: null }).eq('id', studentId);
+    error = res && res.error ? res.error : null;
+    if (error) {
+      const res2 = await ctx.supabase.from('students').update({ status: targetStatus }).eq('id', studentId);
+      error = res2 && res2.error ? res2.error : null;
+    }
+    if (error) throw error;
+    const { data } = await ctx.supabase.from('students').select('*').eq('id', studentId).maybeSingle();
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || row.status !== targetStatus) throw new Error('Restauration non verifiee');
+    return { ok: true, message: `Eleve restaure (statut ${targetStatus}).` };
+  } catch (e) {
+    return { ok: false, message: `Echec restauration : ${e && e.message ? e.message : e}` };
+  }
+}
+
 export async function verifyExists(ctx, table, filters) {
   try {
     const rows = await queryTable(ctx, table, filters || {});
@@ -3262,12 +3314,16 @@ export function createSchoolTools({ state, supabase, render }) {
   // confirm helpers
   async function confirmDeleteStudent(id, name) {
     if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Suppression impossible (droits/verrou).' };
-    const { error } = await ctx.supabase.from('students').delete().eq('id', id);
-    if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur suppression : ' + error.message };
+    // Archivage a la place de la suppression definitive.
+    const archived = await archiveStudent(ctx, id);
+    if (!archived.ok) return { ok:false, status:'failed', errorType:'database', message: archived.message };
     const stillThere = await verifyExists(ctx, 'students', { id });
-    if (stillThere) return { ok:false, status:'uncertain', errorType:'verification', message:`Suppression incertaine : eleve ${name} toujours present.` };
+    if (!stillThere) return { ok:false, status:'uncertain', errorType:'verification', message:`Archivage incertain : eleve ${name} introuvable.` };
+    const row = await ctx.supabase.from('students').select('*').eq('id', id).maybeSingle();
+    const data = (row && row.data) ? (Array.isArray(row.data) ? row.data[0] : row.data) : (Array.isArray(row) ? row[0] : row);
+    if (!data || data.status !== 'A') return { ok:false, status:'uncertain', errorType:'verification', message:`Archivage non verifie : statut attendu A.` };
     if (render) render();
-    return { ok:true, status:'verified', message:`Eleve ${name} supprime.` };
+    return { ok:true, status:'verified', message:`Eleve ${name} archive (statut A). Restauration possible.` };
   }
 
   async function confirmDeleteSubject(pc) {
