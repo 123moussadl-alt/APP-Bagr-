@@ -302,14 +302,16 @@ test('Bug #1 - comptage filles appelle compter_eleves (sexe F) et renvoie 18 fil
   assert.match(msg, /Filles\s*:\s*18/);
 });
 
-test('Bug #2 - pointage absence payload sans class_id', async () => {
+test('Bug #2 - pointage absence payload sans class_id avec confirmation', async () => {
   const state = makeState();
   const supabase = new MockSupabase({ students, subjects });
   const agent = createAgentCore({ state, supabase, render: () => {} });
   const res = await agent.processMessage('mets mon premier eleve absent pour aujourd hui');
-  // confirm first
+  assert.ok(res.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  assert.equal(agent.pendingConfirmation.type, 'pointer_absence');
   const res2 = await agent.processMessage('oui');
-  // Check that presences inserted row has no class_id
+  assert.ok(res2.some(m => /pointe absent/i.test(m)));
   const inserted = supabase.data.presences;
   assert.ok(inserted.length >= 1, 'au moins une presence inseree');
   for (const row of inserted) {
@@ -320,6 +322,20 @@ test('Bug #2 - pointage absence payload sans class_id', async () => {
     assert.ok(row.date_jour, 'date_jour present');
     assert.ok(row.statut, 'statut present');
   }
+});
+
+test('Mandatory confirmation before writing absence (carte validation)', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('mets le premier eleve absent ce matin');
+  assert.ok(res.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  assert.equal(agent.pendingConfirmation.type, 'pointer_absence');
+  // Refuse without confirmation  
+  const res2 = await agent.processMessage('non');
+  assert.ok(res2.some(m => /Action annulee/i.test(m)));
+  assert.equal(supabase.data.presences.length, 0);
 });
 
 test('voie rapide locale - execution immediate sans attente reseau', async () => {

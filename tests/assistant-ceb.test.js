@@ -222,12 +222,16 @@ test('saisie de note', async () => {
   assert.equal(Number(inserted[inserted.length-1].note), 8);
 });
 
-test('pointage absence', async () => {
+test('pointage absence avec confirmation', async () => {
   const state = makeState();
   const supabase = new MockSupabase({ students, subjects });
   const agent = createAgentCore({ state, supabase, render: () => {} });
   const res = await agent.processMessage('mets le premier eleve absent ce matin');
-  assert.ok(res.some(m => /pointe absent/i.test(m)));
+  assert.ok(res.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  assert.equal(agent.pendingConfirmation.type, 'pointer_absence');
+  const res2 = await agent.processMessage('oui');
+  assert.ok(res2.some(m => /pointe absent/i.test(m)));
   assert.ok(supabase.data.presences.length >= 1);
   assert.equal(supabase.data.presences[0].statut, 'absent');
 });
@@ -598,15 +602,15 @@ test('verification note non verifiee', async () => {
   assert.equal(r.status, 'uncertain');
 });
 
-test('verification absence non verifiee', async () => {
+test('verification absence non verifiee avec demande confirmation', async () => {
   const state = makeState();
   const supabase = new MockSupabase({ students, subjects });
   supabase.dropWrites = true;
   const agent = createAgentCore({ state, supabase, render: () => {} });
   const tool = agent.toolMap['pointer_absence'];
   const r = await tool.run({ eleve: 'KABORE Aminata', demi: 'matin' });
-  assert.equal(r.ok, false);
-  assert.equal(r.status, 'uncertain');
+  assert.equal(r.requiresConfirmation, true);
+  assert.equal(r.pending.type, 'pointer_absence');
 });
 
 
@@ -1592,7 +1596,11 @@ test('direct - pointer une absence par numero d ordre et rafraichir', async () =
   const supabase = new MockSupabase({ students, subjects, presences: [] });
   const agent = createAgentCore({ state, supabase, render: () => { renders++; } });
   const res = await agent.processMessage('mets 1er eleve absent');
-  assert.ok(res.some(m => /pointe absent/i.test(m)));
+  assert.ok(res.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  assert.equal(agent.pendingConfirmation.type, 'pointer_absence');
+  const res2 = await agent.processMessage('oui');
+  assert.ok(res2.some(m => /pointe absent/i.test(m)));
   assert.equal(supabase.data.presences.length, 1);
   assert.equal(supabase.data.presences[0].statut, 'absent');
   assert.ok(renders >= 1, 'la vue doit etre rafraichie');
@@ -2081,7 +2089,7 @@ test('comptage SQL exact des notes (8018) via count Supabase', async () => {
   ];
   const globalAgent = createAgentCore({ state: globalState, supabase: new MockSupabase({ students: freshStudents, subjects }), render: () => {} });
   const elevesRes = await globalAgent.executeStep({ tool: 'compter_eleves', args: {} });
-  assert.match(elevesRes.message, /Élèves\s*:\s*2\b/);
+  assert.match(elevesRes.message, /Effectif inscrit\s*:\s*2\b/);
   assert.match(elevesRes.message, /1 garçons, 1 filles/);
   // Le code source utilise bien le comptage SQL exact
   const src = readFileSync(new URL('../src/assistant/SchoolTools.js', import.meta.url), 'utf8');

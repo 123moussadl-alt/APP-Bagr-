@@ -42,7 +42,7 @@ export const INTERFACE_ACTIONS = {
     ],
     actions: [
       'saisir_note', 'modifier_eleve', 'ajouter_eleve', 'supprimer_eleve',
-      'consulter_notes', 'consulter_absences', 'compter_eleves',
+      'consulter_notes', 'consulter_absences', 'compter_eleves', 'cloturer_mois',
       'pointer_absence', 'creer_matiere', 'modifier_matiere',
       'generer_fiche_synthese', 'export_pdf', 'partager_whatsapp',
       'demander_proposition_fin_annee', 'analyser_classe',
@@ -66,7 +66,7 @@ export const INTERFACE_ACTIONS = {
       { id: 'annee_scolaire', label: 'Année scolaire' }
     ],
     actions: [
-      'compter_donnees', 'consulter_absences', 'saisir_note',
+      'compter_donnees', 'consulter_absences', 'saisir_note', 'cloturer_mois',
       'gerer_acces_compte', 'generer_fiche_synthese_ecole',
       'export_pdf', 'partager_whatsapp', 'comparer_trimestres',
       'consulter_proposition_fin_annee', 'verifier_permission',
@@ -85,7 +85,7 @@ export const INTERFACE_ACTIONS = {
       { id: 'bilan_examens', label: 'Bilan examens CEB' }
     ],
     actions: [
-      'consulter_absences', 'consulter_examens_blancs',
+      'consulter_absences', 'consulter_examens_blancs', 'cloturer_mois',
       'generer_bilan_examens_ceb', 'generer_fiche_synthese',
       'export_pdf', 'consulter_synthese_ceb'
     ]
@@ -119,7 +119,7 @@ export const INTERFACE_ACTIONS = {
       { id: 'exports', label: 'Exports' }
     ],
     actions: [
-      'consulter_bilans_agents', 'consulter_mutuelle',
+      'consulter_bilans_agents', 'consulter_mutuelle', 'cloturer_mois',
       'export_pdf', 'consulter_synthese_ceb'
     ]
   },

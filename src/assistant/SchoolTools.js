@@ -1520,11 +1520,7 @@ export function createSchoolTools({ state, supabase, render }) {
         else if (filtre === 'garcons') msg = `Garçons : ${boys}.`;
         else if (filtre === 'filles') msg = `Filles : ${girls}.`;
         else {
-          if (normRole === 'titulaire' || normRole === 'directeur') {
-            msg = `Effectif de votre classe (${className}) : ${total} élèves (${boys} garçons, ${girls} filles), ${edi} élèves EDF, ${hand} élèves ESH.`;
-          } else {
-            msg = `Élèves : ${total} (${boys} garçons, ${girls} filles), ${edi} élèves EDF, ${hand} élèves ESH.`;
-          }
+          msg = `Effectif inscrit : ${total} élèves (${boys} garçons, ${girls} filles). ${edi} élèves EDF, ${hand} élèves ESH.`;
         }
         return { ok:true, message: msg, data: { total, garcons: boys, filles: girls, edf: edi, esh: hand, edi, handicap: hand } };
       }
@@ -1814,7 +1810,7 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'pointer_absence',
-      description: 'Pointer un eleve absent (matin/apres-midi/journee).',
+      description: 'Pointer un eleve absent (matin/apres-midi/journee) - confirmation requise.',
       params: { eleve: 'string', demi: 'string?' },
       run: async ({ eleve, demi }) => {
         if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
@@ -1827,15 +1823,10 @@ export function createSchoolTools({ state, supabase, render }) {
         if (!s) return { ok:false, message:'Eleve introuvable.' };
         const cid = classId(ctx); const sid = schoolId(ctx);
         const today = new Date().toISOString().slice(0,10);
-        const payload = { classe_id: cid, ecole_id: sid, eleve_id: s.id, date_jour: today, demi_journee: demi || 'matin', statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' }) };
-        const { data, error } = await ctx.supabase.from('presences').insert(payload).select().single();
-        if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur pointage : ' + error.message };
-        const verified = data && data.id ? await verifyExists(ctx, 'presences', { id: data.id }) : await verifyExists(ctx, 'presences', { eleve_id: s.id, date_jour: today });
-        if (!verified) return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : absence non verifiee.` };
-        ctx.state.assistantMemory = ctx.state.assistantMemory || {};
-        ctx.state.assistantMemory.lastStudent = s;
-        if (render) render();
-        return { ok:true, status:'verified', message:`${s.full_name || (s.nom+' '+s.prenom)} pointe absent (${demi || 'matin'}).` };
+        const demiVal = demi || 'matin';
+        const studentName = s.full_name || (s.nom + ' ' + s.prenom);
+        const pending = { type:'pointer_absence', studentId: s.id, studentName, demi: demiVal, date: today, preparedRole: (ctx.state.profile || {}).role || '', preparedSchoolId: sid, preparedClassId: cid, preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000 };
+        return { ok:false, requiresConfirmation:true, pending, message:`Confirmer le pointage absent pour ${studentName} (${demiVal}) le ${today} ? Reponds oui pour confirmer.` };
       }
     },
     {
@@ -1845,11 +1836,13 @@ export function createSchoolTools({ state, supabase, render }) {
       run: async ({ demi, mois, classe }) => {
         let cid = classe ? classe : classId(ctx);
         const sid = schoolId(ctx);
+        const today = new Date().toISOString().slice(0, 10);
         let q = ctx.supabase.from('presences').select('*').eq('statut', 'absent');
         if (cid) q = q.eq('classe_id', cid);
         if (sid) q = q.eq('ecole_id', sid);
         if (demi) q = q.eq('demi_journee', demi);
         if (mois) q = q.eq('mois', mois);
+        if (!demi && !mois) { q = q.eq('date_jour', today); }
         const { data, error } = await q;
         if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur lecture absences : ' + error.message };
         const rows = Array.isArray(data) ? data : [];
@@ -1859,7 +1852,36 @@ export function createSchoolTools({ state, supabase, render }) {
           const s = byId.get(String(r.eleve_id || r.student_id));
           return s ? (s.full_name || (s.nom + ' ' + s.prenom)) : (r.eleve_id || r.student_id);
         });
-        return { ok:true, message:`${rows.length} absence(s) trouvee(s).`, data: list };
+        return { ok:true, message:`${rows.length} absence(s) trouvee(s) aujourd'hui.`, data: list };
+      }
+    },
+    {
+      name: 'cloturer_mois',
+      description: 'Preparer la cloture mensuelle (recapitulatif + confirmation).',
+      params: { mois: 'string?' },
+      run: async ({ mois }) => {
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const cid = classId(ctx) || null;
+        const sid = schoolId(ctx) || null;
+        const monthName = mois || new Date().toLocaleString('fr-FR', { month:'long' });
+        // Count presences for the month
+        let totalAbsences = 0;
+        try {
+          const q = ctx.supabase.from('presences').select('*');
+          if (cid) q.eq('classe_id', cid);
+          if (sid) q.eq('ecole_id', sid);
+          const { data } = await q;
+          const rows = Array.isArray(data) ? data : [];
+          totalAbsences = rows.filter(r => r.mois === monthName && r.statut === 'absent').length;
+        } catch (_) {}
+        const students = await fetchStudents(ctx);
+        const active = students.filter(s => s.status !== 'A');
+        const effectif = active.length;
+        const present = effectif > 0 ? effectif : 1;
+        const taux = effectif > 0 ? Math.round(((present - totalAbsences) / present) * 1000) / 10 : 0;
+        const summary = `Recapitulatif ${monthName} : effectif ${effectif}, absences ${totalAbsences}, taux de presence ${taux}%.`;
+        const pending = { type:'cloturer_mois', mois: monthName, preparedRole: (ctx.state.profile || {}).role || '', preparedSchoolId: sid, preparedClassId: cid, preparedYear: schoolYear(ctx), expiresAt: Date.now() + 5*60*1000 };
+        return { ok:false, requiresConfirmation:true, pending, message:`${summary} Confirmer la cloture du mois de ${monthName} ? Reponds oui pour confirmer.` };
       }
     },
     {
@@ -2007,6 +2029,9 @@ export function createSchoolTools({ state, supabase, render }) {
           const name = r.s.full_name || ((r.s.nom || '') + ' ' + (r.s.prenom || '')).trim();
           return { type:'rank', title: name || 'Élève', subtitle: `Moyenne ${r.avg}/10 — ${r.count} note(s)`, badge: `#${i + 1}`, tone: i === 0 ? 'amber' : 'blue' };
         });
+        if (n === 1) {
+          return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10.` : `Pas de classement pour le T${term}.`, cards: cards.length ? cards.slice(0, 1) : undefined, data: rows.slice(0, 1) };
+        }
         return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10. Classement : ${preview}.` : `Pas de classement pour le T${term}.`, cards: cards.length ? cards : undefined, data: rows };
       }
     },
@@ -3545,5 +3570,5 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, status:'verified', message:`Decision ${pc.decision} enregistree pour ${checked.length} eleve(s).` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmDecisionFinAnneeList, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement };
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmDecisionFinAnneeList, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, verifyExists, scanCurrentInterface, openOrClickUiElement };
 }

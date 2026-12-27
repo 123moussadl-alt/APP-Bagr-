@@ -122,7 +122,7 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmDecisionFinAnneeList, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmDecisionFinAnneeList, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, verifyExists, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   tools.push({ name: 'ouvrir_ecran', description: 'Ouvrir un ecran/onglet par son nom (clic reel).', params: { ecran_cible: 'string' }, run: async ({ ecran_cible }) => openOrClickUiElement(ecran_cible, ctx) });
   tools.push({ name: 'importer_fichier', description: 'Importer un fichier (photo, galerie, Excel, CSV, PDF) avec consigne libre.', params: { fichier: 'string?', consigne: 'string?' }, run: async ({ consigne }) => ({ ok:true, message: `Import recu. ${consigne || ''}`.trim() }) });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
@@ -739,6 +739,46 @@ export function createAgentCore({ state, supabase, render }) {
           res = await confirmAccountAccess(pc, ctx);
         } else if (pc.type === 'pointer_absences_groupees') {
           res = await confirmPointerAbsencesGroupees(pc, ctx);
+        } else if (pc.type === 'pointer_absence') {
+          const profile = ctx.state.profile || {};
+          const cid = profile.class_id || profile.classe_id || null;
+          const sid = profile.school_id || profile.ecole_id || null;
+          const studentName = pc.studentName || '';
+          const demiVal = pc.demi || 'matin';
+          const studentId = pc.studentId;
+          const today = new Date().toISOString().slice(0, 10);
+          try {
+            const { data, error } = await ctx.supabase.from('presences').insert({ classe_id: cid, ecole_id: sid, eleve_id: studentId, date_jour: today, demi_journee: demiVal, statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' }) }).select().single();
+            if (error) throw error;
+            const verified = data && data.id ? await verifyExists(ctx, 'presences', { id: data.id }) : await verifyExists(ctx, 'presences', { eleve_id: studentId, date_jour: today });
+            if (!verified) throw new Error('Verification echouee');
+            ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+            if (render) render();
+            res = { ok:true, message:`${studentName} pointe absent (${demiVal}).` };
+          } catch (e) { res = { ok:false, message:`Echec : ${e && e.message ? e.message : e}` };
+          }
+        } else if (pc.type === 'cloturer_mois') {
+          const profile = ctx.state.profile || {};
+          const cid = profile.class_id || profile.classe_id || null;
+          const sid = profile.school_id || profile.ecole_id || null;
+          const monthName = pc.mois || new Date().toLocaleString('fr-FR', { month:'long' });
+          try {
+            const { data: existing, error: findError } = await ctx.supabase.from('registre_configs').select('*').eq('classe_id', cid).eq('mois', monthName).limit(1);
+            if (findError) throw findError;
+            const localConfig = {};
+            const jours = (existing && existing[0] && existing[0].jours_valides) || localConfig.jours_valides || [];
+            const demi = Array.isArray(jours) ? jours.reduce((s, j) => s + (j === 'am' || j === 'pm' ? 0.5 : 1), 0) : 0;
+            if (existing && existing[0]) {
+              const { error } = await ctx.supabase.from('registre_configs').update({ mois_cloture: true }).eq('id', existing[0].id);
+              if (error) throw error;
+            } else {
+              const { error } = await ctx.supabase.from('registre_configs').insert({ classe_id: cid, mois: monthName, mois_cloture: true, jours_valides: jours, nb_demi_journees: demi });
+              if (error) throw error;
+            }
+            ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+            if (render) render();
+            res = { ok:true, message:`Mois de ${monthName} cloture avec succes.` };
+          } catch (e) { res = { ok:false, message:`Echec : ${e && e.message ? e.message : e}` }; }
         } else if (pc.type === 'saisir_notes_groupees') {
           res = await confirmSaisirNotesGroupees(pc, ctx);
           if (res && res.ok) { memory.lastTerm = pc.term || memory.lastTerm; persistMemory(); }

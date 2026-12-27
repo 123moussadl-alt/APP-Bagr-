@@ -453,7 +453,8 @@ function buildListOrReadArgs(clause, raw, c, axes, memory, helpers) {
   if (/\bmutuelle\b/.test(c) && /\boperation|don|depense\b/.test(c)) return { tool: 'mutuelle_operations', args: {} };
   if (/\bexamen blanc/.test(c) && /\bnote|resultat|moyenne\b/.test(c)) return { tool: 'notes_examens_blancs', args: {} };
   if (/\bexamen blanc/.test(c)) return { tool: 'examens_blancs', args: {} };
-  if (/\bmajor|premier de la classe|classement|rang|meilleur\b/.test(c)) return { tool: 'classement', args: { trimestre: filters.trimestre } };
+  if (/\bmajor|premier de la classe|meilleur eleve|premiere ecole\b/.test(c)) return { tool: 'classement', args: { trimestre: filters.trimestre, top: 1 } };
+  if (/\bclassement|rang\b/.test(c)) return { tool: 'classement', args: { trimestre: filters.trimestre } };
   if (/\bmoyenne\b/.test(c)) return { tool: 'moyenne_classe', args: { trimestre: filters.trimestre } };
   if (/\b(pas de note|sans note|non note|manquante|manquant)\b/.test(c)) return { tool: 'notes_manquantes', args: { trimestre: filters.trimestre } };
   if (/\banomalie/.test(c)) return { tool: 'detecter_anomalies', args: { trimestre: filters.trimestre } };
@@ -722,6 +723,10 @@ export function detectIntentWithRules(clause, memory, helpers = {}) {
   if (HELP_RE.test(raw)) return { tool: 'aide_profil', args: {} };
   if (/\bprepar\w*\b/.test(raw) && /\b(ecriture|modification|suppression|insertion)\b/.test(raw)) {
     return { tool: 'preparer_ecriture', args: {} };
+  }
+  // Cloture / arret du mois
+  if (/\b(clotur|cloture|arr[eê]t|arreter|valider.*registre).*/i.test(raw) && /\b(mois|mensuel|registre)\b/i.test(raw)) {
+    return { tool: 'cloturer_mois', args: {} };
   }
 
   const axes = resolveSemanticAxes(clause, raw, c, memory, helpers);
