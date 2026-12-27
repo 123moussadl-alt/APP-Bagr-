@@ -375,8 +375,9 @@ test("screen observer snapshot", async () => {
 
 test('voice recorder repli propre', async () => {
   const recorder = new VoiceRecorder();
-  const { isWorkerConfigured } = await import('../src/assistant/voiceRecorder.js');
-  assert.equal(isWorkerConfigured(), false);
+  const { isWorkerConfigured, getWorkerUrl } = await import('../src/assistant/voiceRecorder.js');
+  assert.equal(isWorkerConfigured(), true);
+  assert.ok(getWorkerUrl().includes('bagre-a-replay'));
   assert.equal(typeof recorder.start, 'function');
   recorder.stop();
 });

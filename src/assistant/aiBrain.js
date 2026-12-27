@@ -20,6 +20,14 @@ import { getInterfaceActions } from './InterfaceActionsMap.js';
 
 const VALID_TYPES = new Set(['navigate', 'action_card', 'query', 'clarify', 'forbidden']);
 
+const DEFAULT_AI_WORKER_URL = 'https://bagre-a-replay.123moussa-dl.workers.dev';
+
+export function getAiWorkerUrl() {
+  try {
+    return (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_AI_WORKER_URL) || DEFAULT_AI_WORKER_URL;
+  } catch (_) { return DEFAULT_AI_WORKER_URL; }
+}
+
 const PUTER_TIMEOUT_MS = 2500;
 const POLLINATIONS_TIMEOUT_MS = 2500;
 

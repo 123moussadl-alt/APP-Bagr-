@@ -3,10 +3,12 @@
  * Double moteur : Whisper (via Cloudflare Worker) ou SpeechRecognition navigateur.
  */
 
+const DEFAULT_AI_WORKER_URL = 'https://bagre-a-replay.123moussa-dl.workers.dev';
+
 export function getWorkerUrl() {
   try {
-    return (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_AI_WORKER_URL) || '';
-  } catch (_) { return ''; }
+    return (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_AI_WORKER_URL) || DEFAULT_AI_WORKER_URL;
+  } catch (_) { return DEFAULT_AI_WORKER_URL; }
 }
 
 export function isWorkerConfigured() {
