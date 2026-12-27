@@ -26,6 +26,7 @@ import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
 import { initPwaInstall } from './utils/pwaInstall.js';
 import { mountWelcomeHero } from './utils/welcome.js';
+import { mountHolidayBanner } from './utils/holidayBanner.js';
 import {
   DEACTIVATION_MESSAGE,
   DUPLICATE_ACCOUNT_MESSAGE,
@@ -743,6 +744,7 @@ function render() {
       console.warn('Navigation shell non montée :', navError);
     }
     try { mountWelcomeHero(appRoot, state, view); } catch (heroError) { console.warn('Bandeau d’accueil non monté :', heroError); }
+    try { mountHolidayBanner(appRoot, state); } catch (holidayError) { console.warn('Bandeau de fête non monté :', holidayError); }
     } catch (error) {
       console.error('Erreur de rendu de la vue « ' + view + ' » :', error);
       renderViewFallback(view, error);

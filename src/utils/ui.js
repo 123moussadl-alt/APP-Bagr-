@@ -21,21 +21,11 @@ export function kpiCardsHTML(items) {
 }
 
 /**
- * Grille 2 colonnes d'accès rapide pour l'écran d'accueil d'un espace
- * (Titulaire, Directeur, Encadreur, Chef CEB). Cartes blanches + pastille.
- * Le clic est géré une seule fois par installUIGuards ([data-home-view]).
+ * Grille d'accès rapide remplacée par le menu principal.
+ * Les fonctionnalités restent accessibles via le tiroir.
  */
 export function roleHomeGridHTML(items) {
-  const list = (Array.isArray(items) ? items : []).filter(item => item && item.view && item.label);
-  if (!list.length) return '';
-  return `<p class="section-label">Accès rapide</p>
-    <div class="home-grid" role="navigation" aria-label="Accès rapide aux modules">
-      ${list.map(item => `<button type="button" class="home-card" data-home-view="${item.view}">
-        <span class="home-card__icon" aria-hidden="true">${item.icon || '📄'}</span>
-        <span class="home-card__label">${item.label}</span>
-        ${item.hint ? `<span class="home-card__pill">${item.hint}</span>` : ''}
-      </button>`).join('')}
-    </div>`;
+  return '';
 }
 
 export function guideBannerHTML({ key, text }) {

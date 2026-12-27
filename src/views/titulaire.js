@@ -1249,7 +1249,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!student) return;
     if (isSaving) return;
     if (blockLockedYear('les notes')) return;
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const term = parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10) || 1;
     const button = viewContainer.querySelector('[data-action="save-student-next"]');
     const cardInputs = Array.from(viewContainer.querySelectorAll(`.student-subject-input[data-student="${student.id}"]`));
 
@@ -1382,13 +1382,13 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
         <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;min-width:180px">
+          <div class="form-group" style="margin:0;flex:1;min-width:300px">
             <label>Trimestre</label>
-            <select id="termSelect">
-              <option value="1"${activeTerm === 1 ? ' selected' : ''}>1er Trimestre</option>
-              <option value="2"${activeTerm === 2 ? ' selected' : ''}>2e Trimestre</option>
-              <option value="3"${activeTerm === 3 ? ' selected' : ''}>3e Trimestre</option>
-            </select>
+            <div id="termTabs" style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn term-tab ${activeTerm === 1 ? 'active' : ''}" data-term="1" style="flex:1;min-width:100px;padding:12px 16px;font-size:15px;font-weight:700;border-radius:10px;${activeTerm === 1 ? 'background:#047857;color:#fff;box-shadow:0 4px 12px rgba(4,120,87,.4);transform:translateY(-2px)' : 'background:#e2e8f0;color:#334155'}">1er Trimestre</button>
+              <button type="button" class="btn term-tab ${activeTerm === 2 ? 'active' : ''}" data-term="2" style="flex:1;min-width:100px;padding:12px 16px;font-size:15px;font-weight:700;border-radius:10px;${activeTerm === 2 ? 'background:#047857;color:#fff;box-shadow:0 4px 12px rgba(4,120,87,.4);transform:translateY(-2px)' : 'background:#e2e8f0;color:#334155'}">2e Trimestre</button>
+              <button type="button" class="btn term-tab ${activeTerm === 3 ? 'active' : ''}" data-term="3" style="flex:1;min-width:100px;padding:12px 16px;font-size:15px;font-weight:700;border-radius:10px;${activeTerm === 3 ? 'background:#047857;color:#fff;box-shadow:0 4px 12px rgba(4,120,87,.4);transform:translateY(-2px)' : 'background:#e2e8f0;color:#334155'}">3e Trimestre</button>
+            </div>
           </div>
           <div class="form-group" style="margin:0;min-width:240px">
             <label>Matière à noter</label>
@@ -1478,16 +1478,47 @@ export function setupTitulaire(container, state, render, supabase) {
       </div>
     `;
 
-    const termSelect = viewContainer.querySelector('#termSelect');
+    const termTabs = viewContainer.querySelectorAll('.term-tab');
     const subjectSelect = viewContainer.querySelector('#subjectSelect');
-    if (termSelect) {
-      setHeaderTerm(termSelect.value);
-      await loadGradesIntoInputs(list, subjects, termSelect.value);
-      termSelect.addEventListener('change', async () => {
-        setHeaderTerm(termSelect.value);
-        await loadGradesIntoInputs(list, subjects, termSelect.value);
-        renderStudentCard(studentCardIndex);
-        refreshNotesProgress();
+    const getActiveTerm = () => {
+      const active = viewContainer.querySelector('.term-tab.active');
+      return active ? active.dataset.term : '1';
+    };
+    if (termTabs.length) {
+      setHeaderTerm(getActiveTerm());
+      await loadGradesIntoInputs(list, subjects, getActiveTerm());
+      // Persistance du trimestre dans localStorage
+      const savedTerm = localStorage.getItem('bagre_active_trimestre');
+      if (savedTerm) {
+        const btn = viewContainer.querySelector(`.term-tab[data-term="${savedTerm}"]`);
+        if (btn) {
+          termTabs.forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          setHeaderTerm(savedTerm);
+          await loadGradesIntoInputs(list, subjects, savedTerm);
+        }
+      }
+      termTabs.forEach(btn => {
+        btn.addEventListener('click', async () => {
+          termTabs.forEach(b => {
+            b.classList.remove('active');
+            b.style.background = '#e2e8f0';
+            b.style.color = '#334155';
+            b.style.boxShadow = 'none';
+            b.style.transform = 'none';
+          });
+          btn.classList.add('active');
+          btn.style.background = '#047857';
+          btn.style.color = '#fff';
+          btn.style.boxShadow = '0 4px 12px rgba(4,120,87,.4)';
+          btn.style.transform = 'translateY(-2px)';
+          const term = btn.dataset.term;
+          localStorage.setItem('bagre_active_trimestre', term);
+          setHeaderTerm(term);
+          await loadGradesIntoInputs(list, subjects, term);
+          renderStudentCard(studentCardIndex);
+          refreshNotesProgress();
+        });
       });
     }
     refreshNotesProgress();
@@ -1508,7 +1539,7 @@ export function setupTitulaire(container, state, render, supabase) {
           pills.querySelectorAll('[data-notes-filter]').forEach((item, index) => item.classList.toggle('active', index === 0));
         }
         wireNotesFilterPills();
-        loadGradesIntoInputs(list, subjects, termSelect ? termSelect.value : '1');
+        loadGradesIntoInputs(list, subjects, viewContainer.querySelector('.term-tab.active')?.dataset.term || '1');
         recomputeAverages();
         refreshNotesProgress();
       });
@@ -1577,7 +1608,7 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   function refreshNotesDirtyState() {
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const term = parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10) || 1;
     const dirty = collectDirtyGradeGroups({
       root: viewContainer,
       selector: '.grade-input',
@@ -1614,7 +1645,7 @@ export function setupTitulaire(container, state, render, supabase) {
    */
   function persistNotesDraftFromInput(input) {
     if (!currentClass || !input || !input.dataset.student || !input.dataset.subject) return;
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const term = parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10) || 1;
     const draftKey = notesDraftKeyFor(term);
     const draft = readGradeDraft(draftKey);
     const snapshotKey = gradeSnapshotKey(input.dataset.student, input.dataset.subject, term);
@@ -1633,7 +1664,7 @@ export function setupTitulaire(container, state, render, supabase) {
    */
   function markNotesInputEdited(input) {
     if (!input || !input.dataset.student || !input.dataset.subject) return;
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const term = parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10) || 1;
     const key = gradeSnapshotKey(input.dataset.student, input.dataset.subject, term);
     const copies = viewContainer.querySelectorAll(`.grade-input[data-student="${input.dataset.student}"][data-subject="${input.dataset.subject}"]`);
     if (input.dataset.gradeRejected === '1' || input.dataset.lockedByOther === '1') {
@@ -1956,7 +1987,7 @@ export function setupTitulaire(container, state, render, supabase) {
   async function saveAllNotes() {
     if (isSaving) return;
     if (blockLockedYear('les notes')) return;
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10) || 1;
+    const term = parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10) || 1;
     if (!validateGradeInputs(viewContainer.querySelectorAll('.grade-input'))) return;
     const dirty = refreshNotesDirtyState();
     const saveBtn = viewContainer.querySelector('#saveNotesBtn');
@@ -2073,7 +2104,7 @@ export function setupTitulaire(container, state, render, supabase) {
   }
 
   function termLabelFromSelect() {
-    const term = parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10);
+    const term = parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10);
     return term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
   }
 
@@ -2081,7 +2112,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const cls = options.cls || currentClass || await getMyClass();
     if (!cls) { alert('Aucune classe assignée.'); return null; }
     const term = Number(options.term)
-      || (options.cls ? evalTerm : parseInt(viewContainer.querySelector('#termSelect')?.value || '1', 10))
+      || (options.cls ? evalTerm : parseInt(viewContainer.querySelector('.term-tab.active')?.dataset.term || '1', 10))
       || 1;
     const schoolYear = cls.year || cls.annee_scolaire || state.activeSchoolYear || '2026-2027';
     const isEvaluationClass = options.cls && evalClass && String(options.cls.id) === String(evalClass.id);
