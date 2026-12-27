@@ -44,12 +44,58 @@ const REGISTER_MONTHS = ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Févrie
 export function renderChefCEB(state) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
-  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="examens-blancs">📝 Examens Blancs</button><button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button><button class="nav-item" data-view="synoptique">📊 Synoptique de l'école</button><button class="nav-item" data-view="ceb-synthese">📊 Synthèse CEB</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Proposition de fin d'année</button><button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button><button class="nav-item" data-view="bureau-mutuelle">🤝 Bureau de la Mutuelle CEB</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><span class="role-topbar-brand">Educ'CEB Bagré</span><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p><span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
+  return `<div class="role-layout"><aside class="role-sidebar"><div class="role-brand"><strong>Educ CEB</strong><span>Chef CEB — ${esc(profile.full_name || '')}</span></div><nav class="role-nav" aria-label="Modules Chef de la CEB"><button class="nav-item active" data-view="fiches">📋 Fiche Synthèse</button><button class="nav-item" data-view="examens-blancs">📝 Examens Blancs</button><button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button><button class="nav-item" data-view="synoptique">📊 Synoptique de l'école</button><button class="nav-item" data-view="ceb-synthese">📊 Synthèse CEB</button><button class="nav-item" data-view="registres">📅 Registre d'appel journalier &amp; Fiche d'arrêt mensuel</button><button class="nav-item" data-view="agents">👥 Liste de tous les agents de la CEB</button><button class="nav-item" data-view="directeurs">🏫 Liste des Directeurs et Contacts</button><button class="nav-item" data-view="fin-annee">🎓 Proposition de fin d'année</button><button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button><button class="nav-item" data-view="bureau-mutuelle">🤝 Bureau de la Mutuelle CEB</button></nav><div class="role-footer"><button class="btn-logout" onclick="window.logout()">🚪 Quitter</button></div></aside><div class="role-content"><header class="role-topbar"><div><span class="role-topbar-brand">Educ'CEB Bagré</span><h1 id="pageTitle">Fiche Synthèse</h1><p id="pageSubtitle">Filtrée par École, Classe et Trimestre — lecture seule</p><span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span></div>
+            <div class="term-buttons" style="display:flex;gap:6px;margin-left:12px;align-items:center">
+              <button class="btn term-btn term-1 active" data-term="1" style="min-height:auto;padding:6px 10px;font-size:12px">1er Trimestre</button>
+              <button class="btn term-btn term-2" data-term="2" style="min-height:auto;padding:6px 10px;font-size:12px">2e Trimestre</button>
+              <button class="btn term-btn term-3" data-term="3" style="min-height:auto;padding:6px 10px;font-size:12px">3e Trimestre</button>
+            </div></div></header><main class="role-main"><div id="viewContainer"></div></main></div></div>`;
 }
 
 export function setupChefCEB(container, state, render, supabase) {
   const viewContainer = container.querySelector('#viewContainer');
   const navItems = Array.from(container.querySelectorAll('.nav-item'));
+
+  // Boutons trimestres globaux (sous la date) → synchronisation avec localStorage.
+  function setHeaderTerm(term) {
+    const badge = container.querySelector('#yearTermBadge');
+    if (!badge) return;
+    const value = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
+    badge.classList.remove('term-1', 'term-2', 'term-3');
+    badge.classList.add(`term-${value}`);
+    const label = badge.querySelector('.yt-term');
+    if (label) label.textContent = `T${value}`;
+  }
+  const termButtons = Array.from(container.querySelectorAll('.term-btn'));
+  function updateTermButtonStyles(term) {
+    termButtons.forEach(btn => {
+      const isActive = btn.dataset.term === String(term);
+      btn.classList.toggle('active', isActive);
+      btn.style.background = isActive ? '#047857' : '#e2e8f0';
+      btn.style.color = isActive ? '#fff' : '#334155';
+      btn.style.boxShadow = isActive ? '0 4px 12px rgba(4,120,87,.4)' : 'none';
+      btn.style.transform = isActive ? 'translateY(-2px)' : 'none';
+    });
+  }
+  const savedTerm = localStorage.getItem('bagre_active_trimestre');
+  if (savedTerm && /^[123]$/.test(savedTerm)) {
+    updateTermButtonStyles(savedTerm);
+    setHeaderTerm(savedTerm);
+  } else {
+    updateTermButtonStyles('1');
+  }
+  termButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const term = btn.dataset.term;
+      if (!term) return;
+      updateTermButtonStyles(term);
+      setHeaderTerm(term);
+      localStorage.setItem('bagre_active_trimestre', term);
+      const activeView = container.querySelector('.nav-item.active')?.dataset.view || 'fiches';
+      const navItem = container.querySelector(`.nav-item[data-view="${activeView}"]`);
+      if (navItem) navItem.click();
+    });
+  });
   mountQuickActions(container.querySelector('.role-main'), [
     { view: 'fiches', label: '📋 Fiches' },
     { view: 'synoptique', label: '📊 Synoptique école' },

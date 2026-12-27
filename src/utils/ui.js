@@ -11,12 +11,16 @@ export function kpiCardsHTML(items) {
   const list = (Array.isArray(items) ? items : []).filter(Boolean);
   if (!list.length) return '';
   return `<div class="kpi-grid" data-kpi-grid>${list.map(item => {
-    const tone = item.tone === 'sky' ? 'is-sky' : 'is-green';
+    let tone = 'is-green';
+    if (item.tone === 'sky') tone = 'is-sky';
+    // Détecter les filles pour la couleur rouge doux
+    const labelLower = String(item.label || '').toLowerCase();
+    if (labelLower.includes('fille')) tone = 'is-red';
     const hint = item.hint ? `<span class="kpi-card__hint">${item.hint}</span>` : '';
     // Couleur officielle de la valeur : vert = effectif total, noir = garçons,
     // rouge = filles. Sans `color`, la valeur garde sa couleur habituelle.
     const valueStyle = item.color ? ` style="color:${item.color}"` : '';
-    return `<div class="kpi-card ${tone}"><span class="kpi-card__label">${item.icon ? `${item.icon} ` : ''}${item.label}</span><strong class="kpi-card__value"${valueStyle}>${item.value}</strong>${hint}</div>`;
+    return `<div class="kpi-card ${tone}"><span class="kpi-card__icon">${item.icon || ''}</span><span class="kpi-card__label">${item.label}</span><strong class="kpi-card__value"${valueStyle}>${item.value}</strong>${hint}</div>`;
   }).join('')}</div>`;
 }
 

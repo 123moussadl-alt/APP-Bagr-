@@ -145,7 +145,13 @@ export function renderTitulaire(state, render, supabase) {
             <h1 id="pageTitle">Ma classe</h1>
             <p id="pageSubtitle">Gestion de votre classe</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">1er Trimestre</span></span>
-            <p class="mobile-hint" id="pageHint"></p>
+
+            <!-- Boutons trimestres persistants -->
+            <div class="term-buttons" style="display:flex;gap:6px;margin-left:12px;align-items:center">
+              <button class="btn term-btn term-1 active" data-term="1" style="min-height:auto;padding:6px 10px;font-size:12px">1er Trimestre</button>
+              <button class="btn term-btn term-2" data-term="2" style="min-height:auto;padding:6px 10px;font-size:12px">2e Trimestre</button>
+              <button class="btn term-btn term-3" data-term="3" style="min-height:auto;padding:6px 10px;font-size:12px">3e Trimestre</button>
+            </div>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="export-pdf">📄 Exporter en PDF</button>
@@ -366,6 +372,40 @@ export function setupTitulaire(container, state, render, supabase) {
       node.textContent = termLabel(activeTerm);
     });
   }
+
+  // Boutons trimestres globaux (sous la date) → synchronisation avec localStorage.
+  const termButtons = Array.from(container.querySelectorAll('.term-btn'));
+  function updateTermButtonStyles(term) {
+    termButtons.forEach(btn => {
+      const isActive = btn.dataset.term === String(term);
+      btn.classList.toggle('active', isActive);
+      btn.style.background = isActive ? '#047857' : '#e2e8f0';
+      btn.style.color = isActive ? '#fff' : '#334155';
+      btn.style.boxShadow = isActive ? '0 4px 12px rgba(4,120,87,.4)' : 'none';
+      btn.style.transform = isActive ? 'translateY(-2px)' : 'none';
+    });
+  }
+  // Restaurer le trimestre sauvegardé
+  const savedTerm = localStorage.getItem('bagre_active_trimestre');
+  if (savedTerm && /^[123]$/.test(savedTerm)) {
+    updateTermButtonStyles(savedTerm);
+    setHeaderTerm(savedTerm);
+  } else {
+    updateTermButtonStyles('1');
+  }
+  termButtons.forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const term = btn.dataset.term;
+      if (!term) return;
+      updateTermButtonStyles(term);
+      setHeaderTerm(term);
+      localStorage.setItem('bagre_active_trimestre', term);
+      // Re-render the current view to apply the new term
+      const activeView = container.querySelector('.nav-item.active')?.dataset.view || 'maclasse';
+      const navItem = container.querySelector(`.nav-item[data-view="${activeView}"]`);
+      if (navItem) navItem.click();
+    });
+  });
 
   /** Partage mobile du document visible (WhatsApp en un geste). */
   async function shareVisiblePDF(btn) {
