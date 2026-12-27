@@ -337,7 +337,7 @@ export const INTERFACES = {
     ],
     actions: [
       'admin-return', 'delete-school', 'delete-user', 'edit-school', 'release-class',
-      'reset-mdp', 'save-user', 'toggle-access', 'toggle-assistant',
+      'reset-mdp', 'save-user', 'toggle-access', 'toggle-assistant', 'toggle-school-assistant',
       'schoolYearSave', 'rolloverRunBtn', 'closureOpenBtn', 'accountsRefreshBtn',
       'notesRefreshBtn', 'notesPdfBtn', 'notesXlsxBtn', 'schoolSaveBtn', 'schoolResetBtn',
       'saveRegCodeBtn', 'cartesRefreshBtn', 'cartesPdfBtn', 'saveThemeBtn',

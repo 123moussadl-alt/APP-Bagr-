@@ -14,6 +14,10 @@ const MODULE_SCREEN_RE = /\b(fiche|feuille synthese|synthese|registre|appel du j
 export const INTENT_RULES = [
   // Ouverture reelle d'un ecran/module : prioritaire sur les consultations textuelles.
   { tool: 'naviguer', priority: 99.5, test: (c) => OPEN_VERB_RE.test(c) && (MODULE_SCREEN_RE.test(c) || hasScreenKeyword(c)) },
+  // Activation / masquage de l'assistant par commande Admin (super_admin).
+  { tool: 'gerer_acces_assistant', priority: 97.9, test: (c) => /assistant/.test(c) && /(active|activer|desactive|desactiver|masque|masquer|cache|cacher|affiche|afficher|bloque|bloquer|reactive|reactiver|autorise|autoriser|retire|retirer|enleve|enlever|rends visible|rendre visible)/.test(c) && !/permission|module|comment|est ce que|est il|est elle|statut|quel est/.test(c) },
+  // Aide et exemples adaptes au profil connecte.
+  { tool: 'aide_profil', priority: 97.6, test: (c) => /^(aide|aidez|aider|help)$/.test(c) || /(peux|puis|sais|pouvez|savez)\s*(tu|je|vous)\s*faire/.test(c) || /(montre|affiche|donne)[a-z ]*(ce que tu peux faire|tes actions|tes exemples|ton aide|tes fonctionnalites)/.test(c) || /^(comment ca marche|comment utiliser l assistant|mode d emploi|actions disponibles|besoin d aide|je ne sais pas quoi faire)$/.test(c) },
   // Decision de conseil de fin d annee (ecriture sensible, confirmation)
   { tool: 'decision_fin_annee', priority: 98.5, test: (c) => (/^(mets|met|enregistre|enregistrer|decide|decider|marque|marquer|donne|donner|passe|redouble|abandon|transfere|decede|admis)\b/.test(c) && /(passe|redouble|abandon|transfere|decede|admis)/.test(c)) || /(decision|conseil).*(passe|redouble|abandon|transfere|decede|admis)|(passe|redouble|abandon|transfere|decede|admis).*(decision|conseil)/.test(c) },
   { tool: 'preparer_ecriture', priority: 101, test: (c) => /prepar|prepare/.test(c) && /ecriture|modification|suppression|insertion/.test(c) },
@@ -38,6 +42,8 @@ export const INTENT_RULES = [
   { tool: 'mutuelle_ajouter_operation', priority: 93, test: (c) => /mutuelle/.test(c) && /operation|don|depense/.test(c) && /enregistr|ajout|prepar/.test(c) },
   { tool: 'examens_blancs_saisir_note', priority: 92, test: (c) => /examen blanc/.test(c) && /note|saisir|corriger/.test(c) },
   { tool: 'mutuelle_cotisations', priority: 89, test: (c) => /mutuelle/.test(c) && /cotisation|liste/.test(c) },
+  // Avancement de la saisie des notes par ecole (ecoles sans note, en cours, actives).
+  { tool: 'analyser_avancement_ecoles', priority: 93.3, test: (c) => /(avancement|saisie des notes|ecoles? (qui|sans|n ont pas|n a pas)|ecoles? les plus actives|activite des ecoles|suivi des notes|monitoring des notes|n ont pas de notes|sans aucune note)/.test(c) && /(ecole|ecoles|note|notes)/.test(c) },
   { tool: 'analyser_classe', priority: 92, test: (c) => /bilan|analyse/.test(c) && /classe/.test(c) },
   { tool: 'analyser_ecole', priority: 92, test: (c) => /bilan|analyse/.test(c) && /ecole/.test(c) },
   { tool: 'synthese_ceb', priority: 93, test: (c) => /bilan general|bilan ceb|synthese/.test(c) },
@@ -53,6 +59,10 @@ export const INTENT_RULES = [
   { tool: 'metriques_classe', priority: 85, test: (c) => /bilan|analyse|resultat|performance|difficulte|en echec|faible/i.test(c) },
   { tool: 'notes_manquantes', priority: 84, test: (c) => /pas de note|sans note|non note/i.test(c) },
   // Questions de comptage / liste : chaque entite va vers sa vraie table.
+  // Utilisateurs / enseignants d'une ecole nommee : filtrages par school_id.
+  { tool: 'compter_donnees', priority: 79.46, test: (c) => /(utilisateur|utilisateurs|compte|comptes|enseignant|enseignants|profs?|professeurs?|personnel|agents?|titulaires?|directeurs?)/.test(c) && /(ecole|ecoles)/.test(c) && /(de l ecole|de l? ?ecole|dans l ecole|de cette ecole|liste|quels|quelles|qui sont|donne|affiche|montre|qui travaille)/.test(c) },
+  // Presences enregistrees (stats globales).
+  { tool: 'compter_donnees', priority: 79.45, test: (c) => /(presence|presences|appel|appels)/.test(c) && /(combien|nombre|total|effectif)/.test(c) && !/(eleve|eleves|garcon|fille|classe)/.test(c) },
   // Les eleves ne sont comptes que si la demande parle d eleves/garcons/filles/classe.
   { tool: 'compter_donnees', priority: 79.5, test: (c) => /(ecole|ecoles)/.test(c) && /(combien|nombre|total|effectif|liste|quelles|quels|donne|affiche|montre)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) },
   { tool: 'compter_donnees', priority: 79.4, test: (c) => /\bnotes?\b/.test(c) && /(combien|nombre|total|effectif)/.test(c) },
@@ -81,6 +91,37 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
   const tm = c.match(/t\s?(\d)|trimestre\s?(\d)/);
   const term = tm ? +(tm[1] || tm[2]) : (memory.lastTerm || 1);
   switch (tool) {
+    case 'aide_profil':
+      return {};
+    case 'analyser_avancement_ecoles':
+      return { trimestre: term };
+    case 'gerer_acces_assistant': {
+      const norm = normalizeText(clause);
+      const wantsOff = /(desactive|desactiver|masque|masquer|cache|cacher|bloque|bloquer|retire|retirer|enleve|enlever|supprime l assistant)/.test(norm);
+      const targetType = /(ecole|ecoles)/.test(norm) ? 'school' : 'profile';
+      let cible = '';
+      const pour = norm.match(/(?:pour|au profit de|a)\s+(.+)$/);
+      if (pour) cible = pour[1];
+      else {
+        const ecole = norm.match(/ecole\s+(.+)$/);
+        if (ecole) cible = ecole[1];
+      }
+      cible = cible
+        .replace(/^(?:l\s+|la\s+|le\s+|les\s+)?/, '')
+        .replace(/^(?:ecole|utilisateur|utilisatrice|compte|profil|agent|enseignant|enseignante)\s+(?:de\s+|du\s+|d\s+|la\s+|le\s+)?/, '')
+        .replace(/^(?:l\s+|la\s+|le\s+)/, '')
+        .replace(/\b(s il te plait|stp|merci)\b/g, '')
+        .trim();
+      if (!cible) {
+        cible = norm
+          .replace(/^(?:active|activer|desactive|desactiver|masque|masquer|cache|cacher|affiche|afficher|bloque|bloquer|reactive|reactiver|autorise|autoriser|retire|retirer|enleve|enlever)\s+/, '')
+          .replace(/^(?:l\s+)?assistant(?:\s+ia)?\s*/, '')
+          .replace(/^(?:de\s+|du\s+|d\s+|a\s+|pour\s+)?/, '')
+          .replace(/^(?:l\s+)?ecole\s+/, '')
+          .trim();
+      }
+      return { targetType, cible, enabled: !wantsOff };
+    }
     case 'decouvrir_schema':
       return {};
     case 'decrire_table': {
@@ -151,7 +192,12 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
       else if (/(utilisateur|utilisateurs|compte|comptes|profil|profils|directeur|directeurs|titulaire|titulaires|agent|agents|personnel|enseignant|enseignants)/.test(c)) entity = 'profiles';
       else if (/(ecole|ecoles)/.test(c)) entity = 'schools';
       const liste = /(liste|noms?|quels|quelles|qui sont|donne|affiche|montre)/.test(c);
-      return { entity, liste };
+      let ecole = '';
+      const em = c.match(/(?:de l ecole|de l? ?ecole|dans l ecole|ecole)\s+(.+)$/);
+      if (em) {
+        ecole = em[1].replace(/^(?:de\s+|la\s+|le\s+|l\s+)/, '').replace(/\b(s il te plait|stp|merci)\b/g, '').trim();
+      }
+      return { entity, liste, ecole };
     }
     case 'compter_eleves': {
       let filtre = '';

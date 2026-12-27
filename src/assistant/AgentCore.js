@@ -4,6 +4,7 @@ import { detectIntentWithRules } from './intentRules.js';
 import { WRITE_ROLES, isSchoolYearLocked } from '../utils/permissions.js';
 import { normalizeText } from './text.js';
 import { isContextFollowup, resolveFollowupTerm, updateContextFromText } from './referential.js';
+import { getRoleSuggestions } from './roleProfiles.js';
 
 const SPLIT_RE = /\s*(?:,|;|\bet puis\b|\bpuis\b|\bensuite\b|\bet\b)\s*/i;
 
@@ -53,7 +54,7 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
   const __aliases = {
     scan_interface: 'scanner_interface', scan_ui: 'scanner_interface', inspecter_interface: 'scanner_interface', scanCurrentInterface: 'scanner_interface',
@@ -456,7 +457,14 @@ export function createAgentCore({ state, supabase, render }) {
       }
     }
     const res = await tool.run(step.args, ctx);
-    try { if (res && res.data != null) res.message = (res.message || '') + formatResultData(res.data); } catch (_) {}
+    try {
+      if (res && Array.isArray(res.cards) && res.cards.length) {
+        // Cartes UI modernes : le panneau les rend en HTML a partir du marqueur.
+        res.message = (res.message || '') + '\n@@CARDS@@' + JSON.stringify(res.cards);
+      } else if (res && res.data != null) {
+        res.message = (res.message || '') + formatResultData(res.data);
+      }
+    } catch (_) {}
     updateMemoryFromStep(step, res);
     return res;
   }
@@ -497,7 +505,7 @@ export function createAgentCore({ state, supabase, render }) {
       const step = pc.originalStep ? { tool: pc.originalStep.tool, args: { ...(pc.originalStep.args || {}) } } : null;
       if (step && step.args) {
         const field = pc.field || 'eleve';
-        const argKey = (field === 'matiere' || field === 'subject') ? 'matiere' : (field === 'table' ? 'table' : 'eleve');
+        const argKey = (field === 'matiere' || field === 'subject') ? 'matiere' : (field === 'table' ? 'table' : ((field === 'cible' || field === 'ecole') ? 'cible' : 'eleve'));
         step.args[argKey] = candidateLabel(chosen);
       }
       // update memory with chosen entity
@@ -565,6 +573,8 @@ export function createAgentCore({ state, supabase, render }) {
           res = await confirmClickElement(pc);
         } else if (pc.type === 'decision_fin_annee') {
           res = await confirmDecisionFinAnnee(pc);
+        } else if (pc.type === 'assistant_access') {
+          res = await confirmAssistantAccess(pc, ctx);
         } else if (pc.type === 'generic_write') {
           res = await confirmGenericWrite(pc, ctx);
         } else if (pc.type === 'universal_write') {
@@ -652,7 +662,7 @@ export function createAgentCore({ state, supabase, render }) {
         } else {
           res = { ok:false, message:'Confirmation non geree.' };
         }
-        if (res && res.ok && ['mutuelle_cotisation','mutuelle_operation','mutuelle_annuler_cotisation','examen_blanc_note'].includes(pc.type)) memory.dataChanged = true;
+        if (res && res.ok && ['mutuelle_cotisation','mutuelle_operation','mutuelle_annuler_cotisation','examen_blanc_note','assistant_access'].includes(pc.type)) memory.dataChanged = true;
         if (res && res.requiresConfirmation && res.pending) pendingConfirmation = attachExpiry(res.pending);
         // task tracking
         if (currentTask && currentTask.status === 'waiting_confirmation') {
@@ -818,7 +828,10 @@ export function createAgentCore({ state, supabase, render }) {
     const results = [];
     if (!steps.length) {
       task.status = 'failed';
-      const msg = `${hourGreeting()} ! Je n'ai pas compris. Essaie par exemple : "combien d'eleves", "mets 8 a Marie en maths T1", "mets le premier eleve absent".`;
+      const roleKey = (state && state.profile && state.profile.role) || '';
+      const examples = getRoleSuggestions(roleKey, 3);
+      const exText = examples.length ? examples.map(e => `"${e}"`).join(', ') : '"aide"';
+      const msg = `${hourGreeting()} ! Je n'ai pas compris. Essaie par exemple : ${exText}.`;
       memory.messages.push({ role:'assistant', text: msg, at: Date.now() });
       return [msg];
     }

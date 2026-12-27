@@ -16,6 +16,8 @@ import { vocabularyStats, INTERFACES, SCREENS, CONCEPTS, ACTION_VERBS, findScree
 import { frenchPhonetic, phoneticKey, matchScore, phoneticSimilarity, bestPhoneticMatch } from '../src/assistant/phonetic.js';
 import { resolveSafeView } from '../src/utils/viewGuard.js';
 import { isAssistantEnabled } from '../src/assistant/assistantAccess.js';
+import { ROLE_PROFILE_KEYS, ROLE_PROFILES, getRoleProfile, getRoleSuggestions, getRoleFeatures, getRoleHelp, roleProfilesStats } from '../src/assistant/roleProfiles.js';
+import { renderCardsHtml, parseAssistantMessage, initialsFor } from '../src/assistant/AssistantCebBagre.js';
 
 function makeState(profile = {}) {
   return {
@@ -46,8 +48,26 @@ class MockSupabase {
     this._range = null;
     this._update = null;
     this._selectCols = '*';
+    this._selectOpts = null;
     this._order = null;
     this._ilike = null;
+    this.rpcCalls = [];
+    this.countOverrides = null;
+    this.rpcError = false;
+  }
+  rpc(name, args) {
+    this.rpcCalls.push({ name, args });
+    if (this.rpcError) return Promise.resolve({ data: null, error: { message: 'RPC error' } });
+    if (!this.data.profiles) this.data.profiles = [];
+    if (!this.data.schools) this.data.schools = [];
+    if (name === 'admin_toggle_assistant') {
+      const row = this.data.profiles.find(p => String(p.id) === String(args.target_user_id));
+      if (row) row.assistant_enabled = !!args.enabled;
+    } else if (name === 'admin_toggle_school_assistant') {
+      const row = this.data.schools.find(s => String(s.id) === String(args.target_school_id));
+      if (row) row.assistant_enabled = !!args.enabled;
+    }
+    return Promise.resolve({ data: true, error: null });
   }
   from(table) {
     this._table = table;
@@ -59,12 +79,13 @@ class MockSupabase {
     this._range = null;
     this._update = null;
     this._selectCols = '*';
+    this._selectOpts = null;
     this._order = null;
     this._ilike = null;
     if (!this.data[table]) this.data[table] = [];
     return this;
   }
-  select(cols) { if (cols) this._selectCols = cols; return this; }
+  select(cols, opts) { if (cols) this._selectCols = cols; this._selectOpts = opts || null; return this; }
   eq(col, val) { this._filters[col] = val; return this; }
   in(col, vals) { this._filters[col + '__in'] = vals; return this; }
   or(str) { this._or = str; return this; }
@@ -109,6 +130,14 @@ class MockSupabase {
     if (this._ilike) {
       const pat = String(this._ilike.pattern).replace(/%/g, '').toLowerCase();
       filtered = filtered.filter(r => String(r[this._ilike.col] ?? '').toLowerCase().includes(pat));
+    }
+    if (this._selectOpts && this._selectOpts.head) {
+      let count = filtered.length;
+      const ov = this.countOverrides ? this.countOverrides[table] : null;
+      const hasFilters = Object.keys(this._filters).length > 0;
+      if (typeof ov === 'number' && !hasFilters) count = ov;
+      else if (typeof ov === 'function') count = ov(this._filters, filtered.length);
+      return { data: null, count, error: null };
     }
     if (this._order) {
       const col = this._order.col;
@@ -403,7 +432,8 @@ test('agregation sur differentes tables', async () => {
   assert.ok(r.ok);
   assert.equal(r.data, 8);
   const s = await agent.summarizeActiveData();
-  assert.match(s, /students/i);
+  assert.match(s, /élèves\s*:\s*3/);
+  assert.doesNotMatch(s, /students|presences|classes:/i);
 });
 
 test('clic dynamique interface generique', async () => {
@@ -1910,4 +1940,268 @@ test('admin-principal.js bascule assistant_enabled immediatement', () => {
   assert.match(src, /Assistant activé.*Assistant masqué/);
   assert.match(src, /derniere_activite,assistant_enabled/);
   assert.match(src, /directeur_telephone,ceb,assistant_enabled/);
+});
+
+// ---------------------------------------------------------------------------
+// Mission finale : profils exhaustifs, comptage SQL exact, activation Admin, cartes UI
+// ---------------------------------------------------------------------------
+test('profils exhaustifs depuis la cartographie et suggestions adaptees par role', () => {
+  const carto = readFileSync(new URL('../CARTOGRAPHIE_INTERFACES_CEB_BAGRE.md', import.meta.url), 'utf8');
+  const expectedRoles = ['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb','mutuelle'];
+  for (const role of expectedRoles) {
+    assert.ok(ROLE_PROFILES[role], `profil ${role} present`);
+    const p = getRoleProfile(role);
+    assert.ok(p.navigation.length > 0, `${role} navigation`);
+    assert.ok(p.features.length > 0, `${role} fonctionnalites`);
+    if (role !== 'mutuelle') assert.ok(p.modals.length > 0, `${role} modales`);
+    assert.ok(p.forms.length > 0, `${role} formulaires`);
+    assert.ok(p.suggestions.length >= 2, `${role} suggestions`);
+    // Toutes les actions de l'interface (cartographie) sont couvertes.
+    for (const a of (INTERFACES[role].actions || [])) assert.ok(p.actions.includes(a), `${role} action ${a}`);
+    // Toutes les entrees de navigation sont couvertes.
+    for (const n of (INTERFACES[role].navigation || [])) assert.ok(p.navigation.includes(n.label), `${role} ecran ${n.label}`);
+    // Les suggestions sont issues du profil uniquement.
+    const help = getRoleHelp(role);
+    assert.match(help, /Perimetre/);
+    assert.match(help, /Exemples de demandes/);
+  }
+  const checkActions = (role, actions) => {
+    const p = getRoleProfile(role);
+    for (const a of actions) assert.ok(p.actions.includes(a), `${role} doit couvrir ${a}`);
+  };
+  checkActions('titulaire', ['add-student','save-pai','visa-jour-directeur','exam-sport-csv','synth-word','toggle-redoubler','cloture-mois']);
+  checkActions('directeur', ['dir-exam-create','agent-monthly-submit','dir-toggle-account','visa-directeur','school-term-excel','agent-save-daily']);
+  checkActions('encadreur', ['visa-encadreur','enc-school-synth-word','fs-synth-pdf','preview-quarterly-synth']);
+  checkActions('chef_ceb', ['mutuelle-bureau-validate','directors-excel','fin-annee-print','register-mode','agents-print']);
+  checkActions('chef_personnel', ['agent-report-excel','export-personnel','print-personnel','preview-current']);
+  checkActions('statisticien', ['toggle-nominative','export-stats','print-stats','preview-stats']);
+  checkActions('responsable_examens', ['re-export-word','re-sport-print','re-tab','re-export-csv']);
+  checkActions('super_admin', ['toggle-access','toggle-assistant','toggle-school-assistant','reset-mdp','saveRegCodeBtn','cartesPdfBtn','closureConfirmBtn']);
+  // Fonctionnalites metier reelles par profil (issues des vues et de la cartographie).
+  const featureText = (role) => getRoleFeatures(role).flatMap(f => [f.module, ...f.items]).join(' ').toLowerCase();
+  assert.match(featureText('titulaire'), /pai/);
+  assert.match(featureText('titulaire'), /examen blanc/);
+  assert.match(featureText('titulaire'), /evalu|évalu/i);
+  assert.match(featureText('directeur'), /fiche a/);
+  assert.match(featureText('directeur'), /fiche b/);
+  assert.match(featureText('directeur'), /présence des agents|presence des agents/i);
+  assert.match(featureText('encadreur'), /visa encadreur/);
+  assert.match(featureText('chef_ceb'), /bureau de la mutuelle/);
+  assert.match(featureText('chef_personnel'), /bilans mensuels des agents/);
+  assert.match(featureText('statisticien'), /esh \/ edf/);
+  assert.match(featureText('responsable_examens'), /candidats cep/);
+  assert.match(featureText('responsable_examens'), /épreuve de sport|epreuve de sport/i);
+  assert.match(featureText('super_admin'), /cartes d.identit/i);
+  assert.match(featureText('super_admin'), /suivi des notes/);
+  assert.match(featureText('super_admin'), /assistant ia/);
+  assert.match(featureText('agent_bureau_ceb'), /mon profil/);
+  assert.match(featureText('mutuelle'), /cotisations/);
+  // La cartographie et les vues citent bien ces fonctionnalites (source).
+  assert.match(carto, /pr.sence quotidienne et mensuelle/i);
+  assert.match(carto, /mutuelle-bureau-validate/);
+  assert.match(carto, /save-pai/);
+  assert.match(carto, /re-export-word/);
+  assert.match(carto, /toggle-access/);
+  const dirView = readFileSync(new URL('../src/views/directeur.js', import.meta.url), 'utf8');
+  assert.match(dirView, /FICHE A/);
+  assert.match(dirView, /FICHE B/);
+  const statView = readFileSync(new URL('../src/views/statisticien.js', import.meta.url), 'utf8');
+  assert.match(statView, /toggle-nominative/);
+  // Suggestions adaptees au role : aucune saisie de note pour admin/statisticien/chef du personnel.
+  for (const role of ['super_admin','statisticien','chef_personnel','agent_bureau_ceb','chef_ceb']) {
+    const sugg = getRoleSuggestions(role).join(' | ').toLowerCase();
+    assert.doesNotMatch(sugg, /mets\s+\d|saisir une note|pointer une absence|ajoute un eleve|ajoute un élève|mets le premier eleve/, `${role} ne doit pas proposer de saisie de note`);
+  }
+  const titSugg = getRoleSuggestions('titulaire').join(' | ').toLowerCase();
+  assert.match(titSugg, /note|élève|eleve/);
+  const adminSugg = getRoleSuggestions('super_admin').join(' | ').toLowerCase();
+  assert.match(adminSugg, /assistant/);
+  assert.match(adminSugg, /école|ecole/);
+  const stats = roleProfilesStats();
+  assert.ok(stats.roles >= 10);
+  assert.ok(ROLE_PROFILE_KEYS.includes('super_admin'));
+});
+
+test('aide et demandes ambigues adaptees au profil connecte', async () => {
+  const adminState = makeState({ role: 'super_admin', class_id: null, school_id: null, id: 'admin1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [{ id: 's1', name: 'Ecole Zongo' }];
+  supabase.data.profiles = [{ id: 'p1', full_name: 'KABORE Aminata', role: 'titulaire' }];
+  const admin = createAgentCore({ state: adminState, supabase, render: () => {} });
+  const rHelp = (await admin.processMessage('aide')).join(' ');
+  assert.match(rHelp, /Administrateur principal/);
+  assert.match(rHelp, /Comptes/i);
+  assert.doesNotMatch(rHelp, /mets 8 en lecture|mets le premier élève absent/i);
+  const rFallback = (await admin.processMessage('xyzzy inconnu')).join(' ');
+  assert.match(rFallback, /Je n'ai pas compris/);
+  assert.match(rFallback, /assistant|école|ecole|utilisateurs/i);
+  assert.doesNotMatch(rFallback, /mets 8 a Marie|mets 8 en lecture/i);
+  const statState = makeState({ role: 'statisticien', class_id: null, school_id: null });
+  const stat = createAgentCore({ state: statState, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  const rStat = (await stat.processMessage('que peux tu faire')).join(' ');
+  assert.match(rStat, /Statisticien/);
+  assert.match(rStat, /ESH/i);
+  assert.doesNotMatch(rStat, /mets 8 en lecture|mets le premier élève absent/i);
+  const chefPers = createAgentCore({ state: makeState({ role: 'chef_personnel', class_id: null, school_id: null }), supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  const rChef = (await chefPers.processMessage('aide')).join(' ');
+  assert.match(rChef, /personnel/i);
+  assert.match(rChef, /Bilans mensuels/i);
+  assert.doesNotMatch(rChef, /mets 8 en lecture|saisir une note/i);
+});
+
+test('comptage SQL exact des notes (8018) via count Supabase', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.notes = [
+    { id: 'n1', eleve_id: 'e1', matiere_id: 'ma', trimestre: 1, note: 8 },
+    { id: 'n2', eleve_id: 'e2', matiere_id: 'ma', trimestre: 1, note: 7 }
+  ];
+  supabase.countOverrides = { notes: 8018, students: 1234, classes: 45, schools: 12, profiles: 130, presences: 6789 };
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('combien de notes enregistrées');
+  const msg = res.join(' ');
+  assert.match(msg, /Notes enregistrées\s*:\s*8018/);
+  assert.doesNotMatch(msg, /:\s*1000\b/);
+  assert.equal(agent.memory.lastActionOpened, false);
+  const step = (tool, args) => agent.executeStep({ tool, args });
+  assert.match((await step('compter_donnees', { entity: 'notes' })).message, /8018/);
+  assert.match((await step('compter_donnees', { entity: 'students' })).message, /Élèves\s*:\s*1234/);
+  assert.match((await step('compter_donnees', { entity: 'classes' })).message, /Classes\s*:\s*45/);
+  assert.match((await step('compter_donnees', { entity: 'schools' })).message, /Écoles\s*:\s*12/);
+  assert.match((await step('compter_donnees', { entity: 'profiles' })).message, /Utilisateurs\s*:\s*130/);
+  assert.match((await step('compter_donnees', { entity: 'presences' })).message, /Présences\s*:\s*6789/);
+  // Eleves en portee globale : comptage exact sur students
+  const globalState = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const freshStudents = [
+    { id: 'e1', full_name: 'KABORE Aminata', gender: 'F', status: 'Nouveau', class_id: 'c1', school_id: 's1' },
+    { id: 'e2', full_name: 'OUEDRAOGO Moussa', gender: 'M', status: 'Nouveau', class_id: 'c1', school_id: 's1' },
+    { id: 'e3', full_name: 'SAWADOGO Fatou', gender: 'F', status: 'A', class_id: 'c1', school_id: 's1' }
+  ];
+  const globalAgent = createAgentCore({ state: globalState, supabase: new MockSupabase({ students: freshStudents, subjects }), render: () => {} });
+  const elevesRes = await globalAgent.executeStep({ tool: 'compter_eleves', args: {} });
+  assert.match(elevesRes.message, /Élèves\s*:\s*2\b/);
+  assert.match(elevesRes.message, /1 garçons, 1 filles/);
+  // Le code source utilise bien le comptage SQL exact
+  const src = readFileSync(new URL('../src/assistant/SchoolTools.js', import.meta.url), 'utf8');
+  assert.match(src, /\.select\('\*', \{ count: 'exact', head: true \}\)/);
+  assert.match(src, /res\.count/);
+});
+
+test('activation et masquage de l assistant par commande Admin avec carte de validation', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null, id: 'admin1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.profiles = [
+    { id: 'u1', full_name: 'KABORE Aminata', role: 'titulaire', assistant_enabled: false, school_id: 's1', ecole_nom: 'Ecole Zongo' },
+    { id: 'u2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', assistant_enabled: false, school_id: 's2', ecole_nom: 'Ecole Alpha' }
+  ];
+  supabase.data.schools = [
+    { id: 's1', name: 'Ecole Zongo', assistant_enabled: true },
+    { id: 's2', name: 'Ecole Alpha', assistant_enabled: false }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const intent = agent.detectIntent("active l'assistant pour KABORE Aminata");
+  assert.equal(intent.tool, 'gerer_acces_assistant');
+  assert.equal(intent.args.targetType, 'profile');
+  assert.equal(intent.args.enabled, true);
+  assert.match(intent.args.cible, /kabore aminata/i);
+  const res1 = (await agent.processMessage("active l'assistant pour KABORE Aminata")).join(' ');
+  assert.match(res1, /Cible : KABORE Aminata — Action : Activer l'Assistant IA/);
+  assert.match(res1, /\[ Valider \] \| \[ Annuler \]/);
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'assistant_access');
+  assert.equal(supabase.data.profiles[0].assistant_enabled, false, 'aucune modification avant validation');
+  const res2 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res2, /activé/i);
+  assert.equal(supabase.data.profiles[0].assistant_enabled, true);
+  assert.equal(supabase.data.profiles[1].assistant_enabled, false);
+  assert.ok(renders >= 1, 'affichage Admin rafraichi');
+  assert.ok(supabase.rpcCalls.some(c => c.name === 'admin_toggle_assistant' && c.args.target_user_id === 'u1' && c.args.enabled === true));
+  assert.ok((supabase.data.assistant_audit_log || []).some(e => e.status === 'verified' && e.table_name === 'profiles'));
+  // Masquage pour une ecole
+  const res3 = (await agent.processMessage("désactive l'assistant pour l'école Zongo")).join(' ');
+  assert.match(res3, /Cible : Ecole Zongo — Action : Masquer l'Assistant IA/);
+  await agent.processMessage('oui');
+  assert.equal(supabase.data.schools[0].assistant_enabled, false);
+  assert.equal(supabase.data.schools[1].assistant_enabled, false);
+  assert.ok(supabase.rpcCalls.some(c => c.name === 'admin_toggle_school_assistant' && c.args.target_school_id === 's1' && c.args.enabled === false));
+  // Repli update si la RPC echoue
+  supabase.rpcError = true;
+  await agent.processMessage("active l'assistant pour OUEDRAOGO Moussa");
+  const res4 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res4, /activé/i);
+  assert.equal(supabase.data.profiles[1].assistant_enabled, true, 'repli update verifie');
+  // Refus pour un role non super_admin
+  const dirState = makeState({ role: 'directeur' });
+  const dirAgent = createAgentCore({ state: dirState, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  const rDir = (await dirAgent.processMessage("active l'assistant pour KABORE Aminata")).join(' ');
+  assert.match(rDir, /reserve au super administrateur|Acces refuse/i);
+});
+
+test('utilisateurs filtres par ecole, avancement des ecoles et cartes UI modernes', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [
+    { id: 's1', name: 'Ecole Zongo', directeur_nom: 'SAWADOGO Paul' },
+    { id: 's2', name: 'Ecole Alpha', directeur_nom: 'ILBOUDO Marie' }
+  ];
+  supabase.data.profiles = [
+    { id: 'u1', full_name: 'KABORE Aminata', role: 'titulaire', school_id: 's1', ecole_nom: 'Ecole Zongo', password: 'secret' },
+    { id: 'u2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', school_id: 's1', ecole_nom: 'Ecole Zongo' },
+    { id: 'u3', full_name: 'SAWADOGO Fatou', role: 'titulaire', school_id: 's2', ecole_nom: 'Ecole Alpha' }
+  ];
+  supabase.data.classes = [
+    { id: 'c1', name: 'CM1', school_id: 's1' },
+    { id: 'c2', name: 'CM2', school_id: 's2' }
+  ];
+  supabase.data.notes = [
+    { id: 'n1', eleve_id: 'e1', matiere_id: 'ma', trimestre: 1, note: 8, class_id: 'c2' },
+    { id: 'n2', eleve_id: 'e2', matiere_id: 'ma', trimestre: 1, note: 7, class_id: 'c2' },
+    { id: 'n3', eleve_id: 'e1', matiere_id: 'fr', trimestre: 1, note: 9, class_id: 'c2' },
+    { id: 'n4', eleve_id: 'e2', matiere_id: 'fr', trimestre: 1, note: 6, class_id: 'c2' }
+  ];
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  // Utilisateurs d'une ecole precise
+  const intent = agent.detectIntent("utilisateurs de l'école Zongo");
+  assert.equal(intent.tool, 'compter_donnees');
+  assert.equal(intent.args.entity, 'profiles');
+  assert.match(intent.args.ecole, /zongo/i);
+  const resUsers = await agent.processMessage("donne les utilisateurs de l'école Zongo");
+  assert.equal(resUsers.length, 1);
+  const parsed = parseAssistantMessage(resUsers[0]);
+  assert.match(parsed.text, /Utilisateurs de .*Zongo\s*:\s*2/);
+  assert.match(parsed.text, /KABORE Aminata/);
+  assert.match(parsed.text, /OUEDRAOGO Moussa/);
+  assert.doesNotMatch(parsed.text, /SAWADOGO Fatou/);
+  assert.doesNotMatch(parsed.text, /contexte/i);
+  assert.doesNotMatch(parsed.text, /school_id|ecole_id|assistant_enabled|password/i);
+  assert.equal(parsed.cards.length, 2);
+  assert.equal(parsed.cards[0].title, 'KABORE Aminata');
+  assert.equal(parsed.cards[0].badge, 'Titulaire');
+  assert.match(parsed.cards[0].subtitle, /Ecole Zongo/);
+  // Avancement des ecoles (sans note / en cours / plus actives)
+  const intentAv = agent.detectIntent("analyse l'avancement des écoles");
+  assert.equal(intentAv.tool, 'analyser_avancement_ecoles');
+  const resAv = (await agent.processMessage("analyse l'avancement des écoles")).join(' ');
+  const parsedAv = parseAssistantMessage(resAv);
+  assert.match(parsedAv.text, /Sans aucune note\s*:\s*Ecole Zongo/);
+  assert.match(parsedAv.text, /plus actives\s*:\s*Ecole Alpha/);
+  assert.equal(parsedAv.cards.length, 2);
+  assert.equal(parsedAv.cards[0].title, 'Ecole Alpha');
+  assert.equal(parsedAv.cards[0].badge, 'École active');
+  assert.ok(parsedAv.cards.some(c => c.title === 'Ecole Zongo' && c.badge === 'Aucune note'));
+  // Rendu en cartes UI modernes
+  const html = renderCardsHtml(parsed.cards);
+  assert.match(html, /class="ceb-cards"/);
+  assert.match(html, /class="ceb-card /);
+  assert.match(html, /class="ceb-card-avatar[^"]*">KA</);
+  assert.match(html, /class="ceb-card-title">KABORE Aminata</);
+  assert.match(html, /class="ceb-card-badge[^"]*">Titulaire</);
+  assert.match(html, /class="ceb-card-subtitle">[^<]*Ecole Zongo/);
+  assert.equal(initialsFor('KABORE Aminata'), 'KA');
+  // Le panneau rend les cartes et charge les styles modernes
+  const bagre = readFileSync(new URL('../src/assistant/AssistantCebBagre.js', import.meta.url), 'utf8');
+  assert.match(bagre, /renderCardsHtml/);
+  assert.match(bagre, /@@CARDS@@/);
+  assert.match(bagre, /\.ceb-card-avatar/);
+  assert.match(bagre, /\.ceb-card-badge/);
 });

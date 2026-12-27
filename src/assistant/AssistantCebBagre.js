@@ -268,14 +268,58 @@ function renderSessions() {
   });
 }
 
+const CARDS_MARKER = '@@CARDS@@';
+
+export function initialsFor(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+/** Separe le texte court et les cartes structurees d'un message assistant. */
+export function parseAssistantMessage(text) {
+  const raw = String(text ?? '');
+  const idx = raw.indexOf(CARDS_MARKER);
+  if (idx === -1) return { text: raw, cards: [] };
+  const summary = raw.slice(0, idx).trim();
+  let cards = [];
+  try { cards = JSON.parse(raw.slice(idx + CARDS_MARKER.length)); } catch (_) { cards = []; }
+  return { text: summary, cards: Array.isArray(cards) ? cards : [] };
+}
+
+/** Rend une liste structuree en cartes modernes (avatar, nom, badge, sous-titre). */
+export function renderCardsHtml(cards) {
+  if (!Array.isArray(cards) || !cards.length) return '';
+  const items = cards.map(c => {
+    const card = c || {};
+    const title = escapeHtml(card.title || '');
+    const subtitle = escapeHtml(card.subtitle || '');
+    const badge = escapeHtml(card.badge || '');
+    const tone = /^[a-z]+$/.test(String(card.tone || '')) ? String(card.tone) : 'blue';
+    const initials = escapeHtml(card.initials || initialsFor(card.title || ''));
+    return `<div class="ceb-card ceb-card-${tone}">
+      <div class="ceb-card-avatar ceb-card-avatar-${tone}">${initials}</div>
+      <div class="ceb-card-body">
+        <div class="ceb-card-title">${title}</div>
+        ${subtitle ? `<div class="ceb-card-subtitle">${subtitle}</div>` : ''}
+      </div>
+      ${badge ? `<span class="ceb-card-badge ceb-card-badge-${tone}">${badge}</span>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="ceb-cards">${items}</div>`;
+}
+
 function renderChat() {
   const el = container.querySelector('#cebChat');
   const sess = currentSession();
   el.innerHTML = sess.messages.map(m => {
     const cls = m.role === 'user' ? 'ceb-bubble-user' : 'ceb-bubble-assistant';
+    const parsed = m.role === 'assistant' ? parseAssistantMessage(m.text) : { text: m.text, cards: [] };
+    const cardsHtml = m.role === 'assistant' ? renderCardsHtml(parsed.cards) : '';
     return `<div class="ceb-msg ${cls}">
-      <div class="ceb-bubble">${escapeHtml(m.text)}</div>
-      <button class="ceb-copy-btn" data-text="${escapeAttr(m.text)}" type="button" title="Copier">${COPY_ICON}</button>
+      <div class="ceb-bubble${cardsHtml ? ' ceb-bubble-has-cards' : ''}">${escapeHtml(parsed.text)}${cardsHtml}</div>
+      <button class="ceb-copy-btn" data-text="${escapeAttr(parsed.text)}" type="button" title="Copier">${COPY_ICON}</button>
     </div>`;
   }).join('');
   // copy handlers
@@ -473,6 +517,16 @@ function injectStyles() {
   .ceb-send-btn:hover{background:#065f46}
   .ceb-icon-btn.listening{color:#dc2626}
   .ceb-typing{opacity:.6;font-style:italic}
+  .ceb-bubble-has-cards{max-width:100%;width:100%}
+  .ceb-cards{display:flex;flex-direction:column;gap:8px;margin-top:10px;white-space:normal;text-align:left}
+  .ceb-card{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;box-shadow:0 1px 3px rgba(15,23,42,.06)}
+  .ceb-card-avatar{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#fff;flex-shrink:0;letter-spacing:.5px}
+  .ceb-card-avatar-blue{background:#2563eb}.ceb-card-avatar-green{background:#059669}.ceb-card-avatar-amber{background:#d97706}.ceb-card-avatar-red{background:#dc2626}.ceb-card-avatar-purple{background:#7c3aed}.ceb-card-avatar-teal{background:#0d9488}.ceb-card-avatar-orange{background:#ea580c}.ceb-card-avatar-gray{background:#64748b}
+  .ceb-card-body{flex:1;min-width:0}
+  .ceb-card-title{font-weight:700;font-size:14px;color:#0f172a;line-height:1.3;word-break:break-word}
+  .ceb-card-subtitle{font-size:12px;color:#64748b;margin-top:2px;line-height:1.35;word-break:break-word}
+  .ceb-card-badge{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;flex-shrink:0}
+  .ceb-card-badge-blue{background:#dbeafe;color:#1d4ed8}.ceb-card-badge-green{background:#dcfce7;color:#166534}.ceb-card-badge-amber{background:#fef3c7;color:#92400e}.ceb-card-badge-red{background:#fee2e2;color:#b91c1c}.ceb-card-badge-purple{background:#ede9fe;color:#6d28d9}.ceb-card-badge-teal{background:#ccfbf1;color:#0f766e}.ceb-card-badge-orange{background:#ffedd5;color:#c2410c}.ceb-card-badge-gray{background:#e2e8f0;color:#334155}
   .ceb-settings{padding:10px;border-top:1px solid #e2e8f0;background:#f8fafc}
   .ceb-settings h4{margin:0 0 6px;font-size:13px}
   .ceb-settings input,.ceb-settings select{width:100%;margin-bottom:6px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px}

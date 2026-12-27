@@ -33,6 +33,7 @@ import { normalizeTerm, normalizeNotes, pickValue } from '../utils/format.js';
 import { WRITE_ROLES, isSchoolYearLocked, canWrite as canWriteState } from '../utils/permissions.js';
 import { normalizeRole, getDataScope, canAccessView, canAccessModule, listModules, listViews, filterByScope } from './assistantPermissions.js';
 import { SCHEMA_CATALOG, listTables, describeTable, relationsOf, isKnownTable } from './schemaCatalog.js';
+import { getRoleHelp } from './roleProfiles.js';
 
 const VOLATILE_COLUMNS = new Set(['created_at','updated_at','created_by','updated_by','modified_at','version','etag']);
 const SENSITIVE_COLUMNS = new Set(['photo_url','contact_urgence','whatsapp_phone','password','email','phone','token']);
@@ -415,6 +416,95 @@ function entityLabel(r) {
   return r.full_name || (r.nom ? (r.nom + ' ' + (r.prenom || '')).trim() : '') || r.name || r.titre || r.label || r.libelle || r.identifiant || r.matricule || r.code || String(r.id || '');
 }
 
+// ---------- Comptage SQL exact (au-dela de la limite de 1000 lignes) ----------
+/**
+ * Compte les lignes via `.select('*', { count: 'exact', head: true })`,
+ * lit le champ `count` renvoye par Supabase.
+ * Retourne null en cas d'erreur (colonne inexistante, table absente).
+ */
+export async function countTable(ctx, table, filters) {
+  const f = filters || {};
+  try {
+    let q = ctx.supabase.from(table).select('*', { count: 'exact', head: true });
+    for (const [k, v] of Object.entries(f)) {
+      if (v == null) continue;
+      if (Array.isArray(v)) q = q.in(k, v);
+      else q = q.eq(k, v);
+    }
+    const res = await q;
+    if (res && res.error) return null;
+    if (res && typeof res.count === 'number') return res.count;
+  } catch (_) {}
+  try {
+    const rows = await queryTable(ctx, table, f);
+    return rows.length;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function countMax(ctx, table, variants) {
+  let best = null;
+  for (const f of variants) {
+    const n = await countTable(ctx, table, f);
+    if (n != null && (best == null || n > best)) best = n;
+  }
+  return best == null ? 0 : best;
+}
+
+const ROLE_LABELS_FR = {
+  titulaire: 'Titulaire',
+  directeur: 'Directeur',
+  encadreur: 'Encadreur',
+  chef_ceb: 'Chef CEB',
+  chef_personnel: 'Chef du personnel',
+  statisticien: 'Statisticien',
+  responsable_examens: 'Responsable des examens',
+  super_admin: 'Administrateur principal',
+  agent_bureau_ceb: 'Agent de bureau',
+  mutuelle: 'Mutuelle'
+};
+const ROLE_TONES = {
+  titulaire: 'blue',
+  directeur: 'green',
+  encadreur: 'purple',
+  chef_ceb: 'amber',
+  chef_personnel: 'amber',
+  statisticien: 'teal',
+  responsable_examens: 'orange',
+  super_admin: 'red',
+  agent_bureau_ceb: 'gray',
+  mutuelle: 'green'
+};
+
+function roleLabelFr(roleName) {
+  const k = normalizeRole(roleName);
+  return ROLE_LABELS_FR[k] || String(roleName || 'Utilisateur');
+}
+
+function schoolName(s) {
+  return (s && (s.name || s.nom || s.etablissement || s.ecole_nom)) || '';
+}
+
+async function resolveSchoolByName(ctx, query) {
+  const rows = await queryTable(ctx, 'schools', {});
+  const q = normalizeText(query);
+  if (!q) return { school: null, candidates: [], ambiguous: false };
+  const scored = rows.map(r => {
+    const label = schoolName(r);
+    let score = matchScore(q, label);
+    const ln = normalizeText(label);
+    if (ln === q) score = 100;
+    else if (ln.includes(q)) score = Math.max(score, 85);
+    else if (q.includes(ln) && ln.length >= 3) score = Math.max(score, 80);
+    return { r, score };
+  }).filter(x => x.score >= 30).sort((a, b) => b.score - a.score);
+  if (!scored.length) return { school: null, candidates: [], ambiguous: false };
+  const top = scored.filter(x => x.score === scored[0].score).map(x => x.r);
+  if (top.length > 1) return { school: null, candidates: top, ambiguous: true };
+  return { school: scored[0].r, candidates: top, ambiguous: false };
+}
+
 function entitySearchable(r) {
   const parts = [];
   const push = (v) => { if (v != null && v !== '') parts.push(String(v)); };
@@ -530,12 +620,13 @@ export async function computeClassMetrics(ctx, term) {
 }
 
 export async function summarizeActiveData(ctx) {
-  const tables = ['students','notes','matieres','presences'];
+  const tables = ['students','notes','classes','schools','profiles','presences'];
+  const labels = { students: 'élèves', notes: 'notes', classes: 'classes', schools: 'écoles', profiles: 'utilisateurs', presences: 'présences' };
   const parts = [];
   for (const tb of tables) {
     try {
-      const rows = await queryTable(ctx, tb, {});
-      parts.push(`${tb}: ${rows.length}`);
+      const n = await countTable(ctx, tb, {});
+      if (n != null) parts.push(`${labels[tb]} : ${n}`);
     } catch (_) {}
   }
   const p = ctx.state.profile || {};
@@ -790,6 +881,65 @@ export async function confirmUniversalWrite(pc, ctx) {
   return { ok:true, status:'verified', message:`${operation} ${table} effectue (${operation === 'insert' ? insertedIds.length : targetIds.length}).` };
 }
 
+/**
+ * Validation d'une activation / desactivation de l'Assistant IA (super_admin).
+ * Appelle la RPC admin_toggle_assistant / admin_toggle_school_assistant,
+ * avec repli update direct + relecture de verification.
+ */
+export async function confirmAssistantAccess(pc, ctx) {
+  const currentRole = normalizeRole((ctx.state.profile || {}).role || '');
+  if (currentRole !== 'super_admin') {
+    return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : reserve au super administrateur.' };
+  }
+  if (pc.expiresAt && Date.now() > pc.expiresAt) {
+    return { ok:false, status:'failed', errorType:'validation', message:'Confirmation expiree. Nouvelle demande requise.', expired: true };
+  }
+  const type = pc.targetType === 'school' ? 'school' : 'profile';
+  const table = type === 'school' ? 'schools' : 'profiles';
+  const enabled = !!pc.enabled;
+  let rpcError = null;
+  let usedFallback = false;
+  try {
+    const rpcName = type === 'school' ? 'admin_toggle_school_assistant' : 'admin_toggle_assistant';
+    const rpcArgs = type === 'school' ? { target_school_id: pc.id, enabled } : { target_user_id: pc.id, enabled };
+    const rpcRes = typeof ctx.supabase.rpc === 'function' ? await ctx.supabase.rpc(rpcName, rpcArgs) : { error: { message: 'RPC indisponible' } };
+    if (rpcRes && rpcRes.error) rpcError = rpcRes.error;
+  } catch (e) {
+    rpcError = e;
+  }
+  if (rpcError) {
+    usedFallback = true;
+    try {
+      const { error } = await ctx.supabase.from(table).update({ assistant_enabled: enabled }).eq('id', pc.id);
+      if (error) {
+        await recordAudit(ctx, { table, operation:'update', targetIds:[pc.id], before: pc.before || null, after: { assistant_enabled: enabled }, status:'failed', errorType:'database', metadata: { assistant_enabled: enabled } });
+        return { ok:false, status:'failed', errorType:'database', message:'Erreur modification acces assistant : ' + error.message };
+      }
+    } catch (e) {
+      await recordAudit(ctx, { table, operation:'update', targetIds:[pc.id], before: pc.before || null, after: { assistant_enabled: enabled }, status:'failed', errorType:'database', metadata: { assistant_enabled: enabled } });
+      return { ok:false, status:'failed', errorType:'database', message:'Erreur modification acces assistant : ' + (e && e.message ? e.message : e) };
+    }
+  }
+  // Relecture de verification
+  let verified = false;
+  try {
+    const rows = await queryTable(ctx, table, { id: pc.id });
+    const row = rows && rows[0];
+    if (row) {
+      const v = row.assistant_enabled;
+      const isOn = v === true || v === 'true' || v === 1;
+      verified = enabled ? isOn : !isOn;
+    }
+  } catch (_) {}
+  if (!verified) {
+    await recordAudit(ctx, { table, operation:'update', targetIds:[pc.id], before: pc.before || null, after: { assistant_enabled: enabled }, status:'uncertain', errorType:'verification', metadata: { assistant_enabled: enabled, fallback: usedFallback } });
+    return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : assistant non verifie pour ${pc.name}.` };
+  }
+  await recordAudit(ctx, { table, operation:'update', targetIds:[pc.id], before: pc.before || null, after: { assistant_enabled: enabled }, status:'verified', metadata: { assistant_enabled: enabled, fallback: usedFallback } });
+  try { if (ctx.render) ctx.render(); } catch (_) {}
+  return { ok:true, status:'verified', message:`Assistant IA ${enabled ? 'activé' : 'masqué'} pour ${pc.name}.` };
+}
+
 export function createSchoolTools({ state, supabase, render }) {
   const ctx = { state, supabase, render };
 
@@ -832,67 +982,154 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'compter_donnees',
-      description: 'Compter ou lister les ecoles, notes, classes ou utilisateurs (global pour super_admin et chef_ceb).',
-      params: { entity: 'string', liste: 'boolean?' },
-      run: async ({ entity, liste }) => {
+      description: 'Compter ou lister les ecoles, notes, eleves, classes, utilisateurs ou presences (comptage SQL exact).',
+      params: { entity: 'string', liste: 'boolean?', ecole: 'string?' },
+      run: async ({ entity, liste, ecole }) => {
         const normRole = normalizeRole(role(ctx));
         const globalScope = normRole === 'super_admin' || normRole === 'chef_ceb';
-        const target = String(entity || 'schools').toLowerCase();
+        let target = String(entity || 'schools').toLowerCase();
+        if (target === 'eleves') target = 'students';
         if (target === 'profiles' && normRole !== 'super_admin') {
           return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : seul le super administrateur peut consulter les comptes.' };
         }
         const configs = {
-          schools: { table: 'schools', label: 'Écoles', columns: 'id,name' },
+          schools: { table: 'schools', label: 'Écoles', columns: 'id,name,nom,directeur_nom,director_name,directeur_telephone,telephone,assistant_enabled' },
           notes: { table: 'notes', label: 'Notes enregistrées', columns: 'id,eleve_id,matiere_id,trimestre,classe_id,class_id,school_id,ecole_id' },
-          classes: { table: 'classes', label: 'Classes', columns: 'id,name,school_id,ecole_id' },
-          profiles: { table: 'profiles', label: 'Utilisateurs', columns: 'id,full_name,nom,prenom,role,identifiant,matricule,school_id,ecole_id,ecole_nom' }
+          classes: { table: 'classes', label: 'Classes', columns: 'id,name,nom,school_id,ecole_id' },
+          profiles: { table: 'profiles', label: 'Utilisateurs', columns: 'id,full_name,nom,prenom,role,identifiant,matricule,school_id,ecole_id,ecole_nom,classe_tenue,assistant_enabled' },
+          students: { table: 'students', label: 'Élèves', columns: 'id,full_name,nom,prenom,gender,status,class_id,classe_id,school_id,ecole_id' },
+          presences: { table: 'presences', label: 'Présences', columns: 'id,eleve_id,class_id,classe_id,school_id,ecole_id,date,statut' }
         };
         const config = configs[target];
-        if (!config) return { ok:false, status:'failed', errorType:'validation', message:'Entite inconnue. Utilise : ecoles, notes, classes ou utilisateurs.' };
-        let rows = await queryTable(ctx, config.table, {}, { columns: config.columns });
-        if (!globalScope) {
-          const sid = schoolId(ctx);
-          const cid = classId(ctx);
-          if (target === 'schools') {
-            rows = rows.filter(row => !sid || String(row.id) === String(sid));
-          } else if (normRole === 'titulaire' && cid) {
-            rows = rows.filter(row => {
-              const rowClass = row.class_id != null ? row.class_id : row.classe_id;
-              return rowClass == null || String(rowClass) === String(cid);
+        if (!config) return { ok:false, status:'failed', errorType:'validation', message:'Entite inconnue. Utilise : ecoles, notes, eleves, classes, utilisateurs ou presences.' };
+        const sid = schoolId(ctx);
+        const cid = classId(ctx);
+
+        // ---- Utilisateurs d'une ecole precise ----
+        if (target === 'profiles') {
+          const rows = await queryTable(ctx, 'profiles', {}, { columns: config.columns });
+          if (ecole) {
+            const resS = await resolveSchoolByName(ctx, ecole);
+            if (resS.ambiguous) {
+              return { ok:false, requiresClarification:true, candidates: resS.candidates, field:'cible', message:`Plusieurs ecoles correspondent : ${resS.candidates.map(c => schoolName(c) || 'École').join(', ')}. Precise laquelle.` };
+            }
+            if (!resS.school) return { ok:false, status:'failed', errorType:'validation', message:`Ecole introuvable : ${ecole}.` };
+            const sch = resS.school;
+            const schName = schoolName(sch);
+            const schNorm = normalizeText(schName);
+            const filtered = rows.filter(row => {
+              const rs = row.school_id != null ? row.school_id : row.ecole_id;
+              if (rs != null && String(rs) === String(sch.id)) return true;
+              if (rs == null && row.ecole_nom && schNorm && normalizeText(row.ecole_nom).includes(schNorm)) return true;
+              return false;
             });
-          } else {
-            rows = rows.filter(row => {
-              const rowSchool = row.school_id != null ? row.school_id : row.ecole_id;
-              return rowSchool == null || !sid || String(rowSchool) === String(sid);
+            const exact = await countTable(ctx, 'profiles', { school_id: sch.id });
+            const count = Math.max(filtered.length, exact != null ? exact : 0);
+            const names = filtered.map(row => entityLabel(row)).filter(Boolean);
+            const schoolLabel = /^(ecole|école)\b/i.test(schName) ? schName : `l'école ${schName}`;
+            let msg = `Utilisateurs de ${schoolLabel} : ${count}.`;
+            if (names.length) msg += ' ' + names.slice(0, 50).join(', ') + (names.length > 50 ? ` ... (${names.length - 50} autres)` : '') + '.';
+            const cards = filtered.slice(0, 40).map(row => {
+              const name = entityLabel(row) || 'Utilisateur';
+              const rl = roleLabelFr(row.role);
+              const sub = [rl, schName, row.classe_tenue || ''].filter(Boolean).join(' — ');
+              return { type: 'profile', title: name, subtitle: sub, badge: rl, tone: ROLE_TONES[normalizeRole(row.role)] || 'blue' };
+            });
+            return { ok:true, message: msg, cards: cards.length ? cards : undefined };
+          }
+          const exact = await countTable(ctx, 'profiles', {});
+          const count = exact != null ? exact : rows.length;
+          let msg = `Utilisateurs : ${count}.`;
+          const names = rows.map(row => entityLabel(row)).filter(Boolean);
+          if (liste && names.length) msg += ' ' + names.slice(0, 50).join(', ') + (names.length > 50 ? ` ... (${names.length - 50} autres)` : '') + '.';
+          let cards = null;
+          if (liste && rows.length) {
+            const schoolNamesById = {};
+            try {
+              const sc = await queryTable(ctx, 'schools', {});
+              sc.forEach(s => { schoolNamesById[String(s.id)] = schoolName(s); });
+            } catch (_) {}
+            cards = rows.slice(0, 40).map(row => {
+              const name = entityLabel(row) || 'Utilisateur';
+              const rl = roleLabelFr(row.role);
+              const rs = row.school_id != null ? row.school_id : row.ecole_id;
+              const sch = row.ecole_nom || schoolNamesById[String(rs)] || '';
+              const sub = [rl, sch, row.classe_tenue || ''].filter(Boolean).join(' — ');
+              return { type: 'profile', title: name, subtitle: sub, badge: rl, tone: ROLE_TONES[normalizeRole(row.role)] || 'blue' };
+            });
+          }
+          return { ok:true, message: msg, cards: cards || undefined };
+        }
+
+        // ---- Comptage SQL exact des autres tables ----
+        let filterVariants = null;
+        if (target === 'schools') {
+          filterVariants = globalScope ? [{}] : (sid ? [{ id: sid }] : null);
+        } else if (target === 'classes') {
+          filterVariants = globalScope ? [{}] : (sid ? [{ school_id: sid }, { ecole_id: sid }] : null);
+        } else if (normRole === 'titulaire' && cid) {
+          filterVariants = [{ class_id: cid }, { classe_id: cid }];
+        } else if (globalScope) {
+          filterVariants = [{}];
+        } else if (sid) {
+          filterVariants = [{ school_id: sid }, { ecole_id: sid }];
+        }
+        let count = 0;
+        if (filterVariants) {
+          for (const f of filterVariants) {
+            const n = await countTable(ctx, config.table, f);
+            if (n != null && n > count) count = n;
+          }
+        }
+        let msg = `${config.label} : ${count}.`;
+        let cards = null;
+        if (target === 'schools' && liste) {
+          const rows = await queryTable(ctx, 'schools', {}, { columns: config.columns });
+          const scoped = globalScope ? rows : rows.filter(row => !sid || String(row.id) === String(sid));
+          const names = scoped.map(row => schoolName(row)).filter(Boolean);
+          if (names.length) msg += ' ' + names.slice(0, 50).join(', ') + (names.length > 50 ? ` ... (${names.length - 50} autres)` : '') + '.';
+          if (scoped.length) {
+            cards = scoped.slice(0, 40).map(s => {
+              const dir = s.directeur_nom || s.director_name || '';
+              const on = s.assistant_enabled === true || s.assistant_enabled === 'true';
+              return { type: 'school', title: schoolName(s) || 'École', subtitle: dir ? `Directeur : ${dir}` : 'École de la CEB', badge: on ? 'Assistant activé' : 'École', tone: on ? 'green' : 'blue' };
             });
           }
         }
-        const count = rows.length;
-        let msg = `${config.label} : ${count}.`;
-        const names = rows.map(row => row.name || row.full_name || [row.nom, row.prenom].filter(Boolean).join(' ') || row.identifiant || row.matricule || '').filter(Boolean);
-        const showNames = (target === 'profiles' && liste) || (target === 'schools' && liste);
-        if (showNames && names.length) {
-          msg += ' ' + names.slice(0, 50).join(', ') + (names.length > 50 ? ` ... (${names.length - 50} autres)` : '') + '.';
-        }
-        return { ok:true, message: msg };
+        return { ok:true, message: msg, cards: cards || undefined };
       }
     },
     {
       name: 'compter_eleves',
-      description: 'Compter les eleves de la classe (total, garcons, filles, EDI, handicap).',
+      description: 'Compter les eleves (classe, ecole ou global) : total, garcons, filles, EDI, handicap.',
       params: { filtre: 'string?' },
       run: async ({ filtre }) => {
-        let students = await fetchStudents(ctx);
         const normRole = normalizeRole(role(ctx));
-        if (!students.length && !classId(ctx) && (normRole === 'super_admin' || normRole === 'chef_ceb')) {
-          students = await queryTable(ctx, 'students', {});
+        const globalScope = normRole === 'super_admin' || normRole === 'chef_ceb';
+        const cid = classId(ctx);
+        const sid = schoolId(ctx);
+        let total = 0, boys = 0, girls = 0, edi = 0, hand = 0;
+        if (cid) {
+          const students = await fetchStudents(ctx);
+          const active = students.filter(s => s.status !== 'A');
+          boys = active.filter(s => s.gender === 'M').length;
+          girls = active.filter(s => s.gender === 'F').length;
+          edi = active.filter(s => s.edi).length;
+          hand = active.filter(s => s.handicap).length;
+          total = active.length;
+        } else if (globalScope || sid) {
+          const variantsFor = (extra) => {
+            if (globalScope) return [{ ...extra }];
+            return [{ ...extra, school_id: sid }, { ...extra, ecole_id: sid }];
+          };
+          const c = async (extra) => countMax(ctx, 'students', variantsFor(extra));
+          const archived = await c({ status: 'A' });
+          total = Math.max(0, (await c({})) - archived);
+          boys = Math.max(0, (await c({ gender: 'M' })) - (await c({ gender: 'M', status: 'A' })));
+          girls = Math.max(0, (await c({ gender: 'F' })) - (await c({ gender: 'F', status: 'A' })));
+          edi = await c({ edi: true });
+          hand = await c({ handicap: true });
         }
-        const active = students.filter(s => s.status !== 'A');
-        const boys = active.filter(s => s.gender === 'M').length;
-        const girls = active.filter(s => s.gender === 'F').length;
-        const edi = active.filter(s => s.edi).length;
-        const hand = active.filter(s => s.handicap).length;
-        const total = active.length;
         let msg = `Élèves : ${total} (${boys} garçons, ${girls} filles)`;
         if (edi) msg += `, ${edi} élèves EDI`;
         if (hand) msg += `, ${hand} élèves en situation de handicap`;
@@ -1340,7 +1577,11 @@ export function createSchoolTools({ state, supabase, render }) {
         const preview = rows.slice(0, n).map((r, i) => `${i+1}. ${r.s.full_name || (r.s.nom+' '+r.s.prenom)} (${r.avg}/10)`).join('; ');
         const major = rows[0];
         const majorName = major ? (major.s.full_name || (major.s.nom+' '+major.s.prenom)) : '';
-        return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10. Classement : ${preview}.` : `Pas de classement pour le T${term}.`, data: rows };
+        const cards = rows.slice(0, n).map((r, i) => {
+          const name = r.s.full_name || ((r.s.nom || '') + ' ' + (r.s.prenom || '')).trim();
+          return { type:'rank', title: name || 'Élève', subtitle: `Moyenne ${r.avg}/10 — ${r.count} note(s)`, badge: `#${i + 1}`, tone: i === 0 ? 'amber' : 'blue' };
+        });
+        return { ok:true, message: major ? `Major de classe T${term} : ${majorName} avec ${major.avg}/10. Classement : ${preview}.` : `Pas de classement pour le T${term}.`, cards: cards.length ? cards : undefined, data: rows };
       }
     },
     {
@@ -2066,22 +2307,20 @@ export function createSchoolTools({ state, supabase, render }) {
         return { ok:true, message: `Recommandations (${role||'profil'}) T${t} : ${recs.join(' ')}`, data: { recommendations: recs } };
       }
     },
-    {
+        {
       name: 'synthese_ceb',
       description: 'Synthese globale de la CEB (classes, anomalies, recommandations).',
       params: { trimestre: 'number?' },
       run: async ({ trimestre }) => {
-        const p = profile(ctx);
         const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
-        const tool = null;
-        const { data: classesData } = await ctx.supabase.from('classes').select('*');
-        const classes = (classesData||[]).slice();
-        let totalStudents = 0;
-        for (const c of classes) {
-          const { data } = await ctx.supabase.from('students').select('*').eq('class_id', c.id);
-          totalStudents += (data||[]).length || ( (await ctx.supabase.from('students').select('*').eq('classe_id', c.id)).data||[] ).length;
-        }
-        return { ok:true, message: `Synthese CEB T${t} : ${classes.length} classe(s), ${totalStudents} eleve(s). Consultez analyser_ecole pour le detail.`, data: { classes: classes.length, totalStudents } };
+        const schoolCount = await countTable(ctx, 'schools', {});
+        const classCount = await countTable(ctx, 'classes', {});
+        const studentCount = await countTable(ctx, 'students', {});
+        const noteCount = await countTable(ctx, 'notes', {});
+        const ecoles = schoolCount != null ? schoolCount : 0;
+        const classes = classCount != null ? classCount : 0;
+        const eleves = studentCount != null ? studentCount : 0;
+        return { ok:true, message: `Synthese CEB T${t} : ${ecoles} ecole(s), ${classes} classe(s), ${eleves} eleve(s), ${noteCount != null ? noteCount : 0} note(s). Consultez analyser_ecole pour le detail.`, data: { ecoles, classes, totalStudents: eleves, notes: noteCount != null ? noteCount : 0 } };
       }
     },
     {
@@ -2335,6 +2574,124 @@ export function createSchoolTools({ state, supabase, render }) {
     }
   ,
     {
+      name: 'aide_profil',
+      description: 'Afficher l aide, les modules et les exemples adaptes au profil connecte.',
+      params: {},
+      run: async () => {
+        return { ok:true, message: getRoleHelp(role(ctx)) };
+      }
+    },
+    {
+      name: 'gerer_acces_assistant',
+      description: 'Activer ou masquer l Assistant IA pour un utilisateur ou une ecole (super_admin uniquement, validation requise).',
+      params: { targetType: 'string', cible: 'string', enabled: 'boolean?' },
+      run: async ({ targetType, cible, enabled }) => {
+        if (normalizeRole(role(ctx)) !== 'super_admin') {
+          return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : reserve au super administrateur.' };
+        }
+        const type = targetType === 'school' ? 'school' : 'profile';
+        const table = type === 'school' ? 'schools' : 'profiles';
+        const rows = await queryTable(ctx, table, {});
+        if (!rows.length) {
+          return { ok:false, status:'failed', errorType:'validation', message: `Aucune cible enregistree pour ${type === 'school' ? 'les ecoles' : 'les utilisateurs'}.` };
+        }
+        const labelOf = (r) => type === 'school'
+          ? (schoolName(r) || '')
+          : (r.full_name || [r.nom, r.prenom].filter(Boolean).join(' ') || r.identifiant || r.matricule || '');
+        const q = normalizeText(cible);
+        const scored = rows.map(r => {
+          const lab = labelOf(r);
+          let score = q ? matchScore(q, lab) : 0;
+          const ln = normalizeText(lab);
+          if (q && ln === q) score = 100;
+          else if (q && ln.includes(q)) score = Math.max(score, 85);
+          else if (q && q.includes(ln) && ln.length >= 3) score = Math.max(score, 80);
+          return { r, score, lab };
+        }).filter(x => x.score >= 30).sort((a, b) => b.score - a.score);
+        if (!scored.length) {
+          return { ok:false, status:'failed', errorType:'validation', message: `Cible introuvable : ${cible || '?'}.` };
+        }
+        const top = scored.filter(x => x.score === scored[0].score);
+        if (top.length > 1) {
+          return { ok:false, requiresClarification:true, candidates: top.map(x => x.r), field:'cible', message: `Plusieurs cibles correspondent : ${top.map(x => x.lab).join(', ')}. Precise laquelle.` };
+        }
+        const target = scored[0].r;
+        const name = scored[0].lab || 'Cible';
+        const want = enabled === undefined ? true : !!enabled;
+        const pending = {
+          type: 'assistant_access',
+          targetType: type,
+          table,
+          id: target.id,
+          name,
+          enabled: want,
+          before: { assistant_enabled: target.assistant_enabled },
+          preparedRole: role(ctx),
+          preparedYear: schoolYear(ctx),
+          expiresAt: Date.now() + 5*60*1000
+        };
+        const actionLabel = want ? "Activer l'Assistant IA" : "Masquer l'Assistant IA";
+        return { ok:false, requiresConfirmation:true, pending, message: `Cible : ${name} — Action : ${actionLabel} → [ Valider ] | [ Annuler ]` };
+      }
+    },
+    {
+      name: 'analyser_avancement_ecoles',
+      description: 'Suivre la saisie des notes par ecole : ecoles sans aucune note, en cours de saisie, les plus actives.',
+      params: { trimestre: 'number?' },
+      run: async ({ trimestre }) => {
+        const t = Number(trimestre) || (ctx.state.assistantMemory?.lastTerm || 1);
+        const schools = await queryTable(ctx, 'schools', {});
+        if (!schools.length) return { ok:true, message:'Aucune ecole enregistree.' };
+        const classes = await queryTable(ctx, 'classes', {});
+        const stats = [];
+        for (const sch of schools) {
+          const schClasses = classes.filter(c => {
+            const cs = c.school_id != null ? c.school_id : (c.ecole_id != null ? c.ecole_id : c.school);
+            return cs != null && String(cs) === String(sch.id);
+          });
+          let notes = 0;
+          let classesSansNotes = 0;
+          for (const c of schClasses) {
+            const best = await countMax(ctx, 'notes', [
+              { class_id: c.id, trimestre: t }, { classe_id: c.id, trimestre: t },
+              { class_id: c.id }, { classe_id: c.id }
+            ]);
+            if (best === 0) classesSansNotes += 1;
+            notes += best;
+          }
+          if (notes === 0) {
+            notes = await countMax(ctx, 'notes', [
+              { school_id: sch.id, trimestre: t }, { ecole_id: sch.id, trimestre: t },
+              { school_id: sch.id }, { ecole_id: sch.id }
+            ]);
+          }
+          stats.push({ id: sch.id, name: schoolName(sch) || 'École', classes: schClasses.length, classesSansNotes, notes });
+        }
+        const maxNotes = Math.max(...stats.map(s => s.notes));
+        stats.forEach(s => {
+          if (s.notes === 0) { s.status = 'aucune'; s.statusLabel = 'Aucune note'; }
+          else if (maxNotes > 0 && (s.notes < maxNotes * 0.5 || s.classesSansNotes > 0)) { s.status = 'en_cours'; s.statusLabel = 'En cours de saisie'; }
+          else { s.status = 'active'; s.statusLabel = 'École active'; }
+        });
+        const sorted = stats.slice().sort((a, b) => b.notes - a.notes || a.name.localeCompare(b.name));
+        const sans = sorted.filter(s => s.status === 'aucune');
+        const encours = sorted.filter(s => s.status === 'en_cours');
+        const actives = sorted.filter(s => s.status === 'active');
+        let msg = `Avancement des notes T${t} : ${sorted.length} école(s).`;
+        msg += sans.length ? ` Sans aucune note : ${sans.map(s => s.name).join(', ')}.` : ' Aucune école sans note.';
+        if (encours.length) msg += ` En cours de saisie : ${encours.map(s => s.name).join(', ')}.`;
+        if (actives.length) msg += ` Les plus actives : ${actives.map(s => `${s.name} (${s.notes} note(s))`).join(', ')}.`;
+        const cards = sorted.map(s => ({
+          type: 'school-progress',
+          title: s.name,
+          subtitle: `${s.classes} classe(s) — ${s.notes} note(s)${s.classesSansNotes ? ` — ${s.classesSansNotes} classe(s) sans note` : ''}`,
+          badge: s.statusLabel,
+          tone: s.status === 'aucune' ? 'red' : (s.status === 'en_cours' ? 'amber' : 'green')
+        }));
+        return { ok:true, message: msg, cards, data: { trimestre: t, ecoles: sorted, sansNotes: sans, enCours: encours, actives } };
+      }
+    },
+    {
       name: 'signaler_fonctionnalite_absente',
       description: 'Signale qu une fonctionnalite n est pas encore accessible a l agent.',
       params: { texte: 'string?' },
@@ -2435,5 +2792,5 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, status:'verified', message:`Decision ${pc.decision} enregistree pour ${pc.studentName}.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, scanCurrentInterface, openOrClickUiElement };
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, scanCurrentInterface, openOrClickUiElement };
 }
