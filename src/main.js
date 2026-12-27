@@ -105,6 +105,10 @@ const state = {
   forgotPrefill: ''
 };
 
+// Expose l'état global pour l'observateur d'écran et l'assistant
+window.__appState = state;
+window.__cebScreenStates = window.__cebScreenStates || {};
+
 const appRoot = document.getElementById('app');
 const toastEl = document.getElementById('toast');
 

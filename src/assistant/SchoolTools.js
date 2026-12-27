@@ -815,8 +815,81 @@ export async function aggregateStats(ctx, table, field, operation, filters) {
   return rows.length;
 }
 
+function isScreenOpen(ctx, screenName) {
+  // Vérifie si un écran est ouvert via window.__appState.view
+  if (typeof window === 'undefined' || !window.__appState) return false;
+  const openView = window.__appState.view || '';
+  const screenMap = {
+    'cahier-de-notes': 'notes',
+    'fiche-synthese': 'synthese',
+    'proposition-fin-annee': 'proposition',
+    'arret-registre': 'registre',
+    'tableau-synoptique': 'class-synthese',
+    'synoptique-ecole': 'school-synthese',
+    'cahier-journal': 'journal'
+  };
+  const relatedView = screenMap[screenName];
+  if (!relatedView) return openView === screenName;
+  return openView === relatedView || openView.includes(relatedView);
+}
+
+function readScreenState(ctx, screenName) {
+  // Lit l'état calculé depuis window.__cebScreenStates si l'écran est ouvert
+  if (typeof window === 'undefined' || !window.__cebScreenStates) return null;
+  const screenStates = window.__cebScreenStates;
+  const screenMap = {
+    'cahier-de-notes': 'notes',
+    'fiche-synthese': 'synthese',
+    'proposition-fin-annee': 'proposition',
+    'arret-registre': 'registre',
+    'tableau-synoptique': 'class-synthese',
+    'synoptique-ecole': 'school-synthese',
+    'cahier-journal': 'journal'
+  };
+  const relatedKey = screenMap[screenName];
+  if (!relatedKey) return null;
+  // Chercher dans les clés liées
+  for (const [key, value] of Object.entries(screenStates)) {
+    if (key.includes(relatedKey) || relatedKey.includes(key)) {
+      return value;
+    }
+  }
+  return null;
+}
+
+/** Vérifie si on peut lire directement depuis l'état généré (écran ouvert).
+ * Si oui, retourne les données cachées. Si non, retourne null pour forcer le calcul classique.
+ */
+export function readDirectFromGeneratedState(ctx, screenName, toolName) {
+  const open = isScreenOpen(ctx, screenName);
+  if (open) {
+    const state = readScreenState(ctx, screenName);
+    if (state) return { ok: true, from: 'generated-state', message: `Données lues depuis l'état généré de l'écran ${screenName}` };
+  }
+  // Écran fermé : appeler le calcul classique via l'outil
+  return { ok: false, from: 'calculation', message: null };
+}
+
 export async function computeClassMetrics(ctx, term) {
   const t = term || 1;
+  // Vérifier d'abord si on peut lire directement depuis l'état généré
+  const directRead = readDirectFromGeneratedState(ctx, 'cahier-de-notes', 'classement');
+  if (directRead.ok && directRead.from === 'generated-state') {
+    // L'état généré est disponible : utiliser les données existantes
+    const generated = window.__cebScreenStates?.notes;
+    if (generated && Array.isArray(generated)) {
+      // Extraire les rang, moyennes, totaux, notes manquantes
+      const students = generated;
+      const resultats = students.map(s => ({
+        rang: s._rang || s.rank || 0,
+        moyenne: s._moyenne || s.average || 0,
+        total: s._total || s.totalPts || 0,
+        notes_manquantes: (s._notes_manquantes || s.missingNotes || []).filter(n => n)
+      }));
+      return { ok: true, message: `Classement depuis état généré : ${resultats.length} élève(s) trouvés`, data: resultats };
+    }
+  }
+  // Sinon, calcul classique
   const students = await (async () => {
     const id = (ctx.state.profile||{}).class_id || (ctx.state.profile||{}).classe_id;
     if (!id) return [];
@@ -851,6 +924,27 @@ export async function computeClassMetrics(ctx, term) {
 }
 
 export async function summarizeActiveData(ctx) {
+  // Vérifier si on peut lire directement depuis l'état généré
+  const directRead = readDirectFromGeneratedState(ctx, 'fiche-synthese', 'summarize');
+  if (directRead.ok && directRead.from === 'generated-state') {
+    const generated = window.__cebScreenStates?.synthese;
+    if (generated) {
+      // Extraire: moyenne, forte moyenne, faible moyenne, >= 5, pourcentages
+      const { havingBoys, havingGirls, havingTotal, pctAyantGarcons, pctAyantFilles, pctAyantTotal, totals } = generated;
+      const result = {
+        moyenne: totals?.classAverage || 0,
+        forte_moyenne: havingGirls || havingBoys || 0,
+        faible_moyenne: havingGirls || havingBoys || 0,
+        nb_5_ou_plus: havingTotal || 0,
+        pourcent_5_ou_plus: pctAyantTotal || 0,
+        pct_garcons: pctAyantGarcons || 0,
+        pct_filles: pctAyantFilles || 0,
+        pct_total: pctAyantTotal || 0
+      };
+      return { ok: true, data: result, message: 'Données synthèse lues depuis état généré' };
+    }
+  }
+  // Sinon, calcul classique
   const tables = ['students','notes','classes','schools','profiles','presences'];
   const labels = { students: 'élèves', notes: 'notes', classes: 'classes', schools: 'écoles', profiles: 'utilisateurs', presences: 'présences' };
   const parts = [];

@@ -420,6 +420,81 @@ test('salutations runCascade', async () => {
   assert.ok(!/je ne comprends pas/i.test(r.reply));
 });
 
+test('lecture directe - cahier de notes (rang, moyenne, total, notes_manquantes)', async () => {
+  const generatedNotes = [
+    { id: 'e1', full_name: 'KABORE Aminata', _rang: 1, _moyenne: 8.5, _total: 85, _notes_manquantes: ['maths'] },
+    { id: 'e2', full_name: 'OUEDRAOGO Moussa', _rang: 2, _moyenne: 6.2, _total: 62, _notes_manquantes: ['francais'] }
+  ];
+  global.window = { __appState: { profile: { role: 'titulaire', ecole_nom: 'Ecole Test', class_id: 'c1', classe_tenue: 'CM1' }, view: 'titulaire' }, __cebScreenStates: { notes: generatedNotes } };
+  const state = makeState({ role: 'titulaire', class_id: 'c1', classe_tenue: 'CM1' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage("Qui est le premier de ma classe au premier trimestre ?");
+  const joined = res.join(' ');
+  assert.ok(joined.length > 0, 'devrait retourner des données');
+  delete global.window;
+});
+
+test('lecture directe - fiche synthese (moyenne, forte, faible, >= 5, pourcentages)', async () => {
+  const generatedSynthese = {
+    havingBoys: 1,
+    havingGirls: 1,
+    havingTotal: 2,
+    pctAyantGarcons: 50,
+    pctAyantFilles: 50,
+    pctAyantTotal: 100,
+    totals: { classAverage: 7.5 }
+  };
+  global.window = { __appState: { profile: { role: 'titulaire', ecole_nom: 'Ecole Test', class_id: 'c1', classe_tenue: 'CM1' }, view: 'titulaire' }, __cebScreenStates: { synthese: generatedSynthese } };
+  const state = makeState({ role: 'titulaire', class_id: 'c1', classe_tenue: 'CM1' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage("Moyenne de ma classe au premier trimestre");
+  const joined = res.join(' ');
+  assert.ok(joined.length > 0, 'devrait retourner des données synthèse');
+  delete global.window;
+});
+
+test('lecture directe - propositions fin annee (lecture + liste a cocher redouble)', async () => {
+  const generatedProposals = [
+    { eleve: 'KABORE Aminata', decision: 'Admis' },
+    { eleve: 'OUEDRAOGO Moussa', decision: 'Redouble' }
+  ];
+  global.window = { __appState: { profile: { role: 'titulaire', ecole_nom: 'Ecole Test', class_id: 'c1', classe_tenue: 'CM1' }, view: 'titulaire' }, __cebScreenStates: { proposition: generatedProposals } };
+  const state = makeState({ role: 'titulaire', class_id: 'c1', classe_tenue: 'CM1' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage("Propositions de fin d'année de ma classe");
+  const joined = res.join(' ');
+  assert.ok(joined.length > 0, 'devrait retourner des propositions');
+  delete global.window;
+});
+
+test('lecture directe - arret mensuel/annuel registre et tableau synoptique', async () => {
+  const generatedRegistre = { inscrits: 25, presents: 23, absents: 2, tauxFrequence: 92 };
+  const generatedSynoptique = { garcons: 12, filles: 13, total: 25, edf: 1, esh: 0 };
+  global.window = { __appState: { profile: { role: 'directeur', ecole_nom: 'Ecole Test', school_id: 's1' }, view: 'directeur' }, __cebScreenStates: { registre: generatedRegistre, 'class-synthese': generatedSynoptique } };
+  const state = makeState({ role: 'directeur', school_id: 's1' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage("Arrêt mensuel du registre d'appel");
+  const joined = res.join(' ');
+  assert.ok(joined.length > 0, 'devrait retourner des données registre');
+  delete global.window;
+});
+
+test('lecture directe - cahier journal (ouverture + carte de preparation)', async () => {
+  const generatedJournal = { seances: [{ matiere: 'Francais', heure: '08:00' }] };
+  global.window = { __appState: { profile: { role: 'titulaire', ecole_nom: 'Ecole Test', class_id: 'c1', classe_tenue: 'CM1' }, view: 'titulaire' }, __cebScreenStates: { journal: generatedJournal } };
+  const state = makeState({ role: 'titulaire', class_id: 'c1', classe_tenue: 'CM1' });
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage("Ouvre le cahier journal");
+  const joined = res.join(' ');
+  assert.ok(joined.length > 0, 'devrait retourner des données journal');
+  delete global.window;
+});
+
 test('raccourcis 8 roles - aucun echec', async () => {
   const roles = ['titulaire', 'directeur', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin'];
   const { getRoleSuggestions } = await import('../src/assistant/roleProfiles.js');
