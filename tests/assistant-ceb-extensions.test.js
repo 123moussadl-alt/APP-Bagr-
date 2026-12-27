@@ -8,6 +8,8 @@ import { createToolRegistry } from '../src/assistant/ToolRegistry.js';
 import { getInterfaceActions, canRoleDo, validateRoleIsolation } from '../src/assistant/InterfaceActionsMap.js';
 import { runCascade, parseAiJson, buildPrompt } from '../src/assistant/aiBrain.js';
 import { createAgentCore } from '../src/assistant/AgentCore.js';
+import { getLiveScreenSnapshot, resolveEllipticalCommand } from '../src/assistant/screenObserver.js';
+import VoiceRecorder from '../src/assistant/voiceRecorder.js';
 
 // Mock localStorage
 const store = {};
@@ -350,3 +352,41 @@ test('voie rapide locale - navigation immediate', async () => {
   assert.ok(['local', 'offline', 'puter', 'pollinations'].includes(r.engine));
 });
 
+
+test("screen observer snapshot", async () => {
+  const originalDoc = global.document;
+  const originalWindow = global.window;
+  global.document = {
+    querySelectorAll: () => [
+      { textContent: "eleve KABORE", dataset: { eleveId: "e1" }, tagName: "BUTTON", getBoundingClientRect: () => ({ width: 10, height: 10 }), click() {} },
+      { textContent: "matiere Calcul", dataset: { matiere: "calcul" }, tagName: "BUTTON", getBoundingClientRect: () => ({ width: 10, height: 10 }), click() {} }
+    ]
+  };
+  global.window = { __appState: { profile: { role: "titulaire", ecole_nom: "Ecole Test", class_id: "c1", classe_tenue: "CM1" } } };
+  const snapshot = getLiveScreenSnapshot();
+  assert.equal(snapshot.role, "titulaire");
+  assert.ok(Array.isArray(snapshot.buttons));
+  assert.ok(snapshot.buttons.length >= 1);
+  const resolved = resolveEllipticalCommand("mets 8 au premier", snapshot);
+  assert.ok(typeof resolved === "object");
+  global.document = originalDoc;
+  global.window = originalWindow;
+});
+
+test('voice recorder repli propre', async () => {
+  const recorder = new VoiceRecorder();
+  const { isWorkerConfigured } = await import('../src/assistant/voiceRecorder.js');
+  assert.equal(isWorkerConfigured(), false);
+  assert.equal(typeof recorder.start, 'function');
+  recorder.stop();
+});
+
+test('confirmation presence sur pointer_absence', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('mets le premier eleve absent ce matin');
+  assert.ok(res.some(m => /Confirmer/i.test(m)));
+  assert.ok(agent.pendingConfirmation);
+  assert.equal(agent.pendingConfirmation.type, 'pointer_absence');
+});
