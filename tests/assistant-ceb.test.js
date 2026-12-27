@@ -1695,10 +1695,10 @@ test('protection state.view contre les vues absentes de viewModules', () => {
 // ---------------------------------------------------------------------------
 // Activation / masquage par abonnement (assistant_enabled)
 // ---------------------------------------------------------------------------
-test('masquage et activation de l assistant par compte ou ecole', () => {
+test('masquage et activation de l assistant reservee au super_admin', () => {
   assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' } }), false);
-  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire', assistant_enabled: true } }), true);
-  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, school: { assistant_enabled: true } }), true);
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire', assistant_enabled: true } }), false);
+  assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, school: { assistant_enabled: true } }), false);
   assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, school: { assistant_enabled: false } }), false);
   assert.equal(isAssistantEnabled({ profile: { role: 'super_admin' } }), true);
   assert.equal(isAssistantEnabled({ profile: { role: 'titulaire' }, isDemoMode: true }), true);

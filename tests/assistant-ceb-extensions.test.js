@@ -241,7 +241,7 @@ test('aiBrain - cascade hors-ligne retourne un JSON valide pour 10 phrases libre
     assert.ok(r, `pas de resultat pour: ${p}`);
     assert.ok(['navigate','action_card','query','clarify','forbidden'].includes(r.type), `type invalide pour: ${p}`);
     assert.ok(typeof r.reply === 'string' && r.reply.length > 0, `reply vide pour: ${p}`);
-    assert.ok(['puter', 'pollinations', 'offline', 'local'].includes(r.engine), `moteur inconnu pour: ${p}`);
+    assert.ok(['puter', 'pollinations', 'offline', 'local', 'worker-llama3.3'].includes(r.engine), `moteur inconnu pour: ${p}`);
   }
 });
 
@@ -340,16 +340,17 @@ test('Mandatory confirmation before writing absence (carte validation)', async (
   assert.equal(supabase.data.presences.length, 0);
 });
 
-test('voie rapide locale - execution immediate sans attente reseau', async () => {
+test('voie rapide locale - execution immédiate (Worker ou local)', async () => {
   const r = await runCascade({ role: 'titulaire', message: 'combien de filles dans ma classe' });
-  assert.equal(r.engine, 'local');
+  // Nouveau flux : Worker Llama 3.3 d'abord, puis local si hors-ligne ou timeout
+  assert.ok(['local', 'worker-llama3.3'].includes(r.engine), `moteur attendu: local|worker-llama3.3, obtenu: ${r.engine}`);
   assert.equal(r.target, 'compter_eleves');
 });
 
 test('voie rapide locale - navigation immediate', async () => {
   const r = await runCascade({ role: 'titulaire', message: 'affiche ma classe' });
   // navigation may or may not be local depending on confidence; accept local or offline
-  assert.ok(['local', 'offline', 'puter', 'pollinations'].includes(r.engine));
+  assert.ok(['local', 'offline', 'puter', 'pollinations', 'worker-llama3.3'].includes(r.engine));
 });
 
 

@@ -17,6 +17,7 @@ import { analyzeRequest } from './analyzer.js';
 import { detectIntentWithRules } from './intentRules.js';
 import { normalizeInput, normalizeText } from './text.js';
 import { getInterfaceActions } from './InterfaceActionsMap.js';
+import { getLiveScreenSnapshot } from './screenObserver.js';
 
 const VALID_TYPES = new Set(['navigate', 'action_card', 'query', 'clarify', 'forbidden']);
 
@@ -30,6 +31,38 @@ export function getAiWorkerUrl() {
 
 const PUTER_TIMEOUT_MS = 2500;
 const POLLINATIONS_TIMEOUT_MS = 2500;
+const WORKER_TIMEOUT_MS = 4000;
+
+/**
+ * Appelle le Worker Cloudflare (Llama 3.3) via l'endpoint /understand.
+ * Retourne null si indisponible ou timeout.
+ */
+async function tryWorkerUnderstand(message, role, screenSnapshot, availableTools) {
+  const workerUrl = getAiWorkerUrl();
+  if (!workerUrl || typeof fetch === 'undefined') return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WORKER_TIMEOUT_MS);
+    const res = await fetch(`${workerUrl}/understand`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: message,
+        role: role,
+        screenSnapshot: screenSnapshot || null,
+        availableTools: availableTools || []
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || !data.reply) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
 
 /**
  * Construit le prompt strict pour les moteurs IA.
@@ -259,7 +292,7 @@ export async function runCascade(opts) {
   const context = (opts && opts.context) || {};
   const file = (opts && opts.file) || null;
 
-  // --- MODE CONVERSATIONNEL : salutations et politesses ---
+  // --- MODE CONVERSATIONNEL : salutations et politesses (instantané) ---
   const greetings = /\b(salut|bonjour|bonsoir|merci|au revoir)\b/i;
   if (greetings.test(message)) {
     const replies = {
@@ -276,13 +309,34 @@ export async function runCascade(opts) {
     return { type: 'query', target: '', params: {}, reply, engine: 'local' };
   }
 
-  // VOIE RAPIDE LOCALE : moteur local d'abord (0 ms)
+  // --- VOIE PRINCIPALE : Llama 3.3 via Cloudflare Worker (si en ligne) ---
+  const isOnline = (typeof navigator === 'undefined') || navigator.onLine !== false;
+
+  if (isOnline) {
+    const iface = getInterfaceActions(role) || { views: [], actions: [] };
+    const views = (opts && opts.views) || iface.views || [];
+    const actions = (opts && opts.actions) || iface.actions || [];
+    const availableTools = actions.map(a => ({ name: a, description: a }));
+    const screenSnapshot = getLiveScreenSnapshot();
+
+    const workerResult = await tryWorkerUnderstand(message, role, screenSnapshot, availableTools);
+    if (workerResult) {
+      return {
+        type: workerResult.type || 'autre',
+        target: workerResult.target || '',
+        params: workerResult.params || {},
+        reply: workerResult.reply || 'Non compris.',
+        engine: 'worker-llama3.3'
+      };
+    }
+  }
+
+  // --- FALLBACK LOCAL : moteur local (analyzer.js + intentRules.js) ---
   const localAnalysis = analyzeRequest(message, context || {});
   const localIntent = detectIntentWithRules(message, context || {}, { role });
 
   const confidenceThreshold = 0.75;
 
-  // Si la confiance locale est suffisante, exécuter immédiatement
   if (localIntent && localIntent.tool) {
     const confidence = localAnalysis && typeof localAnalysis.confidence === 'number'
       ? localAnalysis.confidence : 0.7;
@@ -302,26 +356,10 @@ export async function runCascade(opts) {
     }
   }
 
-  // Voie IA cloud (Puter.js → Pollinations.ai) réservée aux phrases complexes/ambiguës (confidence < 0.75)
+  // --- FALLBACK HORS-LIGNE : secours complet ---
   const iface = getInterfaceActions(role) || { views: [], actions: [] };
   const views = (opts && opts.views) || iface.views || [];
   const actions = (opts && opts.actions) || iface.actions || [];
-
-  const prompt = buildPrompt({ role, views, actions, context, message });
-
-  // Moteur 1 : Puter.js
-  const puterResult = await tryPuter(prompt);
-  if (puterResult) {
-    return { ...puterResult, engine: 'puter' };
-  }
-
-  // Moteur 2 : Pollinations.ai
-  const pollResult = await tryPollinations(prompt);
-  if (pollResult) {
-    return { ...pollResult, engine: 'pollinations' };
-  }
-
-  // Moteur 3 : secours hors-ligne
   return offlineFallback(role, { views, actions }, context, message, file);
 }
 
