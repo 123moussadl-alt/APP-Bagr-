@@ -8,6 +8,46 @@ import { createToolRegistry } from '../src/assistant/ToolRegistry.js';
 import { getInterfaceActions, canRoleDo, validateRoleIsolation } from '../src/assistant/InterfaceActionsMap.js';
 import { runCascade, parseAiJson, buildPrompt } from '../src/assistant/aiBrain.js';
 
+test('Bug #1 - clic auto sans accent sur "affiche ma fiche synthese"', async () => {
+  const fakeEls = [
+    { textContent: 'Fiche Synthèse', dataset: { view: 'titulaire' }, tagName: 'BUTTON', click() { this.clicked = true; } }
+  ];
+  global.document = { getElementById: () => null, querySelectorAll: () => fakeEls };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) };
+  try {
+    const state = makeState();
+    const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+    const res = await agent.processMessage('affiche ma fiche synthese');
+    assert.ok(fakeEls[0].clicked, 'le bouton doit être cliqué');
+    assert.ok(res.some(m => /J'ai ouvert le module/i.test(m)));
+  } finally {
+    delete global.document;
+    delete global.window;
+  }
+});
+
+test('Bug #2 - effectif classe compte les eleves, pas les classes', () => {
+  const state = makeState();
+  const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  assert.equal(agent.detectIntent('combien d eleves dans ma classe').tool, 'compter_eleves');
+});
+
+test('Bug #3 - action absent + premier eleve -> pointer_absence', () => {
+  const state = makeState();
+  const agent = createAgentCore({ state, supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  const intent = agent.detectIntent('mets le premier eleve sur la liste absent le matin');
+  assert.equal(intent.tool, 'pointer_absence');
+});
+
+test('Bug #4 - faire redoubler un eleve -> carte a cocher', async () => {
+  const state = makeState();
+  const supabase = new MockSupabase({ students, subjects });
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const res = await agent.processMessage('faire redoubler un eleve');
+  const joined = res.join(' ');
+  assert.ok(res.some(m => /cochez|redoubler/i.test(m)), joined);
+});
+
 test('InterfaceActionsMap - les 8 roles ont des vues et des actions', () => {
   const roles = ['titulaire', 'directeur', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin'];
   for (const r of roles) {

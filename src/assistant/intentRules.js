@@ -251,7 +251,7 @@ export function resolveAction(raw, c, object) {
   if (/\bassistant\b/.test(norm) && ACCESS_TOGGLE_RE.test(norm) && !/\b(permission|module|comment|est ce que|est il|est elle|statut|quel est)\b/.test(norm)) return 'access';
   if (/\b(compte|comptes|acces|permission)\b/.test(norm) && ACCESS_QUERY_RE.test(norm) && !/\bassistant\b|\bmon role\b|\bmes permissions\b|\bmon profil\b|\bmon acces\b/.test(norm)) return 'access';
   if (COUNT_VERB_RE.test(norm) && !/\b(en|matiere)\s+\d/.test(norm)) return 'count';
-  if (ABSENCE_NOUN_RE.test(norm) && ATTEND_VERB_RE.test(norm) && !/\b(signale\w*|combien|nombre|liste|qui sont|affiche|montre)\b/.test(norm)) return 'attendance';
+  if (ABSENCE_NOUN_RE.test(norm) && ATTEND_VERB_RE.test(norm) && !/\b(combien|nombre|qui sont|affiche|montre)\b/.test(norm)) return 'attendance';
   if (/\bpas venu\b/.test(norm) && !/\b(combien|nombre|liste|qui sont|affiche|montre)\b/.test(norm)) return 'attendance';
   if (DELETE_VERB_RE.test(norm)) return 'delete';
   if ((/\bdecision|conseil\b/.test(norm) && /\b(passe|redouble|abandon|transfere|decede|admis)\b/.test(norm)) || /\b(passe|redouble|abandon|transfere|decede|admis)\b/.test(norm)) return 'update_or_grade';
@@ -361,6 +361,12 @@ function buildCountArgs(clause, raw, c, axes, memory) {
     return { tool: 'utilisateurs_par_ecole', args: { liste: false } };
   }
   if (table === 'students') {
+    const filtre = /\bfille/.test(c) ? 'filles' : (/\bgarcon/.test(c) ? 'garcons' : (/\b(edf|edi)\b/.test(c) ? 'EDF' : (/\b(esh|handicap)/.test(c) ? 'ESH' : '')));
+    return { tool: 'compter_eleves', args: { filtre } };
+  }
+  // Bug #2: Si la phrase demande le nombre d'eleves dans une classe,
+  // forcer compter_eleves avec le filtre de classe actif.
+  if (/\b(combien|effectif|nombre)\b/.test(c) && /\b(eleve|eleves)\b/.test(c) && table !== 'students') {
     const filtre = /\bfille/.test(c) ? 'filles' : (/\bgarcon/.test(c) ? 'garcons' : (/\b(edf|edi)\b/.test(c) ? 'EDF' : (/\b(esh|handicap)/.test(c) ? 'ESH' : '')));
     return { tool: 'compter_eleves', args: { filtre } };
   }

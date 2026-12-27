@@ -122,7 +122,7 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmDecisionFinAnneeList, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   tools.push({ name: 'ouvrir_ecran', description: 'Ouvrir un ecran/onglet par son nom (clic reel).', params: { ecran_cible: 'string' }, run: async ({ ecran_cible }) => openOrClickUiElement(ecran_cible, ctx) });
   tools.push({ name: 'importer_fichier', description: 'Importer un fichier (photo, galerie, Excel, CSV, PDF) avec consigne libre.', params: { fichier: 'string?', consigne: 'string?' }, run: async ({ consigne }) => ({ ok:true, message: `Import recu. ${consigne || ''}`.trim() }) });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
@@ -730,6 +730,9 @@ export function createAgentCore({ state, supabase, render }) {
           res = await confirmClickElement(pc);
         } else if (pc.type === 'decision_fin_annee') {
           res = await confirmDecisionFinAnnee(pc);
+        } else if (pc.type === 'decision_fin_annee_list') {
+          // List mode: no eleve given, show checklist and then confirm
+          res = await confirmDecisionFinAnneeList(pc, ctx);
         } else if (pc.type === 'assistant_access') {
           res = await confirmAssistantAccess(pc, ctx);
         } else if (pc.type === 'account_access') {

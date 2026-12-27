@@ -280,7 +280,95 @@ function screenLabel(text) {
   return String(text || '').replace(/^[^\p{L}\p{N}]+/u, '').trim() || 'ecran';
 }
 
+export function stripAccents(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+/** Clic automatique universel sur les vrais boutons/onglets de la page, sans accent. */
+export async function clickMatchingUiButton(targetLabel, ctx) {
+  const normTarget = stripAccents(targetLabel);
+  if (!normTarget) return { ok: false, message: 'Cible vide.' };
+  const assistant = typeof document !== 'undefined' ? document.getElementById('cebAssistantRoot') : null;
+  const selectors = 'button, [role="tab"], a, .tab-btn, [data-tab], [data-view]';
+  let nodes = [];
+  try { nodes = Array.from(document.querySelectorAll(selectors)); } catch (_) { nodes = []; }
+  let visibleNodes = [];
+  for (const el of nodes) {
+    if (!el) continue;
+    if (assistant && assistant.contains(el)) continue;
+    let visible = true;
+    try {
+      const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (st && (st.display === 'none' || st.visibility === 'hidden')) visible = false;
+    } catch (_) {}
+    if (!visible) continue;
+    const rawText = el.textContent || '';
+    const text = stripAccents(rawText);
+    if (!text) continue;
+    visibleNodes.push({ el, text, rawText });
+  }
+  // Exact match first
+  let match = visibleNodes.find(n => n.text === normTarget);
+  // Then contains
+  if (!match) match = visibleNodes.find(n => n.text.includes(normTarget) || normTarget.includes(n.text));
+  // Submenu handling: parent tabs
+  const PARENTS = { 'fiche synthese': ['modules', 'evaluations', 'bilans'], 'cahier de notes': ['evaluations', 'modules'], 'appel': ['registre', 'modules'], 'propositions': ['bilans', 'modules'], 'bulletins': ['bilans', 'modules'], 'tableau synoptique': ['bilans', 'modules'], 'presence des agents': ['modules', 'agents'], 'statistiques': ['bilans', 'modules'] };
+  if (!match) {
+    // Try clicking parent first
+    const parentKeys = Object.keys(PARENTS);
+    let parentClicked = false;
+    for (const pk of parentKeys) {
+      if (normTarget.includes(pk) || pk.includes(normTarget)) {
+        for (const parentName of PARENTS[pk]) {
+          const parentMatch = visibleNodes.find(n => n.text === parentName || n.text.includes(parentName));
+          if (parentMatch) {
+            try { parentMatch.el.click(); } catch (_) {}
+            parentClicked = true;
+            break;
+          }
+        }
+      }
+    }
+    if (parentClicked) {
+      await new Promise(r => setTimeout(r, 150));
+      // Rescan
+      nodes = [];
+      try { nodes = Array.from(document.querySelectorAll(selectors)); } catch (_) { nodes = []; }
+      visibleNodes = [];
+      for (const el of nodes) {
+        if (!el) continue;
+        if (assistant && assistant.contains(el)) continue;
+        let visible = true;
+        try {
+          const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+          if (st && (st.display === 'none' || st.visibility === 'hidden')) visible = false;
+        } catch (_) {}
+        if (!visible) continue;
+        const text = stripAccents(el.textContent || '');
+        if (!text) continue;
+        visibleNodes.push({ el, text });
+      }
+      match = visibleNodes.find(n => n.text === normTarget);
+      if (!match) match = visibleNodes.find(n => n.text.includes(normTarget) || normTarget.includes(n.text));
+    }
+  }
+  if (!match) {
+    return { ok: false, message: 'Bouton introuvable dans l interface.' };
+  }
+  try { match.el.click(); } catch (_) {}
+  // Close assistant panel
+  try { if (typeof closeAssistantPanel === 'function') closeAssistantPanel(); } catch (_) {}
+  try { if (ctx && ctx.state) { /* noop */ } } catch (_) {}
+  const label = screenLabel(match.rawText || match.text);
+  return { ok: true, opened: true, message: `J'ai ouvert le module ${label}.` };
+}
+
 export async function openOrClickUiElement(query, ctx) {
+  // Universal auto-click with accent stripping first
+  try {
+    const clickResult = await clickMatchingUiButton(query, ctx);
+    if (clickResult && clickResult.ok) return clickResult;
+  } catch (_) {}
   const role = roleOf(ctx);
   const resolvedQuery = canonicalQuery(query);
   const vocab = findScreen(resolvedQuery, role);
@@ -1410,10 +1498,19 @@ export function createSchoolTools({ state, supabase, render }) {
           edi = await c({ edi: true });
           hand = await c({ handicap: true });
         }
-        let msg = `Élèves : ${total} (${boys} garçons, ${girls} filles), ${edi} élèves EDF, ${hand} élèves ESH`;
+        const className = (ctx.state && ctx.state.profile && (ctx.state.profile.classe_tenue || ctx.state.profile.classe || ctx.state.profile.class_name)) || '';
+        let msg;
         if (filtre === 'EDF') msg = `Élèves EDF : ${edi}.`;
         else if (filtre === 'ESH') msg = `Élèves ESH : ${hand}.`;
-        else msg += '.';
+        else if (filtre === 'garcons') msg = `Garçons : ${boys}.`;
+        else if (filtre === 'filles') msg = `Filles : ${girls}.`;
+        else {
+          if (normRole === 'titulaire' || normRole === 'directeur') {
+            msg = `Effectif de votre classe (${className}) : ${total} élèves (${boys} garçons, ${girls} filles), ${edi} élèves EDF, ${hand} élèves ESH.`;
+          } else {
+            msg = `Élèves : ${total} (${boys} garçons, ${girls} filles), ${edi} élèves EDF, ${hand} élèves ESH.`;
+          }
+        }
         return { ok:true, message: msg, data: { total, garcons: boys, filles: girls, edf: edi, esh: hand, edi, handicap: hand } };
       }
     },
@@ -2004,7 +2101,14 @@ export function createSchoolTools({ state, supabase, render }) {
         const normalized = VALID.includes(dec) ? dec : (dec.startsWith('redoubl') ? 'redouble' : (dec.startsWith('transf') ? 'transfere' : (dec.startsWith('deced') || dec.startsWith('deces') ? 'decede' : (dec.startsWith('abandon') ? 'abandon' : (dec.startsWith('admis') ? 'admis' : (dec.startsWith('pass') ? 'passe' : ''))))));
         if (!normalized) return { ok:false, status:'failed', errorType:'validation', message:'Decision invalide. Utilise : passe, redouble, abandon, transfere, decede ou admis.' };
         const students = await fetchStudents(ctx);
-        const resolution = findStudentResolution(students, eleve || '');
+        const active = students.filter(s => s.status !== 'A');
+        // Mode liste : si aucun eleve nomme, proposer la liste a cocher.
+        if (!eleve || !String(eleve).trim()) {
+          const cid = classId(ctx);
+          const pending = { type:'decision_fin_annee_list', classId: cid, schoolYear: schoolYear(ctx), decision: normalized, students: active.map(s => ({ id: s.id, name: s.full_name || (s.nom + ' ' + s.prenom), checked: false })) };
+          return { ok:false, requiresConfirmation:true, pending, message:`Proposition de fin d'annee : cochez les eleves a ${normalized === 'redouble' ? 'redoubler' : normalized} (${active.length} eleves). Reponds oui pour valider.` };
+        }
+        const resolution = findStudentResolution(students, eleve);
         if (resolution.ambiguous) {
           return { ok:false, requiresClarification:true, candidates: resolution.candidates, field:'eleve', message:`Plusieurs eleves correspondent : ${resolution.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise lequel.` };
         }
@@ -3405,5 +3509,26 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, status:'verified', message:`Decision ${pc.decision} enregistree pour ${pc.studentName}.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement };
+  async function confirmDecisionFinAnneeList(pc, ctx) {
+    if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+    const cid = pc.classId || classId(ctx);
+    if (!cid) return { ok:false, status:'failed', errorType:'validation', message:'Classe non determinee.' };
+    const year = pc.schoolYear || schoolYear(ctx);
+    const decisions = readCouncilDecisions(cid, year);
+    const checked = (pc.students || []).filter(s => s.checked);
+    for (const s of checked) {
+      decisions[s.id] = pc.decision;
+    }
+    const saved = writeCouncilDecisions(cid, year, decisions);
+    if (!saved) return { ok:false, status:'uncertain', errorType:'verification', message:'Ecriture incertaine : decision non enregistree.' };
+    const check = readCouncilDecisions(cid, year);
+    for (const s of checked) {
+      if (check[s.id] !== pc.decision) return { ok:false, status:'uncertain', errorType:'verification', message:'Ecriture incertaine : decision non verifiee.' };
+    }
+    await recordAudit(ctx, { table:'fin_annee_decisions', operation:'update', targetIds: checked.map(s => s.id), before:null, after:{ decision: pc.decision, count: checked.length }, status:'verified' });
+    if (render) render();
+    return { ok:true, status:'verified', message:`Decision ${pc.decision} enregistree pour ${checked.length} eleve(s).` };
+  }
+
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmDecisionFinAnneeList, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement };
 }
