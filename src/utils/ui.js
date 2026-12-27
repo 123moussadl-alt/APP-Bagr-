@@ -11,16 +11,25 @@ export function kpiCardsHTML(items) {
   const list = (Array.isArray(items) ? items : []).filter(Boolean);
   if (!list.length) return '';
   return `<div class="kpi-grid" data-kpi-grid>${list.map(item => {
+    const label = String(item.label || '').toLowerCase();
+    // Déterminer le tone selon la carte
     let tone = 'is-green';
-    if (item.tone === 'sky') tone = 'is-sky';
-    // Détecter les filles pour la couleur rouge doux
-    const labelLower = String(item.label || '').toLowerCase();
-    if (labelLower.includes('fille')) tone = 'is-red';
+    if (label.includes('garçon') || label.includes('garcon')) tone = 'is-neutral';
+    else if (label.includes('fille')) tone = 'is-red';
+    else if (label.includes('total')) tone = 'is-green';
+    // Pas de tone 'sky' pour les effectifs, on garde is-green/is-red/is-green
     const hint = item.hint ? `<span class="kpi-card__hint">${item.hint}</span>` : '';
-    // Couleur officielle de la valeur : vert = effectif total, noir = garçons,
-    // rouge = filles. Sans `color`, la valeur garde sa couleur habituelle.
-    const valueStyle = item.color ? ` style="color:${item.color}"` : '';
-    return `<div class="kpi-card ${tone}"><span class="kpi-card__icon">${item.icon || ''}</span><span class="kpi-card__label">${item.label}</span><strong class="kpi-card__value"${valueStyle}>${item.value}</strong>${hint}</div>`;
+    // Barre de proportion visuelle en bas de carte
+    const value = Number(item.value) || 0;
+    const barColor = tone === 'is-red' ? '#dc2626' : tone === 'is-green' ? '#16a34a' : '#64748b';
+    const barWidth = Math.min(100, Math.max(0, value / (list[0]?.value || 1) * 100));
+    return `<div class="kpi-card ${tone}">
+      <span class="kpi-card__badge" style="color:${barColor}">${item.icon || ''}</span>
+      <span class="kpi-card__label">${item.label}</span>
+      <strong class="kpi-card__value" style="color:${barColor}">${item.value}</strong>
+      ${hint}
+      <div class="kpi-card__progress-bar" style="width:${barWidth}%;background:${barColor}"></div>
+    </div>`;
   }).join('')}</div>`;
 }
 

@@ -3124,12 +3124,18 @@ body {
 .btn.secondary:hover { background: #e0f2fe; color: #075985; }
 .btn.accent { background: linear-gradient(180deg, #fde68a, #f59e0b); color: #422006; }
 
-/* KPI — cartes de synthèse agrandies. */
+/* KPI — cartes d'effectifs modernes et premium. */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin: 0 0 20px;
+}
+
+@media (max-width: 480px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .kpi-card {
   position: relative;
@@ -3138,35 +3144,78 @@ body {
   gap: 4px;
   padding: 16px 18px;
   border-radius: 16px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid #e2e8f0;
   background: #fff;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.04), 0 8px 20px rgba(0,0,0,0.08);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.04), 0 6px 16px rgba(0,0,0,0.06);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
   overflow: hidden;
 }
 .kpi-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 4px 8px rgba(0,0,0,0.06), 0 12px 28px rgba(0,0,0,0.10);
+  box-shadow: 0 4px 8px rgba(0,0,0,0.06), 0 10px 24px rgba(0,0,0,0.08);
 }
-.kpi-card::after {
-  content: "";
+.kpi-card.is-green { background: #fff; border-color: #f0fdf4; }
+.kpi-card.is-red { background: #fff; border-color: #fef2f2; }
+.kpi-card__badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  font-size: 24px;
+  margin-bottom: 4px;
+}
+.kpi-card.is-green .kpi-card__badge {
+  background: #f0fdf4;
+  color: #16a34a;
+}
+.kpi-card.is-red .kpi-card__badge {
+  background: #fef2f2;
+  color: #dc2626;
+}
+.kpi-card.is-green .kpi-card__value { color: #16a34a; }
+.kpi-card.is-red .kpi-card__value { color: #dc2626; }
+.kpi-card__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #64748b;
+  text-transform: none;
+}
+.kpi-card__value {
+  font-size: 32px;
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  text-align: left;
+}
+.kpi-card__hint {
+  font-size: 12px;
+  color: #64748b;
+}
+.kpi-card__progress-bar {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  border-radius: 16px 0 0 16px;
-  background: var(--ui-green);
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  border-radius: 0 3px 0 0;
+  transition: width 0.3s ease;
 }
-.kpi-card.is-sky::after { background: var(--ui-sky); }
-.kpi-card.is-green { background: linear-gradient(180deg, #f0fdf4 0%, #e8f5e9 100%); color: #16a34a; }
-.kpi-card.is-sky { background: linear-gradient(180deg, #f0ffff 0%, #e8fbf0 100%); color: #0f172a; }
-.kpi-card.is-red { background: linear-gradient(180deg, #fff0f0 0%, #fed7d7 100%); color: #dc2626; }
-.kpi-card__label { font-size: 13px; font-weight: 700; color: #64748b; text-transform: none; }
-.kpi-card__value { font-size: 28px; line-height: 1.15; color: var(--kpi-value-color); font-weight: 800; letter-spacing: -.02em; text-align: center; }
-.kpi-card.is-sky .kpi-card__value { --kpi-value-color: #0f172a; }
-.kpi-card.is-green .kpi-card__value { --kpi-value-color: #16a34a; }
-.kpi-card.is-red .kpi-card__value { --kpi-value-color: #dc2626; }
-.kpi-card__hint { font-size: 12px; color: #64748b; }
-.kpi-card__icon { font-size: 24px; margin-bottom: 6px; display: block; }
+/* Garçons: fond blanc/gris très clair, badge neutre */
+.kpi-card.is-neutral {
+  background: #fff;
+  border-color: #f1f5f9;
+}
+.kpi-card.is-neutral .kpi-card__badge {
+  background: #f8fafc;
+  color: #64748b;
+}
+.kpi-card.is-neutral .kpi-card__value {
+  color: #0f172a;
+}
+.kpi-card.is-neutral .kpi-card__progress-bar {
+  background: #64748b;
+}
 
 /* Accès rapide mobile — une seule barre par espace. */
 .quick-actions {

@@ -146,11 +146,11 @@ export function renderTitulaire(state, render, supabase) {
             <p id="pageSubtitle">Gestion de votre classe</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">1er Trimestre</span></span>
 
-            <!-- Boutons trimestres persistants -->
-            <div class="term-buttons" style="display:flex;gap:6px;margin-left:12px;align-items:center">
-              <button class="btn term-btn term-1 active" data-term="1" style="min-height:auto;padding:6px 10px;font-size:12px">1er Trimestre</button>
-              <button class="btn term-btn term-2" data-term="2" style="min-height:auto;padding:6px 10px;font-size:12px">2e Trimestre</button>
-              <button class="btn term-btn term-3" data-term="3" style="min-height:auto;padding:6px 10px;font-size:12px">3e Trimestre</button>
+            <!-- Boutons trimestres persistants sous la date -->
+            <div class="term-buttons" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+              <button class="btn term-btn term-1 active" data-term="1" style="padding:10px 16px;font-size:14px;font-weight:700;border-radius:10px">1er Trimestre</button>
+              <button class="btn term-btn term-2" data-term="2" style="padding:10px 16px;font-size:14px;font-weight:700;border-radius:10px">2e Trimestre</button>
+              <button class="btn term-btn term-3" data-term="3" style="padding:10px 16px;font-size:14px;font-weight:700;border-radius:10px">3e Trimestre</button>
             </div>
           </div>
           <div class="top-actions">
@@ -1424,11 +1424,7 @@ export function setupTitulaire(container, state, render, supabase) {
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
           <div class="form-group" style="margin:0;flex:1;min-width:300px">
             <label>Trimestre</label>
-            <div id="termTabs" style="display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" class="btn term-tab ${activeTerm === 1 ? 'active' : ''}" data-term="1" style="flex:1;min-width:100px;padding:12px 16px;font-size:15px;font-weight:700;border-radius:10px;${activeTerm === 1 ? 'background:#047857;color:#fff;box-shadow:0 4px 12px rgba(4,120,87,.4);transform:translateY(-2px)' : 'background:#e2e8f0;color:#334155'}">1er Trimestre</button>
-              <button type="button" class="btn term-tab ${activeTerm === 2 ? 'active' : ''}" data-term="2" style="flex:1;min-width:100px;padding:12px 16px;font-size:15px;font-weight:700;border-radius:10px;${activeTerm === 2 ? 'background:#047857;color:#fff;box-shadow:0 4px 12px rgba(4,120,87,.4);transform:translateY(-2px)' : 'background:#e2e8f0;color:#334155'}">2e Trimestre</button>
-              <button type="button" class="btn term-tab ${activeTerm === 3 ? 'active' : ''}" data-term="3" style="flex:1;min-width:100px;padding:12px 16px;font-size:15px;font-weight:700;border-radius:10px;${activeTerm === 3 ? 'background:#047857;color:#fff;box-shadow:0 4px 12px rgba(4,120,87,.4);transform:translateY(-2px)' : 'background:#e2e8f0;color:#334155'}">3e Trimestre</button>
-            </div>
+            <p class="text-sm text-muted" style="margin-bottom:4px">Sélectionné depuis le menu « Ma Classe ».</p>
           </div>
           <div class="form-group" style="margin:0;min-width:240px">
             <label>Matière à noter</label>
