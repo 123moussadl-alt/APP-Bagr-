@@ -1,5 +1,6 @@
 import { createAgentCore } from './AgentCore.js';
 import { normalizeText } from './text.js';
+import { getRoleGuide } from './roleProfiles.js';
 
 const SESSIONS_KEY = 'ceb_assistant_sessions';
 
@@ -38,6 +39,7 @@ let currentSessionId = null;
 let sessions = [];
 let isOpen = false;
 let drawerOpen = false;
+let helpOpen = false;
 let missionStatus = '';
 
 export function mountAssistant({ state, render, supabase }) {
@@ -99,6 +101,7 @@ function buildUI() {
           <span class="ceb-hamburger-line"></span>
         </button>
         <div class="ceb-panel-title">Assistant CEB Bagre</div>
+        <button id="cebHelpBtn" class="ceb-icon-btn ceb-help-btn" type="button" aria-label="Exemples de questions" title="Que puis-je demander ?">💡 Exemples</button>
         <button id="cebPanelToggleSize" class="ceb-icon-btn" type="button" aria-label="Basculer taille">⇕</button>
         <button id="cebPanelClose" class="ceb-icon-btn" type="button" aria-label="Fermer">✕</button>
       </div>
@@ -110,6 +113,14 @@ function buildUI() {
         <div id="cebSessions" class="ceb-sessions"></div>
       </div>
       <div id="cebDrawerBackdrop" class="ceb-drawer-backdrop"></div>
+      <div id="cebHelpDrawer" class="ceb-help-drawer" aria-hidden="true">
+        <div class="ceb-drawer-header">
+          <div class="ceb-drawer-title">💡 Que puis-je demander ?</div>
+          <button id="cebHelpClose" class="ceb-icon-btn ceb-drawer-close" type="button" aria-label="Fermer exemples">✕</button>
+        </div>
+        <div id="cebHelpContent" class="ceb-help-content"></div>
+      </div>
+      <div id="cebHelpBackdrop" class="ceb-drawer-backdrop ceb-help-backdrop"></div>
       <div class="ceb-panel-body">
         <div id="cebStatus" class="ceb-status" style="display:none"></div>
         <div id="cebChat" class="ceb-chat"></div>
@@ -143,6 +154,9 @@ function buildUI() {
   container.querySelector('#cebDrawer')?.classList.remove('open');
   container.querySelector('#cebDrawer')?.setAttribute('aria-hidden', 'true');
   container.querySelector('#cebDrawerBackdrop')?.classList.remove('open');
+  container.querySelector('#cebHelpDrawer')?.classList.remove('open');
+  container.querySelector('#cebHelpDrawer')?.setAttribute('aria-hidden', 'true');
+  container.querySelector('#cebHelpBackdrop')?.classList.remove('open');
 
   const fab = container.querySelector('#cebAssistantFab');
   const panel = container.querySelector('#cebAssistantPanel');
@@ -158,6 +172,17 @@ function buildUI() {
     const panel = container.querySelector('#cebAssistantPanel');
     panel.classList.toggle('ceb-panel-fullscreen');
     if (isOpen) togglePanel(true);
+  });
+  const helpBtn = container.querySelector('#cebHelpBtn');
+  if (helpBtn) helpBtn.addEventListener('click', () => toggleHelp(!helpOpen));
+  const helpClose = container.querySelector('#cebHelpClose');
+  if (helpClose) helpClose.addEventListener('click', () => toggleHelp(false));
+  const helpBackdrop = container.querySelector('#cebHelpBackdrop');
+  if (helpBackdrop) helpBackdrop.addEventListener('click', () => toggleHelp(false));
+  const helpContent = container.querySelector('#cebHelpContent');
+  if (helpContent) helpContent.addEventListener('click', (e) => {
+    const target = e.target && e.target.closest ? e.target.closest('.ceb-help-item') : null;
+    if (target && target.dataset) selectHelpPrompt(target.dataset.prompt);
   });
 
   container.querySelector('#cebSendBtn').addEventListener('click', sendMessage);
@@ -201,7 +226,7 @@ function buildUI() {
 function togglePanel(open) {
   if (!container) return;
   isOpen = open;
-  if (!open) toggleDrawer(false);
+  if (!open) { toggleDrawer(false); toggleHelp(false); }
   const panel = container.querySelector('#cebAssistantPanel');
   if (!panel) return;
   panel.classList.toggle('open', open);
@@ -241,6 +266,47 @@ function toggleDrawer(open) {
   if (backdrop) backdrop.classList.toggle('open', open);
   if (!open) {
     drawerOpen = false;
+  }
+}
+
+function toggleHelp(open) {
+  if (!container) return;
+  helpOpen = !!open;
+  const help = container.querySelector('#cebHelpDrawer');
+  const backdrop = container.querySelector('#cebHelpBackdrop');
+  if (help) {
+    if (helpOpen) {
+      const content = container.querySelector('#cebHelpContent');
+      const role = (stateRef && stateRef.profile && stateRef.profile.role) || '';
+      if (content) content.innerHTML = renderHelpGuideHtml(getRoleGuide(role), role);
+    }
+    help.classList.toggle('open', helpOpen);
+    help.setAttribute('aria-hidden', String(!helpOpen));
+  }
+  if (backdrop) backdrop.classList.toggle('open', helpOpen);
+  if (helpOpen) toggleDrawer(false);
+}
+
+function selectHelpPrompt(prompt) {
+  const p = String(prompt || '').trim();
+  if (!p || !container) return;
+  toggleHelp(false);
+  const input = container.querySelector('#cebInput');
+  if (resolveGuidePromptAction(p) === 'execute') {
+    if (input) input.value = p;
+    sendMessage();
+    return;
+  }
+  if (input) {
+    input.value = p;
+    input.focus();
+    try {
+      const start = p.indexOf('[');
+      const end = p.indexOf(']');
+      if (start >= 0 && end > start) input.setSelectionRange(start, end + 1);
+      else input.setSelectionRange(p.length, p.length);
+    } catch (_) {}
+    try { input.dispatchEvent(new Event('input')); } catch (_) {}
   }
 }
 
@@ -298,16 +364,45 @@ export function renderCardsHtml(cards) {
     const badge = escapeHtml(card.badge || '');
     const tone = /^[a-z]+$/.test(String(card.tone || '')) ? String(card.tone) : 'blue';
     const initials = escapeHtml(card.initials || initialsFor(card.title || ''));
-    return `<div class="ceb-card ceb-card-${tone}">
-      <div class="ceb-card-avatar ceb-card-avatar-${tone}">${initials}</div>
+    const prompt = card.prompt || card.action || '';
+    const inner = `<div class="ceb-card-avatar ceb-card-avatar-${tone}">${initials}</div>
       <div class="ceb-card-body">
         <div class="ceb-card-title">${title}</div>
         ${subtitle ? `<div class="ceb-card-subtitle">${subtitle}</div>` : ''}
       </div>
-      ${badge ? `<span class="ceb-card-badge ceb-card-badge-${tone}">${badge}</span>` : ''}
-    </div>`;
+      ${badge ? `<span class="ceb-card-badge ceb-card-badge-${tone}">${badge}</span>` : ''}`;
+    if (prompt) {
+      return `<button type="button" class="ceb-card ceb-card-${tone} ceb-card-clickable" data-prompt="${escapeAttr(prompt)}">${inner}</button>`;
+    }
+    return `<div class="ceb-card ceb-card-${tone}">${inner}</div>`;
   }).join('');
   return `<div class="ceb-cards">${items}</div>`;
+}
+
+/** Un prompt du guide contient-il une variable a completer (ex. [Nom]) ? */
+export function guidePromptHasVariable(prompt) {
+  return /\[[^\]]+\]/.test(String(prompt || ''));
+}
+
+/** 'execute' si le prompt peut partir tel quel, sinon 'insert' dans la zone de saisie. */
+export function resolveGuidePromptAction(prompt) {
+  return guidePromptHasVariable(prompt) ? 'insert' : 'execute';
+}
+
+/** Rendu HTML du guide interactif par role (categories + questions cliquables). */
+export function renderHelpGuideHtml(guide, role) {
+  const cats = Array.isArray(guide) ? guide : [];
+  const roleLabel = role ? escapeHtml(String(role).replace(/_/g, ' ')) : '';
+  let body = `<div class="ceb-help-intro">Questions et commandes adaptées à votre rôle${roleLabel ? ' (' + roleLabel + ')' : ''}. Cliquez sur une question pour la poser.</div>`;
+  cats.forEach(cat => {
+    const items = (cat && Array.isArray(cat.items)) ? cat.items : [];
+    if (!items.length) return;
+    body += `<div class="ceb-help-cat">
+      <div class="ceb-help-cat-title">${escapeHtml(cat.label || '')}</div>
+      ${items.map(p => `<button type="button" class="ceb-help-item" data-prompt="${escapeAttr(p)}">${escapeHtml(p)}</button>`).join('')}
+    </div>`;
+  });
+  return `<div class="ceb-help-guide">${body}</div>`;
 }
 
 function renderChat() {
@@ -329,6 +424,10 @@ function renderChat() {
       btn.innerHTML = CHECK_ICON;
       setTimeout(() => { btn.innerHTML = COPY_ICON; }, 1500);
     });
+  });
+  // cartes cliquables : le clic lance la question associee
+  el.querySelectorAll('.ceb-card[data-prompt]').forEach(card => {
+    card.addEventListener('click', () => selectHelpPrompt(card.dataset.prompt));
   });
   // boutons de confirmation si une action est en attente
   if (agent && typeof agent.pendingConfirmation !== 'undefined' && agent.pendingConfirmation) {
@@ -551,6 +650,18 @@ function injectStyles() {
   .ceb-send-btn{background:#047857;color:#fff;border:none;border-radius:999px;padding:8px 10px;cursor:pointer;display:flex;align-items:center;justify-content:center;min-width:36px;min-height:36px}
   .ceb-send-btn:hover{background:#065f46}
   @media (max-width:768px){.ceb-drawer{width:85vw}}
+  .ceb-help-btn{font-size:12px;font-weight:600;padding:5px 9px;white-space:nowrap}
+  .ceb-help-drawer{position:absolute;top:0;right:0;bottom:0;width:320px;max-width:88%;background:#fff;box-shadow:-2px 0 14px rgba(0,0,0,.18);transform:translateX(100%);transition:transform .25s ease;z-index:12;display:flex;flex-direction:column}
+  .ceb-help-drawer.open{transform:translateX(0)}
+  .ceb-help-drawer:not(.open){visibility:hidden;pointer-events:none}
+  .ceb-help-backdrop{z-index:11}
+  .ceb-help-content{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+  .ceb-help-intro{font-size:12px;color:#475569;line-height:1.4}
+  .ceb-help-cat-title{font-size:12px;font-weight:700;color:#047857;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px}
+  .ceb-help-item{display:block;width:100%;text-align:left;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font-size:13px;color:#0f172a;cursor:pointer;margin-bottom:5px;line-height:1.35}
+  .ceb-help-item:hover{background:#dcfce7;border-color:#86efac}
+  .ceb-card-clickable{cursor:pointer;font-family:inherit;width:100%;text-align:left;transition:transform .12s ease,box-shadow .12s ease}
+  .ceb-card-clickable:hover{transform:translateY(-1px);box-shadow:0 4px 10px rgba(15,23,42,.12);border-color:#86efac}
   `;
   document.head.appendChild(style);
 }

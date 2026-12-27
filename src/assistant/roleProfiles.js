@@ -523,6 +523,99 @@ export function getRoleHelp(role) {
   return lines.join('\n');
 }
 
+// ---------------------------------------------------------------------------
+// 3. Guide interactif « Que puis-je demander ? » par role
+// ---------------------------------------------------------------------------
+const GUIDE_CATEGORIES = [
+  { id: 'consultation', label: 'Consultation' },
+  { id: 'action', label: 'Saisie / Action' },
+  { id: 'export', label: 'Exports' },
+  { id: 'administration', label: 'Administration' }
+];
+
+const ROLE_GUIDES = {
+  titulaire: {
+    consultation: ["combien d'élèves dans ma classe", 'bilan de ma classe au T1', 'qui est le major de la classe T1', 'affiche les absents', 'consulte le PAI du T1', 'affiche les notes manquantes'],
+    action: ['mets 8 en lecture à [Nom] T1', 'mets le premier élève absent ce matin', 'marque [Nom], [Nom 2] et [Nom 3] absents ce matin', 'mets 8 en maths à [Nom], [Nom 2] et [Nom 3]', "ajoute l'élève [Nom] [Prénom]"],
+    export: ['exporte en PDF', 'télécharge en Excel', 'envoie sur WhatsApp', 'exporte la fiche synthèse en Word'],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  directeur: {
+    consultation: ['effectifs de mon école', 'affiche toutes les classes', "présence des agents aujourd'hui", "affiche le registre d'appel", "affiche la proposition de fin d'année", 'affiche la fiche synthèse'],
+    action: ['crée un examen blanc', "ouvre l'onglet examen blanc", 'affiche la présence des agents', 'pointe les absents du jour'],
+    export: ['exporte en PDF', 'télécharge en Excel', 'exporte le registre en PDF', 'envoie sur WhatsApp', 'exporte la synthèse école en Word'],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  encadreur: {
+    consultation: ['affiche mes écoles', "affiche le registre d'appel", 'affiche les examens blancs', 'bilan examens blancs CEB', 'affiche la fiche synthèse', "synoptique de l'école", 'affiche la synthèse CEB'],
+    action: ["ouvre le registre d'appel", 'ouvre les examens blancs', "affiche les propositions de fin d'année"],
+    export: ['exporte en PDF', 'exporte la fiche synthèse en Excel', 'exporte la synthèse école en Word', 'envoie sur WhatsApp'],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  chef_ceb: {
+    consultation: ["nombre d'écoles de la CEB", 'combien de notes enregistrées', 'affiche la liste des agents de la CEB', 'affiche les directeurs et contacts', 'bilan examens blancs CEB', "analyse l'avancement des écoles", 'affiche la synthèse CEB'],
+    action: ['ouvre le bureau de la mutuelle CEB', 'consulte la proposition de fin d\'année', 'valide le bureau de la mutuelle'],
+    export: ['exporte la fiche synthèse en Excel', 'exporte les agents en Excel', 'exporte le registre en PDF', "exporte la fin d'année en Excel"],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  chef_personnel: {
+    consultation: ['affiche le personnel de la CEB', 'bilans mensuels des agents par école', "combien d'agents à la CEB", 'affiche la mutuelle CEB'],
+    action: ['ouvre la mutuelle CEB', 'consulte les bilans mensuels des agents'],
+    export: ['exporte le personnel en Excel', 'exporte le personnel en PDF', 'imprime le bilan mensuel des agents', 'envoie sur WhatsApp'],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  statisticien: {
+    consultation: ['affiche les statistiques ESH / EDF', "combien d'élèves ESH", "combien d'élèves EDF", 'statistiques par école'],
+    action: ["active l'affichage nominatif", "désactive l'affichage nominatif"],
+    export: ['exporte les statistiques en PDF', 'télécharge les statistiques en Excel', 'imprime les statistiques'],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  responsable_examens: {
+    consultation: ['affiche les candidats CEP', 'combien de candidats CEP', "affiche l'épreuve de sport EPS CM1 / CM2"],
+    action: ['ouvre les candidats CEP', "ouvre l'épreuve de sport EPS", 'filtre les candidats par école'],
+    export: ['exporte les candidats en PDF', 'exporte les candidats en Word', 'télécharge les candidats en Excel', 'imprime la liste des candidats', 'envoie sur WhatsApp'],
+    administration: ['mes permissions', 'mon contexte', 'ouvre les paramètres', 'aide']
+  },
+  super_admin: {
+    consultation: ['total des élèves', 'combien de classes actives', "nombre d'utilisateurs", "nombre d'écoles", 'combien de notes enregistrées', "le nombre d'utilisateurs par école", "les noms des utilisateurs par école", "analyse l'avancement des écoles", 'liste les comptes en attente'],
+    action: ["active l'assistant pour un utilisateur", "désactive l'assistant pour une école", "active l'assistant pour [Nom]", "désactive l'assistant pour l'école [École]", "donne l'accès à [Nom]", "vérifie si [Nom] a accès et donne-lui l'accès", "vérifie qui n'a pas encore accès"],
+    export: ['exporte le suivi des notes en PDF', 'télécharge le suivi des notes en Excel', 'exporte les cartes CM2 en PDF', 'envoie sur WhatsApp'],
+    administration: ['ouvre les comptes & utilisateurs', 'ouvre les écoles de la CEB', "ouvre l'année scolaire et clôture", 'ouvre le suivi des notes saisies', 'ouvre les cartes CM2', 'mes permissions', 'aide']
+  },
+  agent_bureau_ceb: {
+    consultation: ['affiche mon profil', 'mon contexte'],
+    action: ['affiche mon espace personnel'],
+    export: ['envoie sur WhatsApp'],
+    administration: ['mes permissions', 'ouvre les paramètres', 'aide']
+  },
+  mutuelle: {
+    consultation: ['affiche le solde de la mutuelle', 'liste des cotisations', 'affiche les opérations de la mutuelle'],
+    action: ['ajoute une cotisation pour [Nom]', 'enregistre un don à la mutuelle', 'enregistre une dépense de la mutuelle'],
+    export: ['envoie sur WhatsApp'],
+    administration: ['mes permissions', 'mon contexte', 'aide']
+  }
+};
+
+export const GUIDE_CATEGORY_LABELS = GUIDE_CATEGORIES.map(c => c.label);
+
+/** Guide interactif du role : categories Consultation, Saisie/Action, Exports, Administration. */
+export function getRoleGuide(role) {
+  const key = normalizeProfileRole(role);
+  const guide = ROLE_GUIDES[key] || ROLE_GUIDES.titulaire;
+  return GUIDE_CATEGORIES.map(cat => ({
+    id: cat.id,
+    label: cat.label,
+    items: (guide[cat.id] || []).slice()
+  }));
+}
+
+/** Toutes les questions/commandes du guide, ou seulement une categorie. */
+export function getRoleGuideItems(role, categoryId) {
+  const guide = getRoleGuide(role);
+  const cats = categoryId ? guide.filter(c => c.id === categoryId) : guide;
+  return cats.flatMap(c => c.items);
+}
+
 /** Comptage de couverture (tests et diagnostic). */
 export function roleProfilesStats() {
   const perRole = {};

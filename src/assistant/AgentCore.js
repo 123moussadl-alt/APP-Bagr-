@@ -54,7 +54,7 @@ function hourGreeting() {
 }
 
 export function createAgentCore({ state, supabase, render }) {
-  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
+  const { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement } = createSchoolTools({ state, supabase, render });
   const baseToolMap = Object.fromEntries(tools.map(t => [t.name, t]));
   const __aliases = {
     scan_interface: 'scanner_interface', scan_ui: 'scanner_interface', inspecter_interface: 'scanner_interface', scanCurrentInterface: 'scanner_interface',
@@ -165,6 +165,8 @@ export function createAgentCore({ state, supabase, render }) {
   }
 
   function parseMultiNotes(clause) {
+    // Format multi-eleves ("KABORE : maths 8 ; OUEDRAOGO : maths 9") : laisser passer.
+    if ((String(clause).match(/:/g) || []).length > 1) return null;
     const termMatch = String(clause).match(/t\s?(\d)|trimestre\s?(\d)/i);
     const term = termMatch ? (termMatch[1] || termMatch[2]) : null;
     let student = '';
@@ -211,6 +213,12 @@ export function createAgentCore({ state, supabase, render }) {
     const __multi = singleNoteDirect ? null : parseMultiNotes(resolved);
     if (__multi && Array.isArray(__multi.items) && __multi.items.length >= 2) {
       return [{ tool:'saisir_notes_multiples', args:{ eleve: __multi.student, trimestre: __multi.term, notes: __multi.items } }];
+    }
+    // Commandes groupees (plusieurs absents / plusieurs eleves ou matieres) : detectees
+    // sur le texte complet AVANT le decoupage par virgules / "et" / points-virgules.
+    const wholeGrouped = detectIntent(resolved);
+    if (wholeGrouped && ['pointer_absences_groupees', 'saisir_notes_groupees', 'gerer_acces_compte'].includes(wholeGrouped.tool)) {
+      return [wholeGrouped];
     }
     const clauses = resolved.split(SPLIT_RE).map(s => s.trim()).filter(Boolean);
     const steps = [];
@@ -446,7 +454,7 @@ export function createAgentCore({ state, supabase, render }) {
     const cid = state && state.profile ? (state.profile.class_id || state.profile.classe_id || null) : null;
     if (cid) memory.lastClass = cid;
     // role/lock check for writes
-    const writeTools = new Set(['ajouter_eleve','modifier_eleve','saisir_note','saisir_notes_multiples','pointer_absence','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere','decision_fin_annee','ecrire_table','preparer_ecriture']);
+    const writeTools = new Set(['ajouter_eleve','modifier_eleve','saisir_note','saisir_notes_multiples','saisir_notes_groupees','pointer_absence','pointer_absences_groupees','supprimer_eleve','ajouter_matiere','modifier_matiere','renommer_matiere','supprimer_matiere','decision_fin_annee','ecrire_table','preparer_ecriture']);
     if (writeTools.has(step.tool)) {
       const __role = (state.profile || {}).role || '';
       if (!WRITE_ROLES.has(__role)) {
@@ -575,6 +583,13 @@ export function createAgentCore({ state, supabase, render }) {
           res = await confirmDecisionFinAnnee(pc);
         } else if (pc.type === 'assistant_access') {
           res = await confirmAssistantAccess(pc, ctx);
+        } else if (pc.type === 'account_access') {
+          res = await confirmAccountAccess(pc, ctx);
+        } else if (pc.type === 'pointer_absences_groupees') {
+          res = await confirmPointerAbsencesGroupees(pc, ctx);
+        } else if (pc.type === 'saisir_notes_groupees') {
+          res = await confirmSaisirNotesGroupees(pc, ctx);
+          if (res && res.ok) { memory.lastTerm = pc.term || memory.lastTerm; persistMemory(); }
         } else if (pc.type === 'generic_write') {
           res = await confirmGenericWrite(pc, ctx);
         } else if (pc.type === 'universal_write') {
@@ -662,7 +677,7 @@ export function createAgentCore({ state, supabase, render }) {
         } else {
           res = { ok:false, message:'Confirmation non geree.' };
         }
-        if (res && res.ok && ['mutuelle_cotisation','mutuelle_operation','mutuelle_annuler_cotisation','examen_blanc_note','assistant_access'].includes(pc.type)) memory.dataChanged = true;
+        if (res && res.ok && ['mutuelle_cotisation','mutuelle_operation','mutuelle_annuler_cotisation','examen_blanc_note','assistant_access','account_access','pointer_absences_groupees','saisir_notes_groupees'].includes(pc.type)) memory.dataChanged = true;
         if (res && res.requiresConfirmation && res.pending) pendingConfirmation = attachExpiry(res.pending);
         // task tracking
         if (currentTask && currentTask.status === 'waiting_confirmation') {

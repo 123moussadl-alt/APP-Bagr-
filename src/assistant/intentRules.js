@@ -16,6 +16,8 @@ export const INTENT_RULES = [
   { tool: 'naviguer', priority: 99.5, test: (c) => OPEN_VERB_RE.test(c) && (MODULE_SCREEN_RE.test(c) || hasScreenKeyword(c)) },
   // Activation / masquage de l'assistant par commande Admin (super_admin).
   { tool: 'gerer_acces_assistant', priority: 97.9, test: (c) => /assistant/.test(c) && /(active|activer|desactive|desactiver|masque|masquer|cache|cacher|affiche|afficher|bloque|bloquer|reactive|reactiver|autorise|autoriser|retire|retirer|enleve|enlever|rends visible|rendre visible)/.test(c) && !/permission|module|comment|est ce que|est il|est elle|statut|quel est/.test(c) },
+  // Verification / activation des comptes en attente (super_admin) : est_actif = false -> true.
+  { tool: 'gerer_acces_compte', priority: 97.8, test: (c) => ((/(compte|comptes|acces|permission)/.test(c) && /(en attente|pas encore|n a pas|n ont pas|sans acces|sans permission)/.test(c) && !/assistant|module|mon role|mon profil|mes permissions|mon acces/.test(c)) || (/(donne|donner|accorde|accorder|active|activer|valide|valider)/.test(c) && /(compte|comptes|acces|permission)/.test(c) && !/assistant/.test(c)) || (/(verifie|verifier)/.test(c) && /(compte|comptes)/.test(c) && !/assistant/.test(c))) },
   // Aide et exemples adaptes au profil connecte.
   { tool: 'aide_profil', priority: 97.6, test: (c) => /^(aide|aidez|aider|help)$/.test(c) || /(peux|puis|sais|pouvez|savez)\s*(tu|je|vous)\s*faire/.test(c) || /(montre|affiche|donne)[a-z ]*(ce que tu peux faire|tes actions|tes exemples|ton aide|tes fonctionnalites)/.test(c) || /^(comment ca marche|comment utiliser l assistant|mode d emploi|actions disponibles|besoin d aide|je ne sais pas quoi faire)$/.test(c) },
   // Decision de conseil de fin d annee (ecriture sensible, confirmation)
@@ -26,7 +28,7 @@ export const INTENT_RULES = [
   // Consultation PAI (lecture)
   { tool: 'consulter_pai', priority: 82, test: (c) => (/pai|parametres annuels individuels/.test(c)) && !/saisir|enregistr|creer/.test(c) },
   // Consultation des notes (lecture)
-  { tool: 'consulter_notes', priority: 81, test: (c) => /note/.test(c) && /affiche|montre|donne|liste|voir|consult/.test(c) && !/mets|mettre|saisir/.test(c) },
+  { tool: 'consulter_notes', priority: 81, test: (c) => /note/.test(c) && /affiche|montre|donne|liste|voir|consult/.test(c) && !/mets|mettre|saisir/.test(c) && !/(effectif|combien)/.test(c) },
   // Tableau synoptique -> navigation
   { tool: 'naviguer', priority: 76, test: (c) => /synoptique/.test(c) },
   { tool: 'decouvrir_schema', priority: 99, test: (c) => /schema|tables|colonnes|structure|decouvrir/.test(c) },
@@ -58,23 +60,29 @@ export const INTENT_RULES = [
   { tool: 'moyenne_classe', priority: 86, test: (c) => /moyenne/.test(c) },
   { tool: 'metriques_classe', priority: 85, test: (c) => /bilan|analyse|resultat|performance|difficulte|en echec|faible/i.test(c) },
   { tool: 'notes_manquantes', priority: 84, test: (c) => /pas de note|sans note|non note/i.test(c) },
+  // Repartition des utilisateurs par ecole : selection interactive (cartes cliquables).
+  { tool: 'utilisateurs_par_ecole', priority: 79.55, test: (c) => /(utilisateur|utilisateurs|compte|comptes|profil|profils|enseignant|enseignants|personnel|agents?)/.test(c) && /(ecole|ecoles)/.test(c) && /(par ecole|repartition|chaque ecole|toutes les ecoles|par etablissement)/.test(c) },
   // Questions de comptage / liste : chaque entite va vers sa vraie table.
   // Utilisateurs / enseignants d'une ecole nommee : filtrages par school_id.
   { tool: 'compter_donnees', priority: 79.46, test: (c) => /(utilisateur|utilisateurs|compte|comptes|enseignant|enseignants|profs?|professeurs?|personnel|agents?|titulaires?|directeurs?)/.test(c) && /(ecole|ecoles)/.test(c) && /(de l ecole|de l? ?ecole|dans l ecole|de cette ecole|liste|quels|quelles|qui sont|donne|affiche|montre|qui travaille)/.test(c) },
   // Presences enregistrees (stats globales).
   { tool: 'compter_donnees', priority: 79.45, test: (c) => /(presence|presences|appel|appels)/.test(c) && /(combien|nombre|total|effectif)/.test(c) && !/(eleve|eleves|garcon|fille|classe)/.test(c) },
   // Les eleves ne sont comptes que si la demande parle d eleves/garcons/filles/classe.
-  { tool: 'compter_donnees', priority: 79.5, test: (c) => /(ecole|ecoles)/.test(c) && /(combien|nombre|total|effectif|liste|quelles|quels|donne|affiche|montre)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) },
-  { tool: 'compter_donnees', priority: 79.4, test: (c) => /\bnotes?\b/.test(c) && /(combien|nombre|total|effectif)/.test(c) },
-  { tool: 'compter_donnees', priority: 79.3, test: (c) => /(classe|classes)/.test(c) && /(combien|nombre|total|effectif)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) && !/effectif de la classe/.test(c) },
-  { tool: 'compter_donnees', priority: 79.2, test: (c) => /(utilisateur|utilisateurs|compte|comptes|profil|profils|directeur|directeurs|titulaire|titulaires|agent|agents|personnel|enseignant|enseignants)/.test(c) && /(combien|nombre|total|effectif|liste|quels|quelles|qui sont|donne|affiche|montre|noms?)/.test(c) },
+  { tool: 'compter_donnees', priority: 79.5, test: (c) => /(ecole|ecoles)/.test(c) && /(combien|nombre|total|effectif|liste|quelles|quels|donne|affiche|montre|presente|peux tu me donner|peux me donner|est ce que tu peux)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) },
+  { tool: 'compter_donnees', priority: 79.4, test: (c) => /\bnotes?\b/.test(c) && /(combien|nombre|total|effectif|presente|peux tu me donner|peux me donner|est ce que tu peux)/.test(c) },
+  { tool: 'compter_donnees', priority: 79.3, test: (c) => /(classe|classes)/.test(c) && /(combien|nombre|total|effectif|presente|peux tu me donner|peux me donner|est ce que tu peux)/.test(c) && !/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) && !/effectif de la classe/.test(c) },
+  { tool: 'compter_donnees', priority: 79.2, test: (c) => /(utilisateur|utilisateurs|compte|comptes|profil|profils|directeur|directeurs|titulaire|titulaires|agent|agents|personnel|enseignant|enseignants)/.test(c) && /(combien|nombre|total|effectif|liste|quels|quelles|qui sont|donne|affiche|montre|noms?|presente|peux tu me donner|peux me donner|est ce que tu peux)/.test(c) },
   { tool: 'compter_eleves', priority: 79, test: (c) => /inscrit|inscription/i.test(c) && !/(ecole|ecoles|note|notes|utilisateur)/.test(c) },
   { tool: 'notes_manquantes', priority: 84, test: (c) => /manquante|manquant/.test(c) },
   { tool: 'partager_whatsapp', priority: 82, test: (c) => /whatsapp|wa\.me/.test(c) },
-  { tool: 'exporter_document', priority: 80.5, test: (c) => /(excel|xlsx|csv|word|docx)/.test(c) && /(export|telecharg|imprim|sortir|generer|enregistr|donne|veux|sous)/.test(c) },
+  { tool: 'exporter_document', priority: 80.5, test: (c) => /(excel|xlsx|csv|word|docx|whatsapp)/.test(c) && /(export|telecharg|imprim|sortir|generer|enregistr|donne|veux|sous|envoie|partage)/.test(c) },
   { tool: 'exporter_pdf', priority: 80, test: (c) => /export|pdf|imprim/.test(c) },
-  { tool: 'compter_eleves', priority: 78, test: (c) => /(combien|nombre|total|effectif)/.test(c) && (/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) || /effectif de la classe/.test(c)) },
+  { tool: 'compter_eleves', priority: 78, test: (c) => /(combien|nombre|total|effectif|presente|donne moi|peux tu me donner|peux me donner|est ce que tu peux)/.test(c) && (/(eleve|eleves|garcon|garcons|fille|filles)/.test(c) || /effectif de la classe/.test(c)) },
   { tool: 'compter_eleves', priority: 77, test: (c) => /^et les (fille|filles|garcon|garcons)$/.test(c) },
+  // Notes groupees (plusieurs eleves ou plusieurs matieres en une commande).
+  { tool: 'saisir_notes_groupees', priority: 84.7, test: (c) => !/examen blanc|pai|absence|absent|retard|supprim|modifi/.test(c) && (/\d/.test(c) && (((/(mets|mettre|saisir|saisis|enregistre|enregistrer|attribue|attribuer|donne|donner|note)\b/.test(c) && /(\ben\b|matiere|note)/.test(c) && /(,|\bet\b|;)/.test(c))) || (/[a-zà-ÿ]{2,}\s*:\s*[a-zà-ÿ][a-zà-ÿ\s-]*\d/.test(c) && /:/.test(c)))) },
+  // Pointage groupe de plusieurs absents (matin / soir / journee).
+  { tool: 'pointer_absences_groupees', priority: 84.6, test: (c) => /(absent|absente|absents|absentes|absence)/.test(c) && /(marque|marquer|mets|mettre|pointe|pointer|enregistre|enregistrer|declare|declarer)/.test(c) && !/signale|signaler/.test(c) && /(,|\bet\b|;|ainsi que)/.test(c) },
   { tool: 'pointer_absence', priority: 70, test: (c) => /absent|absence|retard|pointer/.test(c) },
   { tool: 'supprimer_eleve', priority: 68, test: (c) => /supprim|efface|delete/.test(c) && !/matiere/.test(c) },
   { tool: 'modifier_eleve', priority: 68, test: (c) => /modifi|change|corrig|mets a jour|renomm/.test(c) && /eleve/.test(c) && !/matiere|note/.test(c) },
@@ -142,14 +150,46 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     }
     case 'perimetre_donnees':
       return {};
+    case 'utilisateurs_par_ecole':
+      return { liste: /(noms?|liste|quels|quelles|qui sont|nom des)/.test(c) };
+    case 'gerer_acces_compte': {
+      const norm = normalizeText(clause);
+      const listIntent = /(en attente|pas encore|qui n a pas|n ont pas|sans acces|n a pas acces|pas d acces|liste.*compte)/.test(norm) && !/(donne|accorde|active|valide|verifie si|verifie que)/.test(norm);
+      let cible = '';
+      const patterns = [
+        /(?:donne|donner|accorde|accorder|active|activer|valide|valider)\s+(?:l\s+)?acces\s+(?:a|pour|de)\s+(.+)$/,
+        /(?:donne|donner|accorde|accorder|active|activer|valide|valider)\s+(?:le\s+|son\s+)?compte\s+(?:de|a|pour)\s+(.+)$/,
+        /verifie\s+(?:si|que|pour)\s+(.+?)(?:\s+(?:a|n a pas|possede|dispose)\b.*|\s+et\s+.*)$/,
+        /(?:est ce que|es ce que)\s+(.+?)\s+a acces.*$/,
+        /^(?:l\s+|la\s+|le\s+|les\s+)?(.+?)\s+(?:a|n a pas)\s+acces$/,
+        /(?:l\s+|la\s+|le\s+|les\s+)?(?:compte|utilisateur|utilisatrice)\s+(.+)$/
+      ];
+      for (const re of patterns) { const m = norm.match(re); if (m) { cible = m[1].trim(); break; } }
+      cible = cible.replace(/\b(s il te plait|stp|merci|lui|son compte|l acces)\b/g, '').replace(/^(?:l\s+|la\s+|le\s+|les\s+|utilisateur\s+|utilisatrice\s+|compte\s+|de\s+|du\s+|d\s+)/, '').trim();
+      return { cible: listIntent ? '' : cible, action: listIntent ? 'list' : 'activate' };
+    }
+    case 'pointer_absences_groupees': {
+      const norm = normalizeText(clause);
+      const demi = /journee/.test(norm) ? 'journee' : (/(soir|apres.midi|midi)/.test(norm) ? (/soir/.test(norm) && !/apres.midi|midi/.test(norm) ? 'soir' : 'apres-midi') : 'matin');
+      const txt = String(clause || '')
+        .replace(/^(?:marque|marquer|mets|mettre|pointe|pointer|enregistre|enregistrer|declare|declarer)\s+/i, '')
+        .replace(/\b(absent|absente|absents|absentes|absence|absences|ce matin|cet après-midi|cet apres-midi|ce soir|le soir|aujourd'hui|aujourd hui|du matin|matin|soir|toute la journée|toute la journee|la journée|la journee|les élèves|les eleves|élèves|eleves|élève|eleve|numéro|numero|numéros|numeros|les|le|la)\b/gi, ' ')
+        .replace(/^\s*pour\s+/i, '')
+        .replace(/\s+/g, ' ').trim();
+      const cibles = txt.split(/\s*(?:,|;|\bet\b|\bainsi que\b)\s*/i).map(s => s.replace(/^[-–\s]+|[-–\s]+$/g, '').trim()).filter(Boolean);
+      return { cibles, demi };
+    }
+    case 'saisir_notes_groupees':
+      return { items: parseGroupedNotesArgs(clause, c, term), trimestre: term };
     case 'mutuelle_cotisations':
     case 'mutuelle_operations':
     case 'examens_blancs':
     case 'notes_examens_blancs':
     case 'consulter_absences':
-    case 'consulter_pai':
     case 'consulter_notes':
       return {};
+    case 'consulter_pai':
+      return { trimestre: term };
     case 'mutuelle_ajouter_cotisation': {
       const m = c.match(/cotisation.*pour\s+(.+)/i);
       return { agent: m ? m[1].trim() : '', school: '', montant: 3000 };
@@ -234,7 +274,7 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
       return { eleve: q, decision };
     }
     case 'exporter_document': {
-      const format = /word|docx/.test(c) ? 'word' : (/csv/.test(c) ? 'excel' : (/excel|xlsx/.test(c) ? 'excel' : 'pdf'));
+      const format = /whatsapp|wa\.me/.test(c) ? 'whatsapp' : (/word|docx/.test(c) ? 'word' : (/csv|excel|xlsx/.test(c) ? 'excel' : 'pdf'));
       return { format };
     }
     case 'ajouter_matiere': {
@@ -315,6 +355,81 @@ export function buildIntentArgs(tool, clause, c, memory, helpers) {
     default:
       return {};
   }
+}
+
+/**
+ * Analyse une commande de notes groupees (plusieurs eleves ou plusieurs matieres).
+ * Retourne [{ eleve, matiere, note }].
+ */
+function parseGroupedNotesArgs(clause, c, term) {
+  const raw = String(clause || '').trim();
+  const items = [];
+  const pushItem = (eleve, matiere, note) => {
+    const e = String(eleve || '').replace(/\b(s il te plait|stp|merci)\b/gi, '').replace(/^(?:a|pour|l|le|la|les|eleve|élève)\s+/i, '').trim();
+    const m = String(matiere || '').replace(/^(?:en|de|d'|d’|matiere|matière)\s+/i, '').replace(/\s+(?:au|a|pour)\s+t\s?\d.*$/i, '').replace(/\s+(?:au|a)\s+trimestre.*$/i, '').trim();
+    const n = parseFloat(String(note).replace(',', '.'));
+    if (e && m && !isNaN(n)) items.push({ eleve: e, matiere: m, note: n });
+  };
+  // Forme 1 : note en tete + plusieurs eleves : "mets 8 en maths a KABORE, OUEDRAOGO et SAWADOGO"
+  const headNote = raw.match(/^(?:mets|mettre|saisis|saisir|enregistre|enregistrer|attribue|attribuer|donne|donner|note)\s+(\d+(?:[.,]\d+)?)\s+(?:en\s+|de\s+)?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s-]*?)\s+(?:a|à|pour|aux?)\s+(.+?)(?:\s+t\s?\d|\s+trimestre\s*\d)?\s*$/i);
+  if (headNote) {
+    const eleves = headNote[3].split(/\s*(?:,|;|\bet\b|\bainsi que\b)\s*/i).map(s => s.trim()).filter(Boolean);
+    eleves.forEach(e => pushItem(e, headNote[2], headNote[1]));
+    if (items.length) return items;
+  }
+  // Forme 2 : segments "eleve : matiere note, matiere note ; eleve2 : ..."
+  const segs = raw.split(/\s*;\s*/).filter(Boolean);
+  for (const seg of segs) {
+    const idx = seg.indexOf(':');
+    if (idx > 0) {
+      const studentRaw = seg.slice(0, idx).trim();
+      const rhs = seg.slice(idx + 1).trim();
+      if (studentRaw && /\d/.test(rhs) && !/^\d/.test(studentRaw)) {
+        const student = studentRaw.replace(/^(?:pour|a|à)\s+/i, '').replace(/\s+(?:au|a)\s+t\s?\d.*$/i, '').replace(/\s+trimestre\s*\d.*$/i, '').trim();
+        let matched = false;
+        const pairsRe = /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s-]*?)\s*(?:[:=]\s*|\s+)(\d+(?:[.,]\d+)?)(?=\s*(?:,|;|\bet\b|$))/gi;
+        let mm;
+        while ((mm = pairsRe.exec(rhs)) !== null) { pushItem(student, mm[1], mm[2]); matched = true; }
+        if (matched) continue;
+      }
+    }
+    // Forme 3 : "mets a KABORE 8 en maths et 9 en francais"
+    const eleveFirst = seg.match(/^(?:mets|mettre|saisis|saisir|enregistre|enregistrer|attribue|attribuer|donne|donner|note)\s+(?:a|à|pour)\s+(.+?)\s+(.+)$/i);
+    if (eleveFirst) {
+      const names = eleveFirst[1].split(/\s*(?:,|;|\bet\b)\s*/i).map(s => s.trim()).filter(Boolean);
+      const rest = eleveFirst[2];
+      const pairs = [];
+      const pairRe = /(\d+(?:[.,]\d+)?)\s*(?:en|de|:)?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s-]*?)(?=\s*(?:,|;|\bet\b|$))/gi;
+      let m2;
+      while ((m2 = pairRe.exec(rest)) !== null) pairs.push({ note: m2[1], matiere: m2[2].trim() });
+      if (pairs.length && names.length) {
+        names.forEach(n => pairs.forEach(p => pushItem(n, p.matiere, p.note)));
+        if (items.length) return items;
+      }
+    }
+  }
+  if (items.length) return items;
+  // Forme 4 : "mets 8 en maths, 9 en francais a KABORE" (plusieurs matieres pour un eleve)
+  const multiSubj = raw.match(/^(?:mets|mettre|saisis|saisir|enregistre|enregistrer|attribue|attribuer|donne|donner|note)\s+(.+?)\s+(?:a|à|pour)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'-]+?)(?:\s+t\s?\d|\s+trimestre\s*\d)?\s*$/i);
+  if (multiSubj) {
+    const student = multiSubj[2];
+    const rest = multiSubj[1];
+    const pairRe = /(\d+(?:[.,]\d+)?)\s*(?:en|de|:)?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s-]*?)(?=\s*(?:,|;|\bet\b|$))/gi;
+    let m3;
+    while ((m3 = pairRe.exec(rest)) !== null) pushItem(student, m3[2], m3[1]);
+    if (items.length) return items;
+  }
+  // Forme 5 : "KABORE maths 8, francais 7" (un eleve, plusieurs matieres)
+  const simple = raw.match(/^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'-]+?)\s+(.+)$/);
+  if (simple && /\d/.test(simple[2])) {
+    const student = simple[1].trim();
+    const rhs = simple[2];
+    const pairsRe = /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s-]*?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)(?=\s*(?:,|;|\bet\b|$))/gi;
+    let m4;
+    while ((m4 = pairsRe.exec(rhs)) !== null) pushItem(student, m4[1], m4[2]);
+    if (items.length) return items;
+  }
+  return [];
 }
 
 function expandSynonyms(c) {

@@ -452,6 +452,48 @@ async function countMax(ctx, table, variants) {
   return best == null ? 0 : best;
 }
 
+function isAccountPending(p) {
+  const v = p && p.est_actif;
+  return v === false || v === 'false' || v === 0 || v === '0';
+}
+function isAccountActive(p) {
+  const v = p && p.est_actif;
+  return v === true || v === 'true' || v === 1 || v === '1';
+}
+
+/** Lignes de note existantes pour un eleve, une matiere et un trimestre. */
+async function findExistingNoteRows(ctx, studentId, subjectId, term) {
+  const seen = new Set();
+  const rows = [];
+  for (const studentCol of ['eleve_id', 'student_id']) {
+    for (const subjectCol of ['matiere_id', 'subject_id']) {
+      for (const termCol of ['trimestre', 'trimester', 'term']) {
+        try {
+          const { data } = await ctx.supabase.from('notes').select('*').eq(studentCol, studentId).eq(subjectCol, subjectId).eq(termCol, term);
+          if (Array.isArray(data)) data.forEach(r => {
+            const k = r.id != null ? String(r.id) : JSON.stringify(r);
+            if (!seen.has(k)) { seen.add(k); rows.push(r); }
+          });
+        } catch (_) {}
+      }
+    }
+  }
+  return rows;
+}
+function existingNoteValue(rows) {
+  const row = (rows || []).find(r => {
+    const v = r.note ?? r.valeur ?? r.score;
+    return v !== null && v !== undefined && String(v).trim() !== '';
+  });
+  if (!row) return null;
+  return { row, value: row.note ?? row.valeur ?? row.score };
+}
+
+/** Libelle lisible d'un utilisateur (jamais de secret). */
+function profileDisplayName(r) {
+  return (r && (r.full_name || [r.nom, r.prenom].filter(Boolean).join(' ') || r.identifiant || r.matricule)) || 'Utilisateur';
+}
+
 const ROLE_LABELS_FR = {
   titulaire: 'Titulaire',
   directeur: 'Directeur',
@@ -940,6 +982,127 @@ export async function confirmAssistantAccess(pc, ctx) {
   return { ok:true, status:'verified', message:`Assistant IA ${enabled ? 'activé' : 'masqué'} pour ${pc.name}.` };
 }
 
+/**
+ * Validation de l'activation d'un compte en attente (est_actif = true, sans suspension).
+ * Relecture de verification obligatoire avant de declarer le succes.
+ */
+export async function confirmAccountAccess(pc, ctx) {
+  const currentRole = normalizeRole((ctx.state.profile || {}).role || '');
+  if (currentRole !== 'super_admin') {
+    return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : reserve au super administrateur.' };
+  }
+  if (pc.expiresAt && Date.now() > pc.expiresAt) {
+    return { ok:false, status:'failed', errorType:'validation', message:'Confirmation expiree. Nouvelle demande requise.', expired: true };
+  }
+  try {
+    const { error } = await ctx.supabase.from('profiles').update({ est_actif: true }).eq('id', pc.id);
+    if (error) {
+      await recordAudit(ctx, { table:'profiles', operation:'update', targetIds:[pc.id], before: pc.before || null, after: { est_actif: true }, status:'failed', errorType:'database' });
+      return { ok:false, status:'failed', errorType:'database', message:'Erreur activation du compte : ' + error.message };
+    }
+  } catch (e) {
+    await recordAudit(ctx, { table:'profiles', operation:'update', targetIds:[pc.id], before: pc.before || null, after: { est_actif: true }, status:'failed', errorType:'database' });
+    return { ok:false, status:'failed', errorType:'database', message:'Erreur activation du compte : ' + (e && e.message ? e.message : e) };
+  }
+  let row = null;
+  try {
+    const rows = await queryTable(ctx, 'profiles', { id: pc.id });
+    row = rows && rows[0];
+  } catch (_) {}
+  if (!row) {
+    try {
+      const { data } = await ctx.supabase.from('profiles').select('*').eq('id', pc.id);
+      row = Array.isArray(data) ? data[0] : (data || null);
+    } catch (_) {}
+  }
+  const verified = !!row && (row.est_actif === true || row.est_actif === 'true' || row.est_actif === 1 || row.est_actif === '1');
+  if (!verified) {
+    await recordAudit(ctx, { table:'profiles', operation:'update', targetIds:[pc.id], before: pc.before || null, after: { est_actif: true }, status:'uncertain', errorType:'verification' });
+    return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : compte de ${pc.name} non active (est_actif non verifie).` };
+  }
+  await recordAudit(ctx, { table:'profiles', operation:'update', targetIds:[pc.id], before: pc.before || null, after: { est_actif: true }, status:'verified', metadata: { est_actif: true } });
+  try { if (ctx.render) ctx.render(); } catch (_) {}
+  return { ok:true, status:'verified', message:`Compte de ${pc.name} activé : accès accordé (est_actif = true).` };
+}
+
+/** Pointage groupe de plusieurs absences (carte unique, ecriture conforme dans presences). */
+export async function confirmPointerAbsencesGroupees(pc, ctx) {
+  if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  if (pc.expiresAt && Date.now() > pc.expiresAt) {
+    return { ok:false, status:'failed', errorType:'validation', message:'Confirmation expiree. Nouvelle demande requise.', expired: true };
+  }
+  const cid = classId(ctx);
+  const sid = schoolId(ctx);
+  const today = new Date().toISOString().slice(0, 10);
+  const demi = pc.demi || 'matin';
+  const done = [];
+  const uncertain = [];
+  for (const el of (pc.eleves || [])) {
+    const payload = {
+      classe_id: cid, class_id: cid, ecole_id: sid, school_id: sid,
+      eleve_id: el.id, student_id: el.id, date_jour: today, demi_journee: demi,
+      statut: 'absent', mois: new Date().toLocaleString('fr-FR', { month:'long' })
+    };
+    try {
+      const { data, error } = await ctx.supabase.from('presences').insert(payload).select().single();
+      if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur pointage : ' + error.message };
+      const verified = data && data.id ? await verifyExists(ctx, 'presences', { id: data.id }) : await verifyExists(ctx, 'presences', { eleve_id: el.id, date_jour: today });
+      if (verified) done.push(el.name); else uncertain.push(el.name);
+    } catch (e) {
+      return { ok:false, status:'failed', errorType:'database', message:'Erreur pointage : ' + (e && e.message ? e.message : e) };
+    }
+  }
+  if (uncertain.length) {
+    await recordAudit(ctx, { table:'presences', operation:'insert', targetIds:(pc.eleves || []).map(e => e.id), status:'uncertain', errorType:'verification', metadata: { demi } });
+    try { if (ctx.render) ctx.render(); } catch (_) {}
+    return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${uncertain.join(', ')} non verifie(s).` };
+  }
+  await recordAudit(ctx, { table:'presences', operation:'insert', targetIds:(pc.eleves || []).map(e => e.id), after: { eleves: done, demi }, status:'verified', metadata: { demi, count: done.length } });
+  try { if (ctx.render) ctx.render(); } catch (_) {}
+  return { ok:true, status:'verified', message:`${done.join(', ')} pointés absents (${demi}).` };
+}
+
+/** Validation des notes groupees : apercu deja valide, ecriture + verification. */
+export async function confirmSaisirNotesGroupees(pc, ctx) {
+  if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+  if (pc.expiresAt && Date.now() > pc.expiresAt) {
+    return { ok:false, status:'failed', errorType:'validation', message:'Confirmation expiree. Nouvelle demande requise.', expired: true };
+  }
+  const term = Number(pc.term) || 1;
+  const cid = classId(ctx);
+  const written = [];
+  const failed = [];
+  for (const it of (pc.items || [])) {
+    const payload = {
+      eleve_id: it.studentId, student_id: it.studentId,
+      matiere_id: it.subjectId, subject_id: it.subjectId,
+      trimestre: term, term, note: Number(it.note), valeur: Number(it.note),
+      classe_id: cid, class_id: cid
+    };
+    try {
+      try { await ctx.supabase.from('notes').delete().eq('eleve_id', it.studentId).eq('matiere_id', it.subjectId).eq('trimestre', term); } catch (_) {}
+      const { data, error } = await ctx.supabase.from('notes').insert(payload).select().single();
+      if (error) { failed.push(`${it.subjectName}: ${error.message}`); continue; }
+      const verified = data && data.id ? await verifyExists(ctx, 'notes', { id: data.id }) : await verifyExists(ctx, 'notes', { eleve_id: it.studentId, matiere_id: it.subjectId, trimestre: term });
+      if (!verified) failed.push(`${it.studentName} ${it.subjectName}: non verifie`);
+      else written.push(`${it.studentName} ${it.subjectName} ${it.note}`);
+    } catch (e) {
+      failed.push(`${it.studentName} ${it.subjectName}: ${e && e.message ? e.message : e}`);
+    }
+  }
+  const auditAfter = { notes: (pc.items || []).map(it => ({ eleve: it.studentName, matiere: it.subjectName, note: it.note })), term };
+  if (failed.length) {
+    await recordAudit(ctx, { table:'notes', operation:'insert', targetIds:(pc.items || []).map(it => it.studentId), after: auditAfter, status:'uncertain', errorType:'verification', metadata: { term, count: written.length } });
+    try { if (ctx.render) ctx.render(); } catch (_) {}
+    return { ok:false, status:'uncertain', errorType:'verification', message:`Ecriture incertaine : ${failed.join('; ')}.` };
+  }
+  await recordAudit(ctx, { table:'notes', operation:'insert', targetIds:(pc.items || []).map(it => it.studentId), after: auditAfter, status:'verified', metadata: { term, count: written.length } });
+  ctx.state.assistantMemory = ctx.state.assistantMemory || {};
+  ctx.state.assistantMemory.lastTerm = term;
+  try { if (ctx.render) ctx.render(); } catch (_) {}
+  return { ok:true, status:'verified', message:`Notes enregistrées (T${term}) : ${written.join(' ; ')}.` };
+}
+
 export function createSchoolTools({ state, supabase, render }) {
   const ctx = { state, supabase, render };
 
@@ -1066,7 +1229,20 @@ export function createSchoolTools({ state, supabase, render }) {
         if (target === 'schools') {
           filterVariants = globalScope ? [{}] : (sid ? [{ id: sid }] : null);
         } else if (target === 'classes') {
-          filterVariants = globalScope ? [{}] : (sid ? [{ school_id: sid }, { ecole_id: sid }] : null);
+          // Classes actives : is_active si la colonne existe, sinon annee scolaire active.
+          const sample = await queryTable(ctx, 'classes', {}, { columns: 'id,is_active,school_year,annee_scolaire,school_id,ecole_id' });
+          const hasIsActive = sample.some(r => r.is_active === true || r.is_active === false || typeof r.is_active === 'string' || typeof r.is_active === 'number');
+          const hasSchoolYear = sample.some(r => typeof r.school_year === 'string' && r.school_year);
+          const hasAnnee = sample.some(r => typeof r.annee_scolaire === 'string' && r.annee_scolaire);
+          const activeYear = ctx.state.activeSchoolYear || '2026-2027';
+          const activeFilter = hasIsActive ? { is_active: true } : (hasSchoolYear ? { school_year: activeYear } : (hasAnnee ? { annee_scolaire: activeYear } : null));
+          if (globalScope) {
+            filterVariants = activeFilter ? [activeFilter] : [{}];
+          } else if (sid) {
+            filterVariants = [{ school_id: sid }, { ecole_id: sid }].map(b => activeFilter ? { ...b, ...activeFilter } : b);
+          } else {
+            filterVariants = null;
+          }
         } else if (normRole === 'titulaire' && cid) {
           filterVariants = [{ class_id: cid }, { classe_id: cid }];
         } else if (globalScope) {
@@ -1471,7 +1647,7 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'consulter_pai',
-      description: 'Consulter les effectifs PAI d une classe (lecture seule).',
+      description: 'Consulter et resumer le PAI par trimestre (lecture seule).',
       params: { classe: 'string?', trimestre: 'number?' },
       run: async ({ classe, trimestre }) => {
         const cid = classe ? classe : classId(ctx);
@@ -1481,7 +1657,40 @@ export function createSchoolTools({ state, supabase, render }) {
         const { data, error } = await q;
         if (error) return { ok:false, status:'failed', errorType:'database', message:'Erreur lecture PAI : ' + error.message };
         const rows = Array.isArray(data) ? data : [];
-        return { ok:true, message:`${rows.length} enregistrement(s) PAI.`, data: rows };
+        const t = trimestre ? Number(trimestre) : (ctx.state.assistantMemory?.lastTerm || null);
+        if (!rows.length) {
+          return { ok:true, message: `Aucun enregistrement PAI pour le trimestre ${t ? 'T' + t : 'demande'}.` };
+        }
+        const byTerm = {};
+        rows.forEach(r => { const k = String(r.trimestre || t || '-'); if (!byTerm[k]) byTerm[k] = 0; byTerm[k] += 1; });
+        const details = [];
+        const cards = [];
+        rows.slice(0, 20).forEach(r => {
+          const eleve = r.eleve_nom || r.eleve || r.nom || r.full_name || r.eleve_id || 'Élève';
+          const raw = r.disciplines ?? r.donnees ?? r.data ?? r.modules ?? r.pai ?? r.contenu ?? '';
+          let summary = '';
+          if (raw && typeof raw === 'object') {
+            try {
+              summary = Object.entries(raw).map(([k, v]) => `${k}: ${v && typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ');
+            } catch (_) { summary = ''; }
+          } else if (raw) summary = String(raw);
+          const cls = r.classe_nom || r.classe || (r.classe_id ? 'Classe' : '');
+          const tr = r.trimestre || t || '';
+          details.push(`${eleve}${summary ? ' : ' + summary : ''}`);
+          cards.push({
+            type: 'pai',
+            title: String(eleve),
+            subtitle: [cls, tr ? `T${tr}` : ''].filter(Boolean).join(' — ') || 'PAI',
+            badge: tr ? `T${tr}` : 'PAI',
+            tone: 'teal'
+          });
+        });
+        const terms = Object.keys(byTerm).sort().join(', ');
+        let msg = `Synthèse PAI${t ? ' T' + t : ''} : ${rows.length} enregistrement(s)`;
+        if (terms) msg += ` (trimestre(s) ${terms})`;
+        msg += '.';
+        if (details.length) msg += ' ' + details.slice(0, 8).join(' ; ') + (details.length > 8 ? ' ...' : '') + '.';
+        return { ok:true, message: msg, cards: cards.length ? cards : undefined };
       }
     },
     {
@@ -1600,19 +1809,31 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'exporter_pdf',
-      description: 'Exporter la vue courante en PDF.',
+      description: 'Exporter la vue courante en PDF (clic reel sur le bouton PDF, sinon impression).',
       params: { filename: 'string?' },
       run: async ({ filename }) => {
+        const items = scanCurrentInterface();
+        const found = (Array.isArray(items) ? items : []).find(i => /\bpdf\b/i.test(i.text || ''));
+        if (found && found.element && typeof found.element.click === 'function') {
+          try { found.element.click(); } catch (_) {}
+          return { ok:true, message:'Export PDF lance.' };
+        }
         if (typeof window !== 'undefined') { try { window.print(); } catch (_) {} }
         return { ok:true, message:'Export PDF lance.' };
       }
     },
     {
       name: 'partager_whatsapp',
-      description: 'Partager via WhatsApp.',
+      description: 'Partager via WhatsApp (bouton Partager/WhatsApp de l interface, sinon wa.me).',
       params: { text: 'string?' },
       run: async ({ text }) => {
         const msg = text || 'Document CEB Bagre';
+        const items = scanCurrentInterface();
+        const found = (Array.isArray(items) ? items : []).find(i => /whatsapp/i.test(i.text || ''));
+        if (found && found.element && typeof found.element.click === 'function') {
+          try { found.element.click(); } catch (_) {}
+          return { ok:true, message:'Partage WhatsApp lance.' };
+        }
         if (typeof window !== 'undefined') {
           try {
             const url = 'https://wa.me/?text=' + encodeURIComponent(msg);
@@ -1691,22 +1912,33 @@ export function createSchoolTools({ state, supabase, render }) {
     },
     {
       name: 'exporter_document',
-      description: 'Exporter l ecran courant en PDF, Excel/CSV ou Word (clic reel sur le bouton d export).',
+      description: 'Exporter l ecran courant en PDF, Excel/CSV, Word ou WhatsApp (clic reel sur le bouton d export).',
       params: { format: 'string?' },
       run: async ({ format }) => {
         const f = normalizeText(format || 'pdf');
-        if (f === 'whatsapp') {
+        const items = scanCurrentInterface();
+        const list = Array.isArray(items) ? items : [];
+        if (f === 'whatsapp' || f === 'wa' || f === 'partage') {
+          const found = list.find(i => /whatsapp/i.test(i.text || ''));
+          if (found && found.element && typeof found.element.click === 'function') {
+            try { found.element.click(); } catch (_) {}
+            return { ok:true, message:'Partage WhatsApp lance.' };
+          }
           if (typeof window !== 'undefined') {
             try { window.open('https://wa.me/?text=' + encodeURIComponent('Document CEB Bagre'), '_blank'); } catch (_) {}
           }
           return { ok:true, message:'Partage WhatsApp pret.' };
         }
         if (f === 'pdf' || f === 'imprimer' || f === 'print') {
+          const found = list.find(i => /\bpdf\b/i.test(i.text || ''));
+          if (found && found.element && typeof found.element.click === 'function') {
+            try { found.element.click(); } catch (_) {}
+            return { ok:true, message:'Export PDF lance.' };
+          }
           if (typeof window !== 'undefined') { try { window.print(); } catch (_) {} }
           return { ok:true, message:'Export PDF lance.' };
         }
         const wanted = f === 'word' || f === 'doc' || f === 'docx' ? 'word' : 'excel';
-        const items = scanCurrentInterface();
         const { best } = bestPhoneticMatch(wanted === 'word' ? 'Word' : 'Excel', items, { getText: (i) => i.text || '', threshold: 35 });
         if (best && best.element && typeof best.element.click === 'function') {
           try { best.element.click(); } catch (_) {}
@@ -2599,6 +2831,24 @@ export function createSchoolTools({ state, supabase, render }) {
           ? (schoolName(r) || '')
           : (r.full_name || [r.nom, r.prenom].filter(Boolean).join(' ') || r.identifiant || r.matricule || '');
         const q = normalizeText(cible);
+        // Aucun nom fourni : selection interactive cliquable (cartes).
+        const generique = !q || /^(un|une|des|l|le|la|les)\s*(utilisateur|utilisateurs|compte|comptes|profil|profils|agent|agents|enseignant|enseignants|ecole|ecoles)\b/.test(q) || /^(utilisateur|utilisateurs|compte|comptes|profil|profils|agent|agents|enseignant|enseignants|ecole|ecoles)$/.test(q) || /quelqu un|n importe/.test(q);
+        if (generique) {
+          const want = enabled === undefined ? true : !!enabled;
+          const verb = want ? 'active' : 'desactive';
+          const cards = rows.slice(0, 40).map(r => {
+            const name = type === 'school' ? (schoolName(r) || 'École') : profileDisplayName(r);
+            const rl = type === 'school' ? 'École' : roleLabelFr(r.role);
+            const on = r.assistant_enabled === true || r.assistant_enabled === 'true';
+            const sub = type === 'school'
+              ? ((r.directeur_nom || r.director_name) ? `Directeur : ${r.directeur_nom || r.director_name}` : 'École de la CEB')
+              : [rl, r.ecole_nom || ''].filter(Boolean).join(' — ');
+            const prompt = type === 'school' ? `${verb} l'assistant pour l'école ${name}` : `${verb} l'assistant pour ${name}`;
+            return { type: type === 'school' ? 'school' : 'profile', title: name, subtitle: sub, badge: on ? 'Assistant activé' : 'Assistant masqué', tone: on ? 'green' : 'gray', prompt };
+          });
+          const label = type === 'school' ? 'une école' : 'un utilisateur';
+          return { ok:true, message: `Choisissez ${label} pour ${want ? 'activer' : 'masquer'} l'Assistant IA :`, cards: cards.length ? cards : undefined };
+        }
         const scored = rows.map(r => {
           const lab = labelOf(r);
           let score = q ? matchScore(q, lab) : 0;
@@ -2689,6 +2939,218 @@ export function createSchoolTools({ state, supabase, render }) {
           tone: s.status === 'aucune' ? 'red' : (s.status === 'en_cours' ? 'amber' : 'green')
         }));
         return { ok:true, message: msg, cards, data: { trimestre: t, ecoles: sorted, sansNotes: sans, enCours: encours, actives } };
+      }
+    },
+    {
+      name: 'utilisateurs_par_ecole',
+      description: 'Repartition du nombre ou des noms des utilisateurs par ecole (selection interactive par cartes cliquables).',
+      params: { liste: 'boolean?' },
+      run: async ({ liste }) => {
+        if (normalizeRole(role(ctx)) !== 'super_admin') {
+          return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : seul le super administrateur peut consulter les comptes.' };
+        }
+        const schools = await queryTable(ctx, 'schools', {});
+        const profiles = await queryTable(ctx, 'profiles', {});
+        if (!schools.length) return { ok:true, message:'Aucune ecole enregistree.' };
+        const totalExact = await countTable(ctx, 'profiles', {});
+        const rows = [];
+        for (const sch of schools) {
+          const name = schoolName(sch) || 'École';
+          const normName = normalizeText(name);
+          const local = profiles.filter(p => {
+            const ps = p.school_id != null ? p.school_id : p.ecole_id;
+            if (ps != null && String(ps) === String(sch.id)) return true;
+            if (ps == null && p.ecole_nom && normName && normalizeText(p.ecole_nom).includes(normName)) return true;
+            return false;
+          });
+          const exact = await countMax(ctx, 'profiles', [{ school_id: sch.id }, { ecole_id: sch.id }]);
+          rows.push({ id: sch.id, name, count: Math.max(local.length, exact) });
+        }
+        rows.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        const totalUsers = totalExact != null ? totalExact : profiles.length;
+        let msg = `Utilisateurs par école : ${rows.length} école(s), ${totalUsers} utilisateur(s).`;
+        msg += liste ? ' Choisissez une école pour afficher les noms :' : ' Choisissez une école pour afficher ses utilisateurs :';
+        const cards = rows.map(r => ({
+          type: 'school-users',
+          title: r.name,
+          subtitle: `${r.count} utilisateur(s)`,
+          badge: 'Voir',
+          tone: r.count > 0 ? 'blue' : 'gray',
+          prompt: `donne les utilisateurs de l'école ${r.name}`
+        }));
+        return { ok:true, message: msg, cards };
+      }
+    },
+    {
+      name: 'gerer_acces_compte',
+      description: 'Lister les comptes en attente (est_actif = false) ou verifier et activer l acces d un utilisateur (super_admin uniquement).',
+      params: { cible: 'string?', action: 'string?' },
+      run: async ({ cible, action }) => {
+        if (normalizeRole(role(ctx)) !== 'super_admin') {
+          return { ok:false, status:'failed', errorType:'permission', message:'Acces refuse : reserve au super administrateur.' };
+        }
+        const profiles = await queryTable(ctx, 'profiles', {});
+        const normCible = normalizeText(cible);
+        const act = (action === 'list' || action === 'list_pending') ? 'list' : 'activate';
+        const generiqueCible = !normCible || /^(un|une|les|le|la)\s*(compte|comptes|utilisateur|utilisateurs|profil|profils)$/.test(normCible) || /^(compte|comptes|utilisateur|utilisateurs|profil|profils)$/.test(normCible);
+        if (act === 'list' || generiqueCible) {
+          const pending = profiles.filter(isAccountPending);
+          if (!pending.length) return { ok:true, message:'Aucun compte en attente : tous les utilisateurs ont acces.' };
+          const cards = pending.slice(0, 40).map(r => {
+            const name = profileDisplayName(r);
+            return {
+              type: 'profile',
+              title: name,
+              subtitle: [roleLabelFr(r.role), r.ecole_nom || ''].filter(Boolean).join(' — '),
+              badge: 'En attente',
+              tone: 'amber',
+              prompt: `donne l'accès à ${name}`
+            };
+          });
+          return { ok:true, message: `Comptes en attente d'accès (est_actif = false) : ${pending.length}. Cliquez sur un compte pour accorder l'accès : ${pending.slice(0, 10).map(profileDisplayName).join(', ')}.`, cards };
+        }
+        const scored = profiles.map(r => {
+          const lab = profileDisplayName(r);
+          const ln = normalizeText(lab);
+          let score = matchScore(normCible, lab);
+          if (ln === normCible) score = 100;
+          else if (ln.includes(normCible)) score = Math.max(score, 85);
+          else if (normCible.includes(ln) && ln.length >= 3) score = Math.max(score, 80);
+          if (r.identifiant && normalizeText(r.identifiant) === normCible) score = Math.max(score, 95);
+          if (r.matricule && normalizeText(r.matricule) === normCible) score = Math.max(score, 95);
+          return { r, score, lab };
+        }).filter(x => x.score >= 30).sort((a, b) => b.score - a.score);
+        if (!scored.length) return { ok:false, status:'failed', errorType:'validation', message:`Utilisateur introuvable : ${cible || '?'}.` };
+        const top = scored.filter(x => x.score === scored[0].score);
+        if (top.length > 1) {
+          return { ok:false, requiresClarification:true, candidates: top.map(x => x.r), field:'cible', message:`Plusieurs utilisateurs correspondent : ${top.map(x => x.lab).join(', ')}. Precise lequel.` };
+        }
+        const target = scored[0].r;
+        const name = scored[0].lab;
+        if (isAccountActive(target)) {
+          return { ok:true, message: `${name} a déjà accès (compte actif : est_actif = true).` };
+        }
+        const pending = {
+          type: 'account_access',
+          table: 'profiles',
+          id: target.id,
+          name,
+          before: { est_actif: target.est_actif },
+          preparedRole: role(ctx),
+          preparedYear: schoolYear(ctx),
+          expiresAt: Date.now() + 5*60*1000
+        };
+        return { ok:false, requiresConfirmation:true, pending, message: `Activer le compte de ${name} → [ Valider ] | [ Annuler ]` };
+      }
+    },
+    {
+      name: 'pointer_absences_groupees',
+      description: 'Pointer plusieurs eleves absents en une seule validation (matin/soir/journee).',
+      params: { cibles: 'array?', eleves: 'array?', demi: 'string?' },
+      run: async ({ cibles, eleves, demi }) => {
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const list = (Array.isArray(cibles) ? cibles : (Array.isArray(eleves) ? eleves : [])).map(v => String(v || '').trim()).filter(Boolean);
+        if (!list.length) return { ok:false, status:'failed', errorType:'validation', message:'Aucun eleve precise pour le pointage groupe.' };
+        const students = await fetchStudents(ctx);
+        const resolved = [];
+        const missing = [];
+        for (const raw of list) {
+          const res = findStudentResolution(students, raw);
+          if (res.ambiguous) { missing.push(`${raw} (plusieurs eleves)`); continue; }
+          if (!res.student) { missing.push(raw); continue; }
+          if (!resolved.some(s => String(s.id) === String(res.student.id))) resolved.push(res.student);
+        }
+        if (missing.length) return { ok:false, status:'failed', errorType:'validation', message:`Eleves introuvables ou ambigus : ${missing.join(', ')}.` };
+        const names = resolved.map(s => s.full_name || ((s.nom || '') + ' ' + (s.prenom || '')).trim());
+        const d = demi || 'matin';
+        const pending = {
+          type: 'pointer_absences_groupees',
+          demi: d,
+          eleves: resolved.map((s, i) => ({ id: s.id, name: names[i] })),
+          preparedRole: role(ctx),
+          preparedClassId: classId(ctx),
+          preparedYear: schoolYear(ctx),
+          expiresAt: Date.now() + 5*60*1000
+        };
+        return { ok:false, requiresConfirmation:true, pending, message: `Confirmer le pointage de ${resolved.length} élève(s) absent(s) (${d}) : ${names.join(', ')} → [ Valider ] | [ Annuler ]` };
+      }
+    },
+    {
+      name: 'saisir_notes_groupees',
+      description: 'Saisir plusieurs notes groupees (plusieurs eleves ou plusieurs matieres) avec apercu avant/apres et validation.',
+      params: { eleve: 'string?', eleves: 'array?', matiere: 'string?', note: 'number?', notes: 'array?', items: 'array?', trimestre: 'number?' },
+      run: async (args) => {
+        if (!canWrite(ctx)) return { ok:false, status:'failed', errorType:'permission', message:'Ecriture impossible (annee verrouillee ou droits insuffisants).' };
+        const students = await fetchStudents(ctx);
+        if (!students.length) return { ok:false, status:'failed', errorType:'validation', message:'Aucun eleve dans la classe.' };
+        const subjects = await fetchSubjects(ctx);
+        const term = args.trimestre ? Number(args.trimestre) : (ctx.state.assistantMemory?.lastTerm || 1);
+        const tasks = [];
+        if (Array.isArray(args.items) && args.items.length) {
+          args.items.forEach(it => tasks.push({ eleve: it.eleve || it.student || args.eleve, matiere: it.matiere || it.subject, note: Number(it.note ?? it.valeur ?? it.score) }));
+        } else if (Array.isArray(args.eleves) && args.eleves.length) {
+          args.eleves.forEach(el => tasks.push({ eleve: el, matiere: args.matiere, note: Number(args.note) }));
+        } else if (args.eleve && Array.isArray(args.notes) && args.notes.length) {
+          normalizeNoteItems(args).forEach(it => tasks.push({ eleve: args.eleve, matiere: it.matiere || it.subject, note: Number(it.note ?? it.valeur ?? it.score) }));
+        } else if (args.eleve && args.matiere && args.note != null) {
+          tasks.push({ eleve: args.eleve, matiere: args.matiere, note: Number(args.note) });
+        }
+        if (!tasks.length) return { ok:false, status:'failed', errorType:'validation', message:'Aucune note a enregistrer.' };
+        const resolvedItems = [];
+        for (const tk of tasks) {
+          if (!tk.matiere) return { ok:false, status:'failed', errorType:'validation', message:'Matiere manquante dans la saisie groupee.' };
+          if (isNaN(tk.note)) return { ok:false, status:'failed', errorType:'validation', message:'Note invalide dans la saisie groupee.' };
+          const sres = findStudentResolution(students, tk.eleve || '');
+          if (sres.ambiguous) {
+            return { ok:false, requiresClarification:true, candidates: sres.candidates, field:'eleve', message:`Plusieurs eleves correspondent a ${tk.eleve} : ${sres.candidates.map(s=>s.full_name||(s.nom+' '+s.prenom)).join(', ')}. Precise.` };
+          }
+          if (!sres.student) return { ok:false, status:'failed', errorType:'validation', message:`Eleve introuvable : ${tk.eleve}.` };
+          const subres = subjectResolution(subjects, tk.matiere);
+          if (subres.ambiguous) {
+            return { ok:false, requiresClarification:true, candidates: subres.candidates, field:'matiere', message:`Plusieurs matieres correspondent a ${tk.matiere} : ${subres.candidates.map(s=>s.nom||s.name).join(', ')}. Precise.` };
+          }
+          if (!subres.subject) return { ok:false, status:'failed', errorType:'validation', message:`Matiere introuvable : ${tk.matiere}.` };
+          const s = sres.student;
+          const sub = subres.subject;
+          const existingRows = await findExistingNoteRows(ctx, s.id, sub.id, term);
+          const existing = existingNoteValue(existingRows);
+          resolvedItems.push({
+            studentId: s.id,
+            studentName: s.full_name || ((s.nom || '') + ' ' + (s.prenom || '')).trim(),
+            subjectId: sub.id,
+            subjectName: sub.nom || sub.name,
+            note: tk.note,
+            currentNote: existing ? existing.value : null,
+            isOverwrite: !!existing,
+            bareme: sub.bareme || 10
+          });
+        }
+        const seen = new Set();
+        const finalItems = [];
+        resolvedItems.forEach(it => {
+          const k = String(it.studentId) + '|' + String(it.subjectId);
+          if (seen.has(k)) {
+            const idx = finalItems.findIndex(x => String(x.studentId) === String(it.studentId) && String(x.subjectId) === String(it.subjectId));
+            if (idx >= 0) finalItems[idx] = it;
+          } else { seen.add(k); finalItems.push(it); }
+        });
+        const previewLines = finalItems.map(it => `${it.studentName} — ${it.subjectName} : ${it.isOverwrite ? `${it.currentNote} → ${it.note}` : it.note + '/' + it.bareme}`);
+        const overwrites = finalItems.filter(it => it.isOverwrite);
+        let msg = `Aperçu des notes groupées (T${term}) : ${previewLines.join(' ; ')}.`;
+        msg += overwrites.length
+          ? ` Attention : ${overwrites.length} note(s) existante(s) seront remplacées après validation.`
+          : ' Aucune note existante ne sera écrasée.';
+        msg += ' → [ Valider ] | [ Annuler ]';
+        const pending = {
+          type: 'saisir_notes_groupees',
+          term,
+          items: finalItems,
+          preparedRole: role(ctx),
+          preparedClassId: classId(ctx),
+          preparedYear: schoolYear(ctx),
+          expiresAt: Date.now() + 5*60*1000
+        };
+        return { ok:false, requiresConfirmation:true, pending, message: msg };
       }
     },
     {
@@ -2792,5 +3254,5 @@ export function createSchoolTools({ state, supabase, render }) {
     return { ok:true, status:'verified', message:`Decision ${pc.decision} enregistree pour ${pc.studentName}.` };
   }
 
-  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, scanCurrentInterface, openOrClickUiElement };
+  return { tools, ctx, confirmDeleteStudent, confirmDeleteSubject, confirmOverwriteNote, confirmOverwriteNotes, confirmClickElement, confirmDecisionFinAnnee, confirmGenericWrite, confirmUniversalWrite, confirmAssistantAccess, confirmAccountAccess, confirmPointerAbsencesGroupees, confirmSaisirNotesGroupees, scanCurrentInterface, openOrClickUiElement };
 }

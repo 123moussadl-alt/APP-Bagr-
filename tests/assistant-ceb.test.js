@@ -16,8 +16,8 @@ import { vocabularyStats, INTERFACES, SCREENS, CONCEPTS, ACTION_VERBS, findScree
 import { frenchPhonetic, phoneticKey, matchScore, phoneticSimilarity, bestPhoneticMatch } from '../src/assistant/phonetic.js';
 import { resolveSafeView } from '../src/utils/viewGuard.js';
 import { isAssistantEnabled } from '../src/assistant/assistantAccess.js';
-import { ROLE_PROFILE_KEYS, ROLE_PROFILES, getRoleProfile, getRoleSuggestions, getRoleFeatures, getRoleHelp, roleProfilesStats } from '../src/assistant/roleProfiles.js';
-import { renderCardsHtml, parseAssistantMessage, initialsFor } from '../src/assistant/AssistantCebBagre.js';
+import { ROLE_PROFILE_KEYS, ROLE_PROFILES, getRoleProfile, getRoleSuggestions, getRoleFeatures, getRoleHelp, roleProfilesStats, getRoleGuide, getRoleGuideItems, GUIDE_CATEGORY_LABELS } from '../src/assistant/roleProfiles.js';
+import { renderCardsHtml, parseAssistantMessage, initialsFor, renderHelpGuideHtml, guidePromptHasVariable, resolveGuidePromptAction } from '../src/assistant/AssistantCebBagre.js';
 
 function makeState(profile = {}) {
   return {
@@ -2204,4 +2204,441 @@ test('utilisateurs filtres par ecole, avancement des ecoles et cartes UI moderne
   assert.match(bagre, /@@CARDS@@/);
   assert.match(bagre, /\.ceb-card-avatar/);
   assert.match(bagre, /\.ceb-card-badge/);
+});
+
+// ---------------------------------------------------------------------------
+// Mission finale : scenarios Admin complets, operations groupees, guide interactif
+// ---------------------------------------------------------------------------
+test('scenarios Admin : comptages exacts (eleves, classes actives, utilisateurs, ecoles, notes)', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.countOverrides = { students: 5000, schools: 12, profiles: 130, notes: 8018, classes: 45, presences: 6789 };
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  // Tournures multiples -> meme outil de comptage
+  for (const phrase of ['total des élèves', 'combien d élèves', 'présente-moi le total des élèves', 'est-ce que tu peux me donner le nombre total d élèves']) {
+    const intent = agent.detectIntent(phrase);
+    assert.ok(intent, `intention pour ${phrase}`);
+    assert.ok(['compter_donnees', 'compter_eleves'].includes(intent.tool), `${phrase} -> ${intent.tool}`);
+  }
+  for (const phrase of ['nombre de classes actives', 'combien de classes actives', 'présente-moi le nombre de classes']) {
+    const intent = agent.detectIntent(phrase);
+    assert.equal(intent.tool, 'compter_donnees', phrase);
+    assert.equal(intent.args.entity, 'classes', phrase);
+  }
+  for (const phrase of ['nombre d utilisateurs', 'donne-moi le nombre d utilisateurs', 'est-ce que tu peux me donner le total des utilisateurs']) {
+    const intent = agent.detectIntent(phrase);
+    assert.equal(intent.tool, 'compter_donnees', phrase);
+    assert.equal(intent.args.entity, 'profiles', phrase);
+  }
+  for (const phrase of ['nombre d écoles', 'présente-moi le total des écoles']) {
+    const intent = agent.detectIntent(phrase);
+    assert.equal(intent.tool, 'compter_donnees', phrase);
+    assert.equal(intent.args.entity, 'schools', phrase);
+  }
+  for (const phrase of ['combien de notes enregistrées', 'donne-moi le nombre de notes', 'présente-moi le total des notes']) {
+    const intent = agent.detectIntent(phrase);
+    assert.equal(intent.tool, 'compter_donnees', phrase);
+    assert.equal(intent.args.entity, 'notes', phrase);
+  }
+  const step = (tool, args) => agent.executeStep({ tool, args });
+  assert.match((await step('compter_donnees', { entity: 'students' })).message, /Élèves\s*:\s*5000/);
+  assert.match((await step('compter_donnees', { entity: 'classes' })).message, /Classes\s*:\s*45/);
+  assert.match((await step('compter_donnees', { entity: 'profiles' })).message, /Utilisateurs\s*:\s*130/);
+  assert.match((await step('compter_donnees', { entity: 'schools' })).message, /Écoles\s*:\s*12/);
+  assert.match((await step('compter_donnees', { entity: 'notes' })).message, /Notes enregistrées\s*:\s*8018/);
+  // Classes actives : filtrage sur is_active quand la colonne existe
+  const supabase2 = new MockSupabase({ students, subjects });
+  supabase2.data.classes = [
+    { id: 'c1', name: 'CM1', school_id: 's1', is_active: true },
+    { id: 'c2', name: 'CM2', school_id: 's1', is_active: true },
+    { id: 'c3', name: 'CE1', school_id: 's2', is_active: false },
+    { id: 'c4', name: 'CE2', school_id: 's2', is_active: true }
+  ];
+  const agent2 = createAgentCore({ state: makeState({ role: 'super_admin', class_id: null, school_id: null }), supabase: supabase2, render: () => {} });
+  const resClasses = await agent2.processMessage('combien de classes actives');
+  const parsedClasses = parseAssistantMessage(resClasses.join(' '));
+  assert.match(parsedClasses.text, /Classes\s*:\s*3/);
+  // Classes filtrees par annee scolaire active si pas de colonne is_active
+  const supabase3 = new MockSupabase({ students, subjects });
+  supabase3.data.classes = [
+    { id: 'c1', school_year: '2026-2027', school_id: 's1' },
+    { id: 'c2', school_year: '2025-2026', school_id: 's1' }
+  ];
+  const agent3 = createAgentCore({ state: makeState({ role: 'super_admin', class_id: null, school_id: null }), supabase: supabase3, render: () => {} });
+  const resClasses2 = await agent3.processMessage('nombre de classes actives');
+  assert.match(parseAssistantMessage(resClasses2.join(' ')).text, /Classes\s*:\s*1\b/);
+});
+
+test('selection interactive par ecole : cartes cliquables vers les utilisateurs de l ecole', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [
+    { id: 's1', name: 'Ecole Zongo' },
+    { id: 's2', name: 'Ecole Alpha' }
+  ];
+  supabase.data.profiles = [
+    { id: 'u1', full_name: 'KABORE Aminata', role: 'titulaire', school_id: 's1', ecole_nom: 'Ecole Zongo', password: 'secret' },
+    { id: 'u2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', school_id: 's1', ecole_nom: 'Ecole Zongo' },
+    { id: 'u3', full_name: 'SAWADOGO Fatou', role: 'titulaire', school_id: 's2', ecole_nom: 'Ecole Alpha' }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const intent = agent.detectIntent("le nombre d'utilisateurs par école");
+  assert.equal(intent.tool, 'utilisateurs_par_ecole');
+  assert.equal(intent.args.liste, false);
+  const res1 = await agent.processMessage("le nombre d'utilisateurs par école");
+  assert.equal(res1.length, 1);
+  const parsed1 = parseAssistantMessage(res1[0]);
+  assert.match(parsed1.text, /Utilisateurs par école\s*:\s*2 école\(s\), 3 utilisateur\(s\)/);
+  assert.equal(parsed1.cards.length, 2);
+  const zongo = parsed1.cards.find(c => c.title === 'Ecole Zongo');
+  assert.ok(zongo, 'carte Ecole Zongo');
+  assert.equal(zongo.subtitle, '2 utilisateur(s)');
+  assert.match(zongo.prompt, /utilisateurs de l'école Ecole Zongo/i);
+  const html = renderCardsHtml(parsed1.cards);
+  assert.match(html, /<button type="button" class="ceb-card [^"]*ceb-card-clickable" data-prompt="[^"]*Ecole Zongo/);
+  assert.equal(renders, 0, 'question : aucun rendu destructeur');
+  // Clic sur la carte : affiche aussitot les utilisateurs de cette ecole
+  const res2 = await agent.processMessage(zongo.prompt);
+  const parsed2 = parseAssistantMessage(res2.join(' '));
+  assert.match(parsed2.text, /Utilisateurs de .*Zongo\s*:\s*2/);
+  assert.match(parsed2.text, /KABORE Aminata/);
+  assert.match(parsed2.text, /OUEDRAOGO Moussa/);
+  assert.doesNotMatch(parsed2.text, /SAWADOGO Fatou/);
+  assert.doesNotMatch(parsed2.text, /secret/);
+  assert.equal(parsed2.cards.length, 2);
+  // Variante noms
+  const intentNoms = agent.detectIntent("les noms des utilisateurs par école");
+  assert.equal(intentNoms.tool, 'utilisateurs_par_ecole');
+  assert.equal(intentNoms.args.liste, true);
+  // Le panneau branche le clic sur les cartes cliquables
+  const bagre = readFileSync(new URL('../src/assistant/AssistantCebBagre.js', import.meta.url), 'utf8');
+  assert.match(bagre, /ceb-card-clickable/);
+  assert.match(bagre, /data-prompt/);
+  assert.match(bagre, /\.ceb-card\[data-prompt\]/);
+});
+
+test('selection interactive d un utilisateur pour activer l assistant puis validation', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null, id: 'admin1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.schools = [{ id: 's1', name: 'Ecole Zongo', assistant_enabled: true }];
+  supabase.data.profiles = [
+    { id: 'u1', full_name: 'KABORE Aminata', role: 'titulaire', assistant_enabled: false, school_id: 's1', ecole_nom: 'Ecole Zongo' },
+    { id: 'u2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', assistant_enabled: false, school_id: 's1', ecole_nom: 'Ecole Zongo' }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const res1 = await agent.processMessage("active l'assistant pour un utilisateur");
+  const parsed1 = parseAssistantMessage(res1.join(' '));
+  assert.match(parsed1.text, /Choisissez un utilisateur/i);
+  assert.equal(parsed1.cards.length, 2);
+  const kabore = parsed1.cards.find(c => c.title === 'KABORE Aminata');
+  assert.ok(kabore);
+  assert.match(kabore.prompt, /^active l'assistant pour KABORE Aminata$/i);
+  assert.equal(agent.pendingConfirmation, null, 'aucune confirmation avant le choix du nom');
+  assert.equal(supabase.data.profiles[0].assistant_enabled, false);
+  const html = renderCardsHtml(parsed1.cards);
+  assert.match(html, /ceb-card-clickable/);
+  // Clic sur la carte utilisateur -> carte de validation
+  const res2 = await agent.processMessage(kabore.prompt);
+  assert.match(res2.join(' '), /Cible : KABORE Aminata — Action : Activer l'Assistant IA/);
+  assert.match(res2.join(' '), /\[ Valider \] \| \[ Annuler \]/);
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'assistant_access');
+  assert.equal(supabase.data.profiles[0].assistant_enabled, false, 'aucune modification avant validation');
+  const res3 = await agent.processMessage('oui');
+  assert.match(res3.join(' '), /activé/i);
+  assert.equal(supabase.data.profiles[0].assistant_enabled, true);
+  assert.equal(supabase.data.profiles[1].assistant_enabled, false);
+  assert.ok(renders >= 1);
+  // Ecole sans nom : liste cliquable des ecoles
+  const res4 = await agent.processMessage("désactive l'assistant pour une école");
+  const parsed4 = parseAssistantMessage(res4.join(' '));
+  assert.match(parsed4.text, /Choisissez une école/i);
+  assert.equal(parsed4.cards.length, 1);
+  assert.equal(parsed4.cards[0].title, 'Ecole Zongo');
+  assert.match(parsed4.cards[0].prompt, /d[ée]sactive l'assistant pour l'école Ecole Zongo/i);
+});
+
+test('validation des comptes en attente : est_actif false -> true, deja actif, refus hors super_admin', async () => {
+  const state = makeState({ role: 'super_admin', class_id: null, school_id: null, id: 'admin1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.profiles = [
+    { id: 'p1', full_name: 'KABORE Aminata', role: 'titulaire', est_actif: false, ecole_nom: 'Ecole Zongo' },
+    { id: 'p2', full_name: 'OUEDRAOGO Moussa', role: 'directeur', est_actif: true, ecole_nom: 'Ecole Alpha' },
+    { id: 'p3', full_name: 'SAWADOGO Fatou', role: 'titulaire', est_actif: 'false', ecole_nom: 'Ecole Alpha' }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  // 1. Verification : qui n'a pas encore acces ?
+  for (const phrase of ["vérifie qui n'a pas encore accès", 'liste les comptes en attente']) {
+    const intent = agent.detectIntent(phrase);
+    assert.equal(intent.tool, 'gerer_acces_compte', phrase);
+    assert.equal(intent.args.action, 'list', phrase);
+  }
+  const res1 = await agent.processMessage("vérifie qui n'a pas encore accès");
+  const parsed1 = parseAssistantMessage(res1.join(' '));
+  assert.match(parsed1.text, /Comptes en attente[^:]*:\s*2/);
+  assert.equal(parsed1.cards.length, 2);
+  assert.ok(parsed1.cards.every(c => c.badge === 'En attente'));
+  assert.ok(parsed1.cards.some(c => c.title === 'KABORE Aminata' && /donne l'accès à KABORE Aminata/i.test(c.prompt)));
+  assert.ok(!parsed1.cards.some(c => c.title === 'OUEDRAOGO Moussa'), 'compte actif non liste');
+  assert.equal(supabase.data.profiles[0].est_actif, false, 'aucune ecriture avant validation');
+  assert.equal(renders, 0);
+  // 2. Verification d'un utilisateur deja actif
+  const deja = (await agent.processMessage("vérifie si OUEDRAOGO Moussa a accès et donne-lui l'accès")).join(' ');
+  assert.match(deja, /OUEDRAOGO Moussa a déjà accès/i);
+  assert.equal(agent.pendingConfirmation, null);
+  // 3. Compte en attente : carte de validation puis est_actif = true + relecture
+  const res3 = (await agent.processMessage("vérifie si KABORE Aminata a accès et donne-lui l'accès")).join(' ');
+  assert.match(res3, /Activer le compte de KABORE Aminata → \[ Valider \] \| \[ Annuler \]/);
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'account_access');
+  assert.equal(supabase.data.profiles[0].est_actif, false, 'pas de changement avant Valider');
+  const res4 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res4, /Compte de KABORE Aminata activé : accès accordé \(est_actif = true\)/);
+  assert.equal(supabase.data.profiles[0].est_actif, true);
+  assert.equal(supabase.data.profiles[2].est_actif, 'false', 'les autres comptes ne changent pas');
+  assert.ok(renders >= 1, 'affichage Admin rafraichi apres ecriture');
+  assert.ok((supabase.data.assistant_audit_log || []).some(e => e.status === 'verified' && e.table_name === 'profiles' && e.after_summary && e.after_summary.est_actif === true));
+  // 4. Annulation : aucune ecriture
+  await agent.processMessage("donne l'accès à SAWADOGO Fatou");
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'account_access');
+  const resNon = (await agent.processMessage('non')).join(' ');
+  assert.match(resNon, /annul/i);
+  assert.equal(supabase.data.profiles[2].est_actif, 'false', 'annulation sans ecriture');
+  // 5. Hors super_admin : refus
+  const dirAgent = createAgentCore({ state: makeState({ role: 'directeur' }), supabase: new MockSupabase({ students, subjects }), render: () => {} });
+  const rDir = (await dirAgent.executeStep({ tool: 'gerer_acces_compte', args: { action: 'list' } })).message;
+  assert.match(rDir, /reserve au super administrateur|Accès refusé/i);
+});
+
+test('pointage groupe de trois absents le matin avec carte unique et presences conformes', async () => {
+  const state = makeState({ role: 'titulaire', class_id: 'c1', school_id: 's1' });
+  const supabase = new MockSupabase({ students: students.map(s => ({ ...s })), subjects });
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const intent = agent.detectIntent('marque KABORE, OUEDRAOGO et SAWADOGO absents ce matin');
+  assert.equal(intent.tool, 'pointer_absences_groupees');
+  assert.equal(intent.args.demi, 'matin');
+  assert.equal(intent.args.cibles.length, 3);
+  const res1 = (await agent.processMessage('marque KABORE, OUEDRAOGO et SAWADOGO absents ce matin')).join(' ');
+  assert.match(res1, /Confirmer le pointage de 3 élève\(s\) absent\(s\) \(matin\)/);
+  assert.match(res1, /KABORE Aminata, OUEDRAOGO Moussa, SAWADOGO Fatou/);
+  assert.match(res1, /\[ Valider \] \| \[ Annuler \]/);
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'pointer_absences_groupees');
+  assert.equal(supabase.data.presences.length, 0, 'aucune ecriture avant validation');
+  assert.equal(renders, 0);
+  const res2 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res2, /KABORE Aminata, OUEDRAOGO Moussa, SAWADOGO Fatou pointés absents \(matin\)/);
+  assert.equal(supabase.data.presences.length, 3);
+  for (const p of supabase.data.presences) {
+    assert.equal(p.statut, 'absent');
+    assert.equal(p.demi_journee, 'matin');
+    assert.equal(p.classe_id, 'c1');
+    assert.equal(p.ecole_id, 's1');
+    assert.match(String(p.date_jour), /^\d{4}-\d{2}-\d{2}$/);
+  }
+  assert.deepEqual(supabase.data.presences.map(p => p.eleve_id).sort(), ['e1', 'e2', 'e3']);
+  assert.ok(renders >= 1, 'registre rafraichi apres pointage');
+  assert.ok((supabase.data.assistant_audit_log || []).some(e => e.table_name === 'presences' && e.status === 'verified'));
+  assert.equal(agent.memory.dataChanged, true);
+  // Annulation : aucune ecriture
+  await agent.processMessage('marque KABORE et OUEDRAOGO absents ce soir');
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'pointer_absences_groupees');
+  await agent.processMessage('non');
+  assert.equal(supabase.data.presences.length, 3, 'annulation sans nouvelle ecriture');
+  // Absents par numeros d ordre (une classe de 15 eleves)
+  const big = [];
+  for (let i = 1; i <= 15; i++) big.push({ id: 'b' + i, full_name: 'ELEVE' + i + ' Nom' + i, nom: 'ELEVE' + i, prenom: 'Nom' + i, gender: i % 2 ? 'M' : 'F', status: 'A', class_id: 'c1', school_id: 's1' });
+  const sup2 = new MockSupabase({ students: big, subjects });
+  const agent2 = createAgentCore({ state: makeState({ role: 'titulaire', class_id: 'c1', school_id: 's1' }), supabase: sup2, render: () => {} });
+  const res3 = (await agent2.processMessage('marque les élèves 2, 7 et 15 absents')).join(' ');
+  assert.match(res3, /Confirmer le pointage de 3 élève\(s\) absent\(s\) \(matin\)/);
+  assert.equal(agent2.pendingConfirmation.eleves.length, 3);
+  const res4 = (await agent2.processMessage('oui')).join(' ');
+  assert.match(res4, /pointés absents/);
+  assert.equal(sup2.data.presences.length, 3);
+});
+
+test('notes groupees : plusieurs eleves, apercu avant/apres, anti-ecrasement et validation', async () => {
+  const state = makeState({ role: 'titulaire', class_id: 'c1', school_id: 's1' });
+  const supabase = new MockSupabase({ students: students.map(s => ({ ...s })), subjects });
+  supabase.data.notes = [
+    { id: 'n1', eleve_id: 'e1', matiere_id: 'fr', trimestre: 1, note: 5 }
+  ];
+  let renders = 0;
+  const agent = createAgentCore({ state, supabase, render: () => { renders += 1; } });
+  const intent = agent.detectIntent('mets 8 en maths à KABORE, OUEDRAOGO et SAWADOGO');
+  assert.equal(intent.tool, 'saisir_notes_groupees');
+  assert.equal(intent.args.items.length, 3);
+  assert.deepEqual(intent.args.items.map(i => i.eleve), ['KABORE', 'OUEDRAOGO', 'SAWADOGO']);
+  const res1 = (await agent.processMessage('mets 8 en maths à KABORE, OUEDRAOGO et SAWADOGO')).join(' ');
+  assert.match(res1, /Aperçu des notes groupées \(T1\)/);
+  assert.match(res1, /KABORE Aminata — Mathematiques : 8\/10/);
+  assert.match(res1, /OUEDRAOGO Moussa — Mathematiques : 8\/10/);
+  assert.match(res1, /SAWADOGO Fatou — Mathematiques : 8\/10/);
+  assert.match(res1, /Aucune note existante ne sera écrasée/);
+  assert.match(res1, /\[ Valider \] \| \[ Annuler \]/);
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'saisir_notes_groupees');
+  assert.equal(supabase.data.notes.length, 1, 'aucune ecriture avant validation');
+  assert.equal(renders, 0);
+  // Annulation
+  await agent.processMessage('non');
+  assert.equal(supabase.data.notes.length, 1);
+  // Validation
+  await agent.processMessage('mets 8 en maths à KABORE, OUEDRAOGO et SAWADOGO');
+  const res2 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res2, /Notes enregistrées \(T1\)/);
+  const inserted = supabase.data.notes.filter(n => n.matiere_id === 'ma' && Number(n.note) === 8);
+  assert.equal(inserted.length, 3);
+  assert.ok(renders >= 1);
+  assert.equal(agent.memory.lastTerm, 1);
+  // Anti-ecrasement : note existante 5 -> apercu 5 -> 8, mention explicite, remplacement apres oui
+  const res3 = (await agent.processMessage('KABORE : francais 8 ; OUEDRAOGO : maths 9')).join(' ');
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'saisir_notes_groupees', 'note existante : confirmation requise');
+  assert.match(res3, /KABORE Aminata — Francais : 5 → 8/);
+  assert.match(res3, /2 note\(s\) existante\(s\) seront remplacées/);
+  assert.equal(supabase.data.notes.find(n => n.id === 'n1').note, 5, 'note existante intacte avant validation');
+  const res4 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res4, /Notes enregistrées \(T1\)/);
+  const frRows = supabase.data.notes.filter(n => n.eleve_id === 'e1' && n.matiere_id === 'fr' && Number(n.trimestre) === 1);
+  assert.equal(frRows.length, 1, 'ancienne note remplacee, pas dupliquee');
+  assert.equal(Number(frRows[0].note), 8);
+  const maRows = supabase.data.notes.filter(n => n.eleve_id === 'e2' && n.matiere_id === 'ma' && Number(n.trimestre) === 1);
+  assert.equal(maRows.length, 1);
+  assert.equal(Number(maRows[0].note), 9);
+  // Retour au T1 : les appels suivants restent sur le trimestre 1
+  agent.memory.lastTerm = 1;
+  // Format multi-eleves "KABORE : maths 8, francais 7 ; OUEDRAOGO : maths 9"
+  const intentMulti = agent.detectIntent('KABORE : maths 8, francais 7 ; OUEDRAOGO : maths 9');
+  assert.equal(intentMulti.tool, 'saisir_notes_groupees');
+  assert.equal(intentMulti.args.items.length, 3);
+  assert.deepEqual(intentMulti.args.items.map(i => i.note), [8, 7, 9]);
+  const res5 = (await agent.processMessage('KABORE : maths 8, francais 7 ; OUEDRAOGO : maths 9')).join(' ');
+  assert.match(res5, /Aperçu des notes groupées/);
+  assert.ok(agent.pendingConfirmation && agent.pendingConfirmation.type === 'saisir_notes_groupees');
+  const res6 = (await agent.processMessage('oui')).join(' ');
+  assert.match(res6, /Notes enregistrées/);
+});
+
+test('bilan PAI par trimestre et exports directs PDF / Excel / WhatsApp', async () => {
+  const state = makeState({ role: 'titulaire', class_id: 'c1', school_id: 's1' });
+  const supabase = new MockSupabase({ students, subjects });
+  supabase.data.pai = [
+    { id: 'pai1', classe_id: 'c1', trimestre: 1, eleve_nom: 'KABORE Aminata', disciplines: { maths: 'difficultes', lecture: 'a renforcer' } },
+    { id: 'pai2', classe_id: 'c1', trimestre: 1, eleve_nom: 'OUEDRAOGO Moussa', disciplines: { calcul: 'lent' } },
+    { id: 'pai3', classe_id: 'c1', trimestre: 2, eleve_nom: 'SAWADOGO Fatou', disciplines: { ecriture: 'bon niveau' } }
+  ];
+  const agent = createAgentCore({ state, supabase, render: () => {} });
+  const intent = agent.detectIntent('consulte le PAI du T2');
+  assert.equal(intent.tool, 'consulter_pai');
+  assert.equal(intent.args.trimestre, 2);
+  const res = await agent.processMessage('consulte le PAI du T2');
+  const parsed = parseAssistantMessage(res.join(' '));
+  assert.match(parsed.text, /Synthèse PAI T2\s*:\s*1 enregistrement\(s\)/);
+  assert.match(parsed.text, /SAWADOGO Fatou/);
+  assert.doesNotMatch(parsed.text, /KABORE Aminata/);
+  assert.equal(parsed.cards.length, 1);
+  assert.equal(parsed.cards[0].title, 'SAWADOGO Fatou');
+  assert.match(parsed.cards[0].subtitle, /T2/);
+  const t1 = parseAssistantMessage((await agent.processMessage('consulte le PAI du T1')).join(' '));
+  assert.match(t1.text, /Synthèse PAI T1\s*:\s*2 enregistrement\(s\)/);
+  assert.equal(t1.cards.length, 2);
+  // Formats d export detectes
+  assert.equal(agent.detectIntent('exporte en PDF').tool, 'exporter_pdf');
+  assert.equal(agent.detectIntent('télécharge en Excel').tool, 'exporter_document');
+  assert.equal(agent.detectIntent('télécharge en Excel').args.format, 'excel');
+  assert.equal(agent.detectIntent('exporte en Word').args.format, 'word');
+  assert.equal(agent.detectIntent('envoie sur WhatsApp').tool, 'partager_whatsapp');
+  // Clic reel sur les boutons de l interface (PDF, WhatsApp) et ouverture wa.me sinon
+  const els = [
+    { textContent: '📄 Exporter en PDF', dataset: {}, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: 'Partager sur WhatsApp', dataset: {}, tagName: 'BUTTON', click() { this.clicked = true; } },
+    { textContent: '📥 Exporter en Excel', dataset: {}, tagName: 'BUTTON', click() { this.clicked = true; } }
+  ];
+  let opened = null;
+  global.document = { getElementById: () => null, querySelectorAll: () => els };
+  global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), print() {}, open(url) { opened = url; } };
+  try {
+    const rPdf = (await agent.executeStep({ tool: 'exporter_pdf', args: {} })).message;
+    assert.match(rPdf, /Export PDF lance/i);
+    assert.ok(els[0].clicked, 'bouton PDF clique');
+    const rWa = (await agent.executeStep({ tool: 'partager_whatsapp', args: {} })).message;
+    assert.match(rWa, /WhatsApp/);
+    assert.ok(els[1].clicked, 'bouton WhatsApp clique');
+    const rdoc = (await agent.executeStep({ tool: 'exporter_document', args: { format: 'whatsapp' } })).message;
+    assert.match(rdoc, /WhatsApp/);
+    assert.ok(els[1].clicked);
+    assert.equal(opened, null, 'le bouton visible est utilise avant wa.me');
+    // Sans bouton WhatsApp : repli wa.me
+    global.document = { getElementById: () => null, querySelectorAll: () => [] };
+    await agent.executeStep({ tool: 'partager_whatsapp', args: { text: 'Bilan CEB' } });
+    assert.match(String(opened), /^https:\/\/wa\.me\/\?text=/);
+    // Sans bouton PDF : repli impression
+    let printed = false;
+    global.window = { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), print() { printed = true; }, open() {} };
+    await agent.executeStep({ tool: 'exporter_pdf', args: {} });
+    assert.equal(printed, true);
+  } finally {
+    delete global.document;
+    delete global.window;
+  }
+});
+
+test('guide interactif 💡 Exemples adapte a chaque role et questions cliquables', () => {
+  assert.deepEqual(GUIDE_CATEGORY_LABELS, ['Consultation', 'Saisie / Action', 'Exports', 'Administration']);
+  const roles = ['titulaire','directeur','encadreur','chef_ceb','chef_personnel','statisticien','responsable_examens','super_admin','agent_bureau_ceb','mutuelle'];
+  for (const role of roles) {
+    const guide = getRoleGuide(role);
+    assert.equal(guide.length, 4, `${role} : 4 categories`);
+    assert.deepEqual(guide.map(g => g.label), ['Consultation', 'Saisie / Action', 'Exports', 'Administration']);
+    assert.ok(guide[0].items.length > 0, `${role} : consultation non vide`);
+    assert.ok(guide[1].items.length > 0, `${role} : actions non vides`);
+    assert.ok(guide[2].items.length > 0, `${role} : exports non vides`);
+    assert.ok(getRoleGuideItems(role, 'consultation').length >= 2);
+    const html = renderHelpGuideHtml(guide, role);
+    assert.match(html, /ceb-help-guide/);
+    for (const label of ['Consultation', 'Saisie / Action', 'Exports', 'Administration']) assert.match(html, new RegExp(label.replace('/', '\\/')));
+    assert.match(html, /class="ceb-help-item" data-prompt=/);
+    assert.doesNotMatch(html, /\[object Object\]|undefined|null/);
+  }
+  // Guide super_admin : scenarios demandes presents
+  const adminItems = getRoleGuideItems('super_admin').join(' | ').toLowerCase();
+  assert.match(adminItems, /total des élèves/);
+  assert.match(adminItems, /classes actives/);
+  assert.match(adminItems, /utilisateurs par école/);
+  assert.match(adminItems, /active l'assistant pour un utilisateur/);
+  assert.match(adminItems, /donne l'accès à \[nom\]/);
+  assert.match(adminItems, /comptes en attente/);
+  assert.match(adminItems, /exporte le suivi des notes en pdf/);
+  assert.match(adminItems, /télécharge le suivi des notes en excel/);
+  assert.match(adminItems, /whatsapp/);
+  // Aucune saisie de note / pointage pour les roles qui n y ont pas droit
+  for (const role of ['super_admin', 'statisticien', 'chef_personnel', 'agent_bureau_ceb', 'chef_ceb']) {
+    const items = getRoleGuideItems(role).join(' | ').toLowerCase();
+    assert.doesNotMatch(items, /mets\s+\d|saisir une note|pointer une absence|mets le premier élève/, `${role} ne doit pas proposer de saisie de note`);
+  }
+  // Le titulaire a bien ses commandes groupees dans le guide
+  const titItems = getRoleGuideItems('titulaire').join(' | ').toLowerCase();
+  assert.match(titItems, /marque \[nom\], \[nom 2\] et \[nom 3\] absents ce matin/);
+  assert.match(titItems, /mets 8 en maths à \[nom\], \[nom 2\] et \[nom 3\]/);
+  assert.match(titItems, /exporte en pdf/);
+  // Variables : insertion si [Nom], execution directe sinon
+  assert.equal(guidePromptHasVariable("donne l'accès à [Nom]"), true);
+  assert.equal(guidePromptHasVariable("active l'assistant pour un utilisateur"), false);
+  assert.equal(resolveGuidePromptAction("donne l'accès à [Nom]"), 'insert');
+  assert.equal(resolveGuidePromptAction("active l'assistant pour un utilisateur"), 'execute');
+  // Rendu HTML du guide dans le panneau : bouton d aide, tiroir et styles
+  const bagre = readFileSync(new URL('../src/assistant/AssistantCebBagre.js', import.meta.url), 'utf8');
+  assert.match(bagre, /id="cebHelpBtn"/);
+  assert.match(bagre, /💡 Exemples/);
+  assert.match(bagre, /id="cebHelpDrawer"/);
+  assert.match(bagre, /Que puis-je demander \?/);
+  assert.match(bagre, /getRoleGuide/);
+  assert.match(bagre, /renderHelpGuideHtml/);
+  assert.match(bagre, /resolveGuidePromptAction/);
+  assert.match(bagre, /selectHelpPrompt/);
+  assert.match(bagre, /\.ceb-help-drawer/);
+  const profiles = readFileSync(new URL('../src/assistant/roleProfiles.js', import.meta.url), 'utf8');
+  assert.match(profiles, /export function getRoleGuide/);
+  assert.match(profiles, /ROLE_GUIDES/);
 });
