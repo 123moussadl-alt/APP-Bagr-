@@ -2255,6 +2255,12 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   let cleanSchoolName = needsSchool
     ? (resolveOfficialSchoolName((newSchoolName || schoolName || '').trim()) || null)
     : null;
+  if (role === 'titulaire' && !cleanSchoolName) {
+    showToast(schoolCode
+      ? 'Code École introuvable : ' + String(schoolCode).trim() + '. Vérifiez le code donné par votre directeur.'
+      : 'Saisissez le Code École fourni par votre directeur, ou choisissez votre école dans la liste.');
+    throw new Error('school_required');
+  }
   if (isDemoMode && role === 'chef_ceb' && cleanCebName && cleanCebName !== 'CEB de Bagré') {
     structure = cleanCebName;
   }

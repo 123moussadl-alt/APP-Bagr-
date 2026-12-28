@@ -86,17 +86,21 @@ export function renderRegister({ onLogin, onRegister }) {
               <small>Choisissez votre CEB ou « + Autre CEB » pour une nouvelle circonscription.</small>
             </div>
             <div id="schoolClassFields">
-            <div class="form-group">
-              <label>École</label>
+            <div class="form-group" id="schoolCodeGroup" style="display:none">
+              <label for="schoolCodeInput" style="font-weight:700">🔑 Code École (fourni par votre directeur)</label>
+              <input type="text" id="schoolCodeInput" name="school_code" placeholder="Ex: BAG-01" autocomplete="off" style="text-transform:uppercase;font-weight:700;font-size:1.05rem;letter-spacing:1px">
+              <small id="schoolCodeHint">Saisissez le Code École pour rejoindre directement votre école.</small>
+              <div id="schoolCodeBox" style="display:none;margin-top:8px;padding:10px 12px;background:#ecfdf5;border:1px solid #86efac;border-radius:8px;color:#166534;font-weight:600;font-size:0.9rem"></div>
+            </div>
+            <div class="form-group" id="schoolListToggleGroup" style="display:none;margin-top:-4px">
+              <button type="button" id="toggleSchoolListBtn" class="auth-link" style="font-size:0.85rem;text-decoration:underline">Ou choisir dans la liste des écoles existantes :</button>
+            </div>
+            <div class="form-group" id="schoolSelectGroup">
+              <label id="schoolLabel">École</label>
               <select name="schoolName" id="schoolSelect">
                 <option value="">-- Choisir une école --</option>
                 ${DEFAULT_SCHOOL_NAMES.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('')}
               </select>
-            </div>
-            <div class="form-group" id="schoolCodeGroup" style="display:none">
-              <label for="schoolCodeInput">Code École (fourni par votre directeur)</label>
-              <input type="text" id="schoolCodeInput" name="school_code" placeholder="Ex: BAG-01" autocomplete="off" style="text-transform:uppercase">
-              <small id="schoolCodeHint">Saisissez le Code École pour rejoindre directement votre école.</small>
             </div>
             <div class="form-group" id="createSchoolGroup" style="display:none">
               <button type="button" class="btn secondary" id="toggleCreateSchoolBtn" style="width:100%">➕ Créer mon école</button>
@@ -190,6 +194,13 @@ export function setupRegister(container, { onLogin, onRegister }) {
   const schoolCodeGroup = container.querySelector('#schoolCodeGroup');
   const schoolCodeInput = container.querySelector('#schoolCodeInput');
   const schoolCodeHint = container.querySelector('#schoolCodeHint');
+  const schoolCodeBox = container.querySelector('#schoolCodeBox');
+  const schoolListToggleGroup = container.querySelector('#schoolListToggleGroup');
+  const toggleSchoolListBtn = container.querySelector('#toggleSchoolListBtn');
+  const schoolSelectGroup = container.querySelector('#schoolSelectGroup');
+  const schoolLabel = container.querySelector('#schoolLabel');
+  let showSchoolList = false;
+  let codeAutoSelectedId = null;
   const createSchoolGroup = container.querySelector('#createSchoolGroup');
   const toggleCreateSchoolBtn = container.querySelector('#toggleCreateSchoolBtn');
   const createSchoolFields = container.querySelector('#createSchoolFields');
@@ -253,6 +264,57 @@ export function setupRegister(container, { onLogin, onRegister }) {
     return schools.find(school => String(school.code_ecole || '').trim().toUpperCase() === code) || null;
   }
 
+  function getSchoolCeb(school) {
+    return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || 'CEB de Bagré';
+  }
+
+  function updateSchoolCodeFeedback() {
+    const raw = (schoolCodeInput ? schoolCodeInput.value : '').trim();
+    if (!raw) {
+      if (schoolCodeBox) {
+        schoolCodeBox.style.display = 'none';
+        schoolCodeBox.textContent = '';
+      }
+      if (schoolCodeHint) {
+        schoolCodeHint.textContent = 'Saisissez le Code École pour rejoindre directement votre école.';
+        schoolCodeHint.style.color = '';
+      }
+      if (codeAutoSelectedId && schoolSelect && String(schoolSelect.value) === String(codeAutoSelectedId)) {
+        schoolSelect.value = '';
+      }
+      codeAutoSelectedId = null;
+      return;
+    }
+    const match = findSchoolByCode(raw);
+    if (match) {
+      if (schoolCodeBox) {
+        schoolCodeBox.textContent = '✓ École reconnue : ' + match.name + ' (' + getSchoolCeb(match) + ')';
+        schoolCodeBox.style.display = 'block';
+      }
+      if (schoolCodeHint) {
+        schoolCodeHint.textContent = '';
+        schoolCodeHint.style.color = '';
+      }
+      if (schoolSelect) {
+        const option = Array.from(schoolSelect.options).find(opt => String(opt.value) === String(match.id));
+        if (option) {
+          schoolSelect.value = option.value;
+          codeAutoSelectedId = match.id;
+        }
+      }
+    } else {
+      if (schoolCodeBox) {
+        schoolCodeBox.style.display = 'none';
+        schoolCodeBox.textContent = '';
+      }
+      codeAutoSelectedId = null;
+      if (schoolCodeHint) {
+        schoolCodeHint.textContent = 'Code École introuvable. Vérifiez le code donné par votre directeur.';
+        schoolCodeHint.style.color = '#dc2626';
+      }
+    }
+  }
+
   function renderSchoolChoices() {
     if (cebSelect) renderCebChoices();
     if (schoolSelect) {
@@ -297,14 +359,32 @@ export function setupRegister(container, { onLogin, onRegister }) {
       const defaultLieu = (role === 'titulaire' || role === 'directeur') ? 'Ecole' : (role ? 'CEB' : '');
       if (defaultLieu && !lieuTravailSelect.value) lieuTravailSelect.value = defaultLieu;
     }
+    const isTeacher = role === 'titulaire';
+    const isDirector = role === 'directeur' || role === 'chef_ceb';
     if (cebGroup) cebGroup.style.display = isCebRole ? 'block' : 'none';
     if (schoolClassFields) schoolClassFields.style.display = needsSchool ? 'block' : 'none';
-    if (schoolCodeGroup) schoolCodeGroup.style.display = role === 'titulaire' ? 'block' : 'none';
-    if (createSchoolGroup) createSchoolGroup.style.display = (role === 'directeur' || role === 'chef_ceb') ? 'block' : 'none';
+    if (schoolCodeGroup) schoolCodeGroup.style.display = isTeacher ? 'block' : 'none';
+    if (schoolListToggleGroup) schoolListToggleGroup.style.display = isTeacher ? 'block' : 'none';
+    if (toggleSchoolListBtn) {
+      toggleSchoolListBtn.textContent = showSchoolList
+        ? 'Masquer la liste des écoles'
+        : 'Ou choisir dans la liste des écoles existantes :';
+    }
+    if (createSchoolGroup) createSchoolGroup.style.display = isDirector ? 'block' : 'none';
     if (encadreurSchoolsGroup) encadreurSchoolsGroup.style.display = isEncadreur ? 'block' : 'none';
     if (districtStructureGroup) districtStructureGroup.style.display = isDistrictRole ? 'block' : 'none';
+    if (schoolSelectGroup) {
+      let showSelect = false;
+      if (isTeacher) showSelect = showSchoolList;
+      else if (isDirector) showSelect = !creatingSchool;
+      else if (needsSchool) showSelect = true;
+      schoolSelectGroup.style.display = showSelect ? 'block' : 'none';
+    }
+    if (schoolLabel) {
+      schoolLabel.textContent = isDirector ? 'Sélectionner mon école existante' : 'École';
+    }
     if (schoolSelect) {
-      const hideExisting = creatingSchool && (role === 'directeur' || role === 'chef_ceb');
+      const hideExisting = isDirector && creatingSchool;
       schoolSelect.disabled = !needsSchool || hideExisting;
       // La validation du choix (liste, Code École ou création) est faite à l'envoi.
       schoolSelect.required = false;
@@ -342,28 +422,37 @@ export function setupRegister(container, { onLogin, onRegister }) {
     });
   }
   if (schoolCodeInput) {
-    schoolCodeInput.addEventListener('input', () => {
-      const raw = schoolCodeInput.value.trim();
-      if (!raw) {
-        if (schoolCodeHint) {
-          schoolCodeHint.textContent = 'Saisissez le Code École pour rejoindre directement votre école.';
-          schoolCodeHint.style.color = '';
-        }
+    schoolCodeInput.addEventListener('input', updateSchoolCodeFeedback);
+  }
+  if (toggleSchoolListBtn) {
+    toggleSchoolListBtn.addEventListener('click', () => {
+      showSchoolList = !showSchoolList;
+      refreshRoleFields();
+      if (showSchoolList && schoolSelect) schoolSelect.focus();
+    });
+  }
+  if (schoolSelect) {
+    schoolSelect.addEventListener('change', () => {
+      if (!roleSelect || roleSelect.value !== 'titulaire') return;
+      const selected = schools.find(school => String(school.id) === String(schoolSelect.value));
+      if (!selected) {
+        if (schoolCodeInput) schoolCodeInput.value = '';
+        updateSchoolCodeFeedback();
         return;
       }
-      const match = findSchoolByCode(raw);
-      if (match) {
+      const code = String(selected.code_ecole || '').trim();
+      if (schoolCodeInput) schoolCodeInput.value = code;
+      if (code) {
+        updateSchoolCodeFeedback();
+      } else {
+        if (schoolCodeBox) {
+          schoolCodeBox.textContent = '✓ École sélectionnée : ' + selected.name + ' (' + getSchoolCeb(selected) + ')';
+          schoolCodeBox.style.display = 'block';
+        }
         if (schoolCodeHint) {
-          schoolCodeHint.textContent = 'École trouvée : ' + match.name;
-          schoolCodeHint.style.color = '#15803d';
+          schoolCodeHint.textContent = 'Cette école n’a pas encore de Code École.';
+          schoolCodeHint.style.color = '';
         }
-        if (schoolSelect) {
-          const option = Array.from(schoolSelect.options).find(opt => String(opt.value) === String(match.id));
-          if (option) schoolSelect.value = option.value;
-        }
-      } else if (schoolCodeHint) {
-        schoolCodeHint.textContent = 'Code École introuvable. Vérifiez le code donné par votre directeur.';
-        schoolCodeHint.style.color = '#dc2626';
       }
     });
   }
@@ -422,7 +511,7 @@ export function setupRegister(container, { onLogin, onRegister }) {
           schoolIdValue = schoolSelect.value;
           schoolName = schoolSelect.selectedOptions[0]?.dataset.name || schoolSelect.value;
         } else {
-          alert('Choisissez votre école dans la liste ou saisissez son Code École.');
+          alert('Saisissez le Code École fourni par votre directeur (ou choisissez votre école dans la liste).');
           return;
         }
       }
