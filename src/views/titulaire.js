@@ -2879,6 +2879,7 @@ export function setupTitulaire(container, state, render, supabase) {
             </select>
           </div>
           <button class="btn" id="bulletinPdfBtn" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" id="bulletinPreviewBtn" style="margin-bottom:2px">👁 Aperçu</button>
           <button class="btn secondary" data-action="share-pdf" style="margin-bottom:2px">📤 Partager le PDF</button>
           <button class="btn secondary" id="bulletinXlsxBtn" style="margin-bottom:2px">📥 Exporter en Excel</button>
         </div>
@@ -2896,6 +2897,10 @@ export function setupTitulaire(container, state, render, supabase) {
       () => `bulletins_trimestriels_${classLabel(cls)}_T${term}.pdf`.replace(/\s+/g, '_'),
       { orientation: 'landscape', format: 'a4', margin: 6 }
     );
+    viewContainer.querySelector('#bulletinPreviewBtn')?.addEventListener('click', () => {
+      const sheets = viewContainer.querySelector('#bulletinSheets');
+      if (sheets) openPreview({ title: 'Bulletins Trimestriels', html: sheets.innerHTML, onPrint: () => window.print(), pdfFilename: `bulletins_trimestriels_${classLabel(cls)}_T${term}.pdf`.replace(/\s+/g, '_') });
+    });
     viewContainer.querySelector('#bulletinXlsxBtn')?.addEventListener('click', () => {
       downloadXLSX(
         `bulletins_trimestriels_${classLabel(cls)}_T${term}.xlsx`.replace(/\s+/g, '_'),
@@ -2996,7 +3001,7 @@ export function setupTitulaire(container, state, render, supabase) {
           directorSignatureUrl: currentAnnualBulletinDirectorSignatureUrl,
           directorStampHTML: currentAnnualBulletinDirectorStamp
         }) || '<p style="color:#64748b">Aucun élève à afficher.</p>';
-        sheet.innerHTML = `<div class="bulletins-annuels-grid">${html}</div>`;
+        sheet.innerHTML = html;
       }
     };
     viewContainer.querySelector('#annualBulletinStudent')?.addEventListener('change', renderSelected);
@@ -3025,7 +3030,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const previousText = button.textContent;
     button.disabled = true;
     button.textContent = 'Création des bulletins PDF…';
-    sheet.innerHTML = `<div class="bulletins-annuels-grid">${renderBulletinsAnnuelsHTML({
+    sheet.innerHTML = renderBulletinsAnnuelsHTML({
       rows: currentAnnualBulletinRows,
       className: classLabel(currentAnnualBulletinClass),
       schoolName: currentAnnualBulletinSchool,
@@ -3035,7 +3040,7 @@ export function setupTitulaire(container, state, render, supabase) {
       directorName: currentAnnualBulletinDirector,
       directorSignatureUrl: currentAnnualBulletinDirectorSignatureUrl,
       directorStampHTML: currentAnnualBulletinDirectorStamp
-    })}</div>`;
+    });
     try {
       await exportPDF(sheet, 'bulletins_annuels.pdf', {
         orientation: 'landscape',
@@ -4447,6 +4452,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn" data-action="validate-day">💾 Valider l'appel du jour</button>
             <button class="btn secondary" data-action="pdf-appel">📄 Exporter en PDF</button>
+            <button class="btn secondary" data-action="preview-appel">👁 Aperçu</button>
           </div>
         </div>
         ${excluded > 0 ? `<p style="font-size:12px;color:#64748b;margin-top:6px">${excluded} élève(s) abandonné(s) (A) exclu(s) des effectifs actifs.</p>` : ''}
@@ -5840,6 +5846,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <div class="top-actions">
             <button type="button" class="btn" data-action="exam-sport-save">💾 Enregistrer les performances</button>
             <button type="button" class="btn secondary" data-action="exam-sport-print">🖨️ Imprimer / PDF</button>
+            <button type="button" class="btn secondary" data-action="exam-sport-preview">👁 Aperçu</button>
             <button type="button" class="btn secondary" data-action="exam-sport-csv">📊 Exporter Excel</button>
           </div>
         </div>
@@ -7423,6 +7430,21 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       clone.querySelectorAll('.no-print').forEach(node => node.remove());
       exportPDF(clone, 'registre_appel_journalier.pdf', { orientation: 'portrait', format: 'a4', margin: 8 });
     }
+    else if (action === 'preview-appel') {
+      const card = btn.closest('.card');
+      if (!card) return;
+      const clone = card.cloneNode(true);
+      clone.querySelectorAll('button').forEach(node => {
+        const span = document.createElement('span');
+        span.className = node.className;
+        span.textContent = node.textContent.trim();
+        const style = node.getAttribute('style');
+        if (style) span.setAttribute('style', style);
+        node.replaceWith(span);
+      });
+      clone.querySelectorAll('.no-print').forEach(node => node.remove());
+      openPreview({ title: 'Appel du jour', html: clone.outerHTML, onPrint: () => window.print(), pdfFilename: 'registre_appel_journalier.pdf' });
+    }
     else if (action === 'fin-annee-tab') {
       finAnneeTab = btn.dataset.tab || 'liste';
       syncFinAnneeRowsFromUI();
@@ -7535,7 +7557,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     else if (action === 'exam-synthese-xlsx') handleExamSyntheseExport('xlsx');
     else if (action === 'exam-synthese-csv') exportExamSyntheseCSV();
     else if (action === 'exam-sport-save') saveExamSport();
-    else if (action === 'exam-sport-print') openExamSportPreview();
+    else if (action === 'exam-sport-print' || action === 'exam-sport-preview') openExamSportPreview();
     else if (action === 'exam-sport-csv') exportExamSportCSV();
     else if (action === 'export-students') exportStudentsCSV();
     else if (action === 'export-grades') exportGradesCSV();

@@ -481,14 +481,14 @@ export function readStatsOverridesFromDOM(root) {
 }
 
 function cellGFT(value, color, bold = false) {
-  return `<td style="text-align:center;border:1px solid #334155;padding:5px;${color ? `color:${color};` : ''}${bold ? 'font-weight:800;' : ''}">${value ?? 0}</td>`;
+  return `<td style="text-align:center;border:1px solid #000000;padding:5px;${color ? `color:${color};` : ''}${bold ? 'font-weight:800;' : ''}">${value ?? 0}</td>`;
 }
 
 function blockRows(block, isGrand = false) {
   const rowStyle = isGrand
     ? 'background:#ecfeff;font-weight:800;'
     : 'font-weight:700;background:#f8fafc;';
-  const labelStyle = `border:1px solid #334155;padding:6px;text-align:left;${isGrand ? 'font-weight:900;' : 'font-weight:800;'}`;
+  const labelStyle = `border:1px solid #000000;padding:6px;text-align:left;${isGrand ? 'font-weight:900;' : 'font-weight:800;'}`;
   const cells = (obj) => `${cellGFT(obj.g, '#0f172a', isGrand)}${cellGFT(obj.f, '#dc2626', isGrand)}${cellGFT(obj.t, '#16a34a', true)}`;
   return `<tr style="${rowStyle}">
     <td style="${labelStyle}">${esc(block.label)}</td>
@@ -630,7 +630,7 @@ export function renderPropositionListHTML({
       .prop-list-table .col-narrow { width:42px; }
       .prop-list-table .col-decision { width:110px; min-width:95px; }
       .prop-list-table .col-cceb { width:105px; }
-      .prop-list-table th, .prop-list-table td { border:1px solid #000; padding:5px 6px; font-size:9pt; line-height:1.15; vertical-align:middle; overflow-wrap:break-word; word-wrap:break-word; }
+      .prop-list-table th, .prop-list-table td { border:1px solid #000000; padding:4px 5px; font-size:9pt; line-height:1.15; vertical-align:middle; overflow-wrap:break-word; word-wrap:break-word; }
       .prop-list-table th { background:#f1f5f9; font-weight:700; white-space:normal; }
       .prop-list-table .vertical-header { width:42px; min-width:38px; max-width:46px; height:82px; padding:4px 2px; writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; text-align:center; vertical-align:middle; }
       .prop-list-table .prop-num-cell { width:38px; text-align:center; padding-left:2px; padding-right:2px; }
@@ -652,8 +652,8 @@ export function renderPropositionListHTML({
       @media print {
         .proposition-pages { overflow:visible !important; }
         .fin-annee-liste-sheet { padding:3mm !important; border:2px solid #000 !important; outline:1px solid #000 !important; outline-offset:-4px !important; margin:0 !important; }
-        .prop-list-table { font-size:8pt !important; }
-        .prop-list-table th, .prop-list-table td { padding:4px 3px !important; font-size:8pt !important; line-height:1.05 !important; }
+        .prop-list-table { border-collapse: collapse !important; width: 100% !important; font-size:8pt !important; }
+        .prop-list-table th, .prop-list-table td { border: 1px solid #000000 !important; padding: 4px 5px !important; font-size:8pt !important; line-height:1.05 !important; }
         .prop-list-table .vertical-header { height:82px !important; padding:3px 2px !important; white-space:nowrap !important; }
         .prop-list-table thead { display:table-header-group !important; }
         .prop-list-table tr { break-inside:avoid !important; page-break-inside:avoid !important; }
@@ -761,8 +761,8 @@ export function renderFinAnneeClosingSheetHTML({
       <td class="closing-observation"></td>
     </tr>`).join('');
   const groups = rowsByGroup.map(group => `
-    <th colspan="3" style="border:1px solid #334155;background:#e2e8f0">${group.label}</th>`).join('')
-    + '<th colspan="3" style="border:1px solid #334155;background:#e2e8f0">Les élèves EDI</th>';
+    <th colspan="3" style="border:1px solid #000000;background:#e2e8f0">${group.label}</th>`).join('')
+    + '<th colspan="3" style="border:1px solid #000000;background:#e2e8f0">Les élèves EDI</th>';
   const subHeaders = rowsByGroup.map(() => `
     <th style="color:#dc2626">Filles</th><th>Garçons</th><th style="color:#16a34a">Total</th>`).join('')
     + '<th>Garçons</th><th style="color:#dc2626">Filles</th><th style="color:#16a34a">Total</th>';
@@ -803,7 +803,7 @@ export function renderFinAnneeClosingSheetHTML({
       .fin-annee-stats-sheet { page: finAnneeStats; }
       .fin-annee-closing-sheet { width:100%; min-height:200mm; box-sizing:border-box; display:flex; flex-direction:column; background:#fff; }
       .fin-annee-closing-sheet table { width:100%; border-collapse:collapse; table-layout:fixed; }
-      .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { border:1px solid #334155; padding:4px 3px; word-break:break-word; text-align:center; }
+      .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { border:1px solid #000000; padding:4px 3px; word-break:break-word; text-align:center; }
       .fin-annee-closing-sheet thead th { font-size:9px; }
       .fin-annee-closing-sheet tbody th { width:210px; min-width:210px; text-align:left; font-weight:600; }
       .fin-annee-closing-sheet .closing-observation { width:10%; }
@@ -858,15 +858,15 @@ export function renderFinAnneeStatsHTML({
   editable = false, idPrefix = 'finstats', titleScope = ''
 }) {
   const stats = statsIn || computeFinAnneeStats(rows || []);
-  const group = label => `<th colspan="3" style="border:1px solid #334155;padding:6px;text-align:center;background:#e2e8f0;font-size:11px">${esc(label)}</th>`;
-  const gftHead = () => `<th style="border:1px solid #334155;padding:4px;text-align:center;color:#0f172a;font-size:10px">G</th><th style="border:1px solid #334155;padding:4px;text-align:center;color:#dc2626;font-size:10px">F</th><th style="border:1px solid #334155;padding:4px;text-align:center;color:#16a34a;font-size:10px">T</th>`;
+  const group = label => `<th colspan="3" style="border:1px solid #000000;padding:6px;text-align:center;background:#e2e8f0;font-size:11px">${esc(label)}</th>`;
+  const gftHead = () => `<th style="border:1px solid #000000;padding:4px;text-align:center;color:#0f172a;font-size:10px">G</th><th style="border:1px solid #000000;padding:4px;text-align:center;color:#dc2626;font-size:10px">F</th><th style="border:1px solid #000000;padding:4px;text-align:center;color:#16a34a;font-size:10px">T</th>`;
   const inputCell = (blockKey, field, key, value, color) => {
     if (!editable || field === 'deces') return cellGFT(value, color, false);
-    return `<td style="border:1px solid #334155;padding:2px;text-align:center"><input type="number" min="0" step="1" data-finstats-block="${esc(blockKey)}" data-finstats-field="${esc(field)}" data-finstats-gft="${esc(key)}" value="${Number(value || 0)}" style="width:52px;text-align:center;border:1px solid #cbd5e1;border-radius:4px;padding:2px;${color ? `color:${color};font-weight:700;` : ''}"></td>`;
+    return `<td style="border:1px solid #000000;padding:2px;text-align:center"><input type="number" min="0" step="1" data-finstats-block="${esc(blockKey)}" data-finstats-field="${esc(field)}" data-finstats-gft="${esc(key)}" value="${Number(value || 0)}" style="width:52px;text-align:center;border:1px solid #cbd5e1;border-radius:4px;padding:2px;${color ? `color:${color};font-weight:700;` : ''}"></td>`;
   };
   const blockLine = (blockKey, block, isGrand = false) => {
     const rowStyle = isGrand ? 'background:#ecfeff;font-weight:800;' : 'font-weight:700;background:#f8fafc;';
-    const labelStyle = `border:1px solid #334155;padding:6px;text-align:left;${isGrand ? 'font-weight:900;' : 'font-weight:800;'}`;
+    const labelStyle = `border:1px solid #000000;padding:6px;text-align:left;${isGrand ? 'font-weight:900;' : 'font-weight:800;'}`;
     const gft = (field, obj) => editable
       ? `${inputCell(blockKey, field, 'g', obj.g, '#0f172a')}${inputCell(blockKey, field, 'f', obj.f, '#dc2626')}${inputCell(blockKey, field, 't', obj.t, '#16a34a')}`
       : `${cellGFT(obj.g, '#0f172a', isGrand)}${cellGFT(obj.f, '#dc2626', isGrand)}${cellGFT(obj.t, '#16a34a', true)}`;
@@ -898,7 +898,7 @@ export function renderFinAnneeStatsHTML({
       <table>
         <thead>
           <tr>
-            <th rowspan="2" style="border:1px solid #334155;padding:6px;text-align:left;background:#f1f5f9;min-width:170px">Bloc / Indicateur</th>
+            <th rowspan="2" style="border:1px solid #000000;padding:6px;text-align:left;background:#f1f5f9;min-width:170px">Bloc / Indicateur</th>
             ${group("Effectif en début d'année")}${group("Effectif en fin d'année")}${group('Promus')}${group('Redoublants')}${group('Abandons')}${group('Transferts')}${group('Décès')}
           </tr>
           <tr style="background:#f8fafc">${gftHead()}${gftHead()}${gftHead()}${gftHead()}${gftHead()}${gftHead()}${gftHead()}</tr>

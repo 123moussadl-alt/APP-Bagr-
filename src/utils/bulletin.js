@@ -427,13 +427,9 @@ export function renderBulletinsAnnuelsHTML({
     break-inside: avoid;
     border: 1.5px solid #000;
   }
-  .bulletins-annuels-grid .bulletin-annuel-sheet:nth-child(3n) {
-    page-break-after: always;
-    break-after: page;
-  }
-  .bulletins-annuels-grid .bulletin-annuel-sheet:last-child {
-    page-break-after: auto;
-    break-after: auto;
+  .bulletin-annuel-sheet {
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
   @media print {
     @page { size: A4 landscape; margin: 6mm; }
@@ -442,14 +438,6 @@ export function renderBulletinsAnnuelsHTML({
       page-break-inside: avoid !important;
       break-inside: avoid !important;
       box-shadow: none !important;
-    }
-    .bulletins-annuels-grid .bulletin-annuel-sheet:nth-child(3n) {
-      page-break-after: always !important;
-      break-after: page !important;
-    }
-    .bulletins-annuels-grid .bulletin-annuel-sheet:last-child {
-      page-break-after: auto !important;
-      break-after: auto !important;
     }
   }
   </style>`;

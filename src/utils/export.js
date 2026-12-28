@@ -448,7 +448,8 @@ export async function exportPDF(element, filename, options = {}) {
     .print-sheet-box { border: 2px solid #000 !important; padding: 6mm !important; box-sizing: border-box !important; page-break-after: always !important; break-after: page !important; margin-bottom: 12px !important; }
     .proposition-sheet table, .personnel-directory-table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; table-layout: fixed !important; }
     .proposition-sheet th, .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { overflow-wrap: anywhere !important; white-space: normal !important; }
-    .landscape-sheet .proposition-sheet th, .landscape-sheet .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { padding: 3px 4px !important; font-size: 9.5pt !important; line-height: 1.15 !important; }
+    .landscape-sheet .proposition-sheet th, .landscape-sheet .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { padding: 4px 5px !important; font-size: 9.5pt !important; line-height: 1.15 !important; border: 1px solid #000000 !important; }
+    .proposition-sheet table { border-collapse: collapse !important; width: 100% !important; }
     .proposition-sheet thead { display: table-header-group !important; }
     .proposition-sheet tr { break-inside: avoid !important; page-break-inside: avoid !important; }
     .agent-monthly-sheet table, .statistician-wide-sheet table, .wide-sheet table { width: 100% !important; table-layout: fixed !important; font-size: 8pt !important; }
