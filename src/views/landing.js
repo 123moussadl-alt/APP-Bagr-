@@ -1,6 +1,5 @@
 /** Page d'accueil vitrine (« Landing Page ») Éduc' Nakambé.
  * Affichée quand l'utilisateur n'est pas connecté.
- * Couleurs vert clair / bleu clair, boutons 3D, menu tiroir.
  */
 export function renderLanding({ onGoLogin, onGoRegister }) {
   const renderMenu = () => `    <div class="app-drawer-overlay" id="landingDrawer">
@@ -14,7 +13,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
         <nav class="app-drawer-nav">
           <button type="button" class="app-drawer-item" data-section="features">Fonctionnalités</button>
           <button type="button" class="app-drawer-item" data-section="modules">Modules</button>
-          <button type="button" class="app-drawer-item" data-section="security">Sécurité & Confidentialité des données</button>
+          <button type="button" class="app-drawer-item" data-section="security">Sécurité & Confidentialité</button>
           <button type="button" class="app-drawer-item" data-section="testimonials">Témoignages</button>
           <button type="button" class="app-drawer-item" data-section="faq">FAQ</button>
           <button type="button" class="app-drawer-item" data-section="help">Aide & Support</button>
@@ -22,13 +21,11 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       </aside>
     </div>`;
 
-  // Hero sans boutons (uniques en haut uniquement)
   const hero = `    <section class="landing-hero">
       <h1>Éduc' Nakambé</h1>
       <p>Gestion pédagogique et administrative des écoles primaires des provinces du Boulgou, Koulpélogo et Kourittenga</p>
     </section>`;
 
-  // Section Fonctionnalités : cartes + simulation démo
   const features = `    <section class="landing-features" id="features" aria-label="Fonctionnalités clés">
       <h2>Fonctionnalités</h2>
       <article class="landing-card">
@@ -63,7 +60,6 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       </article>
     </section>
 
-    <!-- SIMULATION : Cahier de notes & Classement automatique -->
     <section class="landing-notes-simul" id="notes-simul" aria-label="Simulation notes et rangs">
       <h3>Aperçu : Cahier de notes & Classement automatique</h3>
       <div class="notes-grid">
@@ -114,7 +110,6 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       </div>
     </section>
 
-    <!-- SIMULATION : Registre d'appel & Proportions -->
     <section class="landing-call-simul" id="call-simul" aria-label="Simulation appel et proportions">
       <h3>Aperçu : Registre d'appel & Proportions</h3>
       <div class="call-props-row">
@@ -137,44 +132,75 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       </div>
     </section>`;
 
-  // Section Modules : cartes avec couleurs distinctes
   const modules = `    <section class="landing-modules" id="modules" aria-label="Modules clés">
       <h2>Modules</h2>
       <div class="modules-grid">
-        <article class="landing-card module-card bleu-saphir">
+        <article class="landing-card module-card bleu-saphir" data-module="notes">
           <div class="module-icon" aria-hidden="true">📓</div>
-          <h3>Cahier de notes</h3>
+          <h3>Cahier de notes & Bulletins (trimestriels et annuels)</h3>
           <p>Saisie, édition et suivi des notes et moyennes par matière.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> saisie des notes par élève et par matière, calcul automatique des totaux, moyennes et rangs, génération des bulletins trimestriels et annuels prêts à imprimer.</p>
+            <div class="module-preview notes-preview">
+              <table class="preview-table">
+                <thead><tr><th>Élève</th><th>Calcul</th><th>Copie</th><th>Opération</th><th>Problème</th><th>Total</th><th>Moyenne</th><th>Rang</th></tr></thead>
+                <tbody>
+                  <tr><td>Élève 1</td><td>18</td><td>15</td><td>17</td><td>16</td><td>66/80</td><td>16.50</td><td>1er</td></tr>
+                  <tr><td>Élève 2</td><td>14</td><td>16</td><td>13</td><td>15</td><td>58/80</td><td>14.50</td><td>2e</td></tr>
+                  <tr><td>Élève 3</td><td>12</td><td>13</td><td>15</td><td>14</td><td>54/80</td><td>13.50</td><td>3e</td></tr>
+                </tbody>
+              </table>
+              <p class="preview-caption">Aperçu des bulletins trimestriels et annuels générés automatiquement.</p>
+            </div>
+          </div>
         </article>
-        <article class="landing-card module-card vert-ema">
+        <article class="landing-card module-card vert-ema" data-module="synthese">
           <div class="module-icon" aria-hidden="true">📄</div>
           <h3>Fiche synthèse trimestrielle</h3>
           <p>Génération automatique du bilan trimestriel par élève.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> génère la fiche synthèse trimestrielle (bilan par discipline, PAI) pour chaque élève, avec statistiques de classe.</p>
+          </div>
         </article>
-        <article class="landing-card module-card ambre-dor">
+        <article class="landing-card module-card ambre-dor" data-module="appel">
           <div class="module-icon" aria-hidden="true">📅</div>
-          <h3>Registre d'appel & Arrêts</h3>
+          <h3>Registre d'appel & Arrêts mensuels/annuels</h3>
           <p>Journal quotidien d'appel et clôture mensuelle des arrêts.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> appel quotidien par demi-journée, clôture mensuelle et annuelle, calcul du taux de fréquentation et des proportions Garçons/Filles.</p>
+          </div>
         </article>
-        <article class="landing-card module-card violet-indigo">
+        <article class="landing-card module-card violet-indigo" data-module="cahier">
           <div class="module-icon" aria-hidden="true">🗒️</div>
-          <h3>Cahier journal</h3>
+          <h3>Cahier journal & Préparation</h3>
           <p>Chronique des activités pédagogiques et des événements de la classe.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> tenue du cahier journal, préparation des leçons et suivi des activités pédagogiques de la classe.</p>
+          </div>
         </article>
-        <article class="landing-card module-card corail-doux">
+        <article class="landing-card module-card corail-doux" data-module="synoptique">
           <div class="module-icon" aria-hidden="true">🗺️</div>
-          <h3>Tableau synoptique & Propositions</h3>
-          <p>Synthèse des propositions pédagogiques et des données global.</p>
+          <h3>Tableau synoptique & Propositions de fin d'année</h3>
+          <p>Synthèse des propositions pédagogiques et des données globales.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> tableau synoptique de fin d'année et propositions pédagogiques consolidées par classe et par école.</p>
+          </div>
         </article>
-        <article class="landing-card module-card turquoise">
+        <article class="landing-card module-card turquoise" data-module="examens">
           <div class="module-icon" aria-hidden="true">📝</div>
-          <h3>Examens CEP & EPS</h3>
+          <h3>Examens blancs, CEP & EPS</h3>
           <p>Préparation et suivi des examens officiels et activités physiques.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> examens blancs CM1/CM2, préparation CEP et EPS (vitesse & saut calibrés sur le barème officiel).</p>
+          </div>
         </article>
-        <article class="landing-card module-card ardoise-mod">
+        <article class="landing-card module-card ardoise-mod" data-module="mutuelle">
           <div class="module-icon" aria-hidden="true">👥</div>
           <h3>Mutuelle & Bureau CEB</h3>
           <p>Gestion de la mutuelle des agents et administration du bureau CEB.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> suivi des cotisations annuelles des membres, gestion de la trésorerie du bureau CEB et administration des agents.</p>
+          </div>
         </article>
       </div>
     </section>`;
@@ -186,57 +212,55 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       Sauvegarde cloud sécurisée avec chiffrement.</p>
     </section>`;
 
-  // Témoignages anonymes (sans nom propre)
   const testimonials = `    <section class="landing-testimonials" id="testimonials" aria-label="Témoignages">
       <h2>Retours d'expérience (Témoignages)</h2>
       <article class="landing-testimonial">
-        <span class="testim-role">Directrice d'école primaire — Bagré :</span>
-        "\"Finis les calculs manuels de moyennes, les fiches synthèses sont instantanées.\""
+        <span class="testim-role">Directeur d'école primaire — Bagré :</span>
+        <p>« Gain de temps considérable pour centraliser les résultats des classes, générer les tableaux synoptiques et suivre l'établissement. »</p>
       </article>
       <article class="landing-testimonial">
-        <span class="testim-role">Enseignant titulaire — Bagré :</span>
-        "\"L'aide précieuse apportée par la plateforme pour gérer facilement les grands effectifs d'élèves, calcul automatique des moyennes, rangs et registres sans risque d'erreur.\""
+        <span class="testim-role">Enseignant titulaire — Bagré (Retour 1) :</span>
+        <p>« Aide précieuse avec les grands effectifs : calcul automatique des totaux, moyennes et rangs sans erreur. »</p>
+      </article>
+      <article class="landing-testimonial">
+        <span class="testim-role">Enseignant titulaire — Bagré (Retour 2) :</span>
+        <p>« Prise en main rapide sur téléphone pour tenir le registre d'appel et sortir la fiche synthèse en quelques minutes. »</p>
       </article>
     </section>`;
 
-  // FAQ accordéon fermé par défaut
   const faq = `    <section class="landing-faq" id="faq" aria-label="FAQ">
       <h2>Questions fréquentes (FAQ)</h2>
       <dl class="faq-list">
-        <dt class="faq-question"><strong>Comment saisir rapidement les notes de toute une classe ?</strong></dt>
-        <dd class="faq-reponse" style="display:none">Vos notes sont saisies directement dans le Cahier de notes ; les moyennes et rangs sont calculés automatiquement.</dd>
-        <dt class="faq-question"><strong>Comment faire l'appel quotidien et l'arrêt mensuel du registre ?</strong></dt>
-        <dd class="faq-reponse" style="display:none">Ouvrez le module Registre d'appel, cochez Présents / Absents pour chaque élève, puis cliquez sur "Clôturer le mois" pour générer le taux de fréquentation.</dd>
-        <dt class="faq-question"><strong>Comment obtenir son Code École et activer son compte ?</strong></dt>
-        <dd class="faq-reponse" style="display:none">Le Code École (format XXX-XXXX, caractères du charset ABCDEFGHJKLMNPQRSTUVWXYZ23456789) vous est attribué par votre directeur ou l administrateur CEB. Après inscription, validez votre demande via le panneau Administrateur ou WhatsApp.</dd>
-        <dt class="faq-question"><strong>Comment fonctionne le suivi par province et par CEB ?</strong></dt>
-        <dd class="faq-reponse" style="display:none">Chaque province (Boulgou, Koulpélogo, Kourittenga) dispose d'un espace dédié. Le suivi CEB référence les agents, directeurs et effectifs EDF sous le Code École associé.</dd>
-        <dt class="faq-question"><strong>Mes données sont-elles sécurisées si je change de téléphone ?</strong></dt>
-        <dd class="faq-reponse" style="display:none">Oui. Les bases de données sont isolées par province et protégées par Code École et validation administrateur. Vos données restent accessibles depuis tout appareil authentifié.</dd>
+        <dt class="faq-question">Comment saisir rapidement les notes de toute une classe ?</dt>
+        <dd class="faq-reponse">Vos notes sont saisies directement dans le Cahier de notes ; les moyennes et rangs sont calculés automatiquement.</dd>
+        <dt class="faq-question">Comment faire l'appel quotidien et l'arrêt mensuel du registre ?</dt>
+        <dd class="faq-reponse">Ouvrez le module Registre d'appel, cochez Présents / Absents pour chaque élève, puis cliquez sur "Clôturer le mois" pour générer le taux de fréquentation.</dd>
+        <dt class="faq-question">Comment obtenir son Code École et activer son compte ?</dt>
+        <dd class="faq-reponse">Le Code École (format XXX-XXXX) vous est attribué par votre directeur ou l'administrateur CEB. Après inscription, validez votre demande via le panneau Administrateur ou WhatsApp.</dd>
+        <dt class="faq-question">Comment fonctionne le suivi par province et par CEB ?</dt>
+        <dd class="faq-reponse">Chaque province (Boulgou, Koulpélogo, Kourittenga) dispose d'un espace dédié. Le suivi CEB référence les agents, directeurs et effectifs EDF sous le Code École associé.</dd>
+        <dt class="faq-question">Mes données sont-elles sécurisées si je change de téléphone ?</dt>
+        <dd class="faq-reponse">Oui. Les bases de données sont isolées par province et protégées par Code École et validation administrateur. Vos données restent accessibles depuis tout appareil authentifié.</dd>
       </dl>
-      <a href="https://wa.me/+22657537666" class="faq-whatsapp" target="_blank" rel="noopener"
-         style="display:inline-block;margin-top:12px;padding:8px 16px;background:#25D366;color:#fff;border-radius:20px;font-weight:700;font-size:13px;text-decoration:none">
-        Contacter WhatsApp d'assistance</a>
+      <a href="https://wa.me/+22657537666" class="faq-whatsapp" target="_blank" rel="noopener">Contacter WhatsApp d'assistance</a>
     </section>`;
 
   const help = `    <section class="landing-help" id="help" aria-label="Aide & Support">
       <h2>Aide & Support</h2>
       <p>Pour toute question, écrivez sur WhatsApp : <strong>+226 57 53 76 66</strong></p>
-      <a href="https://wa.me/+22657537666" target="_blank" rel="noopener"
-         style="display:inline-block;margin-top:8px;padding:8px 16px;background:#25D366;color:#fff;border-radius:20px;font-weight:700;font-size:13px;text-decoration:none">
-        Envoyer un message WhatsApp</a>
+      <a href="https://wa.me/+22657537666" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
     </section>`;
 
   return `  <div class="landing-page">
     <header class="landing-header">
       <div class="landing-brand">
-        <button type="button" class="landing-btn" id="menuBtn" aria-label="Ouvrir le menu">☰</button>
+        <button type="button" class="landing-btn menu-btn-3d" id="menuBtn" aria-label="Ouvrir le menu">☰</button>
         <img src="/logo.png" alt="Logo" class="landing-logo" />
         <strong>Éduc' Nakambé</strong>
       </div>
       <div class="landing-actions">
-        <button type="button" class="landing-btn" data-action="go-login">Se connecter</button>
-        <button type="button" class="landing-btn secondary" data-action="go-register">Créer un compte</button>
+        <button type="button" class="landing-btn btn-3d" data-action="go-login">Se connecter</button>
+        <button type="button" class="landing-btn btn-3d secondary" data-action="go-register">Créer un compte</button>
       </div>
     </header>
     ${renderMenu()}
@@ -280,21 +304,23 @@ export function setupLanding(container, { onGoLogin, onGoRegister }) {
     });
   });
 
-  // Accordéon FAQ : une seule ouverte à la fois, fermée par défaut
+  // Modules cliquables : déplier au clic
+  container.querySelectorAll('.module-card').forEach(card => {
+    card.addEventListener('click', () => {
+      card.classList.toggle('module-open');
+    });
+  });
+
+  // Accordéon FAQ : fermé par défaut
   const faqQuestions = container.querySelectorAll('.faq-question');
   faqQuestions.forEach(dt => {
     dt.addEventListener('click', () => {
       faqQuestions.forEach(other => {
         if (other !== dt) {
-          other.nextElementSibling.style.display = 'none';
+          other.nextElementSibling.classList.remove('open');
         }
       });
-      const reponse = dt.nextElementSibling;
-      if (reponse.style.display === 'block') {
-        reponse.style.display = 'none';
-      } else {
-        reponse.style.display = 'block';
-      }
+      dt.nextElementSibling.classList.toggle('open');
     });
   });
 }
