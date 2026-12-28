@@ -893,7 +893,7 @@ async function openSettings() {
     schools = mergeSchoolChoices(demoSchoolNames.map(name => ({ id: name, name })));
   } else {
     try {
-      const result = await supabase.from('schools').select('id,name,ceb').order('name');
+      const result = await supabase.from('schools').select('id,name,ceb,code_ecole').order('name');
       schools = mergeSchoolChoices(result.data || []);
       schoolsError = result.error;
     } catch (error) {
@@ -901,9 +901,33 @@ async function openSettings() {
     }
   }
   const profileSchoolId = profile.ecole_id || profile.school_id || '';
-  const stampSchool = schools.find(item => String(item.id) === String(profileSchoolId)) || null;
-  const schoolNameForStamp = stampSchool?.name || profile.ecole_nom || '';
+  let stampSchool = (state.schools || []).find(item => String(item.id) === String(profileSchoolId)) || null;
+  if (!stampSchool) stampSchool = schools.find(item => String(item.id) === String(profileSchoolId)) || null;
+  if (!stampSchool && (profile.school_name || profile.ecole_nom)) {
+    const wantedName = String(profile.school_name || profile.ecole_nom).trim();
+    stampSchool = (state.schools || []).find(item => String(item.name || '').trim() === wantedName) || null;
+    if (!stampSchool) stampSchool = schools.find(item => String(item.name || '').trim() === wantedName) || null;
+  }
+  if (!stampSchool && profileSchoolId && !isDemoMode && supabase && typeof supabase.from === 'function') {
+    try {
+      let result = await supabase.from('schools').select('id,name,ceb,code_ecole').eq('id', profileSchoolId).maybeSingle();
+      if (result.error && /column/i.test(result.error.message || '')) {
+        result = await supabase.from('schools').select('id,name,ceb').eq('id', profileSchoolId).maybeSingle();
+      }
+      if (result.data) stampSchool = result.data;
+    } catch (error) {
+      console.warn('Lecture école impossible :', error);
+    }
+  }
+  const schoolNameForStamp = stampSchool?.name || profile.ecole_nom || profile.school_name || '';
   const schoolCebForStamp = stampSchool?.ceb || profile.ceb || '';
+  const isUuidLike = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || '').trim());
+  let resolvedSchoolDisplayName = stampSchool
+    ? `${String(stampSchool.name || '').trim()}${stampSchool.code_ecole ? ' (' + String(stampSchool.code_ecole).trim() + ')' : ''}`
+    : String(profile.ecole_nom || profile.school_name || '').trim();
+  if (isUuidLike(resolvedSchoolDisplayName) || isUuidLike(resolvedSchoolDisplayName.replace(/\s*\([^)]*\)\s*$/, ''))) {
+    resolvedSchoolDisplayName = '';
+  }
   const savedStampConfig = loadStampConfig({ ...profile, role: profileRole, ceb: schoolCebForStamp }, schoolNameForStamp);
   const normalizedStampConfig = config => ({
     enabled: config.enabled !== false,
@@ -1006,7 +1030,7 @@ async function openSettings() {
           <div class="form-group"><label for="settingsFunction">Fonction</label><input id="settingsFunction" value="${esc(currentFonction)}" readonly aria-readonly="true"><small>La fonction détermine les accès et ne peut pas être modifiée depuis ce profil.</small></div>
           <div class="form-group"><label for="settingsServiceDate">Date de prise de service à la CEB</label><input id="settingsServiceDate" type="date" value="${esc(profile.date_prise_service_ceb || '')}"></div>
           <div class="form-group"><label for="settingsLieuTravail">Lieu de travail</label><select id="settingsLieuTravail"><option value="Ecole"${currentLieuTravail === 'Ecole' ? ' selected' : ''}>École</option><option value="CEB"${currentLieuTravail === 'CEB' ? ' selected' : ''}>Bureau de la CEB</option></select></div>
-          ${isSchoolRole ? (isSuperAdminSettings ? `<div class="form-group"><label for="settingsSchool">École</label><select id="settingsSchool"><option value="">-- Choisir --</option>${schools.map(school => `<option value="${esc(school.id)}">${esc(school.name)}</option>`).join('')}</select></div>` : `<div class="form-group"><label for="settingsSchool">École</label><input id="settingsSchool" value="${esc(profile.ecole_nom || profileSchoolId || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>`) : ''}
+          ${isSchoolRole ? (isSuperAdminSettings ? `<div class="form-group"><label for="settingsSchool">École</label><select id="settingsSchool"><option value="">-- Choisir --</option>${schools.map(school => `<option value="${esc(school.id)}">${esc(school.name)}${school.code_ecole ? ' (' + esc(String(school.code_ecole).trim()) + ')' : ''}</option>`).join('')}</select></div>` : `<div class="form-group"><label for="settingsSchool">École</label><input id="settingsSchool" value="${esc(resolvedSchoolDisplayName || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>`) : ''}
           <div class="form-group"><label>Province (Région du Nakambé)</label><input value="${esc((getActiveProvince() || {}).label || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
           <div class="form-group"><label>Circonscription (CEB)</label><input value="${esc(getActiveCeb(getActiveProvinceId()) || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
           ${canAssignClass ? `<div class="form-group"><label for="settingsClass">Classe tenue</label><select id="settingsClass" required><option value="">-- Choisir --</option>${classOptions.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></div>` : ''}
