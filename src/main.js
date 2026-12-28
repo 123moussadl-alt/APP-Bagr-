@@ -562,6 +562,18 @@ function isSubscriptionExpired(profile) {
   if (!profile) return false;
   if (profile.role === 'super_admin' || profile.is_super_admin === true) return false;
   const current = getCurrentSchoolYear();
+  // Année scolaire 2026-2027 (et antérieures) : libre accès, aucun verrouillage.
+  // Tout compte déjà activé (active === true) est autorisé, même si
+  // annee_scolaire_active est null ou vide.
+  if (current < '2027-2028') {
+    const isActiveAccount = profile.active === true
+      || profile.est_actif === true
+      || profile.is_active === true;
+    if (isActiveAccount) return false;
+    // Pendant 2026-2027, aucun compte n'est bloqué pour renouvellement.
+    return false;
+  }
+  // À partir de 2027-2028 : verrouillage si annee_scolaire_active !== année en cours.
   const active = String(profile.annee_scolaire_active || '').trim();
   return active !== current;
 }

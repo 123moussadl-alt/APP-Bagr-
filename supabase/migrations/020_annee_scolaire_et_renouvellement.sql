@@ -193,17 +193,47 @@ grant execute on function public.set_mutuelle_role(uuid, text) to authenticated;
 alter table public.profiles
   add column if not exists annee_scolaire_active text;
 
--- Initialisation pour tous les comptes actuellement actifs (ne bloque aucun compte).
+-- Tous les comptes déjà activés reçoivent l'année scolaire 2026-2027 (aucun blocage).
 update public.profiles
-set annee_scolaire_active = case
-  when extract(month from current_date) >= 10
-    then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
-    else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
-end
-where (annee_scolaire_active is null or btrim(annee_scolaire_active) = '')
-  and coalesce(est_actif, true) = true
+set annee_scolaire_active = '2026-2027'
+where coalesce(est_actif, true) = true
   and coalesce(is_active, true) = true
   and lower(coalesce(statut, '')) not in ('inactif', 'désactivé', 'desactive', 'deactivated');
 
 create index if not exists profiles_annee_scolaire_active_idx
   on public.profiles (annee_scolaire_active);
+
+-- Activation manuelle : tout compte activé reçoit automatiquement l'année scolaire en cours.
+create or replace function public.trg_set_annee_scolaire_active()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_current text;
+begin
+  v_current := case
+    when extract(month from current_date) >= 10
+      then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
+    else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
+  end;
+  if (coalesce(new.est_actif, false) = true or coalesce(new.is_active, false) = true) then
+    if (tg_op = 'INSERT') then
+      if (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
+        new.annee_scolaire_active := v_current;
+      end if;
+    else
+      if (coalesce(old.est_actif, false) = false and coalesce(old.is_active, false) = false)
+         or (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
+        new.annee_scolaire_active := v_current;
+      end if;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_set_annee_scolaire_active on public.profiles;
+create trigger profiles_set_annee_scolaire_active
+  before insert or update on public.profiles
+  for each row
+  execute function public.trg_set_annee_scolaire_active();
