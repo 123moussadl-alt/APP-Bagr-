@@ -1583,7 +1583,7 @@ body.app-drawer-open { overflow: hidden; }
 /* BULLETINS ANNUELS - 3 bulletins par page A4 paysage */
 .bulletins-annuels-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6mm;
   width: 100%;
   max-width: 100%;
@@ -1616,7 +1616,7 @@ body.app-drawer-open { overflow: hidden; }
   }
   .bulletins-annuels-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3,1fr);
     gap: 6mm;
   }
   .bulletins-annuels-grid .bulletin-sheet {
@@ -1630,6 +1630,17 @@ body.app-drawer-open { overflow: hidden; }
     word-break: normal;
     overflow-wrap: break-word;
   }
+}
+/* Aperçu écran : colonnes complètes, pas de rognage */
+.bulletins-annuels-preview,
+.bulletins-annuels-preview .print-sheet-box,
+.print-sheet-box.bulletins-annuels-grid {
+  overflow-x: auto;
+}
+.bulletins-annuels-preview .bulletin-annuel-sheet,
+.bulletins-annuels-grid .bulletin-annuel-sheet,
+.print-sheet-box .bulletin-annuel-sheet {
+  min-width: 0;
 }
 .ceb-staff-directory { page: landscape; }
 .official-motto { display: flex; flex-direction: column; align-items: center; text-align: center; }

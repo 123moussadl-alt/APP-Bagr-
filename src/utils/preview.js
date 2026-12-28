@@ -80,8 +80,10 @@ export function openPreview({
 
   const paper = document.createElement('div');
   const isSyntheseSheet = /class="[^"]*\bsynthese-sheet\b/.test(html || '');
+  const isBulletinAnnuelSheet = /bulletin-annuel-sheet|bulletins-annuels-grid/.test(html || '');
   paper.id = 'previewPaper';
-  paper.style.cssText = `background:#fff;padding:${isPropositionSheet ? '0' : '24px'};box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:${isSyntheseSheet || isPropositionSheet ? '1122px' : '800px'};min-height:${isSyntheseSheet || isPropositionSheet ? '793px' : '500px'}`;
+  if (isBulletinAnnuelSheet) paper.classList.add('bulletins-annuels-preview');
+  paper.style.cssText = `background:#fff;padding:${isPropositionSheet ? '0' : '24px'};box-shadow:0 1px 5px rgba(0,0,0,.12);margin:0 auto;max-width:${isSyntheseSheet || isPropositionSheet || isBulletinAnnuelSheet ? '1122px' : '800px'};min-height:${isSyntheseSheet || isPropositionSheet || isBulletinAnnuelSheet ? '793px' : '500px'}`;
 
   // La feuille A4 ne contient jamais les actions : elles restent dans la barre ci-dessus.
   const sheet = document.createElement('div');

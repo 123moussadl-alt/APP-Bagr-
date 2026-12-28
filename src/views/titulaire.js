@@ -1458,6 +1458,7 @@ export function setupTitulaire(container, state, render, supabase) {
           </div>
           <button class="btn secondary" data-action="go-matieres" style="margin-bottom:2px">📚 Gérer les matières</button>
           <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">📄 Exporter en PDF</button>
+          <button class="btn secondary" data-action="preview-notes" style="margin-bottom:2px">👁️ Aperçu</button>
           <button class="btn secondary" data-action="share-pdf" style="margin-bottom:2px">📤 Partager le PDF</button>
           <button class="btn" data-action="export-notes-xlsx" style="margin-bottom:2px;background:#16a34a;color:#fff">📥 Exporter en Excel</button>
           <button class="btn secondary" data-action="preview-notes-ranked" style="margin-bottom:2px">🏆 Cahier classé (1er → dernier)</button>
@@ -3272,8 +3273,13 @@ export function setupTitulaire(container, state, render, supabase) {
     const passLabel = nextClass === '6e' ? 'Admis au CEPD' : 'Passe';
     const colCount = 13;
     const firstPageRows = 20;
+    const continuationPageRows = 25;
     const firstChunk = list.slice(0, firstPageRows);
     const continuationChunk = list.slice(firstPageRows);
+    const continuationChunks = [];
+    for (let i = 0; i < continuationChunk.length; i += continuationPageRows) {
+      continuationChunks.push(continuationChunk.slice(i, i + continuationPageRows));
+    }
     const showChecks = editable && redoublerMode;
     const yearLabel = cls?.year || state.activeSchoolYear || '—';
     const cebLabel = currentPropCebName || state.profile?.ceb || 'BAGRÉ';
@@ -3385,7 +3391,8 @@ export function setupTitulaire(container, state, render, supabase) {
         .prop-list-table .col-narrow { width:42px; }
         .prop-list-table .col-decision { width:110px; min-width:95px; }
         .prop-list-table .col-cceb { width:105px; }
-        .prop-list-table th, .prop-list-table td { border:1px solid #000; padding:5px 6px; font-size:9pt; line-height:1.15; vertical-align:middle; overflow-wrap:break-word; word-wrap:break-word; }
+        .prop-list-table th, .prop-list-table td { border:1px solid #000000 !important; padding:5px 6px; font-size:9pt; line-height:1.15; vertical-align:middle; overflow-wrap:break-word; word-wrap:break-word; }
+        .prop-list-table { border-collapse:collapse !important; }
         .prop-list-table th { background:#f1f5f9; font-weight:700; white-space:normal; }
         .prop-list-table .vertical-header { width:42px; min-width:38px; max-width:46px; height:82px; padding:4px 2px; writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl; transform:rotate(180deg); white-space:nowrap; text-align:center; vertical-align:middle; }
         .prop-list-table .prop-num-cell { width:38px; text-align:center; padding-left:2px; padding-right:2px; }
@@ -3400,10 +3407,7 @@ export function setupTitulaire(container, state, render, supabase) {
         .prop-redoubler-cell { display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; }
         .prop-redoubler-cell input { width:13px; height:13px; margin:0; accent-color:#dc2626; }
         .prop-row-number { font-weight:700; }
-        @media screen {
-          .prop-continued-wrap .prop-list-table thead { display:none; }
-          .prop-continued-wrap { margin-top:-1px; }
-        }
+
         @media print {
           .proposition-pages { overflow:visible !important; }
           .fin-annee-liste-sheet { padding:3mm !important; border:2px solid #000 !important; outline:1px solid #000 !important; outline-offset:-4px !important; margin:0 !important; }
@@ -3424,10 +3428,12 @@ export function setupTitulaire(container, state, render, supabase) {
           ${headerHTML}
           <div class="prop-table-wrap">${tableHTML(firstChunk, 0)}</div>
         </div>
-        ${continuationChunk.length ? `<div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet print-sheet-box">
-          ${headerHTML}
-          <div class="prop-table-wrap">${tableHTML(continuationChunk, firstPageRows)}</div>
-        </div>` : ''}
+        ${continuationChunks.map((chunk, idx) => {
+          const startIndex = firstPageRows + idx * continuationPageRows;
+          return `<div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet print-sheet-box">
+            <div class="prop-table-wrap">${tableHTML(chunk, startIndex)}</div>
+          </div>`;
+        }).join('')}
         ${currentPropClosingHTML}
       </div>`;
   }

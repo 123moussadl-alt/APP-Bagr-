@@ -420,12 +420,15 @@ export function renderBulletinsAnnuelsHTML({
   const ANNUAL_BULLETIN_STYLE = `<style>
   .print-sheet-box { border:2px solid #000;padding:6mm;box-sizing:border-box;page-break-after:always;break-after:page;margin-bottom:12px; }
   .print-sheet-box:last-child { page-break-after:auto;break-after:auto;margin-bottom:0; }
-  .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%;max-width:100%;box-sizing:border-box;align-items:stretch; }
+  .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6mm;width:100%;max-width:100%;box-sizing:border-box;align-items:stretch; }
+  .bulletins-annuels-grid .bulletin-annuel-sheet { min-width:0; }
+  .bulletins-annuels-preview, .bulletins-annuels-preview .print-sheet-box, .print-sheet-box.bulletins-annuels-grid { overflow-x:auto; }
   .bulletin-annuel-sheet {
     box-sizing: border-box;
     page-break-inside: avoid;
     break-inside: avoid;
     border: 1.5px solid #000;
+    min-width:0;
   }
   .bulletin-annuel-sheet {
     page-break-inside: avoid;

@@ -245,7 +245,7 @@ export async function exportBulletinsPDF(element, filename, options = {}) {
       let canvas;
       try {
         canvas = await html2canvas(wrapper, {
-          scale: 1.5,
+          scale: 1.35,
           backgroundColor: '#ffffff',
           useCORS: true,
           logging: false,
@@ -260,7 +260,7 @@ export async function exportBulletinsPDF(element, filename, options = {}) {
         throw new Error(`La page ${i + 1} du PDF est vide.`);
       }
       if (i > 0) pdf.addPage('a4', 'landscape');
-      const image = canvas.toDataURL('image/jpeg', 0.95);
+      const image = canvas.toDataURL('image/jpeg', 0.88);
       let drawW = usableW;
       let drawH = drawW * canvas.height / canvas.width;
       if (drawH > usableH) {
@@ -526,8 +526,8 @@ export async function exportPDF(element, filename, options = {}) {
     ...extraOptions,
     margin: exportMargin,
     filename: safeFilename(filename, 'pdf'),
-    image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: { scale: isMobile ? 1.5 : 2, useCORS: true, scrollY: 0, windowWidth: contentPx },
+    image: { type: 'jpeg', quality: 0.88 },
+    html2canvas: { scale: 1.35, useCORS: true, scrollY: 0, windowWidth: contentPx },
     jsPDF: { unit: 'mm', format: requestedFormat || format, orientation: requestedOrientation || orientation, ...(jsPdfOptions || {}) },
     pagebreak: { mode: ['css', 'legacy'], avoid: ['.arret-mois', '.synthese-sheet', '.bulletin-trimestre-grid .bulletin-pair'] },
   };
