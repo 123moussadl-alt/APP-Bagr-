@@ -48,7 +48,8 @@ export const PROVINCES = [
       'CEB de Boussouma',
       'CEB de Komtoèga',
       'CEB de Niaogho',
-      'CEB de Zonsé'
+      'CEB de Zonsé',
+      'CEB de Zoaga'
     ]
   },
   {

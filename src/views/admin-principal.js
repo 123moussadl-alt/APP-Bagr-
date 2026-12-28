@@ -130,9 +130,7 @@ export function renderAdminPrincipal(state) {
           <div class="admin-tabs" role="tablist" aria-label="Sections administrateur">
             <button type="button" class="admin-tab active btn-3d" data-admin-tab="year">📅 Année Scolaire & Clôture</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="users">👥 Comptes & Utilisateurs</button>
-            <button type="button" class="admin-tab btn-3d" data-admin-tab="schools">🏫 Écoles de la CEB</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="notes">📈 Suivi des notes saisies</button>
-            <button type="button" class="admin-tab btn-3d" data-admin-tab="code">🔐 Code de la CEB</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="cartes">🪪 Cartes d'Identité Scolaires (CM2)</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="recap">🗂️ Suivi par CEB & École</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres de la plateforme</button>
@@ -144,34 +142,6 @@ export function renderAdminPrincipal(state) {
               <p class="admin-muted">Calendrier scolaire du Burkina Faso : 1er octobre → 30 septembre. Aucun réglage manuel : la bascule est automatique.</p>
               <p style="font-size:1.6rem;font-weight:900;color:#14532d;margin:8px 0" id="autoSchoolYearDisplay">—</p>
               <p id="schoolYearStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
-            </div>
-
-            <div class="admin-card" style="margin-top:16px">
-              <h2>🔐 Verrouillage des années scolaires</h2>
-              <p class="admin-muted">Une année verrouillée reste consultable et exportable (bulletins, synthèses, tableaux synoptiques). Les notes, les élèves et les présences ne peuvent plus être modifiés jusqu’au déverrouillage par l’Administrateur.</p>
-              <div id="schoolYearLocks" style="display:flex;flex-direction:column;gap:8px"></div>
-              <p id="schoolYearLockStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
-            </div>
-
-            <div class="admin-card" style="margin-top:16px">
-              <h2>🎓 Reporter automatiquement les élèves</h2>
-              <p class="admin-muted">Lit la Proposition de fin d’année validée. Les élèves <strong>Passe</strong> rejoignent la classe supérieure avec le statut <strong>N</strong> (Nouveau). Les <strong>Redouble</strong> restent au même niveau avec le statut <strong>R</strong> (Redoublant). Les CM2 admis au CEPD et les Abandon / Transféré / Décédé ne sont pas réinscrits. Les anciens dossiers restent intacts.</p>
-              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-                <div class="form-group" style="margin:0;min-width:190px"><label for="rolloverFromYear">Année de départ</label><select id="rolloverFromYear"></select></div>
-                <div class="form-group" style="margin:0;min-width:190px"><label for="rolloverToYear">Nouvelle année</label><select id="rolloverToYear"></select></div>
-                <button type="button" class="btn btn-3d" id="rolloverRunBtn">🎓 Reporter automatiquement les élèves (Passants + Redoublants)</button>
-              </div>
-              <p id="rolloverStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
-              <div id="rolloverSummary"></div>
-            </div>
-
-            <div class="admin-card admin-danger" style="margin-top:16px">
-              <h2>🔒 Clôturer l’année scolaire</h2>
-              <div style="display:flex;flex-direction:column;gap:2px">
-                <button type="button" class="btn btn-3d" id="closureOpenBtn" style="background:#b91c1c;color:#fff">🔒 Clôturer l'année scolaire</button>
-              </div>
-              <p id="closureStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
-              <div id="closureSummary" style="margin-top:10px"></div>
             </div>
           </section>
 
@@ -196,20 +166,6 @@ export function renderAdminPrincipal(state) {
             </div>
           </section>
 
-          <section class="admin-panel" id="panel-schools">
-            <div class="admin-card">
-              <h2>🏫 Écoles de la CEB</h2>
-              <form id="schoolForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;margin-bottom:14px">
-                <input type="hidden" id="schoolId">
-                <div class="form-group" style="margin:0"><label for="schoolName">Nom de l’école</label><input id="schoolName" required placeholder='Ex: Bagré Périmètre "A"'></div>
-                <div class="form-group" style="margin:0"><label for="schoolDirector">Directeur (contact)</label><input id="schoolDirector" placeholder="Nom du directeur"></div>
-                <div class="form-group" style="margin:0"><label for="schoolPhone">Téléphone</label><input id="schoolPhone" placeholder="Téléphone"></div>
-                <div style="display:flex;gap:8px"><button type="submit" class="btn btn-3d" id="schoolSaveBtn">💾 Enregistrer</button><button type="button" class="btn secondary btn-3d" id="schoolResetBtn">Annuler</button></div>
-              </form>
-              <p id="schoolsStatus" role="status" aria-live="polite" class="admin-muted"></p>
-              <div class="table-wrap"><table class="admin-table"><thead><tr><th>École</th><th>Directeur</th><th>Contact</th><th>Actions</th></tr></thead><tbody id="schoolsBody"></tbody></table></div>
-            </div>
-          </section>
 
           <section class="admin-panel" id="panel-notes">
             <div class="admin-card">
@@ -245,19 +201,6 @@ export function renderAdminPrincipal(state) {
               <div class="table-wrap"><table class="admin-table"><thead><tr><th>École</th><th>Code École</th><th>CEB</th><th>Utilisateurs</th><th>Garçons</th><th>Filles</th><th>Total élèves</th><th>Notes saisies</th><th>Action</th></tr></thead><tbody id="recapSchoolsBody"></tbody></table></div>
             </div>
           </section>
-          <section class="admin-panel" id="panel-code">
-            <div class="admin-card">
-              <h2>🔐 Code de la CEB</h2>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px">
-                <div class="admin-card" style="background:#f8fafc">
-                  <h3 style="margin-top:0">Code d’accès inscription</h3>
-                  <div class="form-group"><label for="settingRegCode">Code</label><input id="settingRegCode" placeholder="Code d'accès"></div>
-                  <button type="button" class="btn btn-3d" id="saveRegCodeBtn">💾 Enregistrer le code</button>
-                  <p id="codeStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
-                </div>
-              </div>
-            </div>
-          </section>
 
           <section class="admin-panel" id="panel-cartes">
             <div class="admin-card">
@@ -290,23 +233,6 @@ export function renderAdminPrincipal(state) {
             </div>
           </section>
         </main>
-      </div>
-
-      <div class="admin-modal-backdrop" id="closureModal" aria-hidden="true">
-        <div class="admin-modal" role="dialog" aria-modal="true" aria-labelledby="closureModalTitle">
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-            <h3 id="closureModalTitle" style="margin:0;color:#991b1b">Confirmer la clôture de l’année scolaire</h3>
-            <button type="button" class="btn secondary btn-3d" id="closureModalX" aria-label="Fermer" style="padding:4px 10px">✕ Fermer</button>
-          </div>
-          <p style="color:#475569">Cette action applique la transition de fin d’année : nettoyage des données opérationnelles (notes, présences, arrêts, PAI, examens blancs) puis promotion/redoublement automatique des élèves. <strong>Les élèves, classes, écoles, comptes utilisateurs, identifiants/mots de passe, rôles, signatures bleues, cachets numériques et paramètres plateforme seront strictement conservés.</strong></p>
-          <p style="color:#475569">Tapez <strong>CLOTURER</strong> pour confirmer.</p>
-          <input id="closureConfirmInput" type="text" placeholder="CLOTURER" autocomplete="off" style="width:100%;margin-bottom:12px">
-          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
-            <button type="button" class="btn secondary btn-3d" id="closureCancelBtn">Annuler</button>
-            <button type="button" class="btn btn-3d" id="closureConfirmBtn" style="background:#b91c1c;color:#fff">Confirmer la clôture</button>
-          </div>
-          <p id="closureModalStatus" role="status" aria-live="polite" style="margin-top:10px;color:#b91c1c"></p>
-        </div>
       </div>
     </div>`;
 }
@@ -366,7 +292,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     render();
   });
 
-  const adminTabKeys = ['year', 'users', 'schools', 'notes', 'code', 'cartes', 'settings', 'recap'];
+  const adminTabKeys = ['year', 'users', 'notes', 'cartes', 'recap', 'settings'];
   function activateAdminTab(rawKey) {
     const key = adminTabKeys.includes(rawKey) ? rawKey : 'year';
     container.querySelectorAll('[data-admin-tab]').forEach(b => {
@@ -894,8 +820,6 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       renderAccounts();
       renderSchools();
       renderRecap();
-      setRolloverYears();
-      renderYearLocks();
       if (accountStatus) { accountStatus.textContent = 'Aucune donnée : province non connectée.'; accountStatus.style.color = '#b45309'; }
       return;
     }
@@ -973,8 +897,6 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     renderAccounts();
     renderSchools();
     renderRecap();
-    setRolloverYears();
-    renderYearLocks();
     if (container.querySelector('#panel-cartes')?.classList.contains('active')) loadCartesPanel();
 
     const errors = [profilesError, schoolsError, classesResult.error && !classesCount ? classesResult.error : null, studentsResult.error && !studentsCount ? studentsResult.error : null].filter(Boolean);
@@ -1191,501 +1113,8 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       schoolYearSelect.value = activeYear; syncSchoolYearCustom();
     }
     updateKpis();
-    setRolloverYears();
-    renderYearLocks();
   }
   schoolYearSave?.addEventListener('click', saveActiveSchoolYear);
-
-  // Verrouillage des années scolaires
-  function fillYearSelect(select, value) {
-    if (!select) return;
-    const years = schoolYearChoices(state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR, Object.keys(readLocksForSelect()));
-    select.innerHTML = years.map(year => `<option value="${esc(year)}">${esc(year)}</option>`).join('');
-    if (value && years.includes(value)) select.value = value;
-  }
-  function readLocksForSelect() {
-    try { return JSON.parse(localStorage.getItem('educ_ceb_school_year_locks') || '{}') || {}; } catch { return {}; }
-  }
-
-  async function renderYearLocks() {
-    if (!schoolYearLocks) return;
-    const locks = await loadSchoolYearLocks(supabase);
-    const years = schoolYearChoices(state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR, Object.keys(locks || {}));
-    schoolYearLocks.innerHTML = years.map(year => {
-      const locked = !!(locks && locks[year]);
-      const isActive = year === (state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
-      return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 10px;border:1px solid ${locked ? '#fecaca' : '#bbf7d0'};border-radius:10px;background:${locked ? '#fff1f2' : '#f0fdf4'}">
-        <span style="font-weight:700">${esc(year)}${isActive ? ' <small style="color:#15803d">— année active</small>' : ''}</span>
-        <span style="font-weight:700;color:${locked ? '#b91c1c' : '#15803d'}">${locked ? '🔒 Verrouillée' : '🔓 Déverrouillée'}</span>
-        <button type="button" class="btn secondary btn-3d" data-year-lock="${esc(year)}" data-locked="${locked ? '1' : '0'}" style="${locked ? 'color:#15803d' : 'color:#b91c1c'}">${locked ? '🔓 Déverrouiller l’année' : '🔒 Verrouiller l’année'}</button>
-      </div>`;
-    }).join('');
-  }
-
-  schoolYearLocks?.addEventListener('click', async event => {
-    const button = event.target.closest('[data-year-lock]');
-    if (!button) return;
-    const year = button.dataset.yearLock;
-    const locked = button.dataset.locked === '1';
-    button.disabled = true;
-    const result = await setSchoolYearLock(supabase, year, !locked);
-    if (schoolYearLockStatus) {
-      schoolYearLockStatus.textContent = result.locked
-        ? `🔒 Année ${year} verrouillée : consultation et export seulement.`
-        : `🔓 Année ${year} déverrouillée : les modifications sont de nouveau possibles.`;
-      schoolYearLockStatus.style.color = result.locked ? '#b91c1c' : '#15803d';
-      if (!result.remote) schoolYearLockStatus.textContent += ' (enregistré localement)'; };
-    await renderYearLocks();
-  });
-
-  // Report automatique des élèves
-  function setRolloverYears() {
-    fillYearSelect(rolloverFromYear, rolloverFromYear?.value || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
-    const target = rolloverToYear?.value || nextSchoolYear(rolloverFromYear?.value || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
-    fillYearSelect(rolloverToYear, target);
-  }
-  rolloverFromYear?.addEventListener('change', () => {
-    if (rolloverToYear) {
-      const target = nextSchoolYear(rolloverFromYear.value);
-      fillYearSelect(rolloverToYear, target);
-    }
-  });
-
-  rolloverRunBtn?.addEventListener('click', async () => {
-    const fromYear = rolloverFromYear?.value || '';
-    const toYear = rolloverToYear?.value || '';
-    if (!fromYear || !toYear) {
-      if (rolloverStatus) { rolloverStatus.textContent = 'Choisissez les deux années.'; rolloverStatus.style.color = '#b91c1c'; }
-      return;
-    }
-    if (!window.confirm(`Reporter automatiquement les élèves de ${fromYear} vers ${toYear} ?\n\nLes Passants rejoignent la classe supérieure (N), les Redoublants restent au même niveau (R). Aucun dossier de l’année ${fromYear} n’est supprimé.`)) return;
-    rolloverRunBtn.disabled = true;
-    rolloverRunBtn.textContent = '⏳ Report en cours…';
-    if (rolloverStatus) { rolloverStatus.textContent = 'Lecture des décisions et inscription des élèves…'; rolloverStatus.style.color = '#475569'; }
-    try {
-      const summary = await rolloverStudents(supabase, { fromYear, toYear });
-      clearCacheByPrefix('');
-      invalidateTable('students'); invalidateTable('classes'); invalidateTable('profiles');
-      if (rolloverStatus) {
-        rolloverStatus.textContent = summary.errors.length ? 'Report terminé avec des erreurs.' : '✅ Report terminé.';
-        rolloverStatus.style.color = summary.errors.length ? '#b91c1c' : '#15803d';
-      }
-      if (rolloverSummary) {
-        rolloverSummary.innerHTML = `<div style="margin-top:10px;padding:12px;border-radius:10px;border:1px solid ${summary.errors.length ? '#fecaca' : '#bbf7d0'};background:${summary.errors.length ? '#fff1f2' : '#ecfdf5'}">
-          <strong>${fromYear} ➜ ${toYear}</strong>
-          <ul style="margin:8px 0 0 18px">
-            <li>Passants inscrits en classe supérieure (N) : <strong>${summary.promoted}</strong></li>
-            <li>Redoublants réinscrits au même niveau (R) : <strong>${summary.repeaters}</strong></li>
-            <li>Non réinscrits (CM2 admis, Abandon, Transféré, Décédé) : <strong>${summary.skipped}</strong></li>
-            <li>Nouvelles classes créées : <strong>${summary.createdClasses}</strong></li>
-          </ul>
-          ${summary.errors.length ? `<div style="margin-top:8px;color:#991b1b"><strong>Erreurs :</strong><br>${summary.errors.map(e => esc(e)).join('<br>')}</div>` : ''}
-        </div>`;
-      }
-      await loadAdminData();
-    } catch (error) {
-      if (rolloverStatus) { rolloverStatus.textContent = `Échec du report : ${error?.message || error}`; rolloverStatus.style.color = '#b91c1c'; }
-    } finally {
-      rolloverRunBtn.disabled = false;
-      rolloverRunBtn.textContent = '🎓 Reporter automatiquement les élèves (Passants + Redoublants)';
-    }
-  });
-
-  // Closure
-  const closureModal = container.querySelector('#closureModal');
-  const closureConfirmInput = container.querySelector('#closureConfirmInput');
-  const closureModalStatus = container.querySelector('#closureModalStatus');
-  const closureStatus = container.querySelector('#closureStatus');
-  const closureSummary = container.querySelector('#closureSummary');
-  container.querySelector('#closureOpenBtn')?.addEventListener('click', () => { closureConfirmInput.value = ''; closureModalStatus.textContent = ''; closureModal.classList.add('show'); closureModal.setAttribute('aria-hidden','false'); closureConfirmInput.focus(); try { window.__educPushModalState?.(); } catch(_){} });
-  const closeClosure = () => { closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true'); try { window.__educPopModalState?.(); } catch(_){} };
-  container.querySelector('#closureCancelBtn')?.addEventListener('click', closeClosure);
-  container.querySelector('#closureModalX')?.addEventListener('click', closeClosure);
-  closureModal?.addEventListener('click', (e) => { if (e.target === closureModal) closeClosure(); });
-
-  function closureErr(errors, label, error) {
-    const msg = String(error?.message || error || '');
-    if (!msg) return;
-    if (/does not exist|relation|schema cache|Could not find|404|column .* does not exist/i.test(msg)) return;
-    errors.push(label + ': ' + msg);
-  }
-
-  function classLevelOf(cls) {
-    return String(cls && (cls.level || cls.niveau || cls.name) || '').toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/)?.[1] || '';
-  }
-
-  function classDivisionOf(cls) {
-    const fromName = classDivisionSuffix(cls && (cls.name || cls.level || '') || '');
-    if (fromName) return fromName;
-    const division = String(cls && cls.division || '').trim().toUpperCase();
-    return division && division !== 'UNIQUE' ? division : '';
-  }
-
-  async function ensureNextYearClass(sourceClass, nextLevel, classMap, errors, summary) {
-    if (!sourceClass || !nextLevel || nextLevel === '6e') return null;
-    const schoolId = String(sourceClass.school_id ?? sourceClass.ecole_id ?? '');
-    if (!schoolId) return null;
-    const suffix = classDivisionOf(sourceClass);
-    const key = schoolId + '::' + nextLevel + '::' + suffix;
-    if (classMap.has(key)) return classMap.get(key);
-    const name = buildNextClassName(sourceClass.name || sourceClass.level || '', nextLevel) || (suffix ? nextLevel + ' ' + suffix : nextLevel);
-    const basePayload = {
-      name,
-      level: nextLevel,
-      school_id: schoolId,
-      year: sourceClass.year || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR
-    };
-    const attempts = [
-      { ...basePayload, division: suffix || 'Unique', titulaire_id: sourceClass.titulaire_id || null },
-      { ...basePayload, division: suffix || 'Unique' },
-      basePayload
-    ];
-    for (const payload of attempts) {
-      const { data, error } = await supabase.from('classes').insert(payload).select('*').single();
-      if (!error && data) {
-        classMap.set(key, data);
-        summary.createdClasses = (summary.createdClasses || 0) + 1;
-        invalidateTable('classes');
-        return data;
-      }
-      if (error && !/column|schema cache|does not exist|Could not find/i.test(String(error.message || ''))) {
-        closureErr(errors, 'classes(insert ' + name + ')', error);
-        break;
-      }
-    }
-    return null;
-  }
-
-  function teacherProfilePayload(target, nextLevel) {
-    return {
-      class_id: target.id,
-      classe_id: target.id,
-      classe_nom: String(target.name || ''),
-      classe_niveau: nextLevel,
-      classe_tenue: String(target.name || ''),
-      division_classe: classDivisionOf(target) || null,
-      school_id: target.school_id || null,
-      ecole_id: target.school_id || null
-    };
-  }
-
-  async function applyEndOfYearPromotion({ errors, deleted, summary }) {
-    const [{ data: classes, error: classErr }, { data: students, error: studErr }] = await Promise.all([
-      supabase.from('classes').select('*'),
-      supabase.from('students').select('*')
-    ]);
-    if (classErr) { closureErr(errors, 'classes(select)', classErr); return; }
-    if (studErr) { closureErr(errors, 'students(select)', studErr); return; }
-
-    const classById = new Map((classes || []).map(c => [String(c.id), c]));
-    const classMap = new Map();
-    (classes || []).forEach(c => {
-      const schoolId = String(c.school_id ?? c.ecole_id ?? '');
-      const level = classLevelOf(c);
-      if (schoolId && level) classMap.set(schoolId + '::' + level + '::' + classDivisionOf(c), c);
-    });
-
-    const promoted = [];
-    const repeaters = [];
-    const inactive = [];
-    const graduated = [];
-    const promotedSourceClassIds = new Set();
-
-    for (const st of (students || [])) {
-      const cls = classById.get(String(st.class_id ?? st.classe_id ?? ''));
-      if (!cls) continue;
-      const classLevel = classLevelOf(cls);
-      const base = baseScolariteYearsForLevel(classLevel);
-      const currentScolarite = Math.max(Number(st.annees_scolarite ?? st.scolarite ?? st.annee_scolarite ?? 0) || 0, base);
-      const nextScolarite = (currentScolarite || base) + 1;
-      const nextLevel = nextClassLevel(classLevel);
-      const decision = getStudentDecision(loadFinAnneeState(cls?.id), { s: st }, nextLevel === '6e' ? '6e' : nextLevel);
-      const norm = String(decision || '').toLowerCase();
-      const rawStatus = String(st.statut ?? st.status ?? '').trim().toLowerCase();
-      const isInactive = norm.includes('abandon') || norm.includes('transf') || norm.includes('déc') || norm.includes('dece')
-        || rawStatus === 'a' || rawStatus.includes('abandon') || rawStatus.includes('transf') || rawStatus.includes('déc') || rawStatus.includes('dece');
-
-      if (isInactive) {
-        const label = norm.includes('transf') || rawStatus.includes('transf')
-          ? 'Transféré'
-          : (norm.includes('déc') || norm.includes('dece') || rawStatus.includes('déc') || rawStatus.includes('dece') ? 'Décédé' : 'Abandon');
-        inactive.push({ id: st.id, label });
-        continue;
-      }
-      if (norm.includes('redoubl') || rawStatus.includes('redoubl')) {
-        repeaters.push({ id: st.id, payload: { statut: 'Redoublant', status: 'Redoublant', scolarite: nextScolarite, annees_scolarite: nextScolarite } });
-        continue;
-      }
-
-      if (!nextLevel || nextLevel === '6e') { graduated.push(st.id); continue; }
-      const target = await ensureNextYearClass(cls, nextLevel, classMap, errors, summary);
-      if (target) {
-        promoted.push({
-          id: st.id,
-          sourceClassId: String(cls.id),
-          payload: {
-            class_id: target.id,
-            classe_id: target.id,
-            statut: 'Nouveau',
-            status: 'Nouveau',
-            scolarite: nextScolarite,
-            annees_scolarite: nextScolarite
-          }
-        });
-        promotedSourceClassIds.add(String(cls.id));
-      } else {
-        errors.push('Promotion impossible : aucune classe ' + nextLevel + ' disponible ou créable pour l\'élève ' + st.id + '.');
-      }
-    }
-
-    // Les élèves inactifs sont archivés (retirés de l'effectif actif) sans être supprimés.
-    for (const item of inactive) {
-      const { error } = await supabase.from('students').update({
-        class_id: null,
-        classe_id: null,
-        statut: item.label,
-        status: item.label
-      }).eq('id', item.id);
-      if (error) closureErr(errors, 'students(archive inactif)', error);
-    }
-    // Les CM2 promus sont archivés (conservés pour l'historique, hors effectif actif).
-    for (const id of graduated) {
-      const { error } = await supabase.from('students').update({
-        class_id: null,
-        classe_id: null,
-        statut: 'Archivé',
-        status: 'Archivé'
-      }).eq('id', id);
-      if (error) closureErr(errors, 'students(archive CM2)', error);
-    }
-
-    for (const r of repeaters) {
-      const { error } = await supabase.from('students').update(r.payload).eq('id', r.id);
-      if (error) closureErr(errors, 'students(update redoublant)', error);
-    }
-    for (const p of promoted) {
-      const { error } = await supabase.from('students').update(p.payload).eq('id', p.id);
-      if (error) closureErr(errors, 'students(update promu)', error);
-    }
-
-    // Les enseignants suivent leurs élèves promus dans la chaîne de niveaux.
-    const { data: linkRows, error: linkErr } = await supabase.from('class_teachers').select('*');
-    if (linkErr) closureErr(errors, 'class_teachers(select)', linkErr);
-    const teachersByClass = new Map();
-    const addTeacher = (classId, teacherId) => {
-      const cid = String(classId || '');
-      const tid = String(teacherId || '');
-      if (!cid || !tid) return;
-      if (!teachersByClass.has(cid)) teachersByClass.set(cid, new Set());
-      teachersByClass.get(cid).add(tid);
-    };
-    (linkRows || []).forEach(link => addTeacher(link.class_id, link.teacher_id || link.profile_id || link.user_id));
-    (classes || []).forEach(cls => { if (cls.titulaire_id) addTeacher(cls.id, cls.titulaire_id); });
-
-    for (const sourceClass of (classes || [])) {
-      const sourceId = String(sourceClass.id);
-      if (!promotedSourceClassIds.has(sourceId)) continue;
-      const teacherIds = Array.from(teachersByClass.get(sourceId) || []);
-      if (!teacherIds.length) continue;
-      const nextLevel = nextClassLevel(classLevelOf(sourceClass));
-
-      if (!nextLevel || nextLevel === '6e') {
-        // Enseignants de CM2 : l'école est conservée, la classe sera choisie dans Paramètres.
-        for (const tid of teacherIds) {
-          const { error: profileError } = await supabase.from('profiles').update({
-            class_id: null,
-            classe_id: null,
-            classe_nom: null
-          }).eq('id', tid);
-          if (profileError) closureErr(errors, 'profiles(CM2 ' + tid + ')', profileError);
-          const { error: unlinkError } = await supabase.from('class_teachers').delete().eq('class_id', sourceId).eq('teacher_id', tid);
-          if (unlinkError) closureErr(errors, 'class_teachers(CM2)', unlinkError);
-        }
-        summary.teachersUnassigned += teacherIds.length;
-        continue;
-      }
-
-      const target = await ensureNextYearClass(sourceClass, nextLevel, classMap, errors, summary);
-      if (!target) continue;
-      for (const tid of teacherIds) {
-        const { error: unlinkError } = await supabase.from('class_teachers').delete().eq('teacher_id', tid).neq('class_id', target.id);
-        if (unlinkError) closureErr(errors, 'class_teachers(unlink)', unlinkError);
-        const { error: linkTargetError } = await supabase.from('class_teachers').upsert(
-          { class_id: target.id, teacher_id: tid },
-          { onConflict: 'class_id,teacher_id', ignoreDuplicates: true }
-        );
-        if (linkTargetError) closureErr(errors, 'class_teachers(link)', linkTargetError);
-
-        let { error: profileError } = await supabase.from('profiles').update(teacherProfilePayload(target, nextLevel)).eq('id', tid);
-        if (profileError) {
-          const retry = await supabase.from('profiles').update({
-            class_id: target.id,
-            classe_id: target.id,
-            classe_nom: String(target.name || ''),
-            school_id: target.school_id || null
-          }).eq('id', tid);
-          profileError = retry.error;
-        }
-        if (profileError) closureErr(errors, 'profiles(teacher ' + tid + ')', profileError);
-        else summary.teachersAdvanced += 1;
-      }
-    }
-
-    invalidateTable('students');
-    invalidateTable('profiles');
-    invalidateTable('class_teachers');
-    summary.promoted = promoted.length;
-    summary.repeaters = repeaters.length;
-    summary.inactiveArchived = inactive.length;
-    summary.graduated = graduated.length;
-  }
-
-  container.querySelector('#closureConfirmBtn')?.addEventListener('click', async (event) => {
-    const confirmation = (closureConfirmInput.value || '').trim();
-    if (confirmation !== 'CLOTURER') { closureModalStatus.textContent = 'Tapez CLOTURER pour confirmer.'; return; }
-    if (!window.confirm('Dernière confirmation : clôturer l’année scolaire ? Les élèves promus/redoublants seront traités automatiquement. Les comptes, écoles et signatures seront conservés.')) return;
-    const btn = event.currentTarget;
-    btn.disabled = true; closureModalStatus.textContent = 'Clôture en cours…'; closureModalStatus.style.color = '#475569';
-    const errors = [];
-    const deleted = new Set();
-    const summary = { promoted: 0, repeaters: 0, inactiveArchived: 0, graduated: 0, teachersAdvanced: 0, teachersUnassigned: 0, createdClasses: 0 };
-
-    await applyEndOfYearPromotion({ errors, deleted, summary });
-
-    for (const table of CLOSURE_TABLES) {
-      const request = supabase.from(table).delete().neq('id', '00000000-0000-0000-0000-000000000000');
-      invalidateTable(table);
-      const { error } = await request;
-      if (error) closureErr(errors, table, error); else deleted.add(table);
-    }
-
-    invalidateTable('profiles');
-    invalidateTable('classes');
-    invalidateTable('students');
-    invalidateTable('class_teachers');
-    clearCacheByPrefix('');
-    btn.disabled = false;
-    closureModal.classList.remove('show'); closureModal.setAttribute('aria-hidden','true');
-
-    const countsHTML = '<ul style="margin:8px 0 0 18px">' +
-      '<li>Élèves promus au niveau supérieur : <strong>' + summary.promoted + '</strong>.</li>' +
-      '<li>Redoublants conservés dans leur classe : <strong>' + summary.repeaters + '</strong> (statut Redoublant, scolarité +1).</li>' +
-      '<li>Inactifs (Abandon/Transféré/Décédé) archivés hors effectif actif : <strong>' + summary.inactiveArchived + '</strong>.</li>' +
-      '<li>CM2 promus archivés hors effectif actif : <strong>' + summary.graduated + '</strong>.</li>' +
-      '<li>Enseignants avancés avec leurs élèves : <strong>' + summary.teachersAdvanced + '</strong>.</li>' +
-      '<li>Enseignants de CM2 à réaffecter dans Paramètres : <strong>' + summary.teachersUnassigned + '</strong>.</li>' +
-      '<li>Nouvelles classes créées : <strong>' + summary.createdClasses + '</strong>.</li>' +
-      '<li>Données opérationnelles nettoyées : ' + deleted.size + ' table(s) traitée(s).</li>' +
-      '<li>Écoles, classes, élèves, comptes, rôles, signatures/cachets et paramètres : <strong>conservés</strong>.</li>' +
-      '</ul>';
-
-    if (errors.length) {
-      closureStatus.textContent = 'Clôture partielle — voir détails.'; closureStatus.style.color = '#b91c1c';
-      closureSummary.innerHTML = '<div style="background:#fff1f2;border:1px solid #fecaca;padding:10px;border-radius:10px;color:#991b1b"><strong>Résumé :</strong>' + countsHTML + '<strong>Erreurs :</strong><br>' + errors.map(e=>esc(e)).join('<br>') + '</div>';
-    } else {
-      closureStatus.textContent = '✅ Année scolaire clôturée. Promotion/redoublement appliqués automatiquement.'; closureStatus.style.color = '#15803d';
-      closureSummary.innerHTML = '<div style="background:#ecfdf5;border:1px solid #bbf7d0;padding:12px;border-radius:10px;color:#166534">' +
-        '<strong>Résumé de clôture</strong>' + countsHTML +
-      '</div>';
-    }
-    await loadAdminData();
-  });
-
-  // Schools CRUD
-  container.querySelector('#schoolResetBtn')?.addEventListener('click', () => {
-    container.querySelector('#schoolId').value = '';
-    container.querySelector('#schoolName').value = '';
-    container.querySelector('#schoolDirector').value = '';
-    container.querySelector('#schoolPhone').value = '';
-  });
-  container.querySelector('#schoolForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const id = container.querySelector('#schoolId').value.trim();
-    const name = resolveOfficialSchoolName(container.querySelector('#schoolName').value.trim());
-    const directeur_nom = container.querySelector('#schoolDirector').value.trim();
-    const telephone = container.querySelector('#schoolPhone').value.trim();
-    if (!name) return;
-    const duplicate = (rawSchools || []).find(row => String(row.id) !== String(id) && resolveOfficialSchoolName(row.name).toLocaleLowerCase('fr-FR') === name.toLocaleLowerCase('fr-FR'));
-    if (duplicate) {
-      schoolsStatus.textContent = `Cette école existe déjà : ${duplicate.name}`;
-      schoolsStatus.style.color = '#b91c1c';
-      return;
-    }
-    const payload = { name, directeur_nom, telephone, ceb: defaultCeb() };
-    const btn = container.querySelector('#schoolSaveBtn'); btn.disabled = true;
-    let error;
-    if (id) {
-      ({ error } = await supabase.from('schools').update(payload).eq('id', id));
-      if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').update({ name }).eq('id', id));
-    } else {
-      ({ error } = await supabase.from('schools').insert(payload));
-      if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').insert({ name, ceb: defaultCeb() }));
-    }
-    btn.disabled = false;
-    if (error) { schoolsStatus.textContent = `Échec : ${error.message}`; schoolsStatus.style.color = '#b91c1c'; return; }
-    schoolsStatus.textContent = id ? 'École mise à jour.' : 'École ajoutée.'; schoolsStatus.style.color = '#15803d';
-    container.querySelector('#schoolResetBtn').click();
-    invalidateTable('schools'); await loadAdminData();
-  });
-  schoolsBody.addEventListener('click', async (e) => {
-    const editBtn = e.target.closest('[data-action="edit-school"]');
-    if (editBtn) {
-      const id = editBtn.closest('tr').dataset.schoolId;
-      const s = rawSchools.find(x => String(x.id) === String(id)); if (!s) return;
-      container.querySelector('#schoolId').value = s.id;
-      container.querySelector('#schoolName').value = resolveOfficialSchoolName(s.name || '');
-      container.querySelector('#schoolDirector').value = s.directeur_nom || s.director_name || '';
-      container.querySelector('#schoolPhone').value = s.telephone || s.phone || s.directeur_telephone || '';
-      container.querySelector('[data-admin-tab="schools"]').click();
-      return;
-    }
-    const deleteBtn = e.target.closest('[data-action="delete-school"]');
-    if (!deleteBtn) return;
-    const id = deleteBtn.closest('tr').dataset.schoolId;
-    const target = rawSchools.find(x => String(x.id) === String(id));
-    if (!target) return;
-    const canonical = resolveOfficialSchoolName(target.name);
-    if (isOfficialSchoolName(target.name) && String(target.name || '').trim() === canonical) {
-      schoolsStatus.textContent = 'Les 26 écoles officielles de la CEB ne peuvent pas être supprimées.';
-      schoolsStatus.style.color = '#b91c1c';
-      return;
-    }
-    deleteBtn.disabled = true;
-    try {
-      const checks = await Promise.allSettled([
-        supabase.from('classes').select('id').eq('school_id', id).limit(1),
-        supabase.from('profiles').select('id').or(`school_id.eq.${id},ecole_id.eq.${id}`).limit(1),
-        supabase.from('students').select('id').eq('school_id', id).limit(1)
-      ]);
-      const linked = checks.some(result => result.status === 'fulfilled'
-        && !result.value?.error && Array.isArray(result.value?.data) && result.value.data.length > 0);
-      if (linked) {
-        schoolsStatus.textContent = 'Suppression refusée : des classes, élèves ou comptes sont encore rattachés à cette école. Réaffectez-les d’abord vers une école officielle.';
-        schoolsStatus.style.color = '#b91c1c';
-        deleteBtn.disabled = false;
-        return;
-      }
-      if (!window.confirm(`Supprimer définitivement l’ancienne école « ${target.name} » ?`)) {
-        deleteBtn.disabled = false;
-        return;
-      }
-      const { error } = await supabase.from('schools').delete().eq('id', id);
-      if (error) {
-        schoolsStatus.textContent = `Échec de la suppression : ${error.message}`;
-        schoolsStatus.style.color = '#b91c1c';
-        deleteBtn.disabled = false;
-        return;
-      }
-      schoolsStatus.textContent = `Ancienne école supprimée : ${target.name}`;
-      schoolsStatus.style.color = '#15803d';
-      invalidateTable('schools');
-      await loadAdminData();
-    } catch (error) {
-      schoolsStatus.textContent = `Échec de la suppression : ${error?.message || error}`;
-      schoolsStatus.style.color = '#b91c1c';
-      deleteBtn.disabled = false;
-    }
-  });
 
   /* ------------------------------------------------------------------
    * Suivi des notes saisies (par école et par classe)
@@ -2097,7 +1526,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   const themeInput = container.querySelector('#settingTheme');
   const settingsStatus = container.querySelector('#settingsStatus');
   const codeStatus = container.querySelector('#codeStatus');
-  try { regCodeInput.value = localStorage.getItem('educ_ceb_registration_code') || localStorage.getItem('educ_ceb_access_code') || ''; } catch {}
+  if (regCodeInput) { try { regCodeInput.value = localStorage.getItem('educ_ceb_registration_code') || localStorage.getItem('educ_ceb_access_code') || ''; } catch {} }
   try { bgInput.value = localStorage.getItem('educ_ceb_bg_image') || ''; } catch {}
   try { themeInput.value = localStorage.getItem('educ_ceb_theme') || 'light'; } catch {}
   container.querySelector('#saveRegCodeBtn')?.addEventListener('click', () => {
