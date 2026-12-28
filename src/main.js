@@ -10,7 +10,7 @@ import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
-import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey } from './utils/schools.js';
+import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey, resolveSchoolLabel, isSchoolUuidLike } from './utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from './utils/school-year.js';
 import { compressSignatureCanvas, isSignatureDataUrl, OFFICIAL_BLUE, signatureImageHTML, signatureStorageKey, signatureUrlForProfile } from './utils/signature.js';
 import { defaultStampConfig, loadStampConfig, saveStampConfig, STAMP_COLORS, stampHTML, stampSVG } from './utils/stamp.js';
@@ -921,13 +921,8 @@ async function openSettings() {
   }
   const schoolNameForStamp = stampSchool?.name || profile.ecole_nom || profile.school_name || '';
   const schoolCebForStamp = stampSchool?.ceb || profile.ceb || '';
-  const isUuidLike = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || '').trim());
-  let resolvedSchoolDisplayName = stampSchool
-    ? `${String(stampSchool.name || '').trim()}${stampSchool.code_ecole ? ' (' + String(stampSchool.code_ecole).trim() + ')' : ''}`
-    : String(profile.ecole_nom || profile.school_name || '').trim();
-  if (isUuidLike(resolvedSchoolDisplayName) || isUuidLike(resolvedSchoolDisplayName.replace(/\s*\([^)]*\)\s*$/, ''))) {
-    resolvedSchoolDisplayName = '';
-  }
+  state.schools = Array.isArray(schools) && schools.length ? schools : (state.schools || []);
+  const resolvedSchoolDisplayName = await resolveSchoolLabel(state, profile, supabase);
   const savedStampConfig = loadStampConfig({ ...profile, role: profileRole, ceb: schoolCebForStamp }, schoolNameForStamp);
   const normalizedStampConfig = config => ({
     enabled: config.enabled !== false,

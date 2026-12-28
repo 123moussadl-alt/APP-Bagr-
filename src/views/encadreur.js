@@ -572,7 +572,7 @@ export function setupEncadreur(container, state, render, supabase) {
               <label for="encNoterSchoolFilter">École</label>
               <select id="encNoterSchoolFilter">
                 <option value="">Toutes les écoles suivies</option>
-                ${schools.map(s => `<option value="${esc(s.id)}"${String(encNoterFilterSchool) === String(s.id) ? ' selected' : ''}>${esc(s.name || s.ecole_nom || s.id)}</option>`).join('')}
+                ${schools.map(s => `<option value="${esc(s.id)}"${String(encNoterFilterSchool) === String(s.id) ? ' selected' : ''}>${esc(s.name || s.ecole_nom || '—')}</option>`).join('')}
               </select>
             </div>
             <div class="form-group" style="margin:0;min-width:200px">

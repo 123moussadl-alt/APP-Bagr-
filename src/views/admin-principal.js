@@ -1,6 +1,6 @@
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
-import { mergeSchoolChoices, normalizeLegacySchools, resolveOfficialSchoolName, isOfficialSchoolName } from '../utils/schools.js';
+import { mergeSchoolChoices, normalizeLegacySchools, resolveOfficialSchoolName, isOfficialSchoolName, resolveSchoolLabel } from '../utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
@@ -723,9 +723,18 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     });
   }
 
-  function renderAccounts() {
+  async function renderAccounts() {
     if (!accountBody) return;
     const list = filteredProfiles();
+    const schoolLabelMap = new Map();
+    await Promise.all(list.map(async (profile) => {
+      try {
+        const label = await resolveSchoolLabel({ schools, ...state }, profile, supabase);
+        schoolLabelMap.set(profile.id, label);
+      } catch (_) {
+        schoolLabelMap.set(profile.id, '—');
+      }
+    }));
     accountBody.innerHTML = list.map(profile => {
       const profileRole = profile.role === 'chef-personnel' ? 'chef_personnel' : profile.role;
       const readOnly = profile.role === 'super_admin' || (state.user && state.user.id ? profile.id === state.user.id : false);
@@ -748,9 +757,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
         ? `Vu le ${lastSeen.toLocaleDateString('fr-FR')} à ${lastSeen.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
         : '';
       const presenceLabel = isOnline ? '🟢 En ligne' : (hasValidLastSeen ? `⚪ Hors ligne — ${lastSeenLabel}` : '⚪ Hors ligne');
-      const schoolLabel = (profile.school_id || profile.ecole_id)
-        ? (schools.find(s => String(s.id) === String(profile.school_id || profile.ecole_id))?.name || profile.ecole_nom || '—')
-        : defaultCeb();
+      const schoolLabel = schoolLabelMap.get(profile.id) || defaultCeb();
       const roleBadge = roleLabel(profileRole);
       const emploiBadge = profile.emploi || '—';
       return `

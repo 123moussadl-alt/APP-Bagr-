@@ -94,6 +94,105 @@ export function isLegacySchoolName(name) {
   return ALIAS_BY_KEY.has(schoolNameKey(name));
 }
 
+/** Vrai si la valeur ressemble à un UUID (jamais à afficher comme nom d'école). */
+export function isSchoolUuidLike(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || '').trim());
+}
+
+function formatSchoolLabelFromRow(row) {
+  const name = String(row && row.name ? row.name : '').trim();
+  if (!name || isSchoolUuidLike(name)) return '';
+  const code = row && row.code_ecole ? String(row.code_ecole).trim() : '';
+  return code ? `${name} (${code})` : name;
+}
+
+/**
+ * Résout le nom lisible de l'école d'un profil, jamais l'UUID brut.
+ * Cherche dans state.ecole / state.currentSchool, state.schools, profile.school_name,
+ * profile.ecole_nom, puis requête public.schools par id si nécessaire.
+ * Retourne "Nom (CODE)" si code_ecole disponible, sinon "Nom", sinon "—".
+ */
+export async function resolveSchoolLabel(state, profile, supabaseClient) {
+  const st = state || {};
+  const p = profile || st.profile || st.realProfile || {};
+  const sb = supabaseClient || (typeof supabase !== 'undefined' ? supabase : null) || st.supabase || null;
+  const schools = Array.isArray(st.schools) ? st.schools : [];
+  const currentSchool = st.ecole || st.currentSchool || null;
+  const profileSchoolId = String(p.ecole_id || p.school_id || '').trim();
+
+  // 1. state.ecole / currentSchool
+  if (currentSchool && currentSchool.name) {
+    const name = String(currentSchool.name).trim();
+    if (!isSchoolUuidLike(name)) {
+      const label = formatSchoolLabelFromRow(currentSchool);
+      if (label) return label;
+    }
+  }
+  if (currentSchool && profileSchoolId && String(currentSchool.id) === profileSchoolId) {
+    const label = formatSchoolLabelFromRow(currentSchool);
+    if (label) return label;
+  }
+
+  // 2. state.schools
+  if (profileSchoolId) {
+    const found = schools.find(s => String(s && s.id) === profileSchoolId);
+    if (found) {
+      const label = formatSchoolLabelFromRow(found);
+      if (label) return label;
+    }
+  }
+
+  // 3. profile.school_name / profile.ecole_nom
+  const profileName = String(p.school_name || p.ecole_nom || '').trim();
+  if (profileName && !isSchoolUuidLike(profileName)) {
+    const foundByName = schools.find(s => String(s && s.name || '').trim() === profileName);
+    if (foundByName) {
+      const label = formatSchoolLabelFromRow(foundByName);
+      if (label) return label;
+    }
+    if (currentSchool && String(currentSchool.name || '').trim() === profileName) {
+      const label = formatSchoolLabelFromRow(currentSchool);
+      if (label) return label;
+    }
+    return profileName;
+  }
+
+  // 4. Query public.schools by id
+  if (profileSchoolId && sb && typeof sb.from === 'function') {
+    try {
+      let result = await sb.from('schools').select('id,name,code_ecole,ceb').eq('id', profileSchoolId).maybeSingle();
+      if (result && result.error && /column/i.test(result.error.message || '')) {
+        result = await sb.from('schools').select('id,name,ceb').eq('id', profileSchoolId).maybeSingle();
+      }
+      if (result && result.data) {
+        const label = formatSchoolLabelFromRow(result.data);
+        if (label) return label;
+      }
+    } catch (error) {
+      console.warn('resolveSchoolLabel: lecture école par id impossible', error);
+    }
+  }
+
+  // 5. Query public.schools by name
+  if (profileName && sb && typeof sb.from === 'function') {
+    try {
+      let result = await sb.from('schools').select('id,name,code_ecole,ceb').ilike('name', profileName).limit(1);
+      if (result && result.error && /column/i.test(result.error.message || '')) {
+        result = await sb.from('schools').select('id,name,ceb').ilike('name', profileName).limit(1);
+      }
+      const row = (result && result.data && result.data[0]) || null;
+      if (row) {
+        const label = formatSchoolLabelFromRow(row);
+        if (label) return label;
+      }
+    } catch (error) {
+      console.warn('resolveSchoolLabel: lecture école par nom impossible', error);
+    }
+  }
+
+  return '—';
+}
+
 function isArchivedSchool(school) {
   return String(school && school.ceb || '').trim().toUpperCase() === 'ARCHIVE';
 }
