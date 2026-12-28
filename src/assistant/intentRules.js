@@ -510,7 +510,7 @@ function buildCreateArgs(clause, c, axes) {
   }
   if (table === 'mutuelle_cotisations') {
     const m = c.match(/cotisation.*pour\s+(.+)/i);
-    return { tool: 'mutuelle_ajouter_cotisation', args: { agent: m ? m[1].trim() : '', school: '', montant: 3000 } };
+    return { tool: 'mutuelle_ajouter_cotisation', args: { agent: m ? m[1].trim() : '', school: '' } };
   }
   if (table === 'mutuelle_operations') {
     return { tool: 'mutuelle_ajouter_operation', args: { type: /depense/.test(c) ? 'depense' : 'don', school: '', member: '', montant: 0, note: '', categorie: '' } };

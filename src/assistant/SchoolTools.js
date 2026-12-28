@@ -2437,9 +2437,14 @@ export function createSchoolTools({ state, supabase, render }) {
         if (!agentName) return { ok:false, status:'failed', errorType:'validation', message:'Precise le nom de l agent.' };
         const year = schoolYear(ctx);
         const { data } = await ctx.supabase.from('mutuelle_cotisations').select('*');
-        const existing = (data||[]).find(r => String(r.agent_name||'') === agentName && String(r.annee_scolaire||'') === String(year));
+        const existingRows = data || [];
+        const existing = existingRows.find(r => String(r.agent_name||'') === agentName && String(r.annee_scolaire||'') === String(year));
         if (existing) return { ok:false, status:'failed', errorType:'validation', message:`Cotisation deja enregistree pour ${agentName} (${year}).` };
-        const amt = Number(montant) > 0 ? Number(montant) : 3000;
+        // Montant fourni, sinon montant deja configure pour la mutuelle (aucune valeur fixe imposee).
+        const knownAmount = existingRows
+          .map(r => Number(r && r.montant))
+          .find(value => Number.isFinite(value) && value > 0);
+        const amt = Number(montant) > 0 ? Number(montant) : (knownAmount || 0);
         const schoolId = school ? String(school) : (p.school_id || p.ecole_id || null);
         const payload = {
           profile_id: null,
@@ -2451,7 +2456,7 @@ export function createSchoolTools({ state, supabase, render }) {
           annee_scolaire: year,
           recorded_by: p.id || null
         };
-        return { ok:true, requiresConfirmation:true, pending: { type:'mutuelle_cotisation', payload, preparedRole: p.role, preparedBureau: bureau, preparedYear: year, expiresAt: Date.now() + 5*60*1000 }, message:`Confirmer l enregistrement de la cotisation de ${amt} FCFA pour ${agentName} ?` };
+        return { ok:true, requiresConfirmation:true, pending: { type:'mutuelle_cotisation', payload, preparedRole: p.role, preparedBureau: bureau, preparedYear: year, expiresAt: Date.now() + 5*60*1000 }, message: amt > 0 ? `Confirmer l enregistrement de la cotisation de ${amt} FCFA pour ${agentName} ?` : `Montant de la cotisation non defini : indiquez le montant de la cotisation de la mutuelle pour ${agentName}.` };
       }
     },
     {

@@ -158,9 +158,14 @@ function prepareCahierVerticalHeaders(clone) {
     const inline = node.getAttribute('style') || '';
     const colorMatch = inline.match(/(?:^|;)\s*color\s*:\s*([^;]+)/);
     const color = colorMatch ? colorMatch[1].trim() : '#0f172a';
-    const chunks = splitVerticalChunks(text);
-    node.setAttribute('style', `display:inline-block;vertical-align:bottom;height:95px;white-space:normal;text-align:center;font-size:8px;line-height:1;color:${color};margin:0;`);
-    node.innerHTML = chunks.map(chunk => `<span class="cahier-vchunk" style="display:inline-block;vertical-align:bottom;text-align:center;">${[...chunk].map(ch => `<span class="cahier-vchar" style="display:block;line-height:1;">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('')}</span>`).join('');
+    const fontMatch = inline.match(/(?:^|;)\s*font-size\s*:\s*([\d.]+)px/);
+    const fontSize = fontMatch ? Number(fontMatch[1]) : 8;
+    const height = 118;
+    const maxChars = Math.max(6, Math.floor(height / (fontSize * 1.04)));
+    const chunks = splitVerticalChunks(text, maxChars);
+    node.setAttribute('style', `display:inline-block;vertical-align:bottom;height:${height}px;white-space:normal;text-align:center;font-size:${fontSize}px;font-weight:700;line-height:1.02;color:${color};margin:0;`);
+    // PDF : caractères empilés lus de bas en haut (le premier caractère est en bas).
+    node.innerHTML = chunks.map(chunk => `<span class="cahier-vchunk" style="display:inline-block;vertical-align:bottom;text-align:center;">${[...chunk].reverse().map(ch => `<span class="cahier-vchar" style="display:block;line-height:1.02;">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('')}</span>`).join('');
   });
 }
 
@@ -477,9 +482,9 @@ export async function exportPDF(element, filename, options = {}) {
     .cahier-notes-sheet .cahier-name-cell { width: 115px !important; max-width: 115px !important; font-size: 9px !important; white-space: normal !important; word-break: break-word !important; overflow-wrap: anywhere !important; }
     /* html2canvas (html2pdf) ignore writing-mode : le PDF utilise des
        caractères empilés (voir prepareCahierVerticalHeaders). */
-    .cahier-notes-sheet .cahier-vertical-header { display: inline-block !important; vertical-align: bottom !important; white-space: normal !important; height: 95px !important; }
+    .cahier-notes-sheet .cahier-vertical-header { display: inline-block !important; vertical-align: bottom !important; white-space: normal !important; height: 118px !important; }
     .cahier-notes-sheet .cahier-vchunk { display: inline-block !important; vertical-align: bottom !important; text-align: center !important; }
-    .cahier-notes-sheet .cahier-vchar { display: block !important; line-height: 1 !important; font-size: 8px !important; }
+    .cahier-notes-sheet .cahier-vchar { display: block !important; line-height: 1.02 !important; font-size: inherit !important; }
     .cahier-notes-sheet thead { display: table-header-group !important; }
     .cahier-notes-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
     .print-page-break-marker { display: none !important; }

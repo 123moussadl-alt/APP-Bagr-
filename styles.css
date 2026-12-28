@@ -1482,6 +1482,14 @@ body.app-drawer-open { overflow: hidden; }
 @page landscape { size: A4 landscape; margin: 8mm; }
 @page portrait { size: A4 portrait; margin: 10mm; }
 .landscape-sheet { page: landscape; }
+.cahier-notes-sheet .cahier-vertical-header {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: bottom;
+  height: 120px;
+}
 .monthly-register-sheet { page: landscape; }
 .sport-sheet { page: landscape; }
 .sport-sheet .table-wrap { overflow-x: auto; }

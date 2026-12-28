@@ -159,11 +159,23 @@ export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
   const totalStyle = `color:#1d4ed8;background-color:#eff6ff;font-weight:800;${printColor}`;
   const moyenneStyle = `color:#15803d;background-color:#f0fdf4;font-weight:800;${printColor}`;
   const rangStyle = `color:#7e22ce;background-color:#faf5ff;font-weight:800;${printColor}`;
-  const verticalStyle = `writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;height:95px;line-height:1.05;margin:0 auto;`;
-  // En-têtes verticaux : toutes les disciplines restent visibles, même avec
-  // beaucoup de matières, sur une seule largeur A4 paysage.
-  const headerCellStyle = `border:1px solid #334155;padding:0;text-align:center;font-size:8px;background:#f8fafc;vertical-align:bottom;height:100px;position:relative;overflow:visible;${printColor}`;
-  const headers = doc.subjects.map(subject => `<th style="${headerCellStyle}"><div class="cahier-vertical-header" style="${verticalStyle}font-size:8px;font-weight:700;color:#0f172a">${esc(subject.name)}<span style="font-weight:400;color:#64748b"> /${esc(subject.max)}</span></div></th>`).join('');
+  const HEADER_HEIGHT = 120;
+  const verticalStyle = `writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;text-align:left;vertical-align:bottom;height:${HEADER_HEIGHT}px;line-height:1.02;margin:0 auto;`;
+  // Taille adaptée à la longueur du libellé pour qu'il tienne dans la hauteur
+  // de l'en-tête (120 px) sans déborder vers le haut.
+  const subjectHeaderFont = label => {
+    const length = Math.max(1, String(label || '').length);
+    const size = Math.floor((HEADER_HEIGHT / (length * 1.04)) * 10) / 10;
+    return Math.max(5.5, Math.min(8, size));
+  };
+  // En-têtes verticaux (style Word « Pivoter le texte vers le haut ») :
+  // toutes les disciplines restent visibles, même avec beaucoup de matières,
+  // sur une seule largeur A4 paysage, dans des colonnes étroites de 30 px.
+  const headerCellStyle = `border:1px solid #334155;padding:0;text-align:center;font-size:8px;background:#f8fafc;vertical-align:bottom;height:124px;width:30px;max-width:34px;position:relative;overflow:visible;${printColor}`;
+  const headers = doc.subjects.map(subject => {
+    const label = `${subject.name} /${subject.max}`;
+    return `<th style="${headerCellStyle}"><div class="cahier-vertical-header" style="${verticalStyle}font-size:${subjectHeaderFont(label)}px;font-weight:700;color:#0f172a">${esc(subject.name)}<span style="font-weight:400;color:#64748b"> /${esc(subject.max)}</span></div></th>`;
+  }).join('');
   const body = cahierNotesDisplayRows(doc, { ranked }).map(row => {
     const nameStyle = row.isGirl ? 'color:#dc2626;font-weight:700' : 'font-weight:700';
     const cells = row.values.map(value => {
@@ -183,17 +195,17 @@ export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
       <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${rangStyle}">${esc(rank)}</td>
     </tr>`;
   }).join('');
-  // Nom compact (115 px max), N° et Sexe à 22 px. Tout l'espace restant est
-  // réparti entre les disciplines, Total, Moyenne et Rang (colonnes `auto`),
-  // pour que chaque note et chaque rang restent bien lisibles en A4 paysage.
+  // Nom compact (115 px max), N° et Sexe à 22 px, matières dans des colonnes
+  // étroites (30 px) pour que toutes les disciplines (CE1/CE2 comprises)
+  // tiennent sans déborder. Total, Moyenne et Rang absorbent l'espace restant.
   const columns = `<colgroup>
     <col style="width:22px;max-width:22px">
     <col style="width:115px;max-width:115px">
     <col style="width:22px;max-width:22px">
-    ${doc.subjects.map(() => '<col>').join('')}
-    <col style="width:46px;max-width:46px">
-    <col style="width:50px;max-width:50px">
-    <col style="width:44px;max-width:44px">
+    ${doc.subjects.map(() => '<col style="width:30px;max-width:34px">').join('')}
+    <col>
+    <col>
+    <col>
   </colgroup>`;
 
   return `<div class="preview-doc-sheet cahier-notes-sheet landscape-sheet${ranked ? ' cahier-notes-ranked' : ''}" style="font-family:Arial,sans-serif;color:#0f172a;background:#fff;padding:10px;width:100%;max-width:100%;box-sizing:border-box;${printColor}">

@@ -10,7 +10,6 @@ import { exportPDF, downloadXLSX } from '../utils/export.js';
 import { loadDirectoryProfiles, isMainAdmin } from '../utils/profileLite.js';
 import { mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey } from '../utils/schools.js';
 
-export const MUTUELLE_COTISATION = 3000;
 export const EVENT_CATEGORIES = ['Mariage', 'Baptême', 'Décès', 'Maladie / Autre dépense'];
 const MONTH_NAMES = [
   'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
@@ -119,6 +118,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     search: '',
     operationPanel: '',
     selectedPeriod: 'annee',
+    cotisationAmount: '',
     message: '',
     messageTone: 'info',
     busy: false
@@ -135,6 +135,13 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     const year = row.annee_scolaire;
     if (year == null || year === '') return true;
     return String(year) === String(cotisationYear);
+  }
+
+  // Montant de la cotisation annuelle défini par le bureau de la mutuelle
+  // (repris de la dernière cotisation enregistrée, ou saisi dans le module).
+  function configuredCotisationAmount() {
+    const value = Number(model.cotisationAmount);
+    return Number.isFinite(value) && value > 0 ? value : 0;
   }
 
   function paidRowsForYear() {
@@ -222,6 +229,12 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     } else {
       model.cotisations = Array.isArray(cotRes.data) ? cotRes.data : [];
     }
+    if (!configuredCotisationAmount()) {
+      const known = model.cotisations
+        .map(row => Number(row && row.montant))
+        .find(value => Number.isFinite(value) && value > 0);
+      if (known) model.cotisationAmount = known;
+    }
     if (opsRes.error) {
       warnings.push("Opérations : " + (opsRes.error.message || opsRes.error));
       model.operations = [];
@@ -278,8 +291,9 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     });
     const periodOps = model.operations.filter(row => inDateRange(row.date_operation));
 
+    const fallbackAmount = configuredCotisationAmount();
     const cotisationsTotal = periodCots.reduce(
-      (sum, row) => sum + amountOf(row, MUTUELLE_COTISATION),
+      (sum, row) => sum + amountOf(row, fallbackAmount),
       0
     );
     const donRows = periodOps.filter(row => String(row.type_operation || '').toLowerCase() === 'don');
@@ -320,7 +334,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
 
   function checklistHTML() {
     if (!model.selectedSchoolId) {
-      return `<div class="card" style="background:#f8fafc;border:1px dashed #cbd5e1"><p style="margin:0;color:#475569">Choisissez une <strong>École</strong> pour afficher tous les agents de cette école et leur bouton <strong>Encaisser 3 000 F</strong>.</p></div>`;
+      return `<div class="card" style="background:#f8fafc;border:1px dashed #cbd5e1"><p style="margin:0;color:#475569">Choisissez une <strong>École</strong> pour afficher tous les agents de cette école et leur bouton <strong>Encaisser la cotisation</strong>.</p></div>`;
     }
     const school = selectedSchool();
     const agents = agentsForSchool(school);
@@ -339,7 +353,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       const toggle = canWrite
         ? `<label class="mut-toggle" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;color:${isPaid ? '#15803d' : '#475569'}">
             <input type="checkbox" data-mut-toggle="${esc(member.id)}" ${isPaid ? 'checked' : ''} style="width:22px;height:22px;accent-color:#15803d">
-            <span>${isPaid ? 'Payé ✅ — Annuler' : 'Encaisser 3 000 F'}</span>
+            <span>${isPaid ? 'Payé ✅ — Annuler' : 'Encaisser la cotisation'}</span>
           </label>`
         : `<span style="font-weight:800;color:${isPaid ? '#15803d' : '#b91c1c'}">${isPaid ? 'À jour ✅' : 'Non payé ❌'}</span>`;
       return `<div class="mut-agent-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;margin-bottom:8px">
@@ -361,7 +375,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         return {
           name: row.agent_name || (member && member.name) || '—',
           school: row.school_name || (member && member.schoolName) || '—',
-          montant: amountOf(row, MUTUELLE_COTISATION),
+          montant: amountOf(row, configuredCotisationAmount()),
           date: row.date_paiement || row.created_at || ''
         };
       })
@@ -374,7 +388,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
           <thead><tr>
             <th style="text-align:left">Nom &amp; Prénom</th>
             <th style="text-align:left">École</th>
-            <th style="text-align:right">Montant (3 000 F)</th>
+            <th style="text-align:right">Montant (FCFA)</th>
             <th style="text-align:center">Date de paiement</th>
           </tr></thead>
           <tbody>
@@ -503,10 +517,14 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
 
   function personalStatusHTML() {
     const myPaid = paidSet().has(String(currentId));
+    const amount = configuredCotisationAmount();
+    const label = amount
+      ? `Ma cotisation annuelle (${fmtFCFA(amount)})`
+      : 'Ma cotisation annuelle de la mutuelle';
     return `<section class="card" style="margin-bottom:14px">
-      <h3 style="margin:0 0 8px">👤 Ma cotisation annuelle (3 000 FCFA)</h3>
+      <h3 style="margin:0 0 8px">👤 ${esc(label)}</h3>
       <div style="padding:12px 14px;border-radius:10px;border:1px solid ${myPaid ? '#86efac' : '#fca5a5'};background:${myPaid ? '#f0fdf4' : '#fef2f2'};color:${myPaid ? '#166534' : '#b91c1c'};font-weight:800;font-size:15px">
-        Ma cotisation annuelle (3 000 FCFA) : ${myPaid ? 'À jour ✅' : 'Non encore enregistrée'}
+        ${esc(label)} : ${myPaid ? 'À jour ✅' : 'Non encore enregistrée'}
       </div>
       <p style="margin:10px 0 0;color:#64748b;font-size:13px">🔒 La liste nominative des cotisants et la liste des agents par école sont visibles uniquement par le Président(e) et le Trésorier(ère) de la Mutuelle.</p>
     </section>`;
@@ -530,7 +548,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
           <div>
             <h2 style="margin:0 0 4px">🤝 Mutuelle de la CEB</h2>
-            <p style="margin:0;color:#475569;font-size:14px">Cotisations <strong>3 000 FCFA / an</strong>, dons, événements salués et arrêts mensuels — transparence totale pour tous les agents de la CEB.</p>
+            <p style="margin:0;color:#475569;font-size:14px">Cotisation annuelle de la mutuelle, dons, événements salués et arrêts mensuels — transparence totale pour tous les agents de la CEB.</p>
           </div>
           <div style="text-align:right">
             <span style="display:inline-block;padding:5px 10px;border-radius:999px;background:${canWrite ? '#dcfce7' : '#e2e8f0'};color:${canWrite ? '#15803d' : '#334155'};font-weight:800;font-size:12px">${canWrite ? `Écriture : ${esc(roleLabel || '')}` : 'Lecture seule'}</span>
@@ -544,9 +562,13 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       </div>
 
       ${canWrite ? `<section class="card" style="margin-bottom:14px">
-        <h3 style="margin:0 0 6px">📋 Cotisations — 3 000 FCFA / an</h3>
-        <p style="margin:0 0 12px;color:#475569;font-size:13px">Sélectionnez une école, puis cochez <strong>Encaisser 3 000 F</strong>. Le paiement est daté automatiquement du jour. Décocher annule une saisie accidentelle. Réservé au Président(e) et au Trésorier(ère) de la Mutuelle.</p>
+        <h3 style="margin:0 0 6px">📋 Cotisations — cotisation annuelle de la mutuelle</h3>
+        <p style="margin:0 0 12px;color:#475569;font-size:13px">Indiquez le montant de la cotisation annuelle, sélectionnez une école, puis cochez <strong>Encaisser la cotisation</strong>. Le paiement est daté automatiquement du jour. Décocher annule une saisie accidentelle. Réservé au Président(e) et au Trésorier(ère) de la Mutuelle.</p>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="form-group" style="margin:0;min-width:230px;flex:1">
+            <label for="mutCotisationAmount">Montant de la cotisation annuelle (FCFA)</label>
+            <input id="mutCotisationAmount" type="number" min="0" step="1" inputmode="numeric" value="${configuredCotisationAmount() || ''}" placeholder="Montant fixé par le bureau de la mutuelle">
+          </div>
           <div class="form-group" style="margin:0;min-width:240px;flex:1">
             <label for="mutSchoolFilter">École</label>
             <select id="mutSchoolFilter">
@@ -617,12 +639,19 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       const existing = paidRowsForYear().find(row => String(row.profile_id) === String(member.id));
       if (checked) {
         if (!existing) {
+          const amount = configuredCotisationAmount();
+          if (!amount) {
+            model.message = "Indiquez d'abord le montant de la cotisation annuelle de la mutuelle.";
+            model.messageTone = 'error';
+            paint();
+            return;
+          }
           const payload = {
             profile_id: member.id,
             agent_name: member.name,
             school_id: member.schoolId || null,
             school_name: member.schoolName || '',
-            montant: MUTUELLE_COTISATION,
+            montant: amount,
             date_paiement: todayISO(),
             annee_scolaire: cotisationYear,
             recorded_by: currentId || null
@@ -634,7 +663,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
             ({ error } = await supabase.from('mutuelle_cotisations').insert(fallback));
           }
           if (error) throw error;
-          model.message = `Cotisation de 3 000 FCFA encaissée pour ${member.name}.`;
+          model.message = `Cotisation de ${fmtFCFA(amount)} encaissée pour ${member.name}.`;
           model.messageTone = 'info';
         }
       } else if (existing) {
@@ -773,7 +802,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         return [
           row.agent_name || (member && member.name) || '',
           row.school_name || (member && member.schoolName) || '',
-          amountOf(row, MUTUELLE_COTISATION),
+          amountOf(row, configuredCotisationAmount()),
           fmtDate(row.date_paiement)
         ];
       })
@@ -827,6 +856,8 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       model.search = event.target.value;
       const host = root.querySelector('#mutChecklist');
       if (host) host.innerHTML = checklistHTML();
+    } else if (event.target.id === 'mutCotisationAmount') {
+      model.cotisationAmount = event.target.value;
     }
   });
 

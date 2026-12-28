@@ -810,6 +810,7 @@ export function createAgentCore({ state, supabase, render }) {
           const bureau = String((state.profile || {}).role_mutuelle || '').toLowerCase();
           if (bureau !== 'president' && bureau !== 'tresorier') { res = { ok:false, message:'Acces refuse : bureau de la mutuelle requis.' }; }
           else if (isSchoolYearLocked(state.activeSchoolYear)) { res = { ok:false, message:'Annee scolaire verrouillee : ecriture impossible.' }; }
+          else if (!(Number(pc.payload && pc.payload.montant) > 0)) { res = { ok:false, message:'Echec : montant de la cotisation non defini.' }; }
           else {
             try {
               const payload = { ...pc.payload };
