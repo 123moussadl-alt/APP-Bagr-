@@ -862,7 +862,8 @@ async function openBackupModal() {
 }
 
 async function openSettings() {
-  const existing = document.getElementById('settingsOverlay');
+  try {
+  const existing = document.getElementById('settingsOverlay') || document.getElementById('settingsModalOverlay');
   if (existing) { existing.remove(); return; }
   const s = loadSettings();
   const profile = state.realProfile || state.profile || {};
@@ -1006,8 +1007,8 @@ async function openSettings() {
           <div class="form-group"><label for="settingsServiceDate">Date de prise de service à la CEB</label><input id="settingsServiceDate" type="date" value="${esc(profile.date_prise_service_ceb || '')}"></div>
           <div class="form-group"><label for="settingsLieuTravail">Lieu de travail</label><select id="settingsLieuTravail"><option value="Ecole"${currentLieuTravail === 'Ecole' ? ' selected' : ''}>École</option><option value="CEB"${currentLieuTravail === 'CEB' ? ' selected' : ''}>Bureau de la CEB</option></select></div>
           ${isSchoolRole ? (isSuperAdminSettings ? `<div class="form-group"><label for="settingsSchool">École</label><select id="settingsSchool"><option value="">-- Choisir --</option>${schools.map(school => `<option value="${esc(school.id)}">${esc(school.name)}</option>`).join('')}</select></div>` : `<div class="form-group"><label for="settingsSchool">École</label><input id="settingsSchool" value="${esc(profile.ecole_nom || profileSchoolId || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>`) : ''}
-          <div class="form-group"><label>Province (Région du Nakambé)</label><input value="${esc(getActiveProvince().label)}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
-          <div class="form-group"><label>Circonscription (CEB)</label><input value="${esc(getActiveCeb(getActiveProvinceId()))}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
+          <div class="form-group"><label>Province (Région du Nakambé)</label><input value="${esc((getActiveProvince() || {}).label || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
+          <div class="form-group"><label>Circonscription (CEB)</label><input value="${esc(getActiveCeb(getActiveProvinceId()) || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
           ${canAssignClass ? `<div class="form-group"><label for="settingsClass">Classe tenue</label><select id="settingsClass" required><option value="">-- Choisir --</option>${classOptions.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></div>` : ''}
           ${canAssignClass ? `<div class="form-group"><label for="settingsDivision">Division / Groupe</label><select id="settingsDivision"><option value="">Classe unique</option><option value="A"${currentDivision === 'A' ? ' selected' : ''}>A</option><option value="B"${currentDivision === 'B' ? ' selected' : ''}>B</option><option value="C"${currentDivision === 'C' ? ' selected' : ''}>C</option></select><small>« Classe unique » affiche « CP1 » ; « A » affiche « CP1 A ».</small></div>` : ''}
           ${isEncadreur ? `<div class="form-group" style="grid-column:1/-1"><label>Écoles encadrées / Zone d'encadrement</label><div id="settingsEncadreeSchools" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">${schools.map(school => `<label style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff"><input type="checkbox" name="settingsEncadreeSchool" value="${esc(school.id)}" ${savedEncadreeIds.includes(String(school.id)) ? 'checked' : ''}><span>${esc(school.name)}</span></label>`).join('')}</div></div>` : ''}
@@ -1807,6 +1808,10 @@ async function openSettings() {
     showToast('Paramètres enregistrés.');
   });
   overlay.querySelector('#settingsBackupBtn')?.addEventListener('click', () => openBackupModal());
+  } catch (error) {
+    console.error('openSettings error:', error);
+    try { showToast('Impossible d\'ouvrir les Paramètres : ' + (error && error.message ? error.message : error)); } catch (_) {}
+  }
 }
 
 function initSettings() {
@@ -1886,8 +1891,9 @@ function mountSettingsButton() {
     settingsButton.type = 'button';
     settingsButton.className = 'btn-settings';
     settingsButton.dataset.action = 'open-settings';
-    settingsButton.addEventListener('click', openSettings);
+    settingsButton.onclick = function (e) { e.preventDefault(); try { openSettings(); } catch (err) { console.error('openSettings error:', err); } };
   }
+  settingsButton.onclick = function (e) { e.preventDefault(); try { openSettings(); } catch (err) { console.error('openSettings error:', err); } };
   settingsButton.textContent = '⚙️ Paramètres';
 
   let backupButton = actions.querySelector('[data-action="quick-backup"]');

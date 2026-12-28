@@ -35,6 +35,15 @@ export function renderRegister({ onLogin, onRegister }) {
         <form id="registerForm" class="auth-form">
           ${renderProvinceSelect(undefined, 'provinceSelect', { includeAutre: true, emptyProvinceLabel: '-- Choisir une province --', emptyCebLabel: '-- Choisir une CEB --' })}
           <div class="form-group">
+            <label for="lieuTravailSelect">Lieu de travail</label>
+            <select name="lieu_travail" id="lieuTravailSelect">
+              <option value="">-- Choisir --</option>
+              <option value="Ecole">École</option>
+              <option value="CEB">Bureau de la CEB</option>
+            </select>
+            <small>« École » pour les titulaires et directeurs ; « Bureau de la CEB » pour le personnel de la circonscription.</small>
+          </div>
+          <div class="form-group">
             <label>Matricule (optionnel)</label>
             <input type="text" name="matricule" placeholder="Ex: MAT-001">
           </div>
@@ -79,15 +88,6 @@ export function renderRegister({ onLogin, onRegister }) {
             </select>
           </div>
 
-          <div class="form-group">
-            <label for="lieuTravailSelect">Lieu de travail</label>
-            <select name="lieu_travail" id="lieuTravailSelect">
-              <option value="">-- Choisir --</option>
-              <option value="Ecole">École</option>
-              <option value="CEB">Bureau de la CEB</option>
-            </select>
-            <small>« École » pour les titulaires et directeurs ; « Bureau de la CEB » pour le personnel de la circonscription.</small>
-          </div>
 
           <div id="roleFields" style="display:none;margin-top:12px;padding:12px;background:#f1f5f9;border-radius:6px">
             <div id="schoolClassFields">
@@ -349,9 +349,45 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     }
   }
 
+  const ECOLE_ROLE_OPTIONS = [
+    { value: 'titulaire', label: 'Agent / Titulaire de classe' },
+    { value: 'directeur', label: 'Directeur / Directrice d\'école' }
+  ];
+  const CEB_ROLE_OPTIONS = [
+    { value: 'chef_ceb', label: 'Chef de la CEB' },
+    { value: 'encadreur', label: 'Encadreur pédagogique' },
+    { value: 'chef_personnel', label: 'Chef du personnel' },
+    { value: 'statisticien', label: 'Statisticien' },
+    { value: 'responsable_examens', label: 'Responsable examens et concours' },
+    { value: 'agent_bureau_ceb', label: 'Agent de bureau CEB' }
+  ];
+
+  function updateRoleOptions() {
+    if (!roleSelect) return;
+    const lieuTravailSelect = container.querySelector('#lieuTravailSelect');
+    const lieu = lieuTravailSelect ? lieuTravailSelect.value : '';
+    const currentRole = roleSelect.value;
+    let options;
+    if (lieu === 'Ecole') options = ECOLE_ROLE_OPTIONS;
+    else if (lieu === 'CEB') options = CEB_ROLE_OPTIONS;
+    else options = [...ECOLE_ROLE_OPTIONS, ...CEB_ROLE_OPTIONS];
+    roleSelect.innerHTML = '<option value="">-- Choisir une fonction --</option>' +
+      options.map(r => `<option value="${escapeHtml(r.value)}">${escapeHtml(r.label)}</option>`).join('');
+    if (options.some(r => r.value === currentRole)) roleSelect.value = currentRole;
+  }
+
   function refreshRoleFields() {
+    const lieuTravailSelect = container.querySelector('#lieuTravailSelect');
+    if (lieuTravailSelect) {
+      const role = roleSelect ? roleSelect.value : '';
+      const defaultLieu = (role === 'titulaire' || role === 'directeur') ? 'Ecole' : (role ? 'CEB' : '');
+      if (defaultLieu && !lieuTravailSelect.value) lieuTravailSelect.value = defaultLieu;
+    }
+    updateRoleOptions();
     const role = roleSelect ? roleSelect.value : '';
-    const needsSchool = role === 'titulaire' || role === 'directeur' || role === 'chef_ceb';
+    const currentLieu = lieuTravailSelect ? lieuTravailSelect.value : '';
+    const isCEBWorkplace = currentLieu === 'CEB';
+    const needsSchool = !isCEBWorkplace && (role === 'titulaire' || role === 'directeur' || role === 'chef_ceb');
     const isEncadreur = role === 'encadreur';
     const isDistrictRole = ['chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'agent_bureau_ceb'].includes(role);
     const isCebRole = role === 'directeur' || role === 'chef_ceb' || isDistrictRole;
@@ -371,28 +407,24 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     }
 
     if (roleFields) roleFields.style.display = role ? 'block' : 'none';
-    const lieuTravailSelect = container.querySelector('#lieuTravailSelect');
-    if (lieuTravailSelect) {
-      const defaultLieu = (role === 'titulaire' || role === 'directeur') ? 'Ecole' : (role ? 'CEB' : '');
-      if (defaultLieu && !lieuTravailSelect.value) lieuTravailSelect.value = defaultLieu;
-    }
     const isTeacher = role === 'titulaire';
     const isDirector = role === 'directeur' || role === 'chef_ceb';
     if (cebGroup) cebGroup.style.display = isCebRole ? 'block' : 'none';
     if (schoolClassFields) schoolClassFields.style.display = needsSchool ? 'block' : 'none';
-    if (schoolCodeGroup) schoolCodeGroup.style.display = isTeacher ? 'block' : 'none';
-    if (schoolListToggleGroup) schoolListToggleGroup.style.display = isTeacher ? 'block' : 'none';
+    if (schoolCodeGroup) schoolCodeGroup.style.display = (isTeacher && !isCEBWorkplace) ? 'block' : 'none';
+    if (schoolListToggleGroup) schoolListToggleGroup.style.display = (isTeacher && !isCEBWorkplace) ? 'block' : 'none';
     if (toggleSchoolListBtn) {
       toggleSchoolListBtn.textContent = showSchoolList
         ? 'Masquer la liste des écoles'
         : 'Ou choisir dans la liste des écoles existantes :';
     }
-    if (createSchoolGroup) createSchoolGroup.style.display = isDirector ? 'block' : 'none';
+    if (createSchoolGroup) createSchoolGroup.style.display = (isDirector && !isCEBWorkplace) ? 'block' : 'none';
     if (encadreurSchoolsGroup) encadreurSchoolsGroup.style.display = isEncadreur ? 'block' : 'none';
     if (districtStructureGroup) districtStructureGroup.style.display = isDistrictRole ? 'block' : 'none';
     if (schoolSelectGroup) {
       let showSelect = false;
-      if (isTeacher) showSelect = showSchoolList;
+      if (isCEBWorkplace) showSelect = false;
+      else if (isTeacher) showSelect = showSchoolList;
       else if (isDirector) showSelect = !creatingSchool;
       else if (needsSchool) showSelect = true;
       schoolSelectGroup.style.display = showSelect ? 'block' : 'none';
@@ -422,6 +454,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
 
   if (roleSelect) roleSelect.addEventListener('change', refreshRoleFields);
   if (classLevelSelect) classLevelSelect.addEventListener('change', refreshRoleFields);
+  if (lieuTravailSelect) lieuTravailSelect.addEventListener('change', () => { updateRoleOptions(); refreshRoleFields(); });
   if (cebSelect) {
     cebSelect.addEventListener('change', () => {
       if (cebSelect.value !== '__autre__' && cebSelect.value) {

@@ -63,7 +63,10 @@ const EMPLOYMENT_OPTIONS = [
   { value: 'PCE', label: 'PCE — Professeur Certifié des Écoles' },
   { value: 'IEPNF', label: "IEPNF — Inspecteur de l'Éducation Préscolaire et Non Formelle" },
   { value: 'AASU', label: "AASU — Attaché d'Administration Scolaire et Universitaire" },
-  { value: 'AISU', label: "AISU — Attaché d'Intendance Scolaire et Universitaire" }
+  { value: 'AISU', label: "AISU — Attaché d'Intendance Scolaire et Universitaire" },
+  { value: 'IEPD', label: 'IEPD — Inspecteur de l\'Éducation Primaire et District' },
+  { value: 'CPI', label: 'CPI — Conseiller Pédagogique et d\'Inspection' },
+  { value: 'AA', label: 'AA — Agent administratif' }
 ];
 
 // Rôles du bureau CEB (hors Agent / Titulaire / Directeur d'école) :
@@ -118,14 +121,14 @@ export function getAgentFunction(profile = {}) {
 
 export function getEmploymentOptions(role) {
   const cleanRole = String(role || '').trim();
-  if (cleanRole === 'encadreur') {
-    return EMPLOYMENT_OPTIONS.filter(option => option.value === 'IEPNF');
-  }
   if (cleanRole === 'chef_ceb') {
-    return EMPLOYMENT_OPTIONS.filter(option => ['IEPNF', 'AASU', 'AISU'].includes(option.value));
+    return EMPLOYMENT_OPTIONS.filter(option => ['IEPNF', 'IEPD', 'CPI', 'AASU', 'AISU', 'PCE', 'PE', 'AA'].includes(option.value));
+  }
+  if (cleanRole === 'encadreur') {
+    return EMPLOYMENT_OPTIONS.filter(option => ['IEPNF', 'IEPD', 'CPI'].includes(option.value));
   }
   if (CEB_BUREAU_ROLES.has(cleanRole)) {
-    return EMPLOYMENT_OPTIONS.filter(option => ['PE', 'PCE', 'AASU', 'AISU'].includes(option.value));
+    return EMPLOYMENT_OPTIONS.filter(option => ['IEPD', 'CPI', 'AASU', 'AISU', 'PCE', 'PE', 'AA'].includes(option.value));
   }
   return EMPLOYMENT_OPTIONS.filter(option => ['PE', 'PCE'].includes(option.value));
 }
