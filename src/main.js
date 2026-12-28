@@ -5,13 +5,14 @@
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince } from './supabaseClient.js';
 import { resolveInitialCeb, isValidCeb, getProvince, getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';
 import { setActiveCeb, getActiveCeb, applyCebIdentity } from './utils/provinceSelector.js';
-import { setupOnlineSync } from './db.js';
+import { setupOnlineSync, syncPendingChanges } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
 import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey, resolveSchoolLabel, isSchoolUuidLike } from './utils/schools.js';
-import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear } from './utils/school-year.js';
+import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear, getCurrentSchoolYear, previousSchoolYear } from './utils/school-year.js';
+import { rolloverStudents } from './utils/rollover.js';
 import { compressSignatureCanvas, isSignatureDataUrl, OFFICIAL_BLUE, signatureImageHTML, signatureStorageKey, signatureUrlForProfile } from './utils/signature.js';
 import { defaultStampConfig, loadStampConfig, saveStampConfig, STAMP_COLORS, stampHTML, stampSVG } from './utils/stamp.js';
 import {
@@ -192,9 +193,19 @@ async function handleAuthStateChange(event, session) {
     try {
       await loadProfile();
       if (await blockDeactivatedSession(state.profile)) return;
+      if (isSubscriptionExpired(state.profile)) {
+        state.renewalRequired = true;
+        renderSubscriptionLock(state.profile);
+        return;
+      }
+      state.renewalRequired = false;
       setupOnlineSync(() => {
         showToast('Connexion rétablie — enregistrement à nouveau possible.');
       });
+      if (state.user) {
+        window.addEventListener('online', () => { if (state.user) syncPendingChanges(state.user).catch(() => {}); });
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) syncPendingChanges(state.user).catch(() => {}); });
+      }
       routeToDashboard();
     } catch (error) {
       console.error('Impossible de charger le compte authentifié :', error);
@@ -285,9 +296,19 @@ async function init() {
       state.user = session.user;
       await loadProfile();
       if (await blockDeactivatedSession(state.profile)) return;
+      if (isSubscriptionExpired(state.profile)) {
+        state.renewalRequired = true;
+        renderSubscriptionLock(state.profile);
+        return;
+      }
+      state.renewalRequired = false;
       setupOnlineSync(() => {
         showToast('Connexion rétablie — enregistrement à nouveau possible.');
       });
+      if (state.user) {
+        window.addEventListener('online', () => { if (state.user) syncPendingChanges(state.user).catch(() => {}); });
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) syncPendingChanges(state.user).catch(() => {}); });
+      }
       routeToDashboard();
     } else {
       renderLoginView();
@@ -418,7 +439,20 @@ async function loadProfile() {
       } catch (e) { console.warn('Auto-resolve class failed:', e); }
     }
   }
-  state.activeSchoolYear = await fetchActiveSchoolYear(supabase);
+  state.activeSchoolYear = getCurrentSchoolYear();
+  // Bascule automatique des élèves N -> N+1 au 1er octobre (idempotent, une fois par année).
+  if (state.profile && state.profile.role === 'super_admin' && !isDemoMode && supabase) {
+    try {
+      const markerKey = 'educ_ceb_rollover_done_for_year';
+      const currentYear = getCurrentSchoolYear();
+      const done = localStorage.getItem(markerKey);
+      if (done !== currentYear) {
+        const fromYear = previousSchoolYear(currentYear);
+        await rolloverStudents(supabase, { fromYear, toYear: currentYear });
+        localStorage.setItem(markerKey, currentYear);
+      }
+    } catch (e) { console.warn('Rollover automatique indisponible :', e); }
+  }
   startPresenceTracking();
 }
 
@@ -519,6 +553,51 @@ async function blockDeactivatedSession(profile) {
   return true;
 }
 
+/**
+ * Verrouillage automatique des abonnements au 1er octobre.
+ * Excepté le Super Admin, un compte dont `annee_scolaire_active` ne correspond
+ * pas à l'année scolaire en cours est bloqué et invité à renouveler.
+ */
+function isSubscriptionExpired(profile) {
+  if (!profile) return false;
+  if (profile.role === 'super_admin' || profile.is_super_admin === true) return false;
+  const current = getCurrentSchoolYear();
+  const active = String(profile.annee_scolaire_active || '').trim();
+  return active !== current;
+}
+
+function subscriptionRenewalWhatsAppURL(profile) {
+  const current = getCurrentSchoolYear();
+  const name = profile.full_name || profile.identifiant || '';
+  const fonction = profile.fonction || profile.emploi || profile.role || '';
+  let provinceLabel = '';
+  let cebLabel = '';
+  try {
+    const province = getActiveProvince();
+    provinceLabel = province?.label || '';
+    cebLabel = profile.ceb_nom || profile.ceb || province?.defaultCeb || '';
+  } catch (_) {}
+  const ecole = profile.ecole_nom || profile.school_name || profile.structure || '';
+  const text = `Bonjour, je souhaite renouveler mon abonnement à Éduc' Nakambé pour l'année scolaire ${current}.\n` +
+    `Nom : ${name}\nFonction : ${fonction}\nProvince : ${provinceLabel}\nCEB : ${cebLabel}\nÉcole : ${ecole}`;
+  return `https://wa.me/22657537666?text=${encodeURIComponent(text)}`;
+}
+
+function renderSubscriptionLock(profile) {
+  const current = getCurrentSchoolYear();
+  const url = subscriptionRenewalWhatsAppURL(profile || {});
+  appRoot.innerHTML = `
+    <div style="max-width:640px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);text-align:center;font-family:inherit;border-top:6px solid #16a34a">
+      <div style="font-size:42px;margin-bottom:10px">📲</div>
+      <h2 style="margin:0 0 8px;color:#14532d">Renouvelez votre abonnement pour vous connecter</h2>
+      <p style="color:#475569;margin:0 0 6px;font-weight:700">Année scolaire ${esc(current)}</p>
+      <p style="color:#64748b;margin:0 0 22px;font-size:13px">Votre abonnement n'est pas actif pour cette année scolaire. Contactez l'administrateur sur WhatsApp pour le renouveler.</p>
+      <a class="btn" href="${esc(url)}" target="_blank" rel="noopener" style="background:#16a34a;color:#fff;display:inline-block;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">📲 Renouveler mon abonnement sur WhatsApp</a>
+      <p style="color:#64748b;margin:16px 0 0;font-size:13px">WhatsApp : +226 57 53 76 66</p>
+      <button type="button" class="btn secondary" onclick="window.logout()" style="margin-top:18px">Se déconnecter</button>
+    </div>`;
+}
+
 /** Badge discret de connexion : visible en mode lecture seule hors ligne. */
 function setupNetworkStatusBadge() {
   if (typeof document === 'undefined' || document.getElementById('networkStatusBadge')) return;
@@ -617,6 +696,10 @@ function renderViewFallback(view, error) {
 
 function render() {
   if (!appRoot) return;
+  if (state.renewalRequired && state.profile) {
+    renderSubscriptionLock(state.profile);
+    return;
+  }
   if (state.profile && state.authenticatedAppRole !== 'super_admin' && !state.preview) {
     if (isAccountDeactivated(state.profile)) {
       appRoot.innerHTML = `
@@ -2234,7 +2317,15 @@ async function handleLogin({ identifiant, password } = {}) {
     console.warn('Chargement du profil post-connexion :', profileError);
   }
   // L'écouteur d'authentification se charge du routage (routeToDashboard).
-  if (state.profile) routeToDashboard();
+  if (state.profile) {
+    if (isSubscriptionExpired(state.profile)) {
+      state.renewalRequired = true;
+      renderSubscriptionLock(state.profile);
+      return;
+    }
+    state.renewalRequired = false;
+    routeToDashboard();
+  }
 
   if (isAdminLogin) {
     const isSuperAdmin = await verifyPrincipalAdminAccess();

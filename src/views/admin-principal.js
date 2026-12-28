@@ -1,7 +1,7 @@
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
 import { mergeSchoolChoices, normalizeLegacySchools, resolveOfficialSchoolName, isOfficialSchoolName, resolveSchoolLabel } from '../utils/schools.js';
-import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
+import { DEFAULT_ACTIVE_SCHOOL_YEAR, getCurrentSchoolYear, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
@@ -140,24 +140,9 @@ export function renderAdminPrincipal(state) {
 
           <section class="admin-panel active" id="panel-year">
             <div class="admin-card">
-              <h2>📅 Gestion de l’année scolaire</h2>
-              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-                <div class="form-group" style="margin:0;min-width:240px">
-                  <label for="schoolYearSelect">Année scolaire</label>
-                  <select id="schoolYearSelect">
-                    <option value="2026-2027">2026-2027</option>
-                    <option value="2027-2028">2027-2028</option>
-                    <option value="2028-2029">2028-2029</option>
-                    <option value="2029-2030">2029-2030</option>
-                    <option value="__custom__">Autre / Saisir une nouvelle année...</option>
-                  </select>
-                </div>
-                <div class="form-group" style="margin:0;min-width:220px">
-                  <label for="schoolYearCustom">Nouvelle année (AAAA-AAAA)</label>
-                  <input id="schoolYearCustom" type="text" inputmode="numeric" placeholder="Ex: 2027-2028">
-                </div>
-                <button type="button" class="btn btn-3d" id="schoolYearSave">💾 Enregistrer et activer l'année</button>
-              </div>
+              <h2>📅 Année scolaire automatique</h2>
+              <p class="admin-muted">Calendrier scolaire du Burkina Faso : 1er octobre → 30 septembre. Aucun réglage manuel : la bascule est automatique.</p>
+              <p style="font-size:1.6rem;font-weight:900;color:#14532d;margin:8px 0" id="autoSchoolYearDisplay">—</p>
               <p id="schoolYearStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
             </div>
 
@@ -925,13 +910,13 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       supabase.from('schools').select('*').order('name'),
       supabase.from('classes').select('id', { count: 'exact', head: true }),
       supabase.from('students').select('id', { count: 'exact', head: true }),
-      fetchActiveSchoolYear(supabase)
+      Promise.resolve(getCurrentSchoolYear())
     ]);
     const profilesResult = profilesSettled.status === 'fulfilled' ? profilesSettled.value : { data: [], error: profilesSettled.reason };
     const schoolsResult = schoolsSettled.status === 'fulfilled' ? schoolsSettled.value : { data: [], error: schoolsSettled.reason };
     const classesResult = classesSettled.status === 'fulfilled' ? classesSettled.value : { data: [], count: 0, error: classesSettled.reason };
     const studentsResult = studentsSettled.status === 'fulfilled' ? studentsSettled.value : { data: [], count: 0, error: studentsSettled.reason };
-    const activeSchoolYear = yearSettled.status === 'fulfilled' ? yearSettled.value : (state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+    const activeSchoolYear = getCurrentSchoolYear();
 
     // Si une colonne optionnelle manque, on retente avec toutes les colonnes
     // disponibles au lieu de laisser tout le panneau vide.
@@ -972,19 +957,11 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       } catch (_) {}
     }
 
-    if (schoolYearSelect) {
-      const activeYear = activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR;
-      const exists = Array.from(schoolYearSelect.options).some(option => option.value === activeYear);
-      const startYear = parseInt(String(activeYear).slice(0, 4), 10);
-      if (!exists && startYear >= 2026) {
-        const opt = document.createElement('option'); opt.value = activeYear; opt.textContent = activeYear;
-        schoolYearSelect.insertBefore(opt, schoolYearSelect.querySelector('option[value="__custom__"]'));
-      }
-      schoolYearSelect.value = (exists || startYear >= 2026) ? activeYear : DEFAULT_ACTIVE_SCHOOL_YEAR;
-    }
-    state.activeSchoolYear = schoolYearSelect?.value !== '__custom__'
-      ? schoolYearSelect.value
-      : (activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
+    const activeYear = getCurrentSchoolYear();
+    state.activeSchoolYear = activeYear;
+    const display = container.querySelector('#autoSchoolYearDisplay');
+    if (display) display.textContent = activeYear;
+    if (schoolYearStatus) { schoolYearStatus.textContent = `Année scolaire en cours : ${activeYear} (1er octobre → 30 septembre).`; schoolYearStatus.style.color = '#15803d'; }
 
     if (provinceFilter) provinceFilter.value = activeProvinceId;
     fillSchoolFilters();
@@ -1090,6 +1067,9 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       const activatedProfile = profiles.find(p => String(p.id) === String(profileId));
       await loadAdminData();
       if (nextActive) {
+        try {
+          await supabase.from('profiles').update({ annee_scolaire_active: getCurrentSchoolYear() }).eq('id', profileId);
+        } catch (_) {}
         const prof = activatedProfile || {};
         const fullName = prof.full_name || name || '';
         const rawPhone = String(prof.whatsapp || prof.telephone || '').replace(/\D/g, '');

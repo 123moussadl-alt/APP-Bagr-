@@ -1,16 +1,27 @@
 export const DEFAULT_ACTIVE_SCHOOL_YEAR = '2026-2027';
 
+/** Année scolaire automatique selon le calendrier Burkina Faso (1er oct. → 30 sept.). */
+export function getCurrentSchoolYear(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const year = d.getFullYear();
+  const month = d.getMonth() + 1;
+  if (month >= 10) return `${year}-${year + 1}`;
+  return `${year - 1}-${year}`;
+}
+
+/** Année scolaire précédente : « 2026-2027 » -> « 2025-2026 ». */
+export function previousSchoolYear(value) {
+  const year = normalizeSchoolYear(value) || getCurrentSchoolYear();
+  const start = parseInt(year.slice(0, 4), 10);
+  return `${start - 1}-${start}`;
+}
+
 export const SCHOOL_YEAR_LOCK_STORAGE_KEY = 'educ_ceb_school_year_locks';
 
 export async function fetchActiveSchoolYear(supabase) {
-  const { data, error } = await supabase.rpc('get_active_school_year');
-  if (error) {
-    console.error('Impossible de charger l’année scolaire active; utilisation de la valeur par défaut.', error);
-    return DEFAULT_ACTIVE_SCHOOL_YEAR;
-  }
-
-  const schoolYear = typeof data === 'string' ? data.trim() : '';
-  return /^\d{4}-\d{4}$/.test(schoolYear) ? schoolYear : DEFAULT_ACTIVE_SCHOOL_YEAR;
+  // Calendrier Burkina Faso : l'année scolaire est toujours automatique
+  // (1er octobre → 30 septembre). Aucun réglage manuel ne peut la contredire.
+  return getCurrentSchoolYear();
 }
 
 /** Normalise une année « 2026-2027 ». Renvoie '' si le format est invalide. */
