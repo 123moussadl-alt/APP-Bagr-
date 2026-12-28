@@ -8,7 +8,18 @@ import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassNa
 import { rolloverStudents } from '../utils/rollover.js';
 import { exportCartesScolairesPDF, loadCartesScolairesData, renderCartesScolairesHTML } from '../utils/carte-scolaire.js';
 import { downloadXLSX, exportPDF } from '../utils/export.js';
-import { PROVINCES, getProvince, normalizeCebKey } from '../config/nakambeRegistry.js';
+import { PROVINCES, getProvince } from '../config/nakambeRegistry.js';
+
+/** Normalise un nom de CEB : minuscules, sans accents, sans préfixe "ceb de/du/d'/...", espaces réduits. */
+function normalizeCebKey(str) {
+  let s = String(str || '').trim().toLowerCase();
+  s = s.replace(/[’`]/g, "'");
+  s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  s = s.replace(/^ceb\s+(de|du|d')\s*/i, '');
+  s = s.replace(/^ceb\s+/i, '');
+  s = s.trim().replace(/\s+/g, ' ');
+  return s.trim();
+}
 import { switchProvince, getActiveProvinceId, supabase as liveSupabase } from '../supabaseClient.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
@@ -429,7 +440,11 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   }
 
   function schoolCebValue(school) {
-    return String(school?.ceb || school?.CEB || defaultCeb()).trim();
+    const raw = String(school?.ceb_nom || school?.ceb || school?.CEB || '').trim();
+    if (raw) return raw;
+    // Repli pour les écoles historiques du Boulgou sans CEB renseignée.
+    if (activeProvinceId === 'boulgou') return 'bagre';
+    return defaultCeb();
   }
 
   function provinceSchools() {
