@@ -1422,9 +1422,13 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
         <div id="notesDraftBanner" class="no-print" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;color:#92400e;font-weight:600"></div>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-          <div class="form-group" style="margin:0;flex:1;min-width:300px">
+          <div class="form-group" style="margin:0;min-width:180px">
             <label>Trimestre</label>
-            <p class="text-sm text-muted" style="margin-bottom:4px">Sélectionné depuis le menu « Ma Classe ».</p>
+            <select id="termSelect">
+              <option value="1">1er Trimestre</option>
+              <option value="2">2e Trimestre</option>
+              <option value="3">3e Trimestre</option>
+            </select>
           </div>
           <div class="form-group" style="margin:0;min-width:240px">
             <label>Matière à noter</label>
@@ -1514,47 +1518,26 @@ export function setupTitulaire(container, state, render, supabase) {
       </div>
     `;
 
-    const termTabs = viewContainer.querySelectorAll('.term-tab');
+    const termSelect = viewContainer.querySelector('#termSelect');
     const subjectSelect = viewContainer.querySelector('#subjectSelect');
-    const getActiveTerm = () => {
-      const active = viewContainer.querySelector('.term-tab.active');
-      return active ? active.dataset.term : '1';
-    };
-    if (termTabs.length) {
-      setHeaderTerm(getActiveTerm());
-      await loadGradesIntoInputs(list, subjects, getActiveTerm());
+    if (termSelect) {
+      await loadGradesIntoInputs(list, subjects, termSelect.value);
       // Persistance du trimestre dans localStorage
       const savedTerm = localStorage.getItem('bagre_active_trimestre');
-      if (savedTerm) {
-        const btn = viewContainer.querySelector(`.term-tab[data-term="${savedTerm}"]`);
-        if (btn) {
-          termTabs.forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
-          setHeaderTerm(savedTerm);
-          await loadGradesIntoInputs(list, subjects, savedTerm);
-        }
+      if (savedTerm && /^[123]$/.test(savedTerm)) {
+        termSelect.value = savedTerm;
+        setHeaderTerm(savedTerm);
+        await loadGradesIntoInputs(list, subjects, savedTerm);
+      } else {
+        setHeaderTerm(termSelect.value);
       }
-      termTabs.forEach(btn => {
-        btn.addEventListener('click', async () => {
-          termTabs.forEach(b => {
-            b.classList.remove('active');
-            b.style.background = '#e2e8f0';
-            b.style.color = '#334155';
-            b.style.boxShadow = 'none';
-            b.style.transform = 'none';
-          });
-          btn.classList.add('active');
-          btn.style.background = '#047857';
-          btn.style.color = '#fff';
-          btn.style.boxShadow = '0 4px 12px rgba(4,120,87,.4)';
-          btn.style.transform = 'translateY(-2px)';
-          const term = btn.dataset.term;
-          localStorage.setItem('bagre_active_trimestre', term);
-          setHeaderTerm(term);
-          await loadGradesIntoInputs(list, subjects, term);
-          renderStudentCard(studentCardIndex);
-          refreshNotesProgress();
-        });
+      termSelect.addEventListener('change', async () => {
+        const term = termSelect.value;
+        localStorage.setItem('bagre_active_trimestre', term);
+        setHeaderTerm(term);
+        await loadGradesIntoInputs(list, subjects, term);
+        renderStudentCard(studentCardIndex);
+        refreshNotesProgress();
       });
     }
     refreshNotesProgress();
