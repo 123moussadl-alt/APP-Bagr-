@@ -102,6 +102,7 @@ export function renderAdminPrincipal(state) {
             </div>
             <p id="adminFilterStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
           </section>
+          <div id="adminProvinceBanner" role="alert" style="display:none;margin-bottom:16px;padding:12px 16px;border-radius:12px;background:#fffbeb;border:1px solid #fdba74;color:#92400e;font-weight:700"></div>
           <section class="admin-kpis" id="adminKpis">
             <div class="admin-kpi"><div class="kpi-label">Année scolaire active</div><div class="kpi-value" id="kpiYear" style="font-size:22px">—</div></div>
             <div class="admin-kpi blue"><div class="kpi-label">Nombre d’écoles</div><div class="kpi-value" id="kpiSchools">—</div></div>
@@ -348,6 +349,8 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   let cebFilter = container.querySelector('#adminCebFilter');
   let schoolFilter = container.querySelector('#adminSchoolFilter');
   let adminFilterStatus = container.querySelector('#adminFilterStatus');
+  let adminProvinceBanner = container.querySelector('#adminProvinceBanner');
+  function isProvinceConnected(id) { return !!getProvince(id).usesOwnDatabase; }
   let recapCebBody = container.querySelector('#recapCebBody');
   let recapSchoolsBody = container.querySelector('#recapSchoolsBody');
   let recapStatus = container.querySelector('#recapStatus');
@@ -474,7 +477,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const { ceb } = adminFilterValues();
     const pool = provinceSchools().filter(s => !ceb || normalizeCebKey(schoolCebValue(s)) === normalizeCebKey(ceb));
     const current = schoolFilter.value;
-    schoolFilter.innerHTML = '<option value="">Toutes les écoles</option>' + pool.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    schoolFilter.innerHTML = '<option value="">Toutes les écoles</option>' + pool.map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.code_ecole ? ' (' + esc(String(s.code_ecole).trim()) + ')' : ''}</option>`).join('');
     if (current && pool.some(s => String(s.id) === String(current))) schoolFilter.value = current;
     else schoolFilter.value = '';
   }
@@ -851,6 +854,32 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       accountStatus.textContent = 'Chargement des comptes…';
       accountStatus.style.color = '';
     }
+    const connected = isProvinceConnected(activeProvinceId);
+    if (!connected) {
+      profiles = [];
+      rawSchools = [];
+      schools = [];
+      classesCount = 0;
+      studentsCount = 0;
+      recapData = { schools: [] };
+      if (adminProvinceBanner) {
+        adminProvinceBanner.style.display = '';
+        adminProvinceBanner.textContent = `Aucune base connectée pour ${getProvince(activeProvinceId).label} pour le moment`;
+      }
+      fillSchoolFilters();
+      fillCebFilter();
+      fillSchoolFilter();
+      fillCartesSchools();
+      updateKpis();
+      renderAccounts();
+      renderSchools();
+      renderRecap();
+      setRolloverYears();
+      renderYearLocks();
+      if (accountStatus) { accountStatus.textContent = 'Aucune donnée : province non connectée.'; accountStatus.style.color = '#b45309'; }
+      return;
+    }
+    if (adminProvinceBanner) adminProvinceBanner.style.display = 'none';
     // Normalise automatiquement les anciens noms d'écoles (sans supprimer aucun compte ni aucune note).
     try { await normalizeLegacySchools(supabase); } catch (normalizeError) {
       console.warn('Normalisation des écoles indisponible :', normalizeError);
@@ -1995,7 +2024,15 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       if (schoolFilter) schoolFilter.value = '';
       fillCebFilter();
       fillSchoolFilter();
-      if (adminFilterStatus) { adminFilterStatus.textContent = `Province : ${prov.label}`; adminFilterStatus.style.color = '#15803d'; }
+      if (adminFilterStatus) {
+        if (!isProvinceConnected(next)) {
+          adminFilterStatus.textContent = `Aucune base connectée pour ${prov.label} pour le moment`;
+          adminFilterStatus.style.color = '#b45309';
+        } else {
+          adminFilterStatus.textContent = `Province : ${prov.label}`;
+          adminFilterStatus.style.color = '#15803d';
+        }
+      }
       await loadAdminData();
     });
   }

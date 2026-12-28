@@ -176,6 +176,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!/(term|trimestre)/i.test(select.id || '')) return;
     if (!/^[123]$/.test(String(select.value))) return;
     setHeaderTerm(select.value);
+    applyTermTheme(select.value);
   });
   const navItems = Array.from(container.querySelectorAll('.nav-item'));
   mountQuickActions(container.querySelector('.role-main'), [
@@ -354,6 +355,22 @@ export function setupTitulaire(container, state, render, supabase) {
   function termLabel(term) {
     const value = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
     return value === 1 ? '1er Trimestre' : value === 2 ? '2e Trimestre' : '3e Trimestre';
+  }
+
+  /** Applique le thème couleur du trimestre sur les listes déroulantes et leur carte parente. */
+  function applyTermTheme(term) {
+    const t = Math.min(3, Math.max(1, parseInt(term, 10) || 1));
+    const cls = `term-theme-t${t}`;
+    viewContainer.querySelectorAll('select').forEach(sel => {
+      if (!/(term|trimestre)/i.test(sel.id || '')) return;
+      sel.classList.remove('term-theme-t1', 'term-theme-t2', 'term-theme-t3');
+      sel.classList.add(cls);
+      const card = sel.closest('.card');
+      if (card) {
+        card.classList.remove('term-theme-t1', 'term-theme-t2', 'term-theme-t3');
+        card.classList.add(cls);
+      }
+    });
   }
 
   /** Bandeau compact « Année | Trimestre » du header collant + badges de l'espace de travail. */
@@ -1486,9 +1503,9 @@ export function setupTitulaire(container, state, render, supabase) {
                 <th>Élève</th>
                 <th>Sexe</th>
                 ${subjects.map(s => `<th>${esc(s.name)} <span style="font-weight:400;color:#64748b">(/${esc(s.max)})</span></th>`).join('')}
-                <th style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Total</th>
-                <th style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Moyenne /10</th>
-                <th style="color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Rang</th>
+                <th class="term-col">Total</th>
+                <th class="term-col">Moyenne /10</th>
+                <th class="term-col">Rang</th>
               </tr>
             </thead>
             <tbody>
@@ -1505,9 +1522,9 @@ export function setupTitulaire(container, state, render, supabase) {
                     const maxScale = gradeMaxScale(sub.max);
                     return `<td style="${st}"><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${maxScale}" data-max-scale="${maxScale}" data-subject-name="${esc(sub.name)}" value="" class="grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ` style="${girlInputStyle}"` : ''}></td>`;
                   }).join('')}
-                  <td class="total-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
-                  <td class="moyenne-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
-                  <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact;${st}">—</td>
+                  <td class="total-cell term-col" style="font-weight:700;${st}">—</td>
+                  <td class="moyenne-cell term-col" style="font-weight:700;${st}">—</td>
+                  <td class="rang-cell term-col" style="font-weight:700;${st}">—</td>
                 </tr>`;
               }).join('') || `<tr id="notesSummaryEmptyRow" data-default-text="Aucun élève"><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`}
               ${list.length ? `<tr id="notesSummaryEmptyRow" data-default-text="Aucun élève" style="display:none"><td colspan="${subjects.length + 6}">Aucun élève ne correspond à la recherche.</td></tr>` : ''}
@@ -1521,6 +1538,7 @@ export function setupTitulaire(container, state, render, supabase) {
     const termSelect = viewContainer.querySelector('#termSelect');
     const subjectSelect = viewContainer.querySelector('#subjectSelect');
     if (termSelect) {
+      applyTermTheme(termSelect.value);
       await loadGradesIntoInputs(list, subjects, termSelect.value);
       // Persistance du trimestre dans localStorage
       const savedTerm = localStorage.getItem('bagre_active_trimestre');
@@ -1535,6 +1553,7 @@ export function setupTitulaire(container, state, render, supabase) {
         const term = termSelect.value;
         localStorage.setItem('bagre_active_trimestre', term);
         setHeaderTerm(term);
+        applyTermTheme(term);
         await loadGradesIntoInputs(list, subjects, term);
         renderStudentCard(studentCardIndex);
         refreshNotesProgress();
@@ -5055,9 +5074,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                   <th>Élève</th>
                   <th>Sexe</th>
                   ${subjects.map(s => `<th>${esc(s.name)} <span style="font-weight:400;color:#64748b">(/${esc(s.max)})</span></th>`).join('')}
-                  <th style="color:#1d4ed8;background-color:#eff6ff;font-weight:700">Total</th>
-                  <th style="color:#15803d;background-color:#f0fdf4;font-weight:700">Moyenne /10</th>
-                  <th style="color:#7e22ce;background-color:#faf5ff;font-weight:700">Rang</th>
+                  <th class="term-col">Total</th>
+                  <th class="term-col">Moyenne /10</th>
+                  <th class="term-col">Rang</th>
                 </tr>
               </thead>
               <tbody>
@@ -5070,9 +5089,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
                       const subMax = gradeMaxScale(sub.max);
                       return `<td><input type="number" inputmode="decimal" enterkeyhint="next" step="0.01" min="0" max="${subMax}" data-max-scale="${subMax}" data-subject-name="${esc(sub.name)}" value="" class="eval-grade-input" data-student="${esc(s.id)}" data-subject="${esc(sub.id)}"${isFemaleStudent(s) ? ' style="color:#dc2626;font-weight:600;"' : ''}></td>`;
                     }).join('')}
-                    <td class="total-cell" style="color:#1d4ed8;background-color:#eff6ff;font-weight:700">—</td>
-                    <td class="moyenne-cell" style="color:#15803d;background-color:#f0fdf4;font-weight:700">—</td>
-                    <td class="rang-cell" style="color:#7e22ce;background-color:#faf5ff;font-weight:700">—</td>
+                    <td class="total-cell term-col" style="font-weight:700">—</td>
+                    <td class="moyenne-cell term-col" style="font-weight:700">—</td>
+                    <td class="rang-cell term-col" style="font-weight:700">—</td>
                   </tr>
                 `).join('') || `<tr><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`}
               </tbody>
@@ -5085,6 +5104,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     await loadEvalGrades();
     wireEvalPanelEvents();
     setEvalMode(evalMode);
+    applyTermTheme(evalTerm);
   }
 
   function wireEvalPanelEvents() {
@@ -7686,6 +7706,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (e.target.id === 'evalTermSelect') {
       evalTerm = parseInt(e.target.value, 10) || 1;
       setHeaderTerm(evalTerm);
+      applyTermTheme(evalTerm);
       renderEvalPanel();
       return;
     }

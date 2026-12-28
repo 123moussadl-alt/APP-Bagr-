@@ -3829,3 +3829,20 @@ body {
 .install-guide-card p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.5; color: #334155; }
 .install-guide-card ol { margin: 0 0 14px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; color: #0f172a; }
 .install-guide-card li { margin-bottom: 8px; }
+
+/* Thème couleur dynamique par trimestre (Titulaire) */
+select.term-theme-t1 { color: #1d4ed8; background: #eff6ff; border: 1px solid #93c5fd; font-weight: 700; }
+select.term-theme-t2 { color: #15803d; background: #f0fdf4; border: 1px solid #86efac; font-weight: 700; }
+select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #fdba74; font-weight: 700; }
+
+.card.term-theme-t1 { border-color: #93c5fd; }
+.card.term-theme-t2 { border-color: #86efac; }
+.card.term-theme-t3 { border-color: #fdba74; }
+
+.card.term-theme-t1 .term-col { color: #1d4ed8; background: #dbeafe; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.card.term-theme-t2 .term-col { color: #15803d; background: #dcfce7; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.card.term-theme-t3 .term-col { color: #b45309; background: #fef3c7; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+.card.term-theme-t1 .sticky-grade-toolbar { background: #eff6ff; border-color: #93c5fd; }
+.card.term-theme-t2 .sticky-grade-toolbar { background: #f0fdf4; border-color: #86efac; }
+.card.term-theme-t3 .sticky-grade-toolbar { background: #fffbeb; border-color: #fdba74; }
