@@ -137,7 +137,7 @@ const TRIMESTER_BULLETIN_STYLE = `
   .bulletin-trimestre-grid .bulletin-sheet th { overflow-wrap:anywhere;word-wrap:break-word; }
   .bulletin-sheet .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
   .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
-    border-right: 2px dashed #94a3b8;
+    border-right: 1px dashed #94a3b8;
   }
   @media print {
     @page { size: A4 landscape; margin: 6mm; }
@@ -162,7 +162,7 @@ const TRIMESTER_BULLETIN_STYLE = `
       border: 1.5px solid #000 !important;
     }
     .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
-      border-right: 2px dashed #94a3b8 !important;
+      border-right: 1px dashed #94a3b8 !important;
     }
   }
 </style>`;
@@ -355,7 +355,7 @@ export function renderBulletinsAnnuelsHTML({
       <span>${label}</span><span style="font-size:12pt">[ ${checked ? '☑' : '☐'} ]</span>
     </div>`;
 
-  return selected.map(row => {
+  const cards = selected.map(row => {
     const isGirl = row.isGirl || row.s.gender === 'F';
     const nameStyle = isGirl ? 'color:#dc2626;font-weight:800;' : 'color:#111827;font-weight:800;';
     const parts = String(row.s.full_name || '').trim().split(/\s+/);

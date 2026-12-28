@@ -820,17 +820,9 @@ export function renderFinAnneeClosingSheetHTML({
         .fin-annee-closing-sheet .blue-circular-stamp { width:130px !important;height:130px !important;min-width:130px !important;min-height:130px !important; }
       }
     </style>
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px">
-      <div style="font-size:9px;line-height:1.4;font-weight:700;text-align:left">
-        <div>CEB de Bagré</div>
-        <div>École : ${esc(schoolName || '—')}</div>
-        <div>Classe : ${esc(className || '—')}</div>
-      </div>
-      <div style="text-align:center;flex:1">
-        <div style="font-size:16px;font-weight:900;letter-spacing:.3px">FICHE STATISTIQUE DE FIN D'ANNÉE</div>
-        <div style="margin-top:2px;font-weight:700;font-size:9px">Année scolaire : ${esc(schoolYear || '—')}</div>
-      </div>
-      <div style="min-width:130px"></div>
+    <div style="text-align:center;margin-bottom:8px">
+      <div style="font-size:16px;font-weight:900;letter-spacing:.3px">FICHE STATISTIQUE DE FIN D'ANNÉE</div>
+      <div style="margin-top:2px;font-weight:700;font-size:9px">Année scolaire : ${esc(schoolYear || '—')}</div>
     </div>
     <div style="text-align:right;font-size:8px;line-height:1.2;max-width:100%;margin-bottom:8px">
       DM : Déficience Motrice ; DA : Déficience Auditive ; DV : Déficience Visuelle ; TL : Trouble de Langage ; DI : Déficience Intellectuelle ; Al : Albinos ; P : Poly handicap ; N : Nanisme, petite taille ; E : Épilepsie ; D : Drépanocytose ; A : Autres
