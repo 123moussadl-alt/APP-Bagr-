@@ -1954,29 +1954,45 @@ export function setupDirecteur(container, state, render, supabase) {
         <p style="margin:0 0 12px;color:#475569;font-size:13px">${data.students.length} élève(s) CM2 — ${esc(data.schoolName || '')} — ${esc(year || data.year || '')}</p>
         <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
           <select id="dirCartesModel" style="padding:6px 12px;font-size:13px;border-radius:6px;border:1px solid #cbd5e1">
-            <option value="classique-bleu" ${model === 'classique-bleu' ? 'selected' : ''}>Classique Bleu Officiel</option>
-            <option value="faso-dan-fani" ${model === 'faso-dan-fani' ? 'selected' : ''}>Héritage Faso Dan Fani</option>
-            <option value="prestige-dore" ${model === 'prestige-dore' ? 'selected' : ''}>Prestige Or & Émeraude</option>
+            <option value="classique-bleu" ${model === 'classique-bleu' ? 'selected' : ''}>Modèle 1 — Classique Bleu Officiel</option>
+            <option value="faso-dan-fani" ${model === 'faso-dan-fani' ? 'selected' : ''}>Modèle 2 — Héritage Faso Dan Fani</option>
+            <option value="prestige-dore" ${model === 'prestige-dore' ? 'selected' : ''}>Modèle 3 — Prestige Or & Émeraude</option>
           </select>
-          <button type="button" class="btn" id="dirCartesPreview">👁 Aperçu</button>
-          <button type="button" class="btn secondary" id="dirCartesPdf">🖨️ Imprimer / PDF</button>
+          <button type="button" class="btn" id="dirCartesPreview">👁️ Aperçu</button>
+          <button type="button" class="btn secondary" id="dirCartesPrint">🖨️ Imprimer</button>
+          <button type="button" class="btn secondary" id="dirCartesPdf">📥 Exporter PDF</button>
         </div>
         <div id="dirCartesHost">${html}</div>
       </div>`;
     const modelSelect = viewContainer.querySelector('#dirCartesModel');
+    const hostEl = viewContainer.querySelector('#dirCartesHost');
+    const renderPreview = () => {
+      const selectedModel = modelSelect ? modelSelect.value : (model || 'faso-dan-fani');
+      if (hostEl) hostEl.innerHTML = renderCartesScolairesHTML({
+        students: data.students,
+        schoolName: data.schoolName,
+        schoolYear: year || data.year,
+        stampHTML: data.stampHTML,
+        signatureUrl: data.signatureUrl,
+        directorTitle: data.directorTitle,
+        model: selectedModel,
+        cebNom: data.cebNom
+      });
+    };
     if (modelSelect) {
       modelSelect.addEventListener('change', async (event) => {
         const newModel = event.target.value;
         try {
           await supabase.from('schools').update({ carte_model: newModel }).eq('id', sid);
         } catch (_) {}
-        // Re-render with new model
-        renderDirCartesScolaires();
+        renderPreview();
       });
     }
+    viewContainer.querySelector('#dirCartesPreview')?.addEventListener('click', renderPreview);
+    viewContainer.querySelector('#dirCartesPrint')?.addEventListener('click', () => { renderPreview(); try { window.print(); } catch (_) {} });
     viewContainer.querySelector('#dirCartesPdf')?.addEventListener('click', async (event) => {
       const button = event.currentTarget;
-      const sheet = host?.querySelector('.cartes-sheet');
+      const sheet = hostEl?.querySelector('.cartes-sheet');
       if (!sheet || !sheet.querySelector('.carte-scolaire')) return;
       button.disabled = true;
       try { await exportCartesScolairesPDF(sheet, `cartes_identite_scolaires_cm2_${String(sid).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`); }

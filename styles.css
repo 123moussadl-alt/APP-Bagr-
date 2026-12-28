@@ -4528,3 +4528,35 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   box-shadow: 0 2px 8px rgba(15,23,42,.08);
 }
 .btn-install.secondary:hover { box-shadow: 0 4px 12px rgba(15,23,42,.12); }
+
+/* ==========================================================================
+   CARTES SCOLAIRES CM2 — A4 PORTRAIT STRICT (8 cartes par page)
+   ========================================================================== */
+@page { size: A4 portrait; margin: 6mm; }
+.cartes-sheet .cartes-page {
+  width: 210mm;
+  height: 297mm;
+  box-sizing: border-box;
+  padding: 6mm;
+  background: #fff;
+  overflow: hidden;
+  page-break-after: always;
+  break-after: page;
+}
+.cartes-sheet .cartes-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+.cartes-sheet .cartes-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(4, 1fr);
+  gap: 4mm;
+  height: 282mm;
+  box-sizing: border-box;
+}
+.cartes-sheet .carte-cut,
+.cartes-sheet .carte-scolaire {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}

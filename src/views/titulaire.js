@@ -678,8 +678,19 @@ export function setupTitulaire(container, state, render, supabase) {
     myClassLevel = cls.level || cls.niveau || cls.name || null;
     // Navigation : montrer l'accès aux cartes scolaires uniquement si la classe active est du CM2.
     const navCartes = document.getElementById('navCartesScolaires');
-    if (navCartes) navCartes.style.display = isCM2Class ? '' : 'none';
+    const cm2Check = String(cls?.nom || cls?.niveau || profile?.classe_nom || '').toUpperCase().includes('CM2');
+    if (navCartes) navCartes.style.display = cm2Check ? '' : 'none';
     updateExamBlancNav(cls);
+    try { if (window.syncDrawerActive) window.syncDrawerActive(document.querySelector('.titulaire-shell') || document); } catch (_) {}
+    const drawer = document.querySelector('.app-drawer-overlay');
+    if (drawer) {
+      const clone = drawer.querySelector('.app-drawer-item[data-view="cartes-scolaires"]');
+      if (clone) {
+        clone.style.display = cm2Check ? '' : 'none';
+        clone.disabled = !cm2Check;
+        clone.setAttribute('aria-hidden', cm2Check ? 'false' : 'true');
+      }
+    }
     // Élèves et co-titulaires sont indépendants : une seule attente réseau,
     // avec rendu immédiat depuis le cache lors des clics suivants.
     const [students, teacherResult] = await Promise.all([
@@ -6590,14 +6601,15 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
           <select id="titCartesModel" style="padding:6px 12px;font-size:13px;border-radius:6px;border:1px solid #cbd5e1">
-            <option value="classique-bleu" ${data && data.carteModel === 'classique-bleu' ? 'selected' : ''}>Classique Bleu Officiel</option>
-            <option value="faso-dan-fani" ${data && data.carteModel === 'faso-dan-fani' ? 'selected' : ''}>Héritage Faso Dan Fani</option>
-            <option value="prestige-dore" ${data && data.carteModel === 'prestige-dore' ? 'selected' : ''}>Prestige Or & Émeraude</option>
+            <option value="classique-bleu" ${data && data.carteModel === 'classique-bleu' ? 'selected' : ''}>Modèle 1 — Classique Bleu Officiel</option>
+            <option value="faso-dan-fani" ${data && data.carteModel === 'faso-dan-fani' ? 'selected' : ''}>Modèle 2 — Héritage Faso Dan Fani</option>
+            <option value="prestige-dore" ${data && data.carteModel === 'prestige-dore' ? 'selected' : ''}>Modèle 3 — Prestige Or & Émeraude</option>
           </select>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap">
-          <button type="button" class="btn" data-cartes-preview>👁 Aperçu des cartes</button>
-          <button type="button" class="btn secondary" data-cartes-pdf>🖨️ Imprimer / PDF</button>
+          <button type="button" class="btn" data-cartes-preview>👁️ Aperçu</button>
+          <button type="button" class="btn secondary" data-cartes-print>🖨️ Imprimer</button>
+          <button type="button" class="btn secondary" data-cartes-pdf>📥 Exporter PDF</button>
         </div>
         <div id="cartesPreviewHost" style="margin-top:16px"></div>
       </div>`;
@@ -6605,6 +6617,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     overlay.querySelector('[data-cartes-close]')?.addEventListener('click', () => overlay.remove());
     overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
     const previewBtn = overlay.querySelector('[data-cartes-preview]');
+    const printBtn = overlay.querySelector('[data-cartes-print]');
     const pdfBtn = overlay.querySelector('[data-cartes-pdf]');
     const host = overlay.querySelector('#cartesPreviewHost');
     const modelSelect = overlay.querySelector('#titCartesModel');
@@ -6627,8 +6640,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       if (data) data.carteModel = newModel;
       renderPreview();
     });
-    previewBtn?.addEventListener('click', renderPreview);
-    pdfBtn?.addEventListener('click', async () => {
+        previewBtn?.addEventListener('click', renderPreview);
+    printBtn?.addEventListener('click', () => { renderPreview(); try { window.print(); } catch (_) {} });
+    pdfBtn?.addEventListener('click', async () => {
       renderPreview();
       try {
         await exportCartesScolairesPDF(host.querySelector('.cartes-sheet') || host, 'cartes_identite_scolaires_cm2.pdf');

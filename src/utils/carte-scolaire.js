@@ -679,10 +679,13 @@ export function renderCartesScolairesHTML({
     pages.push(list.slice(i, i + CARDS_PER_PAGE));
   }
   const styleTag = `<style>
+    @page { size: A4 portrait; margin: 6mm; }
     .cartes-sheet{font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a}
-    .cartes-sheet .cartes-page{width:210mm;height:296mm;box-sizing:border-box;padding:8mm 8.6mm;background:#fff;overflow:hidden}
-    .cartes-sheet .cartes-grid{display:grid;grid-template-columns:88.6mm 88.6mm;grid-auto-rows:57.6mm;column-gap:8mm;row-gap:4.6mm;justify-content:center;align-content:start}
+    .cartes-sheet .cartes-page{width:210mm;height:297mm;box-sizing:border-box;padding:6mm;background:#fff;overflow:hidden;page-break-after:always;break-after:page}
+    .cartes-sheet .cartes-page:last-child{page-break-after:auto;break-after:auto}
+    .cartes-sheet .cartes-grid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box}
     .cartes-sheet .carte-cut{position:relative;width:88.6mm;height:57.6mm;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid}
+    .cartes-sheet .carte-scolaire{break-inside:avoid;page-break-inside:avoid}
     .cartes-sheet .carte-stamp{display:block !important;width:36px !important;height:36px !important;min-width:36px !important;min-height:36px !important}
     .cartes-sheet .carte-scolaire img{max-width:100%}
   </style>`;
@@ -692,8 +695,8 @@ export function renderCartesScolairesHTML({
       student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model, cebNom
     }))).join('');
     return `
-      <div class="cartes-page" style="width:210mm;height:296mm;box-sizing:border-box;padding:8mm 8.6mm;background:#fff;overflow:hidden;page-break-after:${isLast ? 'auto' : 'always'};break-after:${isLast ? 'auto' : 'page'}">
-        <div class="cartes-grid" style="display:grid;grid-template-columns:88.6mm 88.6mm;grid-auto-rows:57.6mm;column-gap:8mm;row-gap:4.6mm;justify-content:center;align-content:start">${cards}</div>
+      <div class="cartes-page" style="width:210mm;height:297mm;box-sizing:border-box;padding:6mm;background:#fff;overflow:hidden;page-break-after:${isLast ? 'auto' : 'always'};break-after:${isLast ? 'auto' : 'page'}">
+        <div class="cartes-grid" style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box">${cards}</div>
       </div>`;
   }).join('');
   return `<div class="cartes-sheet" style="font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a">${styleTag}${pagesHTML}</div>`;

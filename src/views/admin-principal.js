@@ -208,8 +208,15 @@ export function renderAdminPrincipal(state) {
               <p class="admin-muted">Feuille recto 85,6 × 54 mm, 8 cartes par page A4 avec traits de coupe pour plastification. Réservé à l'Administrateur Principal.</p>
               <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
                 <div class="form-group" style="margin:0;min-width:260px"><label for="carteSchoolFilter">École</label><select id="carteSchoolFilter"></select></div>
+                <div class="form-group" style="margin:0;min-width:220px"><label for="carteModelFilter">Modèle</label><select id="carteModelFilter">
+                  <option value="classique-bleu">Modèle 1 — Classique Bleu Officiel</option>
+                  <option value="faso-dan-fani">Modèle 2 — Héritage Faso Dan Fani</option>
+                  <option value="prestige-dore">Modèle 3 — Prestige Or & Émeraude</option>
+                </select></div>
+                <button type="button" class="btn secondary btn-3d" id="cartesPreviewBtn">👁️ Aperçu</button>
+                <button type="button" class="btn secondary btn-3d" id="cartesPrintBtn">🖨️ Imprimer</button>
                 <button type="button" class="btn secondary btn-3d" id="cartesRefreshBtn">🔄 Actualiser</button>
-                <button type="button" class="btn btn-3d" id="cartesPdfBtn">📄 Exporter les Cartes en PDF (8 / page A4)</button>
+                <button type="button" class="btn btn-3d" id="cartesPdfBtn">📥 Exporter PDF</button>
               </div>
               <p id="cartesStatus" role="status" aria-live="polite" class="admin-muted"></p>
               <div id="cartesSheetHost"></div>
@@ -268,6 +275,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   let studentsCount = 0;
   let carteSchoolId = '';
   let cartesSheetHTML = '';
+  let cartesData = null;
   let provinceFilter = container.querySelector('#adminProvinceFilter');
   let cebFilter = container.querySelector('#adminCebFilter');
   let schoolFilter = container.querySelector('#adminSchoolFilter');
@@ -718,8 +726,10 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
 
   /* Cartes d'identité CM2 — module visible uniquement dans cet espace Admin Principal. */
   const carteSchoolSelect = container.querySelector('#carteSchoolFilter');
+  const carteModelSelect = container.querySelector('#carteModelFilter');
   const cartesSheetHost = container.querySelector('#cartesSheetHost');
   const cartesStatus = container.querySelector('#cartesStatus');
+  let carteModelId = 'faso-dan-fani';
 
   function fillCartesSchools() {
     if (!carteSchoolSelect) return;
@@ -747,17 +757,26 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
         schoolId: carteSchoolId,
         year: state.activeSchoolYear || ''
       });
-      cartesSheetHTML = renderCartesScolairesHTML({
-        students: data.students,
-        schoolName: data.schoolName,
-        schoolYear: state.activeSchoolYear || data.year,
-        stampHTML: data.stampHTML,
-        signatureUrl: data.signatureUrl,
-        directorTitle: data.directorTitle,
-        model: data.carteModel || 'faso-dan-fani',
-        cebNom: data.cebNom || ''
-      });
-      cartesSheetHost.innerHTML = cartesSheetHTML;
+      cartesData = data;
+      const model = data.carteModel || 'faso-dan-fani';
+      carteModelId = model;
+      if (carteModelSelect) carteModelSelect.value = model;
+      const renderPreview = () => {
+        const selectedModel = carteModelSelect ? carteModelSelect.value : (carteModelId || 'faso-dan-fani');
+        cartesSheetHTML = renderCartesScolairesHTML({
+          students: data.students,
+          schoolName: data.schoolName,
+          schoolYear: state.activeSchoolYear || data.year,
+          stampHTML: data.stampHTML,
+          signatureUrl: data.signatureUrl,
+          directorTitle: data.directorTitle,
+          model: selectedModel,
+          cebNom: data.cebNom || ''
+        });
+        cartesSheetHost.innerHTML = cartesSheetHTML;
+      };
+      renderPreview();
+      window.__adminCartesRenderPreview = renderPreview;
       if (cartesStatus) {
         cartesStatus.textContent = `${data.students.length} élève(s) CM2 — ${data.schoolName || 'école'} — ${state.activeSchoolYear || data.year || ''}`;
         cartesStatus.style.color = '#475569';
@@ -773,9 +792,24 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     carteSchoolId = event.target.value;
     loadCartesPanel();
   });
+  carteModelSelect?.addEventListener('change', async (event) => {
+    const newModel = event.target.value;
+    try {
+      await supabase.from('schools').update({ carte_model: newModel }).eq('id', carteSchoolId);
+    } catch (_) {}
+    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
+  });
+  container.querySelector('#cartesPreviewBtn')?.addEventListener('click', () => {
+    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
+  });
+  container.querySelector('#cartesPrintBtn')?.addEventListener('click', () => {
+    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
+    try { window.print(); } catch (_) {}
+  });
   container.querySelector('#cartesRefreshBtn')?.addEventListener('click', () => loadCartesPanel());
   container.querySelector('#cartesPdfBtn')?.addEventListener('click', async event => {
     const button = event.currentTarget;
+    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
     const sheet = cartesSheetHost?.querySelector('.cartes-sheet');
     if (!sheet || !sheet.querySelector('.carte-scolaire')) {
       if (cartesStatus) { cartesStatus.textContent = 'Aucune carte CM2 à exporter.'; cartesStatus.style.color = '#b91c1c'; }
