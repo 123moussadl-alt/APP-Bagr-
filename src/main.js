@@ -3,6 +3,8 @@
  */
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince, getActiveProvince } from './supabaseClient.js';
+import { resolveInitialCeb, isValidCeb } from './config/nakambeRegistry.js';
+import { setActiveCeb, getActiveCeb, applyCebIdentity } from './utils/provinceSelector.js';
 import { setupOnlineSync } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
@@ -239,7 +241,12 @@ function handleProvinceChange(provinceId) {
     try { instrumentSupabaseCache(supabase); } catch (_) {}
   }
   try { clearCacheByPrefix(''); } catch (_) {}
-  showToast('Province active : ' + province.name);
+  try {
+    const ceb = resolveInitialCeb(province.id);
+    setActiveCeb(ceb, province.id);
+  } catch (_) {
+    try { applyCebIdentity(getActiveCeb(province.id)); } catch (__) {}
+  }
   return province;
 }
 
@@ -709,6 +716,10 @@ function render() {
         appRoot.innerHTML = renderFn(handlers);
         if (setupFn) setupFn(appRoot, handlers);
       }
+      try {
+        if (view === 'login' || view === 'register') setActiveCeb(getActiveCeb(), getActiveProvince().id);
+        else applyCebIdentity(getActiveCeb());
+      } catch (_) {}
       return;
     }
 
@@ -1926,6 +1937,12 @@ function mountProvinceBadge(actions, reference) {
   const paint = cebName => {
     const ceb = String(cebName || '').trim();
     badge.textContent = `Nakambé • ${province.name}${ceb ? ' — ' + ceb : ''}`;
+    if (ceb) {
+      try {
+        if (isValidCeb(province.id, ceb)) setActiveCeb(ceb, province.id);
+        else applyCebIdentity(ceb);
+      } catch (_) {}
+    }
   };
   let cebLabel = '';
   const structure = String(profile.structure || '').trim();
@@ -1934,6 +1951,9 @@ function mountProvinceBadge(actions, reference) {
   else if (profile.ceb) cebLabel = String(profile.ceb).trim();
   else if (province.id === 'boulgou' && !(profile.school_id || profile.ecole_id)) cebLabel = province.defaultCeb || 'CEB de Bagré';
   paint(cebLabel);
+  if (!cebLabel) {
+    try { applyCebIdentity(getActiveCeb(province.id)); } catch (_) {}
+  }
   insertBeforeSafe(actions, badge, reference);
   const schoolId = profile.school_id || profile.ecole_id;
   if (!cebLabel && schoolId && !isDemoMode) {

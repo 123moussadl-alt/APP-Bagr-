@@ -3,27 +3,39 @@
  * Classe tenue (titulaire et directeur), Contact WhatsApp + identifiant / mot de passe.
  */
 
-import { isDemoMode, supabase, getActiveProvince } from '../supabaseClient.js';
-import { getProvince, DEFAULT_PROVINCE_ID } from '../config/nakambeRegistry.js';
-import { renderProvinceSelect } from '../utils/provinceSelector.js';
+import { isDemoMode, supabase, getActiveProvince, getActiveProvinceId } from '../supabaseClient.js';
+import { getProvince, DEFAULT_PROVINCE_ID, isValidCeb } from '../config/nakambeRegistry.js';
+import {
+  renderProvinceSelect,
+  renderCebOptions,
+  getActiveCeb,
+  setActiveCeb,
+  applyCebIdentity,
+  cebBrandTitle,
+  cebSlogan
+} from '../utils/provinceSelector.js';
 import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices } from '../utils/schools.js';
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
 
 export function renderRegister({ onLogin, onRegister }) {
+  const province = getActiveProvince();
+  const ceb = getActiveCeb(province.id) || province.defaultCeb;
+  const brandTitle = cebBrandTitle(ceb);
+  const slogan = cebSlogan(ceb);
   return `
     <div class="auth-container">
       <div class="auth-card">
         <div class="auth-header">
-          <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de Bagré</div>
+          <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de ${esc(ceb)}</div>
           <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
-          <h1>Créer votre compte</h1>
-          <p class="auth-welcome-sub">Inscription simple et sécurisée pour les éducateurs de la Circonscription d'Éducation de Base de Bagré.</p>
-          <p class="auth-welcome-quote">« Ensemble, faisons grandir chaque élève avec rigueur et bienveillance. »</p>
+          <h1 data-ceb-title>${esc(brandTitle)}</h1>
+          <p class="auth-welcome-sub">Créez votre compte : inscription simple et sécurisée pour les éducateurs de la ${esc(ceb)}.</p>
+          <p class="auth-welcome-quote" data-ceb-slogan>${esc(slogan)}</p>
         </div>
 
         <form id="registerForm" class="auth-form">
-          ${renderProvinceSelect(getActiveProvince().id)}
+          ${renderProvinceSelect(getActiveProvince().id, 'provinceSelect', { includeAutre: true })}
           <div class="form-group">
             <label>Matricule (optionnel)</label>
             <input type="text" name="matricule" placeholder="Ex: MAT-001">
@@ -80,14 +92,6 @@ export function renderRegister({ onLogin, onRegister }) {
           </div>
 
           <div id="roleFields" style="display:none;margin-top:12px;padding:12px;background:#f1f5f9;border-radius:6px">
-            <div id="cebGroup" class="form-group" style="display:none">
-              <label for="cebSelect">Circonscription (CEB)</label>
-              <select id="cebSelect" name="ceb">
-                <option value="CEB de Bagré">CEB de Bagré</option>
-              </select>
-              <input type="text" id="cebAutreInput" name="ceb_autre" placeholder="Nom de la nouvelle CEB (ex: CEB de Tenkodogo)" style="display:none;margin-top:8px">
-              <small>Choisissez votre CEB ou « + Autre CEB » pour une nouvelle circonscription.</small>
-            </div>
             <div id="schoolClassFields">
             <div class="form-group" id="schoolCodeGroup" style="display:none">
               <label for="schoolCodeInput" style="font-weight:700">🔑 Code École (fourni par votre directeur)</label>
@@ -176,6 +180,7 @@ export function renderRegister({ onLogin, onRegister }) {
           Déjà un compte ? <button type="button" class="auth-link" id="goLoginBtn">Se connecter</button>
         </p>
       </div>
+      <p class="ceb-devise" data-ceb-slogan style="text-align:center;font-size:12px;color:#64748b;margin:14px 0 0;font-style:italic">${esc(slogan)}</p>
     </div>
   `;
 }
@@ -251,16 +256,19 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     }
     const structureInput = container.querySelector('#districtStructure');
     if (structureInput) structureInput.value = getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
+    applyCebIdentity(getSelectedCeb());
   }
 
   function renderCebChoices() {
     if (!cebSelect) return;
     const current = cebSelect.value;
     const names = (activeProvince.cebs || []).slice();
-    cebSelect.innerHTML = names.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('')
-      + '<option value="__autre__">+ Autre CEB (saisir le nom)</option>';
-    if (current && names.includes(current)) {
-      cebSelect.value = current;
+    const wanted = current && current !== '__autre__' && names.includes(current)
+      ? current
+      : (getActiveCeb(activeProvince.id) || activeProvince.defaultCeb);
+    cebSelect.innerHTML = renderCebOptions(activeProvince.id, wanted, { includeAutre: true });
+    if (wanted && names.includes(wanted)) {
+      cebSelect.value = wanted;
     } else if (activeProvince.defaultCeb && names.includes(activeProvince.defaultCeb)) {
       cebSelect.value = activeProvince.defaultCeb;
     } else if (names.length) {
@@ -418,6 +426,9 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   if (classLevelSelect) classLevelSelect.addEventListener('change', refreshRoleFields);
   if (cebSelect) {
     cebSelect.addEventListener('change', () => {
+      if (cebSelect.value !== '__autre__' && cebSelect.value) {
+        setActiveCeb(cebSelect.value, activeProvince.id);
+      }
       syncCebUI();
       if (cebSelect.value === '__autre__' && cebAutreInput) cebAutreInput.focus();
     });
@@ -481,6 +492,8 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       let schoolIdValue = null;
       let newSchoolName = null;
       const cebName = getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
+      if (isValidCeb(activeProvince.id, cebName)) setActiveCeb(cebName, activeProvince.id);
+      else applyCebIdentity(cebName);
       const selectedSchools = Array.from(container.querySelectorAll('input[name="encadreeSchool"]:checked'))
         .map(input => input.value);
 
@@ -638,10 +651,13 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       if (typeof onProvinceChange === 'function') {
         try { await onProvinceChange(next.id); } catch (error) { console.warn('Changement de province :', error); }
       }
+      setActiveCeb(getActiveCeb(activeProvince.id), activeProvince.id);
+      renderCebChoices();
       await loadSchoolsFromBase();
     });
   }
 
   loadSchoolsFromBase();
   refreshRoleFields();
+  setActiveCeb(getActiveCeb(getActiveProvinceId() || activeProvince.id), activeProvince.id);
 }

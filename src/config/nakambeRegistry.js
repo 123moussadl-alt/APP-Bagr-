@@ -17,6 +17,7 @@ const DEFAULT_KEY = cleanEnv(env.VITE_SUPABASE_ANON_KEY) || FALLBACK_SUPABASE_AN
 
 export const NAKAMBE_REGION = 'Nakambé';
 export const NAKAMBE_STORAGE_KEY = 'nakambe_active_province';
+export const NAKAMBE_CEB_STORAGE_KEY = 'nakambe_active_ceb';
 export const DEFAULT_PROVINCE_ID = 'boulgou';
 
 export const PROVINCES = [
@@ -151,4 +152,55 @@ export function resolveInitialProvinceId() {
     }
   } catch (_) {}
   return DEFAULT_PROVINCE_ID;
+}
+
+/** Clé de comparaison insensible à la casse, aux accents et aux espaces. */
+export function normalizeCebKey(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’`]/g, "'")
+    .replace(/\s+/g, ' ');
+}
+
+/** Vrai si la CEB appartient bien à la liste officielle de la province. */
+export function isValidCeb(provinceId, ceb) {
+  const key = normalizeCebKey(ceb);
+  if (!key) return false;
+  return getProvinceCebs(provinceId).some(item => normalizeCebKey(item) === key);
+}
+
+/** Libellé officiel d'une CEB dans la province (ou null si inconnue). */
+export function findOfficialCeb(provinceId, ceb) {
+  const key = normalizeCebKey(ceb);
+  if (!key) return null;
+  return getProvinceCebs(provinceId).find(item => normalizeCebKey(item) === key) || null;
+}
+
+/**
+ * CEB active : paramètre d'URL ?ceb=... prioritaire, puis localStorage
+ * (nakambe_active_ceb), puis CEB par défaut de la province.
+ */
+export function resolveInitialCeb(provinceId) {
+  const province = getProvince(provinceId);
+  try {
+    if (typeof window !== 'undefined' && window.location) {
+      const fromUrl = new URLSearchParams(window.location.search).get('ceb');
+      const officialFromUrl = findOfficialCeb(province.id, fromUrl);
+      if (officialFromUrl) {
+        try { localStorage.setItem(NAKAMBE_CEB_STORAGE_KEY, officialFromUrl); } catch (_) {}
+        return officialFromUrl;
+      }
+    }
+  } catch (_) {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const stored = localStorage.getItem(NAKAMBE_CEB_STORAGE_KEY);
+      const officialStored = findOfficialCeb(province.id, stored);
+      if (officialStored) return officialStored;
+    }
+  } catch (_) {}
+  return province.defaultCeb;
 }

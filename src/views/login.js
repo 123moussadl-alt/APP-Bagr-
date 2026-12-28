@@ -1,5 +1,14 @@
-import { ADMIN_MASTER_EMAIL, getActiveProvince } from '../supabaseClient.js';
-import { renderProvinceSelect } from '../utils/provinceSelector.js';
+import { ADMIN_MASTER_EMAIL, getActiveProvince, getActiveProvinceId } from '../supabaseClient.js';
+import {
+  renderProvinceSelect,
+  renderCebOptions,
+  getActiveCeb,
+  setActiveCeb,
+  applyCebIdentity,
+  cebBrandTitle,
+  cebSlogan,
+  escapeCebHtml
+} from '../utils/provinceSelector.js';
 
 /**
  * Vue de connexion — Identifiant simple sans Gmail
@@ -8,15 +17,19 @@ import { renderProvinceSelect } from '../utils/provinceSelector.js';
 export function renderLogin({ adminAccess = false } = {}) {
   const hour = new Date().getHours();
   const greeting = hour >= 18 ? 'Bonsoir' : 'Bienvenue';
+  const province = getActiveProvince();
+  const ceb = getActiveCeb(province.id) || province.defaultCeb;
+  const brandTitle = cebBrandTitle(ceb);
+  const slogan = cebSlogan(ceb);
   return `
     <div class="auth-container auth-container--warm">
       <div class="auth-card auth-card--welcome">
         <div class="auth-header">
-          <div class="auth-welcome-badge">🌿 Plateforme éducative de la CEB de Bagré</div>
+          <div class="auth-welcome-badge">🌿 Plateforme éducative de la ${escapeCebHtml(ceb)}</div>
           <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
-          <h1>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : `${greeting} sur Educ'CEB Bagré`}</h1>
-          <p class="auth-welcome-sub">${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : "Un espace chaleureux, simple et sécurisé pour accompagner les éducateurs de la Circonscription d'Éducation de Base de Bagré."}</p>
-          <p class="auth-welcome-quote">« La rigueur pédagogique et l’innovation numérique au cœur de chaque classe. »</p>
+          <h1${adminAccess ? '' : ' data-ceb-title'}>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : escapeCebHtml(brandTitle)}</h1>
+          <p class="auth-welcome-sub">${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : `${greeting} ! Un espace chaleureux, simple et sécurisé pour accompagner les éducateurs de la ${escapeCebHtml(ceb)}.`}</p>
+          <p class="auth-welcome-quote" data-ceb-slogan>${escapeCebHtml(slogan)}</p>
         </div>
 
         <form id="${adminAccess ? 'adminLoginForm' : 'loginForm'}" class="auth-form">
@@ -52,6 +65,7 @@ export function renderLogin({ adminAccess = false } = {}) {
             </p>
           `}
       </div>
+      <p class="ceb-devise" data-ceb-slogan style="text-align:center;font-size:12px;color:#64748b;margin:14px 0 0;font-style:italic">${escapeCebHtml(slogan)}</p>
     </div>
   `;
 }
@@ -61,6 +75,10 @@ export function renderAdminLogin() {
 }
 
 export function renderLanding() {
+  const province = getActiveProvince();
+  const ceb = getActiveCeb(province.id) || province.defaultCeb;
+  const brandTitle = cebBrandTitle(ceb);
+  const slogan = cebSlogan(ceb);
   const features = [
     ['📋', 'Registre d\'appel journalier & Arrêts mensuels', 'Suivi des demi-journées, absences, clôture des mois et taux de fréquentation.'],
     ['📝', 'Cahier des notes & Bulletins trimestriels / annuels', 'Moyennes, rangs, appréciations et décisions de passage.'],
@@ -74,7 +92,7 @@ export function renderLanding() {
       <header class="landing-header">
         <div class="landing-brand">
           <img src="/logo.png" alt="Logo" class="landing-logo" />
-          <strong>Educ'CEB Bagré</strong>
+          <strong data-ceb-title>${esc(brandTitle)}</strong>
         </div>
         <div class="landing-actions">
           <button type="button" class="btn landing-btn" data-action="go-login">🔐 Se connecter</button>
@@ -84,9 +102,9 @@ export function renderLanding() {
       </header>
 
       <section class="landing-hero">
-        <h1>Educ'CEB Bagré</h1>
-        <p class="landing-slogan">🎓 La rigueur pédagogique et l'innovation numérique au cœur de chaque classe de Bagré.</p>
-        <p class="landing-sub">Plateforme officielle de gestion scolaire de la Circonscription d'Éducation de Base de Bagré (Burkina Faso).</p>
+        <h1 data-ceb-title>${esc(brandTitle)}</h1>
+        <p class="landing-slogan" data-ceb-slogan>${esc(slogan)}</p>
+        <p class="landing-sub">Plateforme officielle de gestion scolaire de la ${esc(ceb)} (Burkina Faso).</p>
       </section>
 
       <section class="landing-features" aria-label="Fonctionnalités clés">
@@ -98,7 +116,8 @@ export function renderLanding() {
           </article>`).join('')}
       </section>
 
-      <footer class="landing-footer">© ${new Date().getFullYear()} Educ'CEB Bagré — Circonscription d'Éducation de Base de Bagré</footer>
+      <p class="ceb-devise" data-ceb-slogan style="text-align:center;font-size:12px;color:#64748b;margin:14px 0 0;font-style:italic">${esc(slogan)}</p>
+      <footer class="landing-footer">© ${new Date().getFullYear()} ${esc(brandTitle)} — ${esc(ceb)}</footer>
     </div>
   `;
 }
@@ -112,10 +131,21 @@ function esc(value) {
 export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onProvinceChange }) {
   const form = container.querySelector('#loginForm, #adminLoginForm');
   const provinceSelect = container.querySelector('#provinceSelect');
+  const cebSelect = container.querySelector('#cebSelect');
+  if (cebSelect) {
+    cebSelect.addEventListener('change', () => {
+      if (!cebSelect.value || cebSelect.value === '__autre__') return;
+      setActiveCeb(cebSelect.value, getActiveProvinceId());
+    });
+  }
   if (provinceSelect) {
     provinceSelect.addEventListener('change', async () => {
-      if (typeof onProvinceChange !== 'function') return;
-      try { await onProvinceChange(provinceSelect.value); } catch (error) { console.warn('Changement de province :', error); }
+      if (typeof onProvinceChange === 'function') {
+        try { await onProvinceChange(provinceSelect.value); } catch (error) { console.warn('Changement de province :', error); }
+      }
+      const province = getActiveProvince();
+      if (cebSelect) cebSelect.innerHTML = renderCebOptions(province.id, getActiveCeb(province.id), { includeAutre: false });
+      applyCebIdentity(getActiveCeb(province.id));
     });
   }
   if (form) {
