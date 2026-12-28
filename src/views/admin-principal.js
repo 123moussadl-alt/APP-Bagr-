@@ -571,6 +571,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     });
     const usersBySchool = new Map();
     (profiles || []).forEach(p => {
+      if (p.role === 'super_admin' || p.is_super_admin === true) return;
       const sid = profileSchoolId(p);
       if (!sid) return;
       usersBySchool.set(sid, (usersBySchool.get(sid) || 0) + 1);
@@ -659,10 +660,11 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const visibleProfiles = filtered
       ? (profiles || []).filter(p => { const sid = profileSchoolId(p); return !sid || sel.has(sid); })
       : (profiles || []);
+    const statsProfiles = visibleProfiles.filter(p => p.role !== 'super_admin' && p.is_super_admin !== true);
     const byRole = {};
-    visibleProfiles.forEach(p => { const r = p.role === 'chef-personnel' ? 'chef_personnel' : (p.role || 'autre'); byRole[r] = (byRole[r] || 0) + 1; });
-    setText('#kpiUsers', String(filtered ? visibleProfiles.length : (profiles || []).length));
-    const detail = ['directeur', 'titulaire', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin']
+    statsProfiles.forEach(p => { const r = p.role === 'chef-personnel' ? 'chef_personnel' : (p.role || 'autre'); byRole[r] = (byRole[r] || 0) + 1; });
+    setText('#kpiUsers', String(statsProfiles.length));
+    const detail = ['directeur', 'titulaire', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens']
       .filter(r => byRole[r]).map(r => `${roleLabel(r)}: ${byRole[r]}`).join(' · ');
     setText('#kpiUsersDetail', detail || '—');
     setText('#kpiClasses', String(classesCount));
@@ -680,8 +682,8 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const noteRows = filtered ? (recapData?.schools || []).filter(r => sel.has(String(r.schoolId))) : (recapData?.schools || []);
     noteRows.forEach(r => { notesTotal += r.notes; });
     setText('#kpiNotes', String(notesTotal));
-    const activeUsers = visibleProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif !== false).length;
-    const pendingUsers = visibleProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif === false).length;
+    const activeUsers = statsProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif !== false).length;
+    const pendingUsers = statsProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif === false).length;
     setText('#kpiUsersStatus', `${activeUsers} actifs / ${pendingUsers} en attente`);
   }
 
