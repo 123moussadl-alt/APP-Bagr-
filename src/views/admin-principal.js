@@ -449,20 +449,15 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         : 'CEB de Bagré';
       const roleBadge = roleLabel(profileRole);
       const emploiBadge = profile.emploi || '—';
-      const assistantOn = profile.assistant_enabled === true || profile.assistant_enabled === 'true';
-      const assistantBadge = assistantOn
-        ? '<span data-assistant-status style="font-weight:700;color:#15803d">🤖 Assistant activé</span>'
-        : '<span data-assistant-status style="font-weight:700;color:#64748b">🤖 Assistant masqué</span>';
       return `
-        <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}" data-deactivated="${deactivated ? '1' : '0'}" data-assistant-enabled="${assistantOn ? '1' : '0'}">
-          <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${statusColor}">${statusLabel}</span><br>${assistantBadge}</td>
+        <tr data-profile-id="${esc(profile.id)}" data-est-actif="${profile.est_actif === false ? '0' : '1'}" data-deactivated="${deactivated ? '1' : '0'}">
+          <td><strong>${esc(accountName)}</strong><br><small>${esc(profile.identifiant || '')}</small><br><small>${esc(profile.matricule || '')}</small><br><span>${presenceLabel}</span><br><span data-user-status style="font-weight:700;color:${statusColor}">${statusLabel}</span></td>
           <td><select data-user-role aria-label="Fonction de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${roleOptions}</select><br><small class="admin-muted">${esc(roleBadge)}</small></td>
           <td><select data-user-employment aria-label="Emploi de ${esc(accountName)}" ${readOnly ? 'disabled' : ''}>${employmentOptions(profileRole, profile.emploi || '')}</select><br><small class="admin-muted">${esc(emploiBadge)}</small></td>
           <td data-user-school-cell><span>${esc(schoolLabel)}</span>${readOnly ? '' : renderSchoolAssignment(profileRole, profile)}</td>
-          <td><div style="display:flex;flex-direction:column;gap:6px">${readOnly ? `<span>Protégé</span>${assistantOn ? '<span style="color:#15803d;font-weight:700">🤖 Assistant activé</span>' : ''}` : `
+          <td><div style="display:flex;flex-direction:column;gap:6px">${readOnly ? `<span>Protégé</span>` : `
             <button type="button" class="btn btn-3d" data-action="save-user">💾 Enregistrer</button>
             <button type="button" class="btn btn-3d" data-action="toggle-access" style="${deactivated ? 'background:#ecfdf5;color:#166534' : (pending ? 'background:#eff6ff;color:#1d4ed8' : 'background:#fff1f2;color:#b91c1c')}">${toggleLabel}</button>
-            <button type="button" class="btn secondary btn-3d" data-action="toggle-assistant" style="${assistantOn ? 'background:#ecfdf5;color:#166534' : 'background:#f1f5f9;color:#334155'}" title="Activer ou masquer l'assistant IA pour ce compte">${assistantOn ? '🤖 Masquer l\'assistant' : '🤖 Activer l\'assistant'}</button>
             <button type="button" class="btn secondary btn-3d" data-action="release-class" style="color:#b45309" title="Détache le titulaire de sa classe (signature historique conservée)">🔄 Libérer / Remplacer le titulaire</button>
             <button type="button" class="btn secondary btn-3d" data-action="reset-mdp">🔑 Réinitialiser le mot de passe</button>
             <button type="button" class="btn secondary btn-3d" data-action="delete-user" style="color:#b91c1c" title="Suppression définitive réservée aux comptes de test vides">🗑️ Supprimer</button>`}</div></td>
@@ -494,7 +489,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         <td><strong>${esc(canonical || rawName)}</strong>${legacy ? ` <small style="color:#b45309">(ancienne dénomination : ${esc(rawName)})</small>` : ''}${!exactOfficial && !legacy ? ' <small style="color:#64748b">(école personnalisée)</small>' : ''}</td>
         <td>${esc(s.directeur_nom || s.director_name || '—')}</td>
         <td>${esc(s.telephone || s.phone || s.directeur_telephone || '—')}</td>
-        <td><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn secondary btn-3d" data-action="edit-school">✏️ Modifier</button><button type="button" class="btn secondary btn-3d" data-action="toggle-school-assistant" title="Activer ou masquer l'assistant IA pour toute l'école">${s.assistant_enabled ? '🤖 Assistant école activé' : '🤖 Assistant école masqué'}</button>${exactOfficial ? '' : '<button type="button" class="btn secondary btn-3d" data-action="delete-school" style="color:#b91c1c">🗑️ Supprimer</button>'}</div></td>
+        <td><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn secondary btn-3d" data-action="edit-school">✏️ Modifier</button>${exactOfficial ? '' : '<button type="button" class="btn secondary btn-3d" data-action="delete-school" style="color:#b91c1c">🗑️ Supprimer</button>'}</div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
   }
@@ -589,7 +584,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     }
 
     const [profilesSettled, schoolsSettled, classesSettled, studentsSettled, yearSettled] = await Promise.allSettled([
-              supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,statut,is_active,class_id,classe_id,derniere_activite,assistant_enabled').order('full_name'),
+              supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,statut,is_active,class_id,classe_id,derniere_activite').order('full_name'),
       supabase.from('schools').select('*').order('name'),
       supabase.from('classes').select('id', { count: 'exact', head: true }),
       supabase.from('students').select('id', { count: 'exact', head: true }),
@@ -608,7 +603,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     if (profilesError) {
       try {
         // Repli sans signature_url : jamais de base64 dans une liste d'utilisateurs.
-        const retry = await supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite,assistant_enabled').order('full_name');
+        const retry = await supabase.from('profiles').select('id,identifiant,full_name,matricule,telephone,whatsapp,role,emploi,fonction,school_id,ecole_id,ecole_nom,ecoles_encadrees,followed_schools,est_actif,derniere_activite').order('full_name');
         if (!retry.error) { profilesData = retry.data || []; profilesError = null; }
       } catch (_) {}
     }
@@ -616,7 +611,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     let schoolsError = schoolsResult.error || null;
     if (schoolsError) {
       try {
-        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb,assistant_enabled').order('name');
+        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb').order('name');
         if (!retry.error) { schoolsData = retry.data || []; schoolsError = null; }
       } catch (_) {}
     }
@@ -755,47 +750,6 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         ? '✅ Compte réactivé. Vous pouvez lui réattribuer une classe.'
         : '🚪 Compte désactivé : affectation libérée, élèves et notes conservés.';
       accountStatus.style.color = nextActive ? '#15803d' : '#b45309';
-    } else if (action === 'toggle-assistant') {
-      const currently = row.dataset.assistantEnabled === '1';
-      const next = !currently;
-      const name = row.querySelector('strong')?.textContent || profileId;
-      button.disabled = true;
-      let error = null;
-      try {
-        const rpc = await supabase.rpc('admin_toggle_assistant', { target_user_id: profileId, enabled: next });
-        error = rpc.error;
-        if (error && /function|schema|does not exist|not found|could not find/i.test(error.message || '')) {
-          const fallback = await supabase.from('profiles').update({ assistant_enabled: next }).eq('id', profileId);
-          error = fallback.error;
-        }
-      } catch (assistantError) {
-        error = assistantError;
-      }
-      button.disabled = false;
-      if (error) {
-        accountStatus.textContent = `Échec assistant : ${error.message || error}`;
-        accountStatus.style.color = '#b91c1c';
-        return;
-      }
-      // Mise a jour immediate en memoire et dans le tableau, sans attendre le rechargement.
-      const profileRow = profiles.find(p => String(p.id) === String(profileId));
-      if (profileRow) profileRow.assistant_enabled = next;
-      row.dataset.assistantEnabled = next ? '1' : '0';
-      const assistantBadge = row.querySelector('[data-assistant-status]');
-      if (assistantBadge) {
-        assistantBadge.textContent = next ? '🤖 Assistant activé' : '🤖 Assistant masqué';
-        assistantBadge.style.color = next ? '#15803d' : '#64748b';
-      }
-      button.textContent = next ? "🤖 Masquer l'assistant" : "🤖 Activer l'assistant";
-      button.style.background = next ? '#ecfdf5' : '#f1f5f9';
-      button.style.color = next ? '#166534' : '#334155';
-      if (state.profile && String(state.profile.id) === String(profileId)) state.profile.assistant_enabled = next;
-      invalidateTable('profiles');
-      accountStatus.textContent = next
-        ? `🤖 Assistant IA activé pour ${name}.`
-        : `🤖 Assistant IA masqué pour ${name}.`;
-      accountStatus.style.color = next ? '#15803d' : '#475569';
-      await loadAdminData();
     } else if (action === 'release-class') {
       const name = row.querySelector('strong')?.textContent || profileId;
       if (!window.confirm(`Libérer / remplacer le titulaire « ${name} » ?\n\nLe compte est détaché de sa classe. Ses signatures passées et les archives des années précédentes sont conservées. Un nouveau titulaire pourra être rattaché à cette classe.`)) return;
@@ -1347,43 +1301,6 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       container.querySelector('#schoolDirector').value = s.directeur_nom || s.director_name || '';
       container.querySelector('#schoolPhone').value = s.telephone || s.phone || s.directeur_telephone || '';
       container.querySelector('[data-admin-tab="schools"]').click();
-      return;
-    }
-    const assistantBtn = e.target.closest('[data-action="toggle-school-assistant"]');
-    if (assistantBtn) {
-      const id = assistantBtn.closest('tr').dataset.schoolId;
-      const target = rawSchools.find(x => String(x.id) === String(id));
-      if (!target) return;
-      const next = !(target.assistant_enabled === true || target.assistant_enabled === 'true');
-      assistantBtn.disabled = true;
-      let error = null;
-      try {
-        const rpc = await supabase.rpc('admin_toggle_school_assistant', { target_school_id: id, enabled: next });
-        error = rpc.error;
-        if (error && /function|schema|does not exist|not found|could not find/i.test(error.message || '')) {
-          const fallback = await supabase.from('schools').update({ assistant_enabled: next }).eq('id', id);
-          error = fallback.error;
-        }
-      } catch (schoolAssistantError) {
-        error = schoolAssistantError;
-      }
-      assistantBtn.disabled = false;
-      if (error) {
-        schoolsStatus.textContent = `Échec assistant école : ${error.message || error}`;
-        schoolsStatus.style.color = '#b91c1c';
-        return;
-      }
-      // Mise a jour immediate de l ecole en memoire et du bouton.
-      target.assistant_enabled = next;
-      assistantBtn.textContent = next ? '🤖 Assistant école activé' : '🤖 Assistant école masqué';
-      assistantBtn.style.background = next ? '#ecfdf5' : '';
-      assistantBtn.style.color = next ? '#166534' : '';
-      invalidateTable('schools');
-      schoolsStatus.textContent = next
-        ? '🤖 Assistant IA activé pour toute l’école.'
-        : '🤖 Assistant IA masqué pour toute l’école.';
-      schoolsStatus.style.color = next ? '#15803d' : '#475569';
-      await loadAdminData();
       return;
     }
     const deleteBtn = e.target.closest('[data-action="delete-school"]');

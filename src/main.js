@@ -4,8 +4,6 @@
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL } from './supabaseClient.js';
 import { setupOnlineSync } from './db.js';
-import { mountAssistant, unmountAssistant } from './assistant/AssistantCebBagre.js';
-import { isAssistantEnabled } from './assistant/assistantAccess.js';
 import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
@@ -102,13 +100,8 @@ const state = {
   students: [],
   grades: [],
   examBlancs: [],
-  schoolAssistant: null,
   forgotPrefill: ''
 };
-
-// Expose l'état global pour l'observateur d'écran et l'assistant
-window.__appState = state;
-window.__cebScreenStates = window.__cebScreenStates || {};
 
 const appRoot = document.getElementById('app');
 const toastEl = document.getElementById('toast');
@@ -385,18 +378,6 @@ async function loadProfile() {
       } catch (e) { console.warn('Auto-resolve class failed:', e); }
     }
   }
-  // Option assistant IA par ecole (colonne optionnelle assistant_enabled).
-  try {
-    const sid = state.profile && (state.profile.school_id || state.profile.ecole_id);
-    if (sid) {
-      const { data: schoolRow } = await supabase
-        .from('schools')
-        .select('id, assistant_enabled')
-        .eq('id', sid)
-        .maybeSingle();
-      state.schoolAssistant = schoolRow || null;
-    }
-  } catch (_) { state.schoolAssistant = null; }
   state.activeSchoolYear = await fetchActiveSchoolYear(supabase);
   startPresenceTracking();
 }
@@ -438,7 +419,6 @@ function routeToDashboard() {
   }
   warmCoreWorkspace();
   render();
-  syncAssistant();
 }
 
 window.switchToClasseMode = () => {
@@ -466,21 +446,6 @@ window.switchToDirectionMode = () => {
   state.view = 'directeur';
   render();
 };
-
-function syncAssistant() {
-  try {
-    const publicView = !state.profile || ['login','register','landing','forgot','admin-login'].includes(state.view);
-    const enabled = isAssistantEnabled({ profile: state.profile, school: state.schoolAssistant, isDemoMode });
-    if (!publicView && enabled) {
-      // Ne pas replier le panneau a chaque rendu : il reste ouvert pendant
-      // les questions et les saisies. Il se reduit seulement apres une
-      // ouverture explicite de module (openOrClickUiElement).
-      mountAssistant({ state, render, supabase });
-    } else {
-      unmountAssistant();
-    }
-  } catch (e) { console.warn('Assistant mount failed:', e); }
-}
 
 function showToast(msg, duration = 3000) {
   if (!toastEl) return;
@@ -639,7 +604,6 @@ function render() {
   else removePreviewBar();
   initSettings();
   appRoot.innerHTML = '';
-  syncAssistant();
 
   if (state.view === 'admin-principal' && !isPrincipalAdmin()) {
     state.view = 'dashboard';
@@ -2541,7 +2505,6 @@ window.logout = async () => {
   clearCacheByPrefix('');
   corePrefetchSignature = '';
   if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
-  try { unmountAssistant(); } catch (_) {}
   renderLoginView();
 };
 

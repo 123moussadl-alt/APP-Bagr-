@@ -1,6 +1,6 @@
 /**
  * Règles communes de permissions et de verrouillage de l'année scolaire
- * pour l'assistant et l'application Educ CEB Bagré.
+ * pour l'application Educ CEB Bagré.
  */
 
 import { isSchoolYearLocked } from './school-year.js';
