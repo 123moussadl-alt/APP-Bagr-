@@ -3,7 +3,7 @@
  */
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince, getActiveProvince } from './supabaseClient.js';
-import { resolveInitialCeb, isValidCeb } from './config/nakambeRegistry.js';
+import { resolveInitialCeb, isValidCeb, getProvince } from './config/nakambeRegistry.js';
 import { setActiveCeb, getActiveCeb, applyCebIdentity } from './utils/provinceSelector.js';
 import { setupOnlineSync } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';
@@ -42,7 +42,7 @@ initPwaInstall();
 const viewModules = {
   login: () => import('./views/login.js'),
   'admin-login': () => import('./views/login.js'),
-  landing: () => import('./views/login.js'),
+  landing: () => import('./views/landing.js'),
   forgot: () => import('./views/login.js'),
   register: () => import('./views/register.js'),
   dashboard: () => import('./views/dashboard.js'),
@@ -683,7 +683,7 @@ function render() {
           onGoRegister: () => { state.view = 'register'; render(); }
         };
         appRoot.innerHTML = renderFn(handlers);
-        if (module.setupLogin) module.setupLogin(appRoot, handlers);
+        if (module.setupLanding) module.setupLanding(appRoot, handlers);
       } else if (isForgotView) {
         const handlers = {
           onDone: () => { state.forgotPrefill = ''; state.view = 'login'; render(); },
@@ -2171,11 +2171,45 @@ async function handleLogin({ identifiant, password } = {}) {
   }
 
   const email = toInternalEmail(cleanId);
-  const { error } = await supabase.auth.signInWithPassword({ email, password: cleanPassword });
-  if (error) {
-    showToast('Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).');
-    throw error;
+
+  // Essai connexion par province, avec bascule automatique vers Koulpélogo/Kourittenga si nécessaire
+  const provinces = ['boulgou', 'koulpelogo', 'kourittenga'];
+  let lastError = null;
+  let loginSucceeded = false;
+  for (const pid of provinces) {
+    const province = getProvince(pid);
+    if (pid !== 'boulgou' && !province.usesOwnDatabase) {
+      // Province sans base dédiée, on essaie avec la base par défaut (déjà testée auparavant)
+      continue;
+    }
+    handleProvinceChange(pid);
+    const { error } = await supabase.auth.signInWithPassword({ email, password: cleanPassword });
+    if (!error) {
+      loginSucceeded = true;
+      break;
+    }
+    lastError = error;
   }
+  if (!loginSucceeded) {
+    showToast('Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).');
+    throw lastError || new Error('invalid_credentials');
+  }
+
+  // Charge le profil et la CEB exacte après connexion réussie
+  try {
+    await loadProfile();
+    if (state.profile && state.profile.structure && state.profile.structure !== 'CEB de Bagré') {
+      setActiveCeb(state.profile.structure, getActiveProvinceId());
+    } else if (state.profile && state.profile.ceb) {
+      setActiveCeb(state.profile.ceb, getActiveProvinceId());
+    } else {
+      applyCebIdentity(getActiveCeb());
+    }
+  } catch (profileError) {
+    console.warn('Chargement du profil post-connexion :', profileError);
+  }
+  // L'écouteur d'authentification se charge du routage (routeToDashboard).
+  if (state.profile) routeToDashboard();
 
   if (isAdminLogin) {
     const isSuperAdmin = await verifyPrincipalAdminAccess();

@@ -27,7 +27,7 @@ export function renderLogin({ adminAccess = false } = {}) {
         <div class="auth-header">
           <div class="auth-welcome-badge">🌿 Plateforme éducative de la ${escapeCebHtml(ceb)}</div>
           <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
-          <h1${adminAccess ? '' : ' data-ceb-title'}>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : escapeCebHtml(brandTitle)}</h1>
+          <h1>${adminAccess ? "Espace Administrateur Principal — Educ'CEB Bagré" : "Éduc' Nakambé"}</h1>
           <p class="auth-welcome-sub">${adminAccess ? 'Connectez-vous avec votre compte administrateur vérifié.' : `${greeting} ! Un espace chaleureux, simple et sécurisé pour accompagner les éducateurs de la ${escapeCebHtml(ceb)}.`}</p>
           <p class="auth-welcome-quote" data-ceb-slogan>${escapeCebHtml(slogan)}</p>
         </div>
@@ -41,7 +41,6 @@ export function renderLogin({ adminAccess = false } = {}) {
               </div>
             `
             : `
-              ${renderProvinceSelect(getActiveProvince().id, 'provinceSelect', { includeCeb: false })}
               <div class="form-group">
                 <label>Identifiant (téléphone ou nom d'utilisateur)</label>
                 <input type="text" name="identifiant" placeholder="Ex: 0701234567 ou m.diallo" required>
@@ -128,26 +127,8 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onProvinceChange }) {
+export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister }) {
   const form = container.querySelector('#loginForm, #adminLoginForm');
-  const provinceSelect = container.querySelector('#provinceSelect');
-  const cebSelect = container.querySelector('#cebSelect');
-  if (cebSelect) {
-    cebSelect.addEventListener('change', () => {
-      if (!cebSelect.value || cebSelect.value === '__autre__') return;
-      setActiveCeb(cebSelect.value, getActiveProvinceId());
-    });
-  }
-  if (provinceSelect) {
-    provinceSelect.addEventListener('change', async () => {
-      if (typeof onProvinceChange === 'function') {
-        try { await onProvinceChange(provinceSelect.value); } catch (error) { console.warn('Changement de province :', error); }
-      }
-      const province = getActiveProvince();
-      if (cebSelect) cebSelect.innerHTML = renderCebOptions(province.id, getActiveCeb(province.id), { includeAutre: false });
-      applyCebIdentity(getActiveCeb(province.id));
-    });
-  }
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

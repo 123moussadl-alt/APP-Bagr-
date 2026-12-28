@@ -47,22 +47,35 @@ export function renderCebOptions(provinceId, selectedCeb, { includeAutre = false
  * de la province (Boulgou par défaut).
  */
 export function renderProvinceSelect(activeProvinceId, selectId = 'provinceSelect', options = {}) {
-  const active = getProvince(activeProvinceId) || getProvince(DEFAULT_PROVINCE_ID);
-  const activeCeb = resolveInitialCeb(active.id) || active.defaultCeb || '';
+  const emptyProvinceLabel = options.emptyProvinceLabel || '';
+  const emptyCebLabel = options.emptyCebLabel || '';
+  const allowEmpty = !!emptyProvinceLabel;
+  const active = (allowEmpty && !activeProvinceId)
+    ? null
+    : (getProvince(activeProvinceId) || getProvince(DEFAULT_PROVINCE_ID));
+  const activeCeb = (!allowEmpty && active)
+    ? (resolveInitialCeb(active.id) || active.defaultCeb || '')
+    : '';
   const includeAutre = !!options.includeAutre;
   const includeCeb = options.includeCeb !== false;
+  const provinceOptions = (emptyProvinceLabel ? `<option value="" selected disabled>${escapeCebHtml(emptyProvinceLabel)}</option>` : '') +
+    PROVINCES.map(province => `<option value="${province.id}" ${(!emptyProvinceLabel && province.id === active?.id) ? 'selected' : ''}>${province.label}</option>`).join('');
+  const cebOptions = (active && !emptyProvinceLabel)
+    ? renderCebOptions(active.id, activeCeb, { includeAutre })
+    : (emptyCebLabel ? `<option value="" selected disabled>${escapeCebHtml(emptyCebLabel)}</option>` : '');
+  const cebDisabled = (emptyProvinceLabel || emptyCebLabel) ? ' disabled' : '';
   return `
     <div class="form-group province-selector">
       <label for="${selectId}">Province (Région du Nakambé)</label>
       <select id="${selectId}" name="province" aria-label="Province de la Région du Nakambé">
-        ${PROVINCES.map(province => `<option value="${province.id}" ${province.id === active.id ? 'selected' : ''}>${province.label}</option>`).join('')}
+        ${provinceOptions}
       </select>
     </div>
     ${includeCeb ? `
     <div class="form-group province-ceb-selector">
       <label for="cebSelect">Circonscription (CEB)</label>
-      <select id="cebSelect" name="ceb" aria-label="Circonscription d'Éducation de Base">
-        ${renderCebOptions(active.id, activeCeb, { includeAutre })}
+      <select id="cebSelect" name="ceb" aria-label="Circonscription d'Éducation de Base"${cebDisabled}>
+        ${cebOptions}
       </select>
       ${includeAutre ? '<input type="text" id="cebAutreInput" name="ceb_autre" placeholder="Nom de la nouvelle CEB (ex: CEB de Tenkodogo)" style="display:none;margin-top:8px">' : ''}
     </div>

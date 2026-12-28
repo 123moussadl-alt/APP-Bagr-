@@ -19,23 +19,21 @@ import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
 
 export function renderRegister({ onLogin, onRegister }) {
-  const province = getActiveProvince();
-  const ceb = getActiveCeb(province.id) || province.defaultCeb;
-  const brandTitle = cebBrandTitle(ceb);
-  const slogan = cebSlogan(ceb);
+  const brandTitle = "Éduc' Nakambé";
+  const slogan = "";
   return `
     <div class="auth-container">
       <div class="auth-card">
         <div class="auth-header">
-          <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de ${esc(ceb)}</div>
+          <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de Éduc' Nakambé</div>
           <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
           <h1 data-ceb-title>${esc(brandTitle)}</h1>
-          <p class="auth-welcome-sub">Créez votre compte : inscription simple et sécurisée pour les éducateurs de la ${esc(ceb)}.</p>
-          <p class="auth-welcome-quote" data-ceb-slogan>${esc(slogan)}</p>
+          <p class="auth-welcome-sub">Créez votre compte : inscription simple et sécurisée.</p>
+          <p class="auth-welcome-quote" data-ceb-slogan></p>
         </div>
 
         <form id="registerForm" class="auth-form">
-          ${renderProvinceSelect(getActiveProvince().id, 'provinceSelect', { includeAutre: true })}
+          ${renderProvinceSelect(undefined, 'provinceSelect', { includeAutre: true, emptyProvinceLabel: '-- Choisir une province --', emptyCebLabel: '-- Choisir une CEB --' })}
           <div class="form-group">
             <label>Matricule (optionnel)</label>
             <input type="text" name="matricule" placeholder="Ex: MAT-001">
@@ -221,8 +219,8 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   const classNameLabel = container.querySelector('#classNameLabel');
   const classNameInput = container.querySelector('#classNameInput');
   const provinceSelect = container.querySelector('#provinceSelect');
-  let activeProvince = getActiveProvince();
-  let schools = provinceSchoolChoices([], activeProvince.id);
+  let activeProvince = null;
+  let schools = [];
   let schoolChoicesReady = isDemoMode;
 
   function provinceSchoolChoices(rows, provinceId) {
@@ -658,11 +656,18 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
 
   if (provinceSelect) {
     provinceSelect.addEventListener('change', async () => {
-      const next = getProvince(provinceSelect.value);
-      if (next.id === activeProvince.id) return;
+      const val = provinceSelect.value;
+      if (!val) {
+        activeProvince = null;
+        if (cebSelect) { cebSelect.disabled = true; cebSelect.innerHTML = '<option value="" selected disabled>-- Choisir une CEB --</option>'; }
+        return;
+      }
+      const next = getProvince(val);
+      if (activeProvince && next.id === activeProvince.id) return;
       activeProvince = next;
       schools = [];
       cebAutreInput && (cebAutreInput.value = '');
+      if (cebSelect) cebSelect.disabled = false;
       renderSchoolChoices();
       if (schoolCodeInput) schoolCodeInput.value = '';
       updateSchoolCodeFeedback();
@@ -670,13 +675,23 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       if (typeof onProvinceChange === 'function') {
         try { await onProvinceChange(next.id); } catch (error) { console.warn('Changement de province :', error); }
       }
-      setActiveCeb(getActiveCeb(activeProvince.id), activeProvince.id);
+      setActiveCeb(next.defaultCeb, next.id);
       renderCebChoices();
       await loadSchoolsFromBase();
     });
   }
 
-  loadSchoolsFromBase();
+  if (cebSelect) {
+    cebSelect.addEventListener('change', () => {
+      if (!cebSelect.value || cebSelect.value === '__autre__') return;
+      if (activeProvince) {
+        setActiveCeb(cebSelect.value, activeProvince.id);
+        applyCebIdentity(cebSelect.value);
+        const titleEl = document.querySelector('[data-ceb-title]');
+        if (titleEl) titleEl.textContent = "Éduc' " + cebSelect.value;
+      }
+    });
+  }
+
   refreshRoleFields();
-  setActiveCeb(getActiveCeb(getActiveProvinceId() || activeProvince.id), activeProvince.id);
 }
