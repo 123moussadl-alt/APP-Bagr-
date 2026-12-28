@@ -19,6 +19,21 @@ export function formatNumber(val) {
   return String(val);
 }
 
+/**
+ * Formateur numérique unique : arrondit à maximum 2 chiffres après la virgule,
+ * utilise la virgule française et ne garde pas de décimales inutiles pour
+ * les entiers (ex. 6,67 ; 75,50 ; 8,25 ; 10).
+ */
+export function formatDecimal2(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'boolean') return String(val);
+  const num = Number(val);
+  if (!Number.isFinite(num)) return String(val);
+  const rounded = Math.round(num * 100) / 100;
+  if (Number.isInteger(rounded)) return String(rounded);
+  return rounded.toFixed(2).replace('.', ',');
+}
+
 export function formatClassName(classe) {
   const division = String((classe && classe.division) || '').trim();
   const parts = [classe && classe.level, classe && classe.name, division && division.toLowerCase() !== 'unique' ? division : '']

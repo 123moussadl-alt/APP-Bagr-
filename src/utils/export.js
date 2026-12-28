@@ -10,11 +10,13 @@
 import html2pdf from 'html2pdf.js';
 import * as XLSX from 'xlsx';
 import { autoPaginatePrintArea } from './pagination.js';
-import { esc } from './format.js';
+import { esc, formatDecimal2 } from './format.js';
 
 export function downloadCSV(filename, rows, sep = ';') {
   const csv = rows.map(r => r.map(c => {
-    const str = String(c == null ? '' : c);
+    let value = c;
+    if (typeof c === 'number' && Number.isFinite(c)) value = Math.round(c * 100) / 100;
+    const str = String(value == null ? '' : value);
     return (str.includes(sep) || /["\n\r]/.test(str)) ? '"' + str.replace(/"/g, '""') + '"' : str;
   }).join(sep)).join('\r\n');
 
@@ -43,6 +45,18 @@ export function downloadXLSX(filename, sheets, options = {}) {
   definitions.forEach((definition, index) => {
     const rows = Array.isArray(definition?.rows) ? definition.rows : [];
     const worksheet = XLSX.utils.aoa_to_sheet(rows.length ? rows : [['Aucune donnée']]);
+
+    // Nettoyage numérique : arrondi strict à 2 décimales maximum pour toutes
+    // les cellules numériques, avec format d'affichage adapté (sans décimales
+    // inutiles pour les entiers).
+    Object.keys(worksheet).forEach(cellAddress => {
+      if (cellAddress.startsWith('!')) return;
+      const cell = worksheet[cellAddress];
+      if (!cell || cell.t !== 'n' || typeof cell.v !== 'number' || !Number.isFinite(cell.v)) return;
+      const rounded = Math.round(cell.v * 100) / 100;
+      cell.v = rounded;
+      cell.z = Number.isInteger(rounded) ? '0' : '0.##';
+    });
 
     const widths = (rows[0] || []).map((_, columnIndex) => {
       const longest = rows.slice(0, 30).reduce((max, row) => {
@@ -106,6 +120,20 @@ function cloneForExport(element) {
   clone.querySelectorAll('.arret-table-wrap').forEach(node => {
     node.style.overflow = 'visible';
     node.style.maxWidth = 'none';
+  });
+  // Nettoyage PDF : arrondit les nombres à plus de 2 décimales dans le texte.
+  const roundTextNode = (text) => text.replace(/-?\d+[.,]\d{3,}/g, (match) => {
+    const normalized = match.replace(',', '.');
+    const num = Number(normalized);
+    if (!Number.isFinite(num)) return match;
+    const rounded = Math.round(num * 100) / 100;
+    return String(rounded).replace('.', ',');
+  });
+  const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT, null);
+  const textNodes = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode);
+  textNodes.forEach(node => {
+    if (node.nodeValue) node.nodeValue = roundTextNode(node.nodeValue);
   });
   return clone;
 }
