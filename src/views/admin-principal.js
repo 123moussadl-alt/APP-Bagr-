@@ -8,6 +8,8 @@ import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassNa
 import { rolloverStudents } from '../utils/rollover.js';
 import { exportCartesScolairesPDF, loadCartesScolairesData, renderCartesScolairesHTML } from '../utils/carte-scolaire.js';
 import { downloadXLSX, exportPDF } from '../utils/export.js';
+import { PROVINCES, getProvince, normalizeCebKey } from '../config/nakambeRegistry.js';
+import { switchProvince, getActiveProvinceId, supabase as liveSupabase } from '../supabaseClient.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
 // son rôle authentifié. Cette vérification unique évite les écrans vides quand
@@ -84,7 +86,7 @@ export function renderAdminPrincipal(state) {
         <header class="role-topbar">
           <div>
             <h1>🛡️ Espace Administrateur Principal</h1>
-            <p>Tableau de bord moderne — CEB de Bagré</p>
+            <p>Tableau de bord moderne — ${esc(getProvince(getActiveProvinceId()).label)}</p>
           </div>
           <div class="top-actions">
             <button type="button" class="btn secondary btn-3d" data-action="admin-return">Retour à mon espace</button>
@@ -92,12 +94,24 @@ export function renderAdminPrincipal(state) {
           </div>
         </header>
         <main class="role-main">
+          <section id="adminFilterBar" class="admin-card" style="margin-bottom:16px">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+              <div class="form-group" style="margin:0;min-width:180px"><label for="adminProvinceFilter">Province</label><select id="adminProvinceFilter">${PROVINCES.map(p=>`<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('')}</select></div>
+              <div class="form-group" style="margin:0;min-width:220px"><label for="adminCebFilter">CEB</label><select id="adminCebFilter"><option value="">Toutes les CEB</option></select></div>
+              <div class="form-group" style="margin:0;min-width:260px"><label for="adminSchoolFilter">École</label><select id="adminSchoolFilter"><option value="">Toutes les écoles</option></select></div>
+            </div>
+            <p id="adminFilterStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
+          </section>
           <section class="admin-kpis" id="adminKpis">
             <div class="admin-kpi"><div class="kpi-label">Année scolaire active</div><div class="kpi-value" id="kpiYear" style="font-size:22px">—</div></div>
             <div class="admin-kpi blue"><div class="kpi-label">Nombre d’écoles</div><div class="kpi-value" id="kpiSchools">—</div></div>
             <div class="admin-kpi"><div class="kpi-label">Comptes utilisateurs</div><div class="kpi-value" id="kpiUsers">—</div><div class="kpi-sub" id="kpiUsersDetail">—</div></div>
             <div class="admin-kpi blue"><div class="kpi-label">Classes</div><div class="kpi-value" id="kpiClasses">—</div></div>
             <div class="admin-kpi"><div class="kpi-label">Total élèves</div><div class="kpi-value" id="kpiStudents">—</div></div>
+            <div class="admin-kpi blue"><div class="kpi-label">Notes saisies</div><div class="kpi-value" id="kpiNotes">—</div></div>
+            <div class="admin-kpi"><div class="kpi-label">Élèves garçons</div><div class="kpi-value" id="kpiStudentsM">—</div></div>
+            <div class="admin-kpi blue"><div class="kpi-label">Élèves filles</div><div class="kpi-value" id="kpiStudentsF">—</div></div>
+            <div class="admin-kpi"><div class="kpi-label">Utilisateurs actifs / en attente</div><div class="kpi-value" id="kpiUsersStatus" style="font-size:20px">—</div></div>
           </section>
 
           <div class="admin-tabs" role="tablist" aria-label="Sections administrateur">
@@ -107,6 +121,7 @@ export function renderAdminPrincipal(state) {
             <button type="button" class="admin-tab btn-3d" data-admin-tab="notes">📈 Suivi des notes saisies</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="code">🔐 Code de la CEB</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="cartes">🪪 Cartes d'Identité Scolaires (CM2)</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="recap">🗂️ Suivi par CEB & École</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres de la plateforme</button>
           </div>
 
@@ -222,6 +237,16 @@ export function renderAdminPrincipal(state) {
             </div>
           </section>
 
+          <section class="admin-panel" id="panel-recap">
+            <div class="admin-card">
+              <h2>🗂️ Suivi par CEB & École</h2>
+              <p id="recapStatus" role="status" aria-live="polite" class="admin-muted"></p>
+              <h3>Par CEB</h3>
+              <div class="table-wrap"><table class="admin-table"><thead><tr><th>CEB</th><th>Écoles</th><th>Utilisateurs</th><th>Garçons</th><th>Filles</th><th>Total élèves</th><th>Notes saisies</th><th>Action</th></tr></thead><tbody id="recapCebBody"></tbody></table></div>
+              <h3 style="margin-top:16px">Par École</h3>
+              <div class="table-wrap"><table class="admin-table"><thead><tr><th>École</th><th>Code École</th><th>CEB</th><th>Utilisateurs</th><th>Garçons</th><th>Filles</th><th>Total élèves</th><th>Notes saisies</th><th>Action</th></tr></thead><tbody id="recapSchoolsBody"></tbody></table></div>
+            </div>
+          </section>
           <section class="admin-panel" id="panel-code">
             <div class="admin-card">
               <h2>🔐 Code de la CEB</h2>
@@ -288,8 +313,11 @@ export function renderAdminPrincipal(state) {
     </div>`;
 }
 
-export function setupAdminPrincipal(container, state, render, supabase) {
+export function setupAdminPrincipal(container, state, render, initialSupabase) {
   if (!isAdminPrincipal(state)) return;
+  let supabase = initialSupabase;
+  let activeProvinceId = getActiveProvinceId();
+  const defaultCeb = () => getProvince(activeProvinceId).defaultCeb || 'CEB de Bagré';
 
   const accountBody = container.querySelector('#adminAccounts');
   const accountStatus = container.querySelector('#accountsStatus');
@@ -316,6 +344,17 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   let studentsCount = 0;
   let carteSchoolId = '';
   let cartesSheetHTML = '';
+  let provinceFilter = container.querySelector('#adminProvinceFilter');
+  let cebFilter = container.querySelector('#adminCebFilter');
+  let schoolFilter = container.querySelector('#adminSchoolFilter');
+  let adminFilterStatus = container.querySelector('#adminFilterStatus');
+  let recapCebBody = container.querySelector('#recapCebBody');
+  let recapSchoolsBody = container.querySelector('#recapSchoolsBody');
+  let recapStatus = container.querySelector('#recapStatus');
+  let recapClasses = [];
+  let recapStudents = [];
+  let recapNotes = [];
+  let recapData = null;
 
   container.querySelector('[data-action="admin-return"]')?.addEventListener('click', () => {
     if (state.profile) {
@@ -326,7 +365,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     render();
   });
 
-  const adminTabKeys = ['year', 'users', 'schools', 'notes', 'code', 'cartes', 'settings'];
+  const adminTabKeys = ['year', 'users', 'schools', 'notes', 'code', 'cartes', 'settings', 'recap'];
   function activateAdminTab(rawKey) {
     const key = adminTabKeys.includes(rawKey) ? rawKey : 'year';
     container.querySelectorAll('[data-admin-tab]').forEach(b => {
@@ -342,6 +381,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     }
     // Onglet strictement Administrateur Principal : les cartes CM2 se chargent à l'ouverture.
     if (key === 'cartes') loadCartesPanel();
+    if (key === 'recap') renderRecap();
   }
   container.addEventListener('click', event => {
     const btn = event.target.closest('[data-admin-tab]');
@@ -377,7 +417,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
         `<option value="${esc(school.id)}" ${String(school.id) === String(schoolId) ? 'selected' : ''}>${esc(school.name)}</option>`
       ).join('')}</select>`;
     }
-    return '<span>CEB de Bagré</span>';
+    return `<span>${esc(defaultCeb())}</span>`;
   }
 
   function setText(selector, value) {
@@ -385,21 +425,250 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     if (el) el.textContent = value;
   }
 
+  function schoolCebValue(school) {
+    return String(school?.ceb || school?.CEB || defaultCeb()).trim();
+  }
+
+  function provinceSchools() {
+    const province = getProvince(activeProvinceId);
+    const cebSet = new Set((province.cebs || []).map(normalizeCebKey));
+    return (schools || []).filter(s => cebSet.has(normalizeCebKey(schoolCebValue(s))));
+  }
+
+  function adminFilterValues() {
+    const provinceId = provinceFilter?.value || activeProvinceId;
+    const ceb = cebFilter?.value || '';
+    const school = schoolFilter?.value || '';
+    return { provinceId, ceb, school, hasFilter: !!(ceb || school) };
+  }
+
+  function selectedSchoolSet() {
+    const { ceb, school } = adminFilterValues();
+    const set = new Set();
+    if (school) { set.add(String(school)); return set; }
+    const pool = provinceSchools();
+    if (ceb) {
+      pool.filter(s => normalizeCebKey(schoolCebValue(s)) === normalizeCebKey(ceb)).forEach(s => set.add(String(s.id)));
+    } else {
+      pool.forEach(s => set.add(String(s.id)));
+    }
+    return set;
+  }
+
+  function profileSchoolId(profile) {
+    return String(profile?.school_id || profile?.ecole_id || '');
+  }
+
+  function fillCebFilter() {
+    if (!cebFilter) return;
+    const province = getProvince(activeProvinceId);
+    const cebs = province.cebs || [];
+    const current = cebFilter.value;
+    cebFilter.innerHTML = '<option value="">Toutes les CEB</option>' + cebs.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    if (current && cebs.some(c => normalizeCebKey(c) === normalizeCebKey(current))) cebFilter.value = current;
+    else cebFilter.value = '';
+  }
+
+  function fillSchoolFilter() {
+    if (!schoolFilter) return;
+    const { ceb } = adminFilterValues();
+    const pool = provinceSchools().filter(s => !ceb || normalizeCebKey(schoolCebValue(s)) === normalizeCebKey(ceb));
+    const current = schoolFilter.value;
+    schoolFilter.innerHTML = '<option value="">Toutes les écoles</option>' + pool.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    if (current && pool.some(s => String(s.id) === String(current))) schoolFilter.value = current;
+    else schoolFilter.value = '';
+  }
+
+  async function fetchAllNotesLite() {
+    const columnSets = ['id,classe_id,eleve_id', 'id,classe_id', 'id'];
+    for (const columns of columnSets) {
+      try {
+        const rows = [];
+        for (let page = 0; page < 50; page++) {
+          const { data, error } = await supabase.from('notes').select(columns).order('id').range(page * 1000, page * 1000 + 999);
+          if (error) throw error;
+          const batch = Array.isArray(data) ? data : [];
+          rows.push(...batch);
+          if (batch.length < 1000) break;
+        }
+        return rows;
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  async function rebuildRecapData() {
+    try {
+      const [classesRaw, studentsRaw, notesRaw] = await Promise.all([
+        adminRows('classes', 'id,name,level,niveau,school_id,ecole_id,year'),
+        adminRows('students', 'id,class_id,classe_id,school_id,sexe,gender,status,statut'),
+        fetchAllNotesLite()
+      ]);
+      recapClasses = classesRaw;
+      recapStudents = studentsRaw;
+      recapNotes = notesRaw;
+      recapData = buildSchoolStats();
+    } catch (e) {
+      recapClasses = []; recapStudents = []; recapNotes = []; recapData = null;
+      if (recapStatus) { recapStatus.textContent = `Chargement partiel : ${e?.message || e}`; recapStatus.style.color = '#b91c1c'; }
+    }
+  }
+
+  function buildSchoolStats() {
+    const classById = new Map((recapClasses || []).map(c => [String(c.id), c]));
+    const classSchool = cls => String(cls?.school_id || cls?.ecole_id || '');
+    const studentClassId = st => String(st?.class_id || st?.classe_id || '');
+    const eleveClass = new Map();
+    (recapStudents || []).forEach(st => { const cid = studentClassId(st); if (cid) eleveClass.set(String(st.id), cid); });
+    const schoolOfStudent = st => {
+      const sid = String(st?.school_id || '');
+      if (sid) return sid;
+      const cid = studentClassId(st) || eleveClass.get(String(st.id));
+      const cls = cid ? classById.get(cid) : null;
+      return cls ? classSchool(cls) : '';
+    };
+    const notesBySchool = new Map();
+    (recapNotes || []).forEach(n => {
+      let schoolId = '';
+      const cid = String(n?.classe_id || '');
+      if (cid && classById.has(cid)) schoolId = classSchool(classById.get(cid));
+      else {
+        const sid = String(n?.eleve_id || n?.student_id || '');
+        const st = (recapStudents || []).find(s => String(s.id) === sid);
+        if (st) schoolId = schoolOfStudent(st);
+      }
+      if (schoolId) notesBySchool.set(schoolId, (notesBySchool.get(schoolId) || 0) + 1);
+    });
+    const studentsBySchool = new Map();
+    (recapStudents || []).forEach(st => {
+      if (isInactiveRoster(st?.status ?? st?.statut)) return;
+      const sid = schoolOfStudent(st);
+      if (!sid) return;
+      if (!studentsBySchool.has(sid)) studentsBySchool.set(sid, { m: 0, f: 0, total: 0 });
+      const g = String(st?.sexe || st?.gender || '').toUpperCase();
+      const bucket = studentsBySchool.get(sid);
+      bucket.total += 1;
+      if (g.startsWith('F')) bucket.f += 1;
+      else if (g.startsWith('M')) bucket.m += 1;
+    });
+    const usersBySchool = new Map();
+    (profiles || []).forEach(p => {
+      const sid = profileSchoolId(p);
+      if (!sid) return;
+      usersBySchool.set(sid, (usersBySchool.get(sid) || 0) + 1);
+    });
+    const result = {
+      schools: (schools || []).map(s => ({
+        school: s,
+        schoolId: String(s.id),
+        ceb: schoolCebValue(s),
+        users: usersBySchool.get(String(s.id)) || 0,
+        m: (studentsBySchool.get(String(s.id)) || {m:0}).m,
+        f: (studentsBySchool.get(String(s.id)) || {f:0}).f,
+        total: (studentsBySchool.get(String(s.id)) || {total:0}).total,
+        notes: notesBySchool.get(String(s.id)) || 0
+      }))
+    };
+    return result;
+  }
+
+  function filteredRecapRows() {
+    if (!recapData) return { cebRows: [], schoolRows: [] };
+    const { ceb, school } = adminFilterValues();
+    let schools = (recapData.schools || []).slice();
+    if (school) schools = schools.filter(r => String(r.schoolId) === String(school));
+    else if (ceb) schools = schools.filter(r => normalizeCebKey(r.ceb) === normalizeCebKey(ceb));
+    const cebMap = new Map();
+    schools.forEach(r => {
+      if (!cebMap.has(r.ceb)) cebMap.set(r.ceb, { ceb: r.ceb, schools: 0, users: 0, m: 0, f: 0, total: 0, notes: 0 });
+      const b = cebMap.get(r.ceb);
+      b.schools += 1; b.users += r.users; b.m += r.m; b.f += r.f; b.total += r.total; b.notes += r.notes;
+    });
+    const cebRows = Array.from(cebMap.values()).sort((a,b) => String(a.ceb).localeCompare(String(b.ceb),'fr'));
+    const schoolRows = schools.slice().sort((a,b) => String(a.school?.name||'').localeCompare(String(b.school?.name||''),'fr'));
+    return { cebRows, schoolRows };
+  }
+
+  function renderRecap() {
+    if (!recapCebBody || !recapSchoolsBody) return;
+    const { cebRows, schoolRows } = filteredRecapRows();
+    recapCebBody.innerHTML = cebRows.map(r => `
+      <tr>
+        <td><strong>${esc(r.ceb)}</strong></td>
+        <td>${r.schools}</td>
+        <td>${r.users}</td>
+        <td>${r.m}</td>
+        <td>${r.f}</td>
+        <td>${r.total}</td>
+        <td>${r.notes}</td>
+        <td><button type="button" class="btn secondary btn-3d" data-recap-ceb="${esc(r.ceb)}">Filtrer</button></td>
+      </tr>`).join('') || '<tr><td colspan="8">Aucune donnée.</td></tr>';
+    recapSchoolsBody.innerHTML = schoolRows.map(r => `
+      <tr>
+        <td><strong>${esc(r.school?.name || '')}</strong></td>
+        <td>${esc(String(r.school?.code_ecole || '').trim() || '—')}</td>
+        <td>${esc(r.ceb)}</td>
+        <td>${r.users}</td>
+        <td>${r.m}</td>
+        <td>${r.f}</td>
+        <td>${r.total}</td>
+        <td>${r.notes}</td>
+        <td><button type="button" class="btn secondary btn-3d" data-recap-school="${esc(r.schoolId)}" data-recap-school-ceb="${esc(r.ceb)}">Filtrer</button></td>
+      </tr>`).join('') || '<tr><td colspan="9">Aucune donnée.</td></tr>';
+    if (recapStatus) {
+      const totNotes = schoolRows.reduce((s,r)=>s+r.notes,0);
+      recapStatus.textContent = `${cebRows.length} CEB · ${schoolRows.length} école(s) · ${totNotes} note(s) saisie(s).`;
+      recapStatus.style.color = '#475569';
+    }
+  }
+
+  function refreshAdminFilterView() {
+    fillSchoolFilter();
+    updateKpis();
+    renderAccounts();
+    renderSchools();
+    renderRecap();
+  }
+
+''
   function updateKpis() {
     setText('#kpiYear', state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
-    setText('#kpiSchools', String(schools.length));
+    const af = adminFilterValues();
+    const sel = selectedSchoolSet();
+    const filtered = af.hasFilter;
+    const visibleSchools = filtered ? provinceSchools().filter(s => sel.has(String(s.id))) : (schools || []);
+    setText('#kpiSchools', String(filtered ? visibleSchools.length : (schools || []).length));
+    const visibleProfiles = filtered
+      ? (profiles || []).filter(p => { const sid = profileSchoolId(p); return !sid || sel.has(sid); })
+      : (profiles || []);
     const byRole = {};
-    profiles.forEach(p => { const r = p.role === 'chef-personnel' ? 'chef_personnel' : (p.role || 'autre'); byRole[r] = (byRole[r] || 0) + 1; });
-    setText('#kpiUsers', String(profiles.length));
+    visibleProfiles.forEach(p => { const r = p.role === 'chef-personnel' ? 'chef_personnel' : (p.role || 'autre'); byRole[r] = (byRole[r] || 0) + 1; });
+    setText('#kpiUsers', String(filtered ? visibleProfiles.length : (profiles || []).length));
     const detail = ['directeur', 'titulaire', 'encadreur', 'chef_ceb', 'chef_personnel', 'statisticien', 'responsable_examens', 'super_admin']
       .filter(r => byRole[r]).map(r => `${roleLabel(r)}: ${byRole[r]}`).join(' · ');
     setText('#kpiUsersDetail', detail || '—');
     setText('#kpiClasses', String(classesCount));
-    setText('#kpiStudents', String(studentsCount));
+    let total = 0, m = 0, f = 0;
+    if (filtered) {
+      (recapData?.schools || []).filter(r => sel.has(String(r.schoolId))).forEach(r => { total += r.total; m += r.m; f += r.f; });
+    } else {
+      total = studentsCount;
+      (recapData?.schools || []).forEach(r => { m += r.m; f += r.f; });
+    }
+    setText('#kpiStudents', String(total));
+    setText('#kpiStudentsM', String(m));
+    setText('#kpiStudentsF', String(f));
+    let notesTotal = 0;
+    const noteRows = filtered ? (recapData?.schools || []).filter(r => sel.has(String(r.schoolId))) : (recapData?.schools || []);
+    noteRows.forEach(r => { notesTotal += r.notes; });
+    setText('#kpiNotes', String(notesTotal));
+    const activeUsers = visibleProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif !== false).length;
+    const pendingUsers = visibleProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif === false).length;
+    setText('#kpiUsersStatus', `${activeUsers} actifs / ${pendingUsers} en attente`);
   }
 
   function fillSchoolFilters() {
-    const opts = '<option value="">Toutes les écoles / structures</option><option value="__ceb__">CEB de Bagré</option>' +
+    const opts = '<option value="">Toutes les écoles / structures</option><option value="__ceb__">' + esc(defaultCeb()) + '</option>' +
       schools.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
     if (userSchoolFilter) userSchoolFilter.innerHTML = opts;
   }
@@ -408,12 +677,15 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     const q = (userSearch?.value || '').trim().toLocaleLowerCase('fr-FR');
     const rf = userRoleFilter?.value || '';
     const sf = userSchoolFilter?.value || '';
+    const af = adminFilterValues();
+    const sel = selectedSchoolSet();
     return profiles.filter(p => {
       const role = p.role === 'chef-personnel' ? 'chef_personnel' : p.role;
       if (rf && role !== rf) return false;
       const sid = String(p.school_id || p.ecole_id || '');
       if (sf === '__ceb__' && sid) return false;
       if (sf && sf !== '__ceb__' && sid !== String(sf)) return false;
+      if (af.hasFilter && sid && !sel.has(sid)) return false;
       if (!q) return true;
       const hay = [p.full_name, p.identifiant, p.matricule, p.telephone, p.whatsapp, p.ecole_nom, roleLabel(role)].join(' ').toLocaleLowerCase('fr-FR');
       return hay.includes(q);
@@ -447,7 +719,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const presenceLabel = isOnline ? '🟢 En ligne' : (hasValidLastSeen ? `⚪ Hors ligne — ${lastSeenLabel}` : '⚪ Hors ligne');
       const schoolLabel = (profile.school_id || profile.ecole_id)
         ? (schools.find(s => String(s.id) === String(profile.school_id || profile.ecole_id))?.name || profile.ecole_nom || '—')
-        : 'CEB de Bagré';
+        : defaultCeb();
       const roleBadge = roleLabel(profileRole);
       const emploiBadge = profile.emploi || '—';
       return `
@@ -487,7 +759,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       const legacy = canonical && canonical !== rawName;
       return `
       <tr data-school-id="${esc(s.id)}">
-        <td><strong>${esc(canonical || rawName)}</strong>${legacy ? ` <small style="color:#b45309">(ancienne dénomination : ${esc(rawName)})</small>` : ''}${!exactOfficial && !legacy ? ' <small style="color:#64748b">(école personnalisée)</small>' : ''}</td>
+        <td><strong>${esc(canonical || rawName)}</strong>${legacy ? ` <small style="color:#b45309">(ancienne dénomination : ${esc(rawName)})</small>` : ''}${!exactOfficial && !legacy ? ' <small style="color:#64748b">(école personnalisée)</small>' : ''}<br><small class="admin-muted">Code École : ${esc(String(s.code_ecole || '').trim() || '—')}</small></td>
         <td>${esc(s.directeur_nom || s.director_name || '—')}</td>
         <td>${esc(s.telephone || s.phone || s.directeur_telephone || '—')}</td>
         <td><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn secondary btn-3d" data-action="edit-school">✏️ Modifier</button>${exactOfficial ? '' : '<button type="button" class="btn secondary btn-3d" data-action="delete-school" style="color:#b91c1c">🗑️ Supprimer</button>'}</div></td>
@@ -612,7 +884,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
     let schoolsError = schoolsResult.error || null;
     if (schoolsError) {
       try {
-        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb').order('name');
+        const retry = await supabase.from('schools').select('id,name,directeur_nom,director_name,telephone,phone,directeur_telephone,ceb,code_ecole').order('name');
         if (!retry.error) { schoolsData = retry.data || []; schoolsError = null; }
       } catch (_) {}
     }
@@ -650,11 +922,16 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       ? schoolYearSelect.value
       : (activeSchoolYear || state.activeSchoolYear || DEFAULT_ACTIVE_SCHOOL_YEAR);
 
+    if (provinceFilter) provinceFilter.value = activeProvinceId;
     fillSchoolFilters();
+    fillCebFilter();
+    fillSchoolFilter();
     fillCartesSchools();
+    await rebuildRecapData();
     updateKpis();
     renderAccounts();
     renderSchools();
+    renderRecap();
     setRolloverYears();
     renderYearLocks();
     if (container.querySelector('#panel-cartes')?.classList.contains('active')) loadCartesPanel();
@@ -1276,7 +1553,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       schoolsStatus.style.color = '#b91c1c';
       return;
     }
-    const payload = { name, directeur_nom, telephone, ceb: 'CEB de Bagré' };
+    const payload = { name, directeur_nom, telephone, ceb: defaultCeb() };
     const btn = container.querySelector('#schoolSaveBtn'); btn.disabled = true;
     let error;
     if (id) {
@@ -1284,7 +1561,7 @@ export function setupAdminPrincipal(container, state, render, supabase) {
       if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').update({ name }).eq('id', id));
     } else {
       ({ error } = await supabase.from('schools').insert(payload));
-      if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').insert({ name, ceb: 'CEB de Bagré' }));
+      if (error && /column/i.test(error.message)) ({ error } = await supabase.from('schools').insert({ name, ceb: defaultCeb() }));
     }
     btn.disabled = false;
     if (error) { schoolsStatus.textContent = `Échec : ${error.message}`; schoolsStatus.style.color = '#b91c1c'; return; }
@@ -1705,6 +1982,48 @@ export function setupAdminPrincipal(container, state, render, supabase) {
   });
 
   fillNotesYears();
+
+  // Filtres Province / CEB / École
+  if (provinceFilter) {
+    provinceFilter.value = activeProvinceId;
+    provinceFilter.addEventListener('change', async () => {
+      const next = provinceFilter.value;
+      activeProvinceId = next;
+      const prov = switchProvince(next);
+      supabase = liveSupabase;
+      if (cebFilter) cebFilter.value = '';
+      if (schoolFilter) schoolFilter.value = '';
+      fillCebFilter();
+      fillSchoolFilter();
+      if (adminFilterStatus) { adminFilterStatus.textContent = `Province : ${prov.label}`; adminFilterStatus.style.color = '#15803d'; }
+      await loadAdminData();
+    });
+  }
+  cebFilter?.addEventListener('change', () => {
+    if (schoolFilter) schoolFilter.value = '';
+    refreshAdminFilterView();
+  });
+  schoolFilter?.addEventListener('change', () => {
+    refreshAdminFilterView();
+  });
+
+  recapCebBody?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-recap-ceb]');
+    if (!btn) return;
+    const ceb = btn.dataset.recapCeb;
+    if (cebFilter) cebFilter.value = ceb;
+    if (schoolFilter) schoolFilter.value = '';
+    refreshAdminFilterView();
+  });
+  recapSchoolsBody?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-recap-school]');
+    if (!btn) return;
+    const schoolId = btn.dataset.recapSchool;
+    const ceb = btn.dataset.recapSchoolCeb;
+    if (cebFilter) cebFilter.value = ceb || '';
+    if (schoolFilter) schoolFilter.value = schoolId || '';
+    refreshAdminFilterView();
+  });
 
   // Settings (local)
   const regCodeInput = container.querySelector('#settingRegCode');
