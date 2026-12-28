@@ -2380,7 +2380,7 @@ body.bg-mint {
 /* ===== LANDING PAGE PUBLIQUE — DESIGN ULTRA-MODERNE ===== */
 .landing-page {
   min-height: 100vh;
-  background: linear-gradient(180deg, #f4f8fb 0%, #eef6f2 100%);
+  background: linear-gradient(180deg, #f8fafc 0%, #eef2ff 50%, #ecfdf5 100%);
   color: #0f172a;
   font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   position: relative;
@@ -2398,8 +2398,8 @@ body.bg-mint {
   pointer-events: none;
   z-index: 0;
 }
-.landing-page::before { top: -120px; left: -120px; background: #60a5fa; }
-.landing-page::after { bottom: -160px; right: -160px; background: #34d399; }
+.landing-page::before { top: -120px; left: -120px; background: #2563eb; }
+.landing-page::after { bottom: -160px; right: -160px; background: #059669; }
 .landing-page > * { position: relative; z-index: 1; }
 
 .landing-header {
@@ -2431,13 +2431,13 @@ body.bg-mint {
   padding: 10px 18px;
   cursor: pointer;
   color: #fff;
-  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
-  box-shadow: 0 4px 0 #166534, 0 8px 18px rgba(22,163,74,0.25), inset 0 1px 0 rgba(255,255,255,0.35);
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: 0 4px 0 #1d4ed8, 0 8px 18px rgba(37,99,235,0.25), inset 0 1px 0 rgba(255,255,255,0.35);
   transition: transform .12s ease, box-shadow .12s ease, filter .12s ease;
 }
 .landing-btn:hover { transform: translateY(-1px); box-shadow: 0 5px 0 #166534, 0 10px 20px rgba(22,163,74,0.3), inset 0 1px 0 rgba(255,255,255,0.4); filter: brightness(1.02); }
 .landing-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #166534, 0 3px 8px rgba(22,163,74,0.2), inset 0 1px 0 rgba(255,255,255,0.2); }
-.landing-btn.secondary { background: linear-gradient(180deg, #60a5fa 0%, #3b82f6 100%); box-shadow: 0 4px 0 #2563eb, 0 8px 18px rgba(59,130,246,0.25), inset 0 1px 0 rgba(255,255,255,0.35); }
+.landing-btn.secondary { background: linear-gradient(180deg, #059669 0%, #047857 100%); box-shadow: 0 4px 0 #047857, 0 8px 18px rgba(5,150,105,0.25), inset 0 1px 0 rgba(255,255,255,0.35); }
 .landing-btn.secondary:hover { box-shadow: 0 5px 0 #2563eb, 0 10px 20px rgba(59,130,246,0.3), inset 0 1px 0 rgba(255,255,255,0.4); }
 .landing-btn.menu-btn-3d { background: linear-gradient(180deg, #334155 0%, #1e293b 100%); box-shadow: 0 4px 0 #0f172a, 0 8px 18px rgba(15,23,42,0.25), inset 0 1px 0 rgba(255,255,255,0.2); padding: 10px 14px; font-size: 18px; }
 .landing-btn.menu-btn-3d:hover { box-shadow: 0 5px 0 #0f172a, 0 10px 20px rgba(15,23,42,0.3), inset 0 1px 0 rgba(255,255,255,0.3); }
@@ -2549,7 +2549,7 @@ body.bg-mint {
 .module-card { cursor: pointer; }
 .module-card .module-icon { width: 46px; height: 46px; display: inline-flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 12px; border-radius: 14px; background: linear-gradient(145deg, #dcfce7, #dbeafe); box-shadow: inset 0 1px 0 rgba(255,255,255,.9); }
 .module-card.bleu-saphir { border-top: 4px solid #2563eb; }
-.module-card.vert-ema { border-top: 4px solid #16a34a; }
+.module-card.vert-ema { border-top: 4px solid #059669; }
 .module-card.ambre-dor { border-top: 4px solid #d97706; }
 .module-card.violet-indigo { border-top: 4px solid #7c3aed; }
 .module-card.corail-doux { border-top: 4px solid #e11d48; }
@@ -2580,7 +2580,7 @@ body.bg-mint {
   font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   font-size: 1.02rem;
   font-weight: 600;
-  color: #0f172a;
+  color: #334155;
   padding: 14px 16px;
   margin: 0 0 8px;
   background: #fff;

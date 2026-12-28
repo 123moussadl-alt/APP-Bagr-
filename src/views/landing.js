@@ -23,7 +23,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
 
   const hero = `    <section class="landing-hero">
       <h1>Éduc' Nakambé</h1>
-      <p>Gestion pédagogique et administrative des écoles primaires des provinces du Boulgou, Koulpélogo et Kourittenga</p>
+      <p>Gestion pédagogique et administrative des écoles de la région du Nakambé</p>
     </section>`;
 
   const features = `    <section class="landing-features" id="features" aria-label="Fonctionnalités clés">
@@ -207,24 +207,22 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
 
   const security = `    <section class="landing-security" id="security">
       <h2>Sécurité & Confidentialité des données</h2>
-      <p>Bases de données isolées par province.
-      Accès protégé par Code École et validation administrateur.
-      Sauvegarde cloud sécurisée avec chiffrement.</p>
+      <p>Vos comptes et les données de votre établissement sont strictement protégés. Aucune personne non autorisée ni aucun tiers ne peut accéder aux informations de votre école, à vos registres ou aux notes de vos élèves.</p>
     </section>`;
 
   const testimonials = `    <section class="landing-testimonials" id="testimonials" aria-label="Témoignages">
-      <h2>Retours d'expérience (Témoignages)</h2>
+      <h2>Témoignages</h2>
       <article class="landing-testimonial">
         <span class="testim-role">Directeur d'école primaire — Bagré :</span>
-        <p>« Gain de temps considérable pour centraliser les résultats des classes, générer les tableaux synoptiques et suivre l'établissement. »</p>
+        <p>« Depuis que notre école utilise cette plateforme, j'obtiens en quelques minutes les tableaux synoptiques et les fiches synthèses de toutes les classes, sans erreurs de calcul ni stress en fin de trimestre. »</p>
       </article>
       <article class="landing-testimonial">
-        <span class="testim-role">Enseignant titulaire — Bagré (Retour 1) :</span>
-        <p>« Aide précieuse avec les grands effectifs : calcul automatique des totaux, moyennes et rangs sans erreur. »</p>
+        <span class="testim-role">Enseignant titulaire — Bagré :</span>
+        <p>« Avec mes grands effectifs en classe, le calcul des totaux, des moyennes et des rangs me prenait des soirées entières. Aujourd'hui, je saisis les notes et tout se classe automatiquement. »</p>
       </article>
       <article class="landing-testimonial">
-        <span class="testim-role">Enseignant titulaire — Bagré (Retour 2) :</span>
-        <p>« Prise en main rapide sur téléphone pour tenir le registre d'appel et sortir la fiche synthèse en quelques minutes. »</p>
+        <span class="testim-role">Enseignant titulaire — Bagré :</span>
+        <p>« J'utilise directement mon téléphone en classe pour faire l'appel quotidien et préparer mes bulletins. C'est rapide, clair et mes registres restent toujours en sécurité. »</p>
       </article>
     </section>`;
 
@@ -277,15 +275,26 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
 export function setupLanding(container, { onGoLogin, onGoRegister }) {
   const drawer = container.querySelector('#landingDrawer');
   const drawerBtn = container.querySelector('#menuBtn');
+  const openDrawer = () => {
+    if (drawer) drawer.classList.add('open');
+  };
+  const closeDrawer = () => {
+    if (drawer) drawer.classList.remove('open');
+  };
+  const toggleDrawer = () => {
+    if (drawer) drawer.classList.toggle('open');
+  };
   if (drawerBtn) {
-    drawerBtn.addEventListener('click', () => {
-      drawer.classList.toggle('open');
+    drawerBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleDrawer();
     });
   }
   const closeBtn = container.querySelector('.app-drawer-close');
   if (closeBtn) {
-    closeBtn.addEventListener('click', () => {
-      drawer.classList.remove('open');
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeDrawer();
     });
   }
   container.querySelectorAll('.app-drawer-item').forEach(btn => {
@@ -293,8 +302,22 @@ export function setupLanding(container, { onGoLogin, onGoRegister }) {
       const section = btn.dataset.section;
       const target = container.querySelector('#' + section);
       if (target) target.scrollIntoView({ behavior: 'smooth' });
-      drawer.classList.remove('open');
+      closeDrawer();
     });
+  });
+  // Fermeture au clic extérieur
+  document.addEventListener('click', (e) => {
+    if (drawer && drawer.classList.contains('open')) {
+      if (!drawer.contains(e.target) && e.target !== drawerBtn) {
+        closeDrawer();
+      }
+    }
+  });
+  // Fermeture avec touche Échap
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawer && drawer.classList.contains('open')) {
+      closeDrawer();
+    }
   });
   container.querySelectorAll('[data-action]').forEach(btn => {
     btn.addEventListener('click', () => {
