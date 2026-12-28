@@ -2,24 +2,18 @@
  * Affichée quand l'utilisateur n'est pas connecté.
  */
 export function renderLanding({ onGoLogin, onGoRegister }) {
-  const renderMenu = () => `    <div class="app-drawer-overlay" id="landingDrawer">
-      <aside class="app-drawer" role="dialog" aria-modal="true" aria-label="Menu de navigation">
-        <div class="app-drawer-header">
-          <div class="app-drawer-brand-text">
-            <strong>Éduc' Nakambé</strong>
-          </div>
-          <button type="button" class="app-drawer-close" aria-label="Fermer le menu">✕</button>
-        </div>
-        <nav class="app-drawer-nav">
-          <button type="button" class="app-drawer-item" data-section="features">Fonctionnalités</button>
-          <button type="button" class="app-drawer-item" data-section="modules">Modules</button>
-          <button type="button" class="app-drawer-item" data-section="security">Sécurité & Confidentialité</button>
-          <button type="button" class="app-drawer-item" data-section="testimonials">Témoignages</button>
-          <button type="button" class="app-drawer-item" data-section="faq">FAQ</button>
-          <button type="button" class="app-drawer-item" data-section="help">Aide & Support</button>
-        </nav>
-      </aside>
-    </div>`;
+  const renderMenu = () => `    <nav class="landing-menu-panel" id="landingDrawer" role="dialog" aria-modal="true" aria-label="Menu de navigation" aria-hidden="true" style="display:none;flex-direction:column">
+      <div class="landing-menu-header">
+        <strong>Éduc' Nakambé</strong>
+        <button type="button" class="landing-menu-close" aria-label="Fermer le menu">✕</button>
+      </div>
+      <button type="button" class="landing-menu-item menu-3d-blue" data-section="features">Fonctionnalités</button>
+      <button type="button" class="landing-menu-item menu-3d-emerald" data-section="modules">Modules</button>
+      <button type="button" class="landing-menu-item menu-3d-amber" data-section="security">Sécurité & Confidentialité</button>
+      <button type="button" class="landing-menu-item menu-3d-rose" data-section="testimonials">Témoignages</button>
+      <button type="button" class="landing-menu-item menu-3d-blue" data-section="faq">Questions fréquentes</button>
+      <button type="button" class="landing-menu-item menu-3d-emerald" data-section="help">Aide WhatsApp</button>
+    </nav>`;
 
   const hero = `    <section class="landing-hero">
       <h1>Éduc' Nakambé</h1>
@@ -226,19 +220,17 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       </article>
     </section>`;
 
-  const faq = `    <section class="landing-faq" id="faq" aria-label="FAQ">
-      <h2>Questions fréquentes (FAQ)</h2>
+  const faq = `    <section class="landing-faq" id="faq" aria-label="Questions fréquentes">
+      <h2>Questions fréquentes</h2>
       <dl class="faq-list">
-        <dt class="faq-question">Comment saisir rapidement les notes de toute une classe ?</dt>
-        <dd class="faq-reponse">Vos notes sont saisies directement dans le Cahier de notes ; les moyennes et rangs sont calculés automatiquement.</dd>
-        <dt class="faq-question">Comment faire l'appel quotidien et l'arrêt mensuel du registre ?</dt>
-        <dd class="faq-reponse">Ouvrez le module Registre d'appel, cochez Présents / Absents pour chaque élève, puis cliquez sur "Clôturer le mois" pour générer le taux de fréquentation.</dd>
-        <dt class="faq-question">Comment obtenir son Code École et activer son compte ?</dt>
-        <dd class="faq-reponse">Le Code École (format XXX-XXXX) vous est attribué par votre directeur ou l'administrateur CEB. Après inscription, validez votre demande via le panneau Administrateur ou WhatsApp.</dd>
-        <dt class="faq-question">Comment fonctionne le suivi par province et par CEB ?</dt>
-        <dd class="faq-reponse">Chaque province (Boulgou, Koulpélogo, Kourittenga) dispose d'un espace dédié. Le suivi CEB référence les agents, directeurs et effectifs EDF sous le Code École associé.</dd>
-        <dt class="faq-question">Mes données sont-elles sécurisées si je change de téléphone ?</dt>
-        <dd class="faq-reponse">Oui. Les bases de données sont isolées par province et protégées par Code École et validation administrateur. Vos données restent accessibles depuis tout appareil authentifié.</dd>
+        <dt class="faq-question" role="button" tabindex="0" aria-expanded="false">Comment saisir rapidement les notes ?</dt>
+        <dd class="faq-reponse">Vos notes sont saisies directement dans le cahier de notes. Les totaux, les moyennes et les rangs sont calculés automatiquement.</dd>
+        <dt class="faq-question" role="button" tabindex="0" aria-expanded="false">Comment faire l'appel quotidien et l'arrêt mensuel du registre ?</dt>
+        <dd class="faq-reponse">Ouvrez votre module Registre d'appel, cochez présent ou absent pour chaque élève le matin et le soir, puis cliquez sur valider l'appel du jour. À la fin du mois, appuyez sur Clôturer le mois pour clôturer le mois et générer en même temps l'arrêt mensuel.</dd>
+        <dt class="faq-question" role="button" tabindex="0" aria-expanded="false">Comment obtenir son Code École et activer son compte ?</dt>
+        <dd class="faq-reponse">Le Code École est attribué par votre directeur ou par l'administrateur principal. Une fois votre inscription envoyée, l'administrateur principal valide et active votre accès.</dd>
+        <dt class="faq-question" role="button" tabindex="0" aria-expanded="false">Mes données sont-elles sécurisées si je change de téléphone ?</dt>
+        <dd class="faq-reponse">Oui. Vos données sont sauvegardées et protégées en ligne : dès que vous vous connectez avec votre identifiant et votre mot de passe sur un nouveau téléphone, vous retrouvez tous vos élèves, vos registres et vos notes.</dd>
       </dl>
       <a href="https://wa.me/+22657537666" class="faq-whatsapp" target="_blank" rel="noopener">Contacter WhatsApp d'assistance</a>
     </section>`;
@@ -249,10 +241,10 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <a href="https://wa.me/+22657537666" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
     </section>`;
 
-  return `  <div class="landing-page">
+  return `  <div class="landing-page" style="background: linear-gradient(180deg, #ffffff 0%, #f8fafc 45%, #f0fdf4 100%)">
     <header class="landing-header">
       <div class="landing-brand">
-        <button type="button" class="landing-btn menu-btn-3d" id="menuBtn" aria-label="Ouvrir le menu">☰</button>
+        <button type="button" class="landing-btn menu-btn-3d" id="menuBtn" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="landingDrawer">☰</button>
         <img src="/logo.png" alt="Logo" class="landing-logo" />
         <strong>Éduc' Nakambé</strong>
       </div>
@@ -273,52 +265,81 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
 }
 
 export function setupLanding(container, { onGoLogin, onGoRegister }) {
+  if (typeof container.__landingCleanup === 'function') {
+    try { container.__landingCleanup(); } catch (_) {}
+    container.__landingCleanup = null;
+  }
+
   const drawer = container.querySelector('#landingDrawer');
   const drawerBtn = container.querySelector('#menuBtn');
-  const openDrawer = () => {
-    if (drawer) drawer.classList.add('open');
+  let isOpen = false;
+
+  const setDrawerOpen = (open) => {
+    isOpen = !!open;
+    if (drawer) {
+      // Bascule explicite du display inline : aucun CSS (overflow, transform, opacity) ne bloque l'affichage.
+      drawer.style.display = isOpen ? 'flex' : 'none';
+      drawer.classList.toggle('open', isOpen);
+      drawer.setAttribute('aria-hidden', String(!isOpen));
+    }
+    if (drawerBtn) {
+      drawerBtn.setAttribute('aria-expanded', String(isOpen));
+      drawerBtn.setAttribute('aria-label', isOpen ? 'Fermer le menu' : 'Ouvrir le menu');
+    }
   };
-  const closeDrawer = () => {
-    if (drawer) drawer.classList.remove('open');
-  };
-  const toggleDrawer = () => {
-    if (drawer) drawer.classList.toggle('open');
-  };
+  const openDrawer = () => setDrawerOpen(true);
+  const closeDrawer = () => setDrawerOpen(false);
+  const toggleDrawer = () => setDrawerOpen(!isOpen);
+
+  // Etat initial garanti ferme.
+  setDrawerOpen(false);
+
   if (drawerBtn) {
     drawerBtn.addEventListener('click', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       toggleDrawer();
     });
   }
-  const closeBtn = container.querySelector('.app-drawer-close');
+  const closeBtn = container.querySelector('.landing-menu-close');
   if (closeBtn) {
     closeBtn.addEventListener('click', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       closeDrawer();
     });
   }
-  container.querySelectorAll('.app-drawer-item').forEach(btn => {
-    btn.addEventListener('click', () => {
+  container.querySelectorAll('.landing-menu-item[data-section]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       const section = btn.dataset.section;
-      const target = container.querySelector('#' + section);
-      if (target) target.scrollIntoView({ behavior: 'smooth' });
       closeDrawer();
+      const target = container.querySelector('#' + section);
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     });
   });
-  // Fermeture au clic extérieur
-  document.addEventListener('click', (e) => {
-    if (drawer && drawer.classList.contains('open')) {
-      if (!drawer.contains(e.target) && e.target !== drawerBtn) {
-        closeDrawer();
-      }
-    }
-  });
+
+  // Fermeture au clic exterieur
+  const onDocClick = (e) => {
+    if (!isOpen || !drawer) return;
+    const t = e.target;
+    if (t && (drawer.contains(t) || (drawerBtn && (drawerBtn === t || drawerBtn.contains(t))))) return;
+    closeDrawer();
+  };
   // Fermeture avec touche Échap
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && drawer && drawer.classList.contains('open')) {
-      closeDrawer();
-    }
-  });
+  const onDocKeydown = (e) => {
+    if (e.key === 'Escape' && isOpen) closeDrawer();
+  };
+  document.addEventListener('click', onDocClick);
+  document.addEventListener('keydown', onDocKeydown);
+  container.__landingCleanup = () => {
+    document.removeEventListener('click', onDocClick);
+    document.removeEventListener('keydown', onDocKeydown);
+  };
+
   container.querySelectorAll('[data-action]').forEach(btn => {
     btn.addEventListener('click', () => {
       const action = btn.dataset.action;
@@ -334,16 +355,25 @@ export function setupLanding(container, { onGoLogin, onGoRegister }) {
     });
   });
 
-  // Accordéon FAQ : fermé par défaut
-  const faqQuestions = container.querySelectorAll('.faq-question');
+  // Accordéon FAQ : ferme par défaut, une seule reponse ouverte a la fois
+  const faqQuestions = Array.from(container.querySelectorAll('.faq-question'));
   faqQuestions.forEach(dt => {
-    dt.addEventListener('click', () => {
+    dt.setAttribute('aria-expanded', 'false');
+    if (dt.nextElementSibling) dt.nextElementSibling.classList.remove('open');
+    const toggleFaq = () => {
+      const wasOpen = dt.nextElementSibling ? dt.nextElementSibling.classList.contains('open') : false;
       faqQuestions.forEach(other => {
-        if (other !== dt) {
-          other.nextElementSibling.classList.remove('open');
-        }
+        other.setAttribute('aria-expanded', 'false');
+        if (other.nextElementSibling) other.nextElementSibling.classList.remove('open');
       });
-      dt.nextElementSibling.classList.toggle('open');
+      if (!wasOpen && dt.nextElementSibling) {
+        dt.nextElementSibling.classList.add('open');
+        dt.setAttribute('aria-expanded', 'true');
+      }
+    };
+    dt.addEventListener('click', toggleFaq);
+    dt.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFaq(); }
     });
   });
 }
