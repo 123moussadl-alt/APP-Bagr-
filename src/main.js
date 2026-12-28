@@ -1129,7 +1129,7 @@ async function openSettings() {
   if (sexeSel) sexeSel.value = profile.sexe || profile.gender || '';
   if (studySel) studySel.value = profile.niveau_etude || '';
   if (emploiSel) emploiSel.value = currentEmploi;
-  if (schoolSel) schoolSel.value = profileSchoolId;
+  if (schoolSel && isSuperAdminSettings) schoolSel.value = profileSchoolId;
   if (classSel) classSel.value = currentClass;
   const status = overlay.querySelector('#settingsProfileStatus');
   if (schoolsError && status) {
