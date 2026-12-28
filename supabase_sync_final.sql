@@ -14,11 +14,6 @@
 -- nécessaires au fonctionnement de l'application.
 -- ============================================================================
 
--- Recréation de l'RPC de changement d'année scolaire : évite toute ancienne
--- signature incompatible restée dans le schéma.
-DROP FUNCTION IF EXISTS public.admin_set_school_year(TEXT);
-
-
 -- ----------------------------------------------------------------------------
 -- 1. TABLES DE BASE (créées uniquement si absentes)
 -- ----------------------------------------------------------------------------
@@ -361,6 +356,7 @@ as $$
   limit 1
 $$;
 
+drop function if exists public.admin_set_school_year(text);
 create or replace function public.admin_set_school_year(p_year text)
 returns text
 language plpgsql
