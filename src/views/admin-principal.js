@@ -26,7 +26,8 @@ const ADMIN_ROLES = [
   ['chef_personnel', 'Chef du Personnel'],
   ['statisticien', 'Statisticien'],
   ['chef_ceb', 'Chef de la CEB'],
-  ['responsable_examens', 'Responsable des Examens et Concours']
+  ['responsable_examens', 'Responsable des Examens et Concours'],
+  ['agent_bureau_ceb', 'Agent de bureau CEB']
 ];
 
 // Nettoyage strictement opérationnel : seules les données de l'année écoulée

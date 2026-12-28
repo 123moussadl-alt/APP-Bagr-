@@ -64,7 +64,8 @@ export function roleLabel(role) {
     chef_ceb: 'Chef CEB',
     chef_personnel: 'Chef du Personnel',
     statisticien: 'Statisticien',
-    responsable_examens: 'Responsable des Examens et Concours'
+    responsable_examens: 'Responsable des Examens et Concours',
+    agent_bureau_ceb: 'Agent de bureau CEB'
   };
   return labels[role] || role;
 }

@@ -396,6 +396,7 @@ declare
   role_function text;
   selected_school_id uuid;
   selected_school_count integer;
+  clean_emploi text;
 begin
   if not public.is_principal_admin() then
     raise exception 'Administrateur Principal requis' using errcode = '42501';
@@ -416,7 +417,8 @@ begin
   end if;
   if p_role is null or p_role not in (
     'titulaire', 'directeur', 'encadreur', 'chef_ceb',
-    'chef-personnel', 'chef_personnel', 'statisticien', 'responsable_examens'
+    'chef-personnel', 'chef_personnel', 'statisticien', 'responsable_examens',
+    'agent_bureau_ceb'
   ) then
     raise exception 'Fonction invalide' using errcode = '22023';
   end if;
@@ -447,11 +449,16 @@ begin
     selected_school_id := null;
   end if;
 
-  if p_role in ('encadreur', 'chef_ceb', 'chef-personnel') then
-    if upper(trim(coalesce(p_emploi, ''))) <> 'IEPNF' then
-      raise exception 'Cette fonction requiert IEPNF' using errcode = '22023';
+  clean_emploi := upper(trim(coalesce(p_emploi, '')));
+  if p_role in ('encadreur', 'chef_ceb') then
+    if clean_emploi not in ('IEPNF', 'AASU', 'AISU') then
+      raise exception 'Cette fonction requiert IEPNF, AASU ou AISU' using errcode = '22023';
     end if;
-  elsif upper(trim(coalesce(p_emploi, ''))) not in ('PE', 'PCE') then
+  elsif p_role in ('chef_personnel', 'chef-personnel', 'statisticien', 'responsable_examens', 'agent_bureau_ceb') then
+    if clean_emploi not in ('PE', 'PCE', 'AASU', 'AISU') then
+      raise exception 'Cette fonction requiert PE, PCE, AASU ou AISU' using errcode = '22023';
+    end if;
+  elsif clean_emploi not in ('PE', 'PCE') then
     raise exception 'Cette fonction requiert PE ou PCE' using errcode = '22023';
   end if;
 
@@ -464,11 +471,12 @@ begin
     when 'statisticien' then 'Statisticien'
     when 'responsable_examens' then 'Responsable des Examens'
     when 'chef_ceb' then 'Chef de la CEB'
+    when 'agent_bureau_ceb' then 'Agent de bureau CEB'
   end;
 
   update public.profiles
   set role = p_role,
-      emploi = upper(trim(p_emploi)),
+      emploi = clean_emploi,
       fonction = role_function,
       school_id = selected_school_id,
       ecole_id = selected_school_id,

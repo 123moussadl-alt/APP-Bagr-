@@ -3,7 +3,9 @@
  * Classe tenue (titulaire et directeur), Contact WhatsApp + identifiant / mot de passe.
  */
 
-import { isDemoMode, supabase } from '../supabaseClient.js';
+import { isDemoMode, supabase, getActiveProvince } from '../supabaseClient.js';
+import { getProvince, DEFAULT_PROVINCE_ID } from '../config/nakambeRegistry.js';
+import { renderProvinceSelect } from '../utils/provinceSelector.js';
 import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices } from '../utils/schools.js';
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
@@ -21,6 +23,7 @@ export function renderRegister({ onLogin, onRegister }) {
         </div>
 
         <form id="registerForm" class="auth-form">
+          ${renderProvinceSelect(getActiveProvince().id)}
           <div class="form-group">
             <label>Matricule (optionnel)</label>
             <input type="text" name="matricule" placeholder="Ex: MAT-001">
@@ -78,7 +81,7 @@ export function renderRegister({ onLogin, onRegister }) {
 
           <div id="roleFields" style="display:none;margin-top:12px;padding:12px;background:#f1f5f9;border-radius:6px">
             <div id="cebGroup" class="form-group" style="display:none">
-              <label for="cebSelect">CEB de rattachement</label>
+              <label for="cebSelect">Circonscription (CEB)</label>
               <select id="cebSelect" name="ceb">
                 <option value="CEB de Bagré">CEB de Bagré</option>
               </select>
@@ -177,7 +180,7 @@ export function renderRegister({ onLogin, onRegister }) {
   `;
 }
 
-export function setupRegister(container, { onLogin, onRegister }) {
+export function setupRegister(container, { onLogin, onRegister, onProvinceChange }) {
   const form = container.querySelector('#registerForm');
   const roleSelect = container.querySelector('#roleSelect');
   const employmentSelect = container.querySelector('#employmentSelect');
@@ -212,8 +215,17 @@ export function setupRegister(container, { onLogin, onRegister }) {
   const classNameGroup = container.querySelector('#classNameGroup');
   const classNameLabel = container.querySelector('#classNameLabel');
   const classNameInput = container.querySelector('#classNameInput');
-  let schools = mergeSchoolChoices();
+  const provinceSelect = container.querySelector('#provinceSelect');
+  let activeProvince = getActiveProvince();
+  let schools = provinceSchoolChoices([], activeProvince.id);
   let schoolChoicesReady = isDemoMode;
+
+  function provinceSchoolChoices(rows, provinceId) {
+    const id = provinceId || activeProvince.id;
+    const source = mergeSchoolChoices(rows || []);
+    if (id === DEFAULT_PROVINCE_ID) return source;
+    return source.filter(school => !school.isFallback && school && school.name);
+  }
 
   function escapeHtml(value) {
     return String(value == null ? '' : value)
@@ -225,9 +237,10 @@ export function setupRegister(container, { onLogin, onRegister }) {
   }
 
   function getSelectedCeb() {
-    if (!cebSelect) return 'CEB de Bagré';
-    if (cebSelect.value === '__autre__') return (cebAutreInput ? cebAutreInput.value : '').trim();
-    return (cebSelect.value || '').trim() || 'CEB de Bagré';
+    const fallback = activeProvince.defaultCeb || 'CEB de Bagré';
+    if (!cebSelect) return fallback;
+    if (cebSelect.value === '__autre__') return (cebAutreInput ? cebAutreInput.value : '').trim() || fallback;
+    return (cebSelect.value || '').trim() || fallback;
   }
 
   function syncCebUI() {
@@ -237,23 +250,21 @@ export function setupRegister(container, { onLogin, onRegister }) {
       cebAutreInput.required = isAutre;
     }
     const structureInput = container.querySelector('#districtStructure');
-    if (structureInput) structureInput.value = getSelectedCeb() || 'CEB de Bagré';
+    if (structureInput) structureInput.value = getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
   }
 
   function renderCebChoices() {
     if (!cebSelect) return;
-    const current = cebSelect.value || 'CEB de Bagré';
-    const names = ['CEB de Bagré'];
-    schools.forEach(school => {
-      const name = String(school.ceb_nom || '').trim();
-      if (!name) return;
-      if (name.toUpperCase() === 'ARCHIVE' || name.toUpperCase() === 'BAGRÉ') return;
-      if (!names.some(existing => existing.toLowerCase() === name.toLowerCase())) names.push(name);
-    });
+    const current = cebSelect.value;
+    const names = (activeProvince.cebs || []).slice();
     cebSelect.innerHTML = names.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('')
       + '<option value="__autre__">+ Autre CEB (saisir le nom)</option>';
-    if (current && Array.from(cebSelect.options).some(option => option.value === current)) {
+    if (current && names.includes(current)) {
       cebSelect.value = current;
+    } else if (activeProvince.defaultCeb && names.includes(activeProvince.defaultCeb)) {
+      cebSelect.value = activeProvince.defaultCeb;
+    } else if (names.length) {
+      cebSelect.value = names[0];
     }
     syncCebUI();
   }
@@ -265,7 +276,7 @@ export function setupRegister(container, { onLogin, onRegister }) {
   }
 
   function getSchoolCeb(school) {
-    return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || 'CEB de Bagré';
+    return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
   }
 
   function updateSchoolCodeFeedback() {
@@ -469,7 +480,7 @@ export function setupRegister(container, { onLogin, onRegister }) {
       let schoolName = null;
       let schoolIdValue = null;
       let newSchoolName = null;
-      const cebName = getSelectedCeb() || 'CEB de Bagré';
+      const cebName = getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
       const selectedSchools = Array.from(container.querySelectorAll('input[name="encadreeSchool"]:checked'))
         .map(input => input.value);
 
@@ -567,19 +578,26 @@ export function setupRegister(container, { onLogin, onRegister }) {
     });
   }
 
-  if (!isDemoMode) {
-    if (schoolLoadStatus) schoolLoadStatus.textContent = 'Chargement des écoles…';
-    const loadSchools = async () => {
+  async function loadSchoolsFromBase() {
+    if (isDemoMode) {
+      schools = provinceSchoolChoices([], activeProvince.id);
+      schoolChoicesReady = true;
+      renderSchoolChoices();
+      return;
+    }
+    schoolChoicesReady = false;
+    if (schoolLoadStatus) {
+      schoolLoadStatus.textContent = 'Chargement des écoles…';
+      schoolLoadStatus.style.color = '';
+    }
+    try {
       let result = await supabase.from('schools').select('id,name,ceb,code_ecole,ceb_nom').order('name');
       if (result.error && /column/i.test(result.error.message || '')) {
         result = await supabase.from('schools').select('id,name,ceb').order('name');
       }
-      return result;
-    };
-    loadSchools().then(({ data, error }) => {
+      const { data, error } = result;
       if (error) {
-        schoolChoicesReady = false;
-        schools = mergeSchoolChoices();
+        schools = provinceSchoolChoices([], activeProvince.id);
         renderSchoolChoices();
         if (schoolLoadStatus) {
           schoolLoadStatus.textContent = 'Impossible de charger les écoles : ' + error.message;
@@ -587,27 +605,43 @@ export function setupRegister(container, { onLogin, onRegister }) {
         }
         return;
       }
-      schools = mergeSchoolChoices(data || []);
+      schools = provinceSchoolChoices(data || [], activeProvince.id);
       schoolChoicesReady = true;
       renderSchoolChoices();
       if (!schools.length && schoolLoadStatus) {
-        schoolLoadStatus.textContent = 'Aucune école n’est enregistrée dans la CEB.';
+        schoolLoadStatus.textContent = 'Aucune école n’est enregistrée dans cette province.';
         schoolLoadStatus.style.color = '#b45309';
       } else if (schoolLoadStatus) {
         schoolLoadStatus.textContent = '';
       }
-    }).catch(error => {
-      schoolChoicesReady = false;
-      schools = mergeSchoolChoices();
+    } catch (error) {
+      schools = provinceSchoolChoices([], activeProvince.id);
       renderSchoolChoices();
       if (schoolLoadStatus) {
         schoolLoadStatus.textContent = 'Impossible de charger les écoles : ' + (error.message || error);
         schoolLoadStatus.style.color = '#dc2626';
       }
-    });
-  } else {
-    renderSchoolChoices();
+    }
   }
 
+  if (provinceSelect) {
+    provinceSelect.addEventListener('change', async () => {
+      const next = getProvince(provinceSelect.value);
+      if (next.id === activeProvince.id) return;
+      activeProvince = next;
+      schools = [];
+      cebAutreInput && (cebAutreInput.value = '');
+      renderSchoolChoices();
+      if (schoolCodeInput) schoolCodeInput.value = '';
+      updateSchoolCodeFeedback();
+      refreshRoleFields();
+      if (typeof onProvinceChange === 'function') {
+        try { await onProvinceChange(next.id); } catch (error) { console.warn('Changement de province :', error); }
+      }
+      await loadSchoolsFromBase();
+    });
+  }
+
+  loadSchoolsFromBase();
   refreshRoleFields();
 }

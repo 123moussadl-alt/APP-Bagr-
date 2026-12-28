@@ -2,7 +2,7 @@
  * EDUC CEB BAGRÉ v2 — Point d'entrée principal
  */
 
-import { supabase, isDemoMode, ADMIN_MASTER_EMAIL } from './supabaseClient.js';
+import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince, getActiveProvince } from './supabaseClient.js';
 import { setupOnlineSync } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
@@ -180,6 +180,69 @@ function applyDemoUser(account) {
   routeToDashboard();
 }
 
+let authSubscription = null;
+
+async function handleAuthStateChange(event, session) {
+  // Événement initial sans session : getSession() gère déjà ce cas.
+  if (event === 'INITIAL_SESSION' && !session) return;
+  if (session) {
+    state.user = session.user;
+    try {
+      await loadProfile();
+      if (await blockDeactivatedSession(state.profile)) return;
+      setupOnlineSync(() => {
+        showToast('Connexion rétablie — enregistrement à nouveau possible.');
+      });
+      routeToDashboard();
+    } catch (error) {
+      console.error('Impossible de charger le compte authentifié :', error);
+      showToast('Impossible de charger votre compte. Vérifiez votre connexion ou contactez l’administrateur.');
+      renderLoginView();
+    }
+  } else {
+    state.user = null;
+    state.profile = null;
+    state.realProfile = null;
+    state.preview = null;
+    state.authenticatedAppRole = null;
+    state.authenticatedRole = null;
+    state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
+    stopPresenceTracking();
+    // Un autre utilisateur peut se connecter sur le même navigateur.
+    clearOfflineDataCache();
+    clearCacheByPrefix('');
+    corePrefetchSignature = '';
+    renderLoginView();
+  }
+}
+
+/** (Re)branche l'écoute de session sur le client Supabase actif (province). */
+function bindAuthListener() {
+  if (isDemoMode) return;
+  if (authSubscription) {
+    try { authSubscription.unsubscribe(); } catch (_) {}
+    authSubscription = null;
+  }
+  try {
+    const { data } = supabase.auth.onAuthStateChange(handleAuthStateChange);
+    authSubscription = data && data.subscription ? data.subscription : null;
+  } catch (error) {
+    console.warn('Écoute de session indisponible :', error);
+  }
+}
+
+/** Changement de province (Région du Nakambé) : bascule du client Supabase. */
+function handleProvinceChange(provinceId) {
+  const province = switchProvince(provinceId);
+  bindAuthListener();
+  if (!isDemoMode) {
+    try { instrumentSupabaseCache(supabase); } catch (_) {}
+  }
+  try { clearCacheByPrefix(''); } catch (_) {}
+  showToast('Province active : ' + province.name);
+  return province;
+}
+
 async function init() {
   try {
     initAppNavigation();
@@ -208,37 +271,7 @@ async function init() {
       return;
     }
 
-    supabase.auth.onAuthStateChange(async (event, session) => {
-      if (session) {
-        state.user = session.user;
-        try {
-          await loadProfile();
-          if (await blockDeactivatedSession(state.profile)) return;
-          setupOnlineSync(() => {
-            showToast('Connexion rétablie — enregistrement à nouveau possible.');
-          });
-          routeToDashboard();
-        } catch (error) {
-          console.error('Impossible de charger le compte authentifié :', error);
-          showToast('Impossible de charger votre compte. Vérifiez votre connexion ou contactez l’administrateur.');
-          renderLoginView();
-        }
-      } else {
-        state.user = null;
-        state.profile = null;
-        state.realProfile = null;
-        state.preview = null;
-        state.authenticatedAppRole = null;
-        state.authenticatedRole = null;
-        state.activeSchoolYear = DEFAULT_ACTIVE_SCHOOL_YEAR;
-        stopPresenceTracking();
-        // Un autre utilisateur peut se connecter sur le même navigateur.
-        clearOfflineDataCache();
-        clearCacheByPrefix('');
-        corePrefetchSignature = '';
-        renderLoginView();
-      }
-    });
+    bindAuthListener();
 
     const { data: { session } } = await supabase.auth.getSession();
     if (session) {
@@ -662,14 +695,16 @@ function render() {
             render();
           },
           onGoLogin: () => { state.view = 'login'; render(); },
-          onGoRegister: () => { state.view = 'register'; render(); }
+          onGoRegister: () => { state.view = 'register'; render(); },
+          onProvinceChange: handleProvinceChange
         };
         appRoot.innerHTML = renderFn(handlers);
         if (setupFn) setupFn(appRoot, handlers);
       } else {
         const handlers = {
           onLogin: () => { state.view = 'login'; render(); },
-          onRegister: handleRegister
+          onRegister: handleRegister,
+          onProvinceChange: handleProvinceChange
         };
         appRoot.innerHTML = renderFn(handlers);
         if (setupFn) setupFn(appRoot, handlers);
@@ -1872,6 +1907,51 @@ function mountSettingsButton() {
   }
   logoutButton.textContent = '🚪 Quitter';
   insertBeforeSafe(actions, settingsButton, logoutButton || null);
+  mountProvinceBadge(actions, backupButton || settingsButton || logoutButton || null);
+}
+
+/** Badge discret : province et CEB actives dans l'en-tête connecté. */
+function mountProvinceBadge(actions, reference) {
+  if (!actions) return;
+  const province = getActiveProvince();
+  const profile = state.realProfile || state.profile || {};
+  let badge = document.getElementById('nakambeProvinceBadge');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.id = 'nakambeProvinceBadge';
+    badge.className = 'nakambe-province-badge';
+    badge.style.cssText = 'display:inline-flex;align-items:center;padding:4px 8px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:11px;font-weight:600;white-space:nowrap';
+    badge.title = 'Province et CEB actives (Région du Nakambé)';
+  }
+  const paint = cebName => {
+    const ceb = String(cebName || '').trim();
+    badge.textContent = `Nakambé • ${province.name}${ceb ? ' — ' + ceb : ''}`;
+  };
+  let cebLabel = '';
+  const structure = String(profile.structure || '').trim();
+  if (/^CEB\b/i.test(structure)) cebLabel = structure;
+  else if (profile.ceb_nom) cebLabel = String(profile.ceb_nom).trim();
+  else if (profile.ceb) cebLabel = String(profile.ceb).trim();
+  else if (province.id === 'boulgou' && !(profile.school_id || profile.ecole_id)) cebLabel = province.defaultCeb || 'CEB de Bagré';
+  paint(cebLabel);
+  insertBeforeSafe(actions, badge, reference);
+  const schoolId = profile.school_id || profile.ecole_id;
+  if (!cebLabel && schoolId && !isDemoMode) {
+    const fillFromSchool = async () => {
+      let { data, error } = await supabase.from('schools').select('ceb_nom,ceb').eq('id', schoolId).maybeSingle();
+      if (error && /column/i.test(error.message || '')) {
+        ({ data } = await supabase.from('schools').select('ceb').eq('id', schoolId).maybeSingle());
+      }
+      const found = data && (data.ceb_nom || data.ceb);
+      const normalized = String(found || '').trim();
+      if (normalized && normalized.toUpperCase() !== 'BAGRÉ' && normalized.toUpperCase() !== 'ARCHIVE') {
+        paint(normalized);
+      } else if (province.id === 'boulgou') {
+        paint(province.defaultCeb || 'CEB de Bagré');
+      }
+    };
+    try { fillFromSchool().catch(() => {}); } catch (_) {}
+  }
 }
 
 function isPrincipalAdmin() {

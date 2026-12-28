@@ -1,25 +1,25 @@
 import { createClient } from '@supabase/supabase-js';
-
-// Clés publiques (publishable) de secours : elles sont destinées à être
-// embarquées côté client. Elles permettent au build déployé (Vercel) de
-// fonctionner même sans variables d'environnement configurées.
-const FALLBACK_URL = 'https://dbpywqoecppkpsezflcf.supabase.co';
-const FALLBACK_KEY = 'sb_publishable_MRZX8Ivz_V3nHz2nDI1VNQ_PqBqu7QP';
-
-export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || FALLBACK_URL;
-export const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || FALLBACK_KEY;
+import {
+  DEFAULT_PROVINCE_ID,
+  NAKAMBE_STORAGE_KEY,
+  PROVINCES,
+  getProvince,
+  normalizeProvinceId,
+  resolveInitialProvinceId
+} from './config/nakambeRegistry.js';
 
 export const ADMIN_MASTER_EMAIL = 'admin@ceb-bagre.bf';
+
+// Base par défaut (province du Boulgou) : compatibilité avec les imports existants.
+const defaultProvince = getProvince(DEFAULT_PROVINCE_ID);
+export const supabaseUrl = defaultProvince.url;
+export const supabaseAnonKey = defaultProvince.anonKey;
 
 export const isDemoMode = !supabaseUrl || !supabaseAnonKey ||
   supabaseUrl.includes('votre-projet') ||
   supabaseAnonKey.includes('votre-cle');
 
-export let supabase;
-
-if (isDemoMode) {
-  console.warn('🔧 Mode démonstration activé : clés Supabase manquantes. Fonctionnement local sans base de données.');
-
+function createMockClient() {
   const mockAuth = {
     getSession: async () => ({ data: { session: null }, error: null }),
     onAuthStateChange: () => ({
@@ -59,18 +59,79 @@ if (isDemoMode) {
     return chain;
   };
 
-  const mockFrom = () => createMockQuery(false);
-
-  supabase = {
+  return {
     auth: mockAuth,
-    from: mockFrom
+    from: () => createMockQuery(false)
   };
-} else {
-  supabase = createClient(supabaseUrl, supabaseAnonKey, {
+}
+
+const demoClient = isDemoMode ? createMockClient() : null;
+const clientsByProvince = new Map();
+
+function buildClient(province) {
+  if (isDemoMode) return demoClient;
+  const options = {
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: true
-  });
+  };
+  // La session de la base par défaut (Boulgou) garde la clé de stockage
+  // historique : aucun utilisateur existant n'est déconnecté.
+  if (province.id !== DEFAULT_PROVINCE_ID) {
+    options.storageKey = `sb-nakambe-${province.id}-auth-token`;
+  }
+  return createClient(province.url, province.anonKey, options);
+}
+
+function getClientForProvince(provinceId) {
+  const province = getProvince(provinceId);
+  if (!clientsByProvince.has(province.id)) {
+    clientsByProvince.set(province.id, buildClient(province));
+  }
+  return clientsByProvince.get(province.id);
+}
+
+let activeProvinceId = resolveInitialProvinceId();
+
+export let supabase = getClientForProvince(activeProvinceId);
+
+export function getActiveProvince() {
+  const province = getProvince(activeProvinceId);
+  return { ...province, cebs: [...province.cebs] };
+}
+
+export function getActiveProvinceId() {
+  return activeProvinceId;
+}
+
+/**
+ * Bascule dynamique de la province : le client `supabase` exporté change
+ * (les imports existants restent inchangés), la session est isolée par
+ * province (storageKey) et le choix est mémorisé (localStorage + URL).
+ */
+export function switchProvince(provinceId) {
+  const province = getProvince(normalizeProvinceId(provinceId));
+  activeProvinceId = province.id;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(NAKAMBE_STORAGE_KEY, province.id);
+  } catch (_) {}
+  try {
+    if (typeof window !== 'undefined' && window.location && window.history && window.history.replaceState) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('province', province.id);
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
+  } catch (_) {}
+  supabase = getClientForProvince(province.id);
+  return getActiveProvince();
+}
+
+export function listProvinceConnections() {
+  return PROVINCES.map(province => ({
+    id: province.id,
+    url: province.url,
+    usesOwnDatabase: province.usesOwnDatabase
+  }));
 }
 
 export function toInternalEmail(identifiant) {

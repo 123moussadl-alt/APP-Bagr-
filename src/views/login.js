@@ -1,4 +1,5 @@
-import { ADMIN_MASTER_EMAIL } from '../supabaseClient.js';
+import { ADMIN_MASTER_EMAIL, getActiveProvince } from '../supabaseClient.js';
+import { renderProvinceSelect } from '../utils/provinceSelector.js';
 
 /**
  * Vue de connexion — Identifiant simple sans Gmail
@@ -27,6 +28,7 @@ export function renderLogin({ adminAccess = false } = {}) {
               </div>
             `
             : `
+              ${renderProvinceSelect(getActiveProvince().id)}
               <div class="form-group">
                 <label>Identifiant (téléphone ou nom d'utilisateur)</label>
                 <input type="text" name="identifiant" placeholder="Ex: 0701234567 ou m.diallo" required>
@@ -107,8 +109,15 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister }) {
+export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onProvinceChange }) {
   const form = container.querySelector('#loginForm, #adminLoginForm');
+  const provinceSelect = container.querySelector('#provinceSelect');
+  if (provinceSelect) {
+    provinceSelect.addEventListener('change', async () => {
+      if (typeof onProvinceChange !== 'function') return;
+      try { await onProvinceChange(provinceSelect.value); } catch (error) { console.warn('Changement de province :', error); }
+    });
+  }
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();

@@ -61,8 +61,20 @@ export function getAgentNameParts(profile) {
 const EMPLOYMENT_OPTIONS = [
   { value: 'PE', label: 'PE — Professeur des Écoles' },
   { value: 'PCE', label: 'PCE — Professeur Certifié des Écoles' },
-  { value: 'IEPNF', label: "IEPNF — Inspecteur de l'Éducation Préscolaire et Non Formelle" }
+  { value: 'IEPNF', label: "IEPNF — Inspecteur de l'Éducation Préscolaire et Non Formelle" },
+  { value: 'AASU', label: "AASU — Attaché d'Administration Scolaire et Universitaire" },
+  { value: 'AISU', label: "AISU — Attaché d'Intendance Scolaire et Universitaire" }
 ];
+
+// Rôles du bureau CEB (hors Agent / Titulaire / Directeur d'école) :
+// leurs grades incluent les deux grades administratifs AASU et AISU.
+const CEB_BUREAU_ROLES = new Set([
+  'chef_personnel',
+  'chef-personnel',
+  'statisticien',
+  'responsable_examens',
+  'agent_bureau_ceb'
+]);
 
 const FUNCTION_BY_ROLE = {
   titulaire: 'Agent',
@@ -72,7 +84,8 @@ const FUNCTION_BY_ROLE = {
   'chef-personnel': 'Chef du Personnel',
   statisticien: 'Statisticien',
   chef_ceb: 'Chef de la CEB',
-  responsable_examens: 'Responsable des Examens et Concours'
+  responsable_examens: 'Responsable des Examens et Concours',
+  agent_bureau_ceb: 'Agent de bureau CEB'
 };
 
 const LEGACY_FUNCTION_LABELS = new Map([
@@ -84,7 +97,10 @@ const LEGACY_FUNCTION_LABELS = new Map([
   ['chef-personnel', 'Chef du Personnel'],
   ['statisticien', 'Statisticien'],
   ['chef de la ceb', 'Chef de la CEB'],
-  ['chef ceb', 'Chef de la CEB']
+  ['chef ceb', 'Chef de la CEB'],
+  ['responsable des examens et concours', 'Responsable des Examens et Concours'],
+  ['responsable des examens', 'Responsable des Examens et Concours'],
+  ['agent de bureau ceb', 'Agent de bureau CEB']
 ]);
 
 const EMPLOI_CODES = new Set(EMPLOYMENT_OPTIONS.map(option => option.value));
@@ -101,10 +117,17 @@ export function getAgentFunction(profile = {}) {
 }
 
 export function getEmploymentOptions(role) {
-  if (role === 'encadreur' || role === 'chef_ceb') {
+  const cleanRole = String(role || '').trim();
+  if (cleanRole === 'encadreur') {
     return EMPLOYMENT_OPTIONS.filter(option => option.value === 'IEPNF');
   }
-  return EMPLOYMENT_OPTIONS.filter(option => option.value !== 'IEPNF');
+  if (cleanRole === 'chef_ceb') {
+    return EMPLOYMENT_OPTIONS.filter(option => ['IEPNF', 'AASU', 'AISU'].includes(option.value));
+  }
+  if (CEB_BUREAU_ROLES.has(cleanRole)) {
+    return EMPLOYMENT_OPTIONS.filter(option => ['PE', 'PCE', 'AASU', 'AISU'].includes(option.value));
+  }
+  return EMPLOYMENT_OPTIONS.filter(option => ['PE', 'PCE'].includes(option.value));
 }
 
 export function normalizeEmployment(value, role) {
