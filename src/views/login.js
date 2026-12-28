@@ -41,7 +41,7 @@ export function renderLogin({ adminAccess = false } = {}) {
               </div>
             `
             : `
-              ${renderProvinceSelect(getActiveProvince().id)}
+              ${renderProvinceSelect(getActiveProvince().id, 'provinceSelect', { includeCeb: false })}
               <div class="form-group">
                 <label>Identifiant (téléphone ou nom d'utilisateur)</label>
                 <input type="text" name="identifiant" placeholder="Ex: 0701234567 ou m.diallo" required>

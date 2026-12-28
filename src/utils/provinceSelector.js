@@ -50,6 +50,7 @@ export function renderProvinceSelect(activeProvinceId, selectId = 'provinceSelec
   const active = getProvince(activeProvinceId) || getProvince(DEFAULT_PROVINCE_ID);
   const activeCeb = resolveInitialCeb(active.id) || active.defaultCeb || '';
   const includeAutre = !!options.includeAutre;
+  const includeCeb = options.includeCeb !== false;
   return `
     <div class="form-group province-selector">
       <label for="${selectId}">Province (Région du Nakambé)</label>
@@ -57,6 +58,7 @@ export function renderProvinceSelect(activeProvinceId, selectId = 'provinceSelec
         ${PROVINCES.map(province => `<option value="${province.id}" ${province.id === active.id ? 'selected' : ''}>${province.label}</option>`).join('')}
       </select>
     </div>
+    ${includeCeb ? `
     <div class="form-group province-ceb-selector">
       <label for="cebSelect">Circonscription (CEB)</label>
       <select id="cebSelect" name="ceb" aria-label="Circonscription d'Éducation de Base">
@@ -64,6 +66,7 @@ export function renderProvinceSelect(activeProvinceId, selectId = 'provinceSelec
       </select>
       ${includeAutre ? '<input type="text" id="cebAutreInput" name="ceb_autre" placeholder="Nom de la nouvelle CEB (ex: CEB de Tenkodogo)" style="display:none;margin-top:8px">' : ''}
     </div>
+    ` : ''}
   `;
 }
 

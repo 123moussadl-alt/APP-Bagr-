@@ -626,12 +626,13 @@ on conflict (setting_key) do nothing;
 -- ----------------------------------------------------------------------------
 -- 4bis. CODE ÉCOLE & CRÉATION AUTONOME D'ÉCOLE (migration 016)
 -- ----------------------------------------------------------------------------
--- Attribution des codes BAG-01, BAG-02… aux écoles existantes sans code.
+-- Attribution de codes aléatoires aux écoles existantes (migration 018).
 do $$
 declare
   rec record;
-  next_num integer := 0;
+  base text;
   candidate text;
+  attempts integer;
 begin
   update public.schools
   set code_ecole = upper(btrim(code_ecole))
@@ -648,31 +649,65 @@ begin
   ) dup
   where s.id = dup.id and dup.rn > 1;
 
-  select coalesce(
-    max((regexp_match(upper(btrim(code_ecole)), '^BAG-([0-9]+)$'))[1]::integer),
-    0
-  )
-  into next_num
-  from public.schools
-  where upper(btrim(coalesce(code_ecole, ''))) ~ '^BAG-[0-9]+$';
-
+  -- Remplacer les codes séquentiels (XXX-NN) par des codes aléatoires.
   for rec in
-    select id
+    select id, name
+    from public.schools
+    where upper(btrim(coalesce(code_ecole, ''))) ~ '^[A-Z]{3}-[0-9]{1,2}$'
+    order by created_at nulls last, name, id
+  loop
+    base := public.school_code_prefix(rec.name);
+    attempts := 0;
+    loop
+      attempts := attempts + 1;
+      candidate := base || '-' || public.random_school_code_suffix(4);
+      exit when not exists (
+        select 1 from public.schools s
+        where upper(btrim(coalesce(s.code_ecole, ''))) = candidate
+      ) or attempts > 1000;
+    end loop;
+    update public.schools set code_ecole = candidate where id = rec.id;
+  end loop;
+
+  -- Attribuer un code aux écoles sans code.
+  for rec in
+    select id, name
     from public.schools
     where code_ecole is null or btrim(code_ecole) = ''
     order by created_at nulls last, name, id
   loop
+    base := public.school_code_prefix(rec.name);
+    attempts := 0;
     loop
-      next_num := next_num + 1;
-      candidate := 'BAG-' || lpad(next_num::text, 2, '0');
+      attempts := attempts + 1;
+      candidate := base || '-' || public.random_school_code_suffix(4);
       exit when not exists (
         select 1 from public.schools s
         where upper(btrim(coalesce(s.code_ecole, ''))) = candidate
-      );
+      ) or attempts > 1000;
     end loop;
     update public.schools set code_ecole = candidate where id = rec.id;
   end loop;
 end $$;
+
+drop function if exists public.random_school_code_suffix(integer);
+create or replace function public.random_school_code_suffix(p_length integer default 4)
+returns text
+language plpgsql
+volatile
+set search_path = public
+as $$
+declare
+  chars text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  result text := '';
+  i integer;
+begin
+  for i in 1..greatest(1, coalesce(p_length, 4)) loop
+    result := result || substr(chars, floor(random() * length(chars) + 1)::integer, 1);
+  end loop;
+  return result;
+end;
+$$;
 
 drop function if exists public.school_code_prefix(text);
 create or replace function public.school_code_prefix(p_name text)
@@ -740,8 +775,8 @@ set search_path = public
 as $$
 declare
   base text;
-  n integer := 0;
   candidate text;
+  attempts integer := 0;
 begin
   if new.ceb_nom is null or btrim(new.ceb_nom) = '' then
     new.ceb_nom := 'CEB de Bagré';
@@ -750,12 +785,12 @@ begin
   if new.code_ecole is null or btrim(new.code_ecole) = '' then
     base := public.school_code_prefix(new.name);
     loop
-      n := n + 1;
-      candidate := base || '-' || lpad(n::text, 2, '0');
+      attempts := attempts + 1;
+      candidate := base || '-' || public.random_school_code_suffix(4);
       exit when not exists (
         select 1 from public.schools s
         where upper(btrim(coalesce(s.code_ecole, ''))) = candidate
-      );
+      ) or attempts > 1000;
     end loop;
     new.code_ecole := candidate;
   else

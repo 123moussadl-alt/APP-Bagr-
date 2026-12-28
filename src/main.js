@@ -1005,7 +1005,9 @@ async function openSettings() {
           <div class="form-group"><label for="settingsFunction">Fonction</label><input id="settingsFunction" value="${esc(currentFonction)}" readonly aria-readonly="true"><small>La fonction détermine les accès et ne peut pas être modifiée depuis ce profil.</small></div>
           <div class="form-group"><label for="settingsServiceDate">Date de prise de service à la CEB</label><input id="settingsServiceDate" type="date" value="${esc(profile.date_prise_service_ceb || '')}"></div>
           <div class="form-group"><label for="settingsLieuTravail">Lieu de travail</label><select id="settingsLieuTravail"><option value="Ecole"${currentLieuTravail === 'Ecole' ? ' selected' : ''}>École</option><option value="CEB"${currentLieuTravail === 'CEB' ? ' selected' : ''}>Bureau de la CEB</option></select></div>
-          ${isSchoolRole ? `<div class="form-group"><label for="settingsSchool">École</label><select id="settingsSchool"><option value="">-- Choisir --</option>${schools.map(school => `<option value="${esc(school.id)}">${esc(school.name)}</option>`).join('')}</select></div>` : ''}
+          ${isSchoolRole ? (isSuperAdminSettings ? `<div class="form-group"><label for="settingsSchool">École</label><select id="settingsSchool"><option value="">-- Choisir --</option>${schools.map(school => `<option value="${esc(school.id)}">${esc(school.name)}</option>`).join('')}</select></div>` : `<div class="form-group"><label for="settingsSchool">École</label><input id="settingsSchool" value="${esc(profile.ecole_nom || profileSchoolId || '—')}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>`) : ''}
+          <div class="form-group"><label>Province (Région du Nakambé)</label><input value="${esc(getActiveProvince().label)}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
+          <div class="form-group"><label>Circonscription (CEB)</label><input value="${esc(getActiveCeb(getActiveProvinceId()))}" disabled readonly><small>Rattachement verrouillé — contactez l'administrateur pour toute mutation</small></div>
           ${canAssignClass ? `<div class="form-group"><label for="settingsClass">Classe tenue</label><select id="settingsClass" required><option value="">-- Choisir --</option>${classOptions.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></div>` : ''}
           ${canAssignClass ? `<div class="form-group"><label for="settingsDivision">Division / Groupe</label><select id="settingsDivision"><option value="">Classe unique</option><option value="A"${currentDivision === 'A' ? ' selected' : ''}>A</option><option value="B"${currentDivision === 'B' ? ' selected' : ''}>B</option><option value="C"${currentDivision === 'C' ? ' selected' : ''}>C</option></select><small>« Classe unique » affiche « CP1 » ; « A » affiche « CP1 A ».</small></div>` : ''}
           ${isEncadreur ? `<div class="form-group" style="grid-column:1/-1"><label>Écoles encadrées / Zone d'encadrement</label><div id="settingsEncadreeSchools" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">${schools.map(school => `<label style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff"><input type="checkbox" name="settingsEncadreeSchool" value="${esc(school.id)}" ${savedEncadreeIds.includes(String(school.id)) ? 'checked' : ''}><span>${esc(school.name)}</span></label>`).join('')}</div></div>` : ''}
@@ -1449,7 +1451,7 @@ async function openSettings() {
       return;
     }
     const whatsappValue = overlay.querySelector('#settingsWhatsApp').value.trim();
-    let schoolId = isSchoolRole && schoolSel ? (schoolSel.value || null) : null;
+    let schoolId = isSchoolRole && schoolSel && isSuperAdminSettings ? (schoolSel.value || null) : (profile.ecole_id || profile.school_id || null);
     let school = schools.find(item => String(item.id) === String(schoolId)) || null;
     const classLevel = classSel ? (classSel.value || null) : null;
     const shouldLinkClass = canAssignClass && !!classLevel && classLevel !== 'Aucune';
@@ -2155,7 +2157,7 @@ async function handleLogin({ identifiant, password } = {}) {
       a => a.identifiant === cleanId && a.password === cleanPassword
     );
     if (!account) {
-      showToast('Identifiant ou mot de passe incorrect.');
+      showToast('Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).');
       throw new Error('invalid_credentials');
     }
     if (isAccountDeactivated(account)) {
@@ -2171,7 +2173,7 @@ async function handleLogin({ identifiant, password } = {}) {
   const email = toInternalEmail(cleanId);
   const { error } = await supabase.auth.signInWithPassword({ email, password: cleanPassword });
   if (error) {
-    showToast(friendlyError(error, 'Erreur de connexion'));
+    showToast('Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).');
     throw error;
   }
 
