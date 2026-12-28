@@ -4446,3 +4446,80 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
     border-radius: 22px !important;
   }
 }
+
+/* ===== LANDING PAGE — ENHANCEMENTS MODERNES & COLORÉS ===== */
+.landing-page {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 45%, #f0fdf4 100%) !important;
+}
+.landing-page::before {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6) !important;
+  opacity: 0.15 !important;
+}
+.landing-page::after {
+  background: linear-gradient(135deg, #ec4899, #f472b6) !important;
+  opacity: 0.15 !important;
+}
+.landing-hero {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 30%, #ec4899 60%, #f472b6 100%);
+  color: #fff;
+  padding: 80px 20px 40px;
+  text-align: center;
+}
+.landing-hero h1, .landing-hero p { color: #fff; }
+.landing-card {
+  background: linear-gradient(135deg, rgba(255,255,255,.95), rgba(248,250,252,.95));
+  border: 1px solid rgba(226,232,240,.8);
+  box-shadow: 0 8px 24px rgba(15,23,42,.08);
+}
+.landing-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 32px rgba(15,23,42,.12);
+}
+.landing-card-icon {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6) !important;
+  box-shadow: 0 4px 12px rgba(99,102,241,.3) !important;
+}
+.landing-features .landing-card:nth-of-type(2n) .landing-card-icon { background: linear-gradient(135deg, #ec4899, #f472b6) !important; box-shadow: 0 4px 12px rgba(236,72,153,.3) !important; }
+.landing-features .landing-card:nth-of-type(3n) .landing-card-icon { background: linear-gradient(135deg, #f59e0b, #d97706) !important; box-shadow: 0 4px 12px rgba(245,158,11,.3) !important; }
+.landing-features .landing-card:nth-of-type(4n) .landing-card-icon { background: linear-gradient(135deg, #10b981, #059669) !important; box-shadow: 0 4px 12px rgba(16,185,129,.3) !important; }
+
+/* ===== PWA INSTALL MODAL — MODERNE & COLORÉ ===== */
+.install-guide-overlay {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: pwaFadeIn .25s ease;
+}
+@keyframes pwaFadeIn { from { opacity: 0; } to { opacity: 1; } }
+.install-guide-card {
+  background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid rgba(226,232,240,.8);
+  border-radius: 24px;
+  box-shadow: 0 24px 60px rgba(15,23,42,.2);
+  animation: pwaSlideUp .3s ease;
+}
+@keyframes pwaSlideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+.install-guide-card h3 {
+  color: #6366f1;
+  font-size: 20px;
+  font-weight: 800;
+}
+.btn-install {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 20px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(99,102,241,.3);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.btn-install:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(99,102,241,.4);
+}
+.btn-install.secondary {
+  background: linear-gradient(135deg, #f1f5f9, #e2e8f0);
+  color: #475569;
+  box-shadow: 0 2px 8px rgba(15,23,42,.08);
+}
+.btn-install.secondary:hover { box-shadow: 0 4px 12px rgba(15,23,42,.12); }

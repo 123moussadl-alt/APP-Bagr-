@@ -15,9 +15,14 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <button type="button" class="landing-menu-item menu-3d-emerald" data-section="help">Aide WhatsApp</button>
     </nav>`;
 
-  const hero = `    <section class="landing-hero">
-      <h1>Éduc' Nakambé</h1>
-      <p>Gestion pédagogique et administrative des écoles de la région du Nakambé</p>
+  const hero = `    <section class="landing-hero" style="background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 30%, #ec4899 60%, #f472b6 100%); color: #fff; padding-top: 80px; padding-bottom: 40px" aria-label="Bienvenue">
+      <div style="max-width: 800px; margin: 0 auto; text-align: center">
+        <div style="display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; background: rgba(255,255,255,.2); padding: 8px 16px; border-radius: 100px; font-size: 14px; font-weight: 700">
+          🏫 École
+        </div>
+        <h1 style="font-size: clamp(36px, 5vw, 48px); margin: 0 0 12px; letter-spacing: .3px">Éduc' Nakambé</h1>
+        <p style="font-size: 18px; margin: 0 0 24px; opacity: .95">La plateforme de gestion scolaire pour la région du Nakambé</p>
+      </div>
     </section>`;
 
   const features = `    <section class="landing-features" id="features" aria-label="Fonctionnalités clés">
@@ -241,7 +246,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <a href="https://wa.me/+22657537666" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
     </section>`;
 
-  return `  <div class="landing-page" style="background: linear-gradient(180deg, #ffffff 0%, #fafaf9 50%, #ffffff 100%)">
+  return `  <div class="landing-page" style="background: linear-gradient(180deg, #ffffff 0%, #fafaf9 50%, #f0fdf4 100%)">
     <header class="landing-header">
       <div class="landing-brand">
         <button type="button" class="landing-btn menu-btn-3d" id="menuBtn" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="landingDrawer">☰</button>
