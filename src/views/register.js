@@ -224,7 +224,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   let schoolChoicesReady = isDemoMode;
 
   function provinceSchoolChoices(rows, provinceId) {
-    const id = provinceId || activeProvince.id;
+    const id = provinceId || (activeProvince && activeProvince.id) || DEFAULT_PROVINCE_ID;
     const source = mergeSchoolChoices(rows || []);
     if (id === DEFAULT_PROVINCE_ID) return source;
     return source.filter(school => !school.isFallback && school && school.name);
@@ -240,7 +240,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   }
 
   function getSelectedCeb() {
-    const fallback = activeProvince.defaultCeb || 'CEB de Bagré';
+    const fallback = (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
     if (!cebSelect) return fallback;
     if (cebSelect.value === '__autre__') return (cebAutreInput ? cebAutreInput.value : '').trim() || fallback;
     return (cebSelect.value || '').trim() || fallback;
@@ -253,22 +253,22 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       cebAutreInput.required = isAutre;
     }
     const structureInput = container.querySelector('#districtStructure');
-    if (structureInput) structureInput.value = getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
+    if (structureInput) structureInput.value = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
     applyCebIdentity(getSelectedCeb());
   }
 
   function renderCebChoices() {
-    if (!cebSelect) return;
+    if (!cebSelect || !activeProvince) return;
     const current = cebSelect.value;
     const names = (activeProvince.cebs || []).slice();
     const wanted = current && current !== '__autre__' && names.includes(current)
       ? current
-      : (getActiveCeb(activeProvince.id) || activeProvince.defaultCeb);
+      : (getActiveCeb(activeProvince.id) || (activeProvince && activeProvince.defaultCeb));
     cebSelect.innerHTML = renderCebOptions(activeProvince.id, wanted, { includeAutre: true });
     if (wanted && names.includes(wanted)) {
       cebSelect.value = wanted;
-    } else if (activeProvince.defaultCeb && names.includes(activeProvince.defaultCeb)) {
-      cebSelect.value = activeProvince.defaultCeb;
+    } else if (activeProvince && activeProvince.defaultCeb && names.includes(activeProvince.defaultCeb)) {
+      cebSelect.value = (activeProvince && activeProvince.defaultCeb) || '';
     } else if (names.length) {
       cebSelect.value = names[0];
     }
@@ -282,7 +282,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   }
 
   function getSchoolCeb(school) {
-    return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
+          return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
   }
 
   function updateSchoolCodeFeedback() {
@@ -522,8 +522,8 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       let schoolName = null;
       let schoolIdValue = null;
       let newSchoolName = null;
-      const cebName = getSelectedCeb() || activeProvince.defaultCeb || 'CEB de Bagré';
-      if (isValidCeb(activeProvince.id, cebName)) setActiveCeb(cebName, activeProvince.id);
+      const cebName = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
+      if (activeProvince && isValidCeb(activeProvince.id, cebName)) setActiveCeb(cebName, activeProvince.id);
       else applyCebIdentity(cebName);
       const selectedSchools = Array.from(container.querySelectorAll('input[name="encadreeSchool"]:checked'))
         .map(input => input.value);
@@ -708,7 +708,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       if (typeof onProvinceChange === 'function') {
         try { await onProvinceChange(next.id); } catch (error) { console.warn('Changement de province :', error); }
       }
-      setActiveCeb(next.defaultCeb, next.id);
+      setActiveCeb((next && next.defaultCeb) || 'CEB de Bagré', next.id);
       renderCebChoices();
       await loadSchoolsFromBase();
     });

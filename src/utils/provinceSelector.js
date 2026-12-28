@@ -35,7 +35,7 @@ export function renderCebOptions(provinceId, selectedCeb, { includeAutre = false
   const province = getProvince(provinceId || DEFAULT_PROVINCE_ID);
   const cebs = province.cebs || [];
   const wanted = normalizeCebKey(selectedCeb);
-  const active = cebs.find(ceb => normalizeCebKey(ceb) === wanted) || province.defaultCeb || cebs[0] || '';
+  const active = cebs.find(ceb => normalizeCebKey(ceb) === wanted) || province?.defaultCeb || cebs[0] || '';
   const options = cebs.map(ceb =>
     `<option value="${escapeCebHtml(ceb)}"${ceb === active ? ' selected' : ''}>${escapeCebHtml(ceb)}</option>`
   ).join('');
@@ -54,7 +54,7 @@ export function renderProvinceSelect(activeProvinceId, selectId = 'provinceSelec
     ? null
     : (getProvince(activeProvinceId) || getProvince(DEFAULT_PROVINCE_ID));
   const activeCeb = (!allowEmpty && active)
-    ? (resolveInitialCeb(active.id) || active.defaultCeb || '')
+    ? (resolveInitialCeb(active.id) || active?.defaultCeb || '')
     : '';
   const includeAutre = !!options.includeAutre;
   const includeCeb = options.includeCeb !== false;
@@ -86,7 +86,7 @@ export function renderProvinceSelect(activeProvinceId, selectId = 'provinceSelec
 /** CEB active mémorisée pour la province (URL, localStorage ou défaut). */
 export function getActiveCeb(provinceId = getActiveProvinceId()) {
   const province = getProvince(provinceId);
-  return resolveInitialCeb(province.id) || province.defaultCeb || '';
+  return resolveInitialCeb(province.id) || province?.defaultCeb || '';
 }
 
 /**
@@ -96,7 +96,7 @@ export function getActiveCeb(provinceId = getActiveProvinceId()) {
 export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId()) {
   const province = getProvince(provinceId);
   const cebs = province.cebs || [];
-  const official = findOfficialCeb(province.id, cebLabel) || province.defaultCeb || cebs[0] || '';
+  const official = findOfficialCeb(province.id, cebLabel) || province?.defaultCeb || cebs[0] || '';
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(NAKAMBE_CEB_STORAGE_KEY, official);
   } catch (_) {}
@@ -114,7 +114,7 @@ export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId()) {
 
 /** Met à jour document.title, les titres et les devises à l'écran. */
 export function applyCebIdentity(cebLabel) {
-  const label = String(cebLabel || '').trim() || getProvince(getActiveProvinceId()).defaultCeb || '';
+  const label = String(cebLabel || '').trim() || getProvince(getActiveProvinceId())?.defaultCeb || '';
   if (!label || typeof document === 'undefined') return;
   document.title = cebBrandTitle(label);
   document.querySelectorAll(

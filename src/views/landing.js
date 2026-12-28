@@ -17,9 +17,6 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
 
   const hero = `    <section class="landing-hero" style="background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 30%, #ec4899 60%, #f472b6 100%); color: #fff; padding-top: 80px; padding-bottom: 40px" aria-label="Bienvenue">
       <div style="max-width: 800px; margin: 0 auto; text-align: center">
-        <div style="display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; background: rgba(255,255,255,.2); padding: 8px 16px; border-radius: 100px; font-size: 14px; font-weight: 700">
-          🏫 École
-        </div>
         <h1 style="font-size: clamp(36px, 5vw, 48px); margin: 0 0 12px; letter-spacing: .3px">Éduc' Nakambé</h1>
         <p style="font-size: 18px; margin: 0 0 24px; opacity: .95">La plateforme de gestion scolaire pour la région du Nakambé</p>
       </div>

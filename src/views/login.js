@@ -18,7 +18,7 @@ export function renderLogin({ adminAccess = false } = {}) {
   const hour = new Date().getHours();
   const greeting = hour >= 18 ? 'Bonsoir' : 'Bienvenue';
   const province = getActiveProvince();
-  const ceb = getActiveCeb(province.id) || province.defaultCeb;
+  const ceb = getActiveCeb(province.id) || (province && province.defaultCeb) || '';
   const brandTitle = cebBrandTitle(ceb);
   const slogan = cebSlogan(ceb);
   return `
@@ -75,7 +75,7 @@ export function renderAdminLogin() {
 
 export function renderLanding() {
   const province = getActiveProvince();
-  const ceb = getActiveCeb(province.id) || province.defaultCeb;
+  const ceb = getActiveCeb(province.id) || (province && province.defaultCeb) || '';
   const brandTitle = cebBrandTitle(ceb);
   const slogan = cebSlogan(ceb);
   const features = [

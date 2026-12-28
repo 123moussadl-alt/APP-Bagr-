@@ -2071,7 +2071,7 @@ function mountProvinceBadge(actions, reference) {
   if (/^CEB\b/i.test(structure)) cebLabel = structure;
   else if (profile.ceb_nom) cebLabel = String(profile.ceb_nom).trim();
   else if (profile.ceb) cebLabel = String(profile.ceb).trim();
-  else if (province.id === 'boulgou' && !(profile.school_id || profile.ecole_id)) cebLabel = province.defaultCeb || 'CEB de Bagré';
+  else if (province.id === 'boulgou' && !(profile.school_id || profile.ecole_id)) cebLabel = province?.defaultCeb || 'CEB de Bagré';
   paint(cebLabel);
   if (!cebLabel) {
     try { applyCebIdentity(getActiveCeb(province.id)); } catch (_) {}
@@ -2089,7 +2089,7 @@ function mountProvinceBadge(actions, reference) {
       if (normalized && normalized.toUpperCase() !== 'BAGRÉ' && normalized.toUpperCase() !== 'ARCHIVE') {
         paint(normalized);
       } else if (province.id === 'boulgou') {
-        paint(province.defaultCeb || 'CEB de Bagré');
+        paint(province?.defaultCeb || 'CEB de Bagré');
       }
     };
     try { fillFromSchool().catch(() => {}); } catch (_) {}

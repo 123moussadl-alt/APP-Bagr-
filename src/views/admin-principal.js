@@ -241,7 +241,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   if (!isAdminPrincipal(state)) return;
   let supabase = initialSupabase;
   let activeProvinceId = getActiveProvinceId();
-  const defaultCeb = () => getProvince(activeProvinceId).defaultCeb || 'CEB de Bagré';
+     const defaultCeb = () => (getProvince(activeProvinceId)?.defaultCeb) || 'CEB de Bagré';
 
   const accountBody = container.querySelector('#adminAccounts');
   const accountStatus = container.querySelector('#accountsStatus');

@@ -202,8 +202,8 @@ export function setActiveProvinceId(provinceId) {
 }
 
 export function getActiveProvince() {
-  const province = getProvince(activeProvinceId);
-  return { ...province, cebs: [...province.cebs] };
+  const province = getProvince(activeProvinceId || DEFAULT_PROVINCE_ID);
+  return { ...province, cebs: [...(province.cebs || [])], defaultCeb: province.defaultCeb || '' };
 }
 
 /**
