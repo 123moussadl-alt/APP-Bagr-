@@ -388,12 +388,19 @@ alter table public.students add column if not exists contact_urgence text;
 alter table public.students add column if not exists lieu_naissance text;
 
 -- ============================================================================
--- MIROIR DE 021_personne_prevenir_cartes.sql
+-- MIROIR DE 021_cartes_scolaires_pv_contact.sql
 -- ============================================================================
--- Personne à prévenir sur la carte scolaire CM2
+-- Cartes scolaires CM2 : PV, Contact & Choix de modèle
+alter table public.students add column if not exists numero_pv text;
+alter table public.students add column if not exists contact_urgence text;
+alter table public.students add column if not exists photo_url text;
+alter table public.students add column if not exists lieu_naissance text;
 alter table public.students add column if not exists personne_prevenir_nom text;
 alter table public.students add column if not exists personne_prevenir_tel text;
 
+-- Choix de modèle de carte par école (Directeur/Super Admin)
+-- Valeurs possibles : 'classique-bleu', 'faso-dan-fani' (par défaut), 'prestige-dore'
+alter table public.schools add column if not exists carte_model text default 'faso-dan-fani';
 
 -- ============================================================================
 -- MIROIR DE 016_code_ecole_et_creation_autonome.sql

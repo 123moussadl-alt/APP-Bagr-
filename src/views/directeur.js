@@ -1937,25 +1937,43 @@ export function setupDirecteur(container, state, render, supabase) {
       viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les cartes : ${esc(error?.message || error)}</div>`;
       return;
     }
+    const model = data.carteModel || 'faso-dan-fani';
     const html = renderCartesScolairesHTML({
       students: data.students,
       schoolName: data.schoolName,
       schoolYear: year || data.year,
       stampHTML: data.stampHTML,
       signatureUrl: data.signatureUrl,
-      directorTitle: data.directorTitle
+      directorTitle: data.directorTitle,
+      model,
+      cebNom: data.cebNom
     });
     viewContainer.innerHTML = `
       <div class="card">
         <h2 style="margin:0 0 12px;color:#0f3d23">🪪 Cartes scolaires — CM2</h2>
         <p style="margin:0 0 12px;color:#475569;font-size:13px">${data.students.length} élève(s) CM2 — ${esc(data.schoolName || '')} — ${esc(year || data.year || '')}</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+          <select id="dirCartesModel" style="padding:6px 12px;font-size:13px;border-radius:6px;border:1px solid #cbd5e1">
+            <option value="classique-bleu" ${model === 'classique-bleu' ? 'selected' : ''}>Classique Bleu Officiel</option>
+            <option value="faso-dan-fani" ${model === 'faso-dan-fani' ? 'selected' : ''}>Héritage Faso Dan Fani</option>
+            <option value="prestige-dore" ${model === 'prestige-dore' ? 'selected' : ''}>Prestige Or & Émeraude</option>
+          </select>
           <button type="button" class="btn" id="dirCartesPreview">👁 Aperçu</button>
           <button type="button" class="btn secondary" id="dirCartesPdf">🖨️ Imprimer / PDF</button>
         </div>
         <div id="dirCartesHost">${html}</div>
       </div>`;
-    const host = viewContainer.querySelector('#dirCartesHost');
+    const modelSelect = viewContainer.querySelector('#dirCartesModel');
+    if (modelSelect) {
+      modelSelect.addEventListener('change', async (event) => {
+        const newModel = event.target.value;
+        try {
+          await supabase.from('schools').update({ carte_model: newModel }).eq('id', sid);
+        } catch (_) {}
+        // Re-render with new model
+        renderDirCartesScolaires();
+      });
+    }
     viewContainer.querySelector('#dirCartesPdf')?.addEventListener('click', async (event) => {
       const button = event.currentTarget;
       const sheet = host?.querySelector('.cartes-sheet');

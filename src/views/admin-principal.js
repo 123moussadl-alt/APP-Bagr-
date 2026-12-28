@@ -753,7 +753,9 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
         schoolYear: state.activeSchoolYear || data.year,
         stampHTML: data.stampHTML,
         signatureUrl: data.signatureUrl,
-        directorTitle: data.directorTitle
+        directorTitle: data.directorTitle,
+        model: data.carteModel || 'faso-dan-fani',
+        cebNom: data.cebNom || ''
       });
       cartesSheetHost.innerHTML = cartesSheetHTML;
       if (cartesStatus) {

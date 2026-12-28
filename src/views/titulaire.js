@@ -6604,7 +6604,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       host.innerHTML = renderCartesScolairesHTML({
         students, schoolName: data.schoolName || '', schoolYear: data.year || '',
         stampHTML: data.stampHTML || '', signatureUrl: data.signatureUrl || '',
-        directorTitle: data.directorTitle || 'Le Directeur'
+        directorTitle: data.directorTitle || 'Le Directeur',
+        model: data.carteModel || 'faso-dan-fani',
+        cebNom: data.cebNom || ''
       });
     };
     previewBtn?.addEventListener('click', renderPreview);
