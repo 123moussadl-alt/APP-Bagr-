@@ -6588,6 +6588,13 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             </tbody>
           </table>
         </div>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
+          <select id="titCartesModel" style="padding:6px 12px;font-size:13px;border-radius:6px;border:1px solid #cbd5e1">
+            <option value="classique-bleu" ${data && data.carteModel === 'classique-bleu' ? 'selected' : ''}>Classique Bleu Officiel</option>
+            <option value="faso-dan-fani" ${data && data.carteModel === 'faso-dan-fani' ? 'selected' : ''}>Héritage Faso Dan Fani</option>
+            <option value="prestige-dore" ${data && data.carteModel === 'prestige-dore' ? 'selected' : ''}>Prestige Or & Émeraude</option>
+          </select>
+        </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap">
           <button type="button" class="btn" data-cartes-preview>👁 Aperçu des cartes</button>
           <button type="button" class="btn secondary" data-cartes-pdf>🖨️ Imprimer / PDF</button>
@@ -6600,15 +6607,26 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const previewBtn = overlay.querySelector('[data-cartes-preview]');
     const pdfBtn = overlay.querySelector('[data-cartes-pdf]');
     const host = overlay.querySelector('#cartesPreviewHost');
+    const modelSelect = overlay.querySelector('#titCartesModel');
     const renderPreview = () => {
+      const selectedModel = modelSelect ? modelSelect.value : (data.carteModel || 'faso-dan-fani');
       host.innerHTML = renderCartesScolairesHTML({
         students, schoolName: data.schoolName || '', schoolYear: data.year || '',
         stampHTML: data.stampHTML || '', signatureUrl: data.signatureUrl || '',
         directorTitle: data.directorTitle || 'Le Directeur',
-        model: data.carteModel || 'faso-dan-fani',
+        model: selectedModel,
         cebNom: data.cebNom || ''
       });
     };
+    modelSelect?.addEventListener('change', async (event) => {
+      const newModel = event.target.value;
+      try {
+        await supabase.from('schools').update({ carte_model: newModel }).eq('id', schoolId);
+      } catch (_) {}
+      // Update the data for future renders
+      if (data) data.carteModel = newModel;
+      renderPreview();
+    });
     previewBtn?.addEventListener('click', renderPreview);
     pdfBtn?.addEventListener('click', async () => {
       renderPreview();
