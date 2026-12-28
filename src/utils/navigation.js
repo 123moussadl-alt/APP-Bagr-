@@ -335,6 +335,18 @@ export function enhanceRoleShell(container, options = {}) {
     });
 
     drawerFooter.innerHTML = '';
+    let pwaDismissed = false;
+    try { pwaDismissed = localStorage.getItem('educ_nakambe_pwa_dismissed') === '1'; } catch (_) {}
+    if (!pwaDismissed && !window.matchMedia('(display-mode: standalone)').matches) {
+      const installBtn = document.createElement('button');
+      installBtn.type = 'button';
+      installBtn.className = 'btn-install';
+      installBtn.dataset.installApp = '';
+      installBtn.textContent = '📲 Installer l\'application';
+      installBtn.style.width = '100%';
+      installBtn.style.marginTop = '8px';
+      drawerFooter.appendChild(installBtn);
+    }
     const logout = container.querySelector('.role-footer .btn-logout, .role-topbar .btn-logout');
     if (logout) {
       const l2 = logout.cloneNode(true);

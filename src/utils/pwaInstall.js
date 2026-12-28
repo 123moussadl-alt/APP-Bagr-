@@ -44,11 +44,15 @@ function guideSteps() {
 
 function closeModal() {
   const overlay = document.querySelector('.install-guide-overlay');
-  if (overlay) overlay.remove();
+  if (overlay) {
+    overlay.remove();
+    localStorage.setItem('educ_nakambe_pwa_dismissed', '1');
+  }
 }
 
 function openModal() {
   if (isStandalone() || dismissedInThisSession) return;
+  try { if (localStorage.getItem('educ_nakambe_pwa_dismissed') === '1') return; } catch (_) {}
   closeModal();
   const steps = guideSteps();
   const nativeAvailable = !!deferredPrompt;
@@ -110,9 +114,9 @@ export function initPwaInstall() {
   });
 
   setTimeout(() => {
-    if (!isStandalone() && !dismissedInThisSession) {
-      openModal();
-    }
+    if (isStandalone() || dismissedInThisSession) return;
+    try { if (localStorage.getItem('educ_nakambe_pwa_dismissed') === '1') return; } catch (_) {}
+    openModal();
   }, 1200);
 
   document.addEventListener('click', (event) => {

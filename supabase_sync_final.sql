@@ -387,6 +387,13 @@ alter table public.students add column if not exists numero_pv text;
 alter table public.students add column if not exists contact_urgence text;
 alter table public.students add column if not exists lieu_naissance text;
 
+-- ============================================================================
+-- MIROIR DE 021_personne_prevenir_cartes.sql
+-- ============================================================================
+-- Personne à prévenir sur la carte scolaire CM2
+alter table public.students add column if not exists personne_prevenir_nom text;
+alter table public.students add column if not exists personne_prevenir_tel text;
+
 
 -- ============================================================================
 -- MIROIR DE 016_code_ecole_et_creation_autonome.sql

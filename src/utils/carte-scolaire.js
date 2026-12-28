@@ -89,10 +89,16 @@ export function openStudentPhotoCropModal({ currentPhoto = '' } = {}) {
         <div id="photoCropEmpty" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 10px;border:1px dashed #86efac;border-radius:12px;background:#f0fdf4;text-align:center">
           <div style="width:66px;height:79px;border-radius:8px;border:1px solid #86efac;background:#fff;display:flex;align-items:center;justify-content:center;font-size:30px;color:#94a3b8">👤</div>
           <p style="margin:0;font-size:13px;color:#475569">Photo portrait 3:4 — tête et épaules.<br>L'image sera compressée en 150×180 px (&lt; 15 Ko).</p>
-          <label class="btn" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
-            📷 Prendre / Choisir la photo
-            <input id="photoCropFile" type="file" accept="image/*" capture="environment" style="display:none">
-          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+            <label class="btn" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+              📷 Prendre une photo
+              <input id="photoCropFileCamera" type="file" accept="image/*" capture="environment" style="display:none">
+            </label>
+            <label class="btn secondary" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+              🖼️ Choisir dans le téléphone
+              <input id="photoCropFileGallery" type="file" accept="image/*" style="display:none">
+            </label>
+          </div>
         </div>
 
         <div id="photoCropStageWrap" style="display:none">
@@ -123,7 +129,8 @@ export function openStudentPhotoCropModal({ currentPhoto = '' } = {}) {
     const stageWrap = overlay.querySelector('#photoCropStageWrap');
     const stage = overlay.querySelector('#photoCropStage');
     const img = overlay.querySelector('#photoCropImg');
-    const fileInput = overlay.querySelector('#photoCropFile');
+    const fileInputCamera = overlay.querySelector('#photoCropFileCamera');
+    const fileInputGallery = overlay.querySelector('#photoCropFileGallery');
     const zoomInput = overlay.querySelector('#photoCropZoom');
     const changeBtn = overlay.querySelector('#photoCropChange');
     const validateBtn = overlay.querySelector('#photoCropValidate');
@@ -201,7 +208,7 @@ export function openStudentPhotoCropModal({ currentPhoto = '' } = {}) {
       img.src = src;
     }
 
-    fileInput.addEventListener('change', () => {
+    function handleCropFile(fileInput) {
       const file = fileInput.files && fileInput.files[0];
       if (!file) return;
       if (file.type && !/^image\//i.test(file.type)) {
@@ -214,9 +221,11 @@ export function openStudentPhotoCropModal({ currentPhoto = '' } = {}) {
       reader.onerror = () => alert('Impossible de lire cette image.');
       reader.readAsDataURL(file);
       fileInput.value = '';
-    });
+    }
+    fileInputCamera?.addEventListener('change', () => handleCropFile(fileInputCamera));
+    fileInputGallery?.addEventListener('change', () => handleCropFile(fileInputGallery));
 
-    changeBtn?.addEventListener('click', () => fileInput.click());
+    changeBtn?.addEventListener('click', () => fileInputCamera?.click());
 
     zoomInput?.addEventListener('input', () => zoomTo(parseFloat(zoomInput.value) || 1));
 
@@ -501,6 +510,11 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
   const lieu = cleanValue(student?.lieu_naissance);
   const pv = cleanValue(student?.numero_pv);
   const contact = cleanValue(student?.contact_urgence);
+  const prevenirNom = cleanValue(student?.personne_prevenir_nom, '');
+  const prevenirTel = cleanValue(student?.personne_prevenir_tel || student?.contact_urgence, '');
+  const prevenirDisplay = (prevenirNom === '—' && prevenirTel === '—')
+    ? '—'
+    : `${prevenirNom === '—' ? '' : prevenirNom} — Tél : ${prevenirTel}`.trim();
   const photo = String(student?.photo_url || '').trim();
   const photoHTML = photo
     ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block">`
@@ -513,9 +527,13 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
     : '';
   return `
     <div class="carte-scolaire" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border:0.3mm solid #0f5132;border-radius:1.6mm;background:#fff;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
-      <div style="height:5mm;flex:0 0 5mm;display:flex;align-items:center;justify-content:center;gap:1mm;padding:0 1.4mm;background:#fff;border-bottom:0.25mm solid #d4af37;white-space:nowrap;box-sizing:border-box">
+      <div style="height:6mm;flex:0 0 6mm;display:flex;align-items:center;justify-content:space-between;gap:1mm;padding:0 1.4mm;background:#fff;border-bottom:0.25mm solid #d4af37;box-sizing:border-box;overflow:hidden">
         ${burkinaFlagSVG()}
-        <span style="font-size:5pt;font-weight:800;letter-spacing:0.12pt;color:#14532d;line-height:1">CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ</span>
+        <div style="flex:1 1 auto;min-width:0;text-align:center;line-height:1.05">
+          <div style="font-size:5.2pt;font-weight:800;letter-spacing:0.12pt;color:#14532d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ</div>
+          <div style="font-size:5pt;font-weight:700;color:#14532d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cleanValue(schoolName))}</div>
+        </div>
+        ${burkinaFlagSVG()}
       </div>
       <div style="flex:0 0 auto;padding:0.75mm 2mm;background:linear-gradient(135deg,#047857,#065f46);border-top:0.35mm solid #d4af37;border-bottom:0.35mm solid #d4af37;text-align:center;line-height:1.12;box-sizing:border-box">
         <div style="font-size:7.6pt;font-weight:900;color:#ffffff;letter-spacing:0.3pt">CARTE D'IDENTITÉ SCOLAIRE</div>
@@ -526,13 +544,13 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
           <div style="width:15mm;height:18mm;box-sizing:border-box;border:0.45mm solid #047857;border-radius:0.8mm;overflow:hidden;background:#f1f5f9">${photoHTML}</div>
           <div style="background:#15803d;color:#fff;font-size:5.2pt;font-weight:800;text-align:center;border-radius:6mm;padding:0.55mm 0;line-height:1;white-space:nowrap">Classe : CM2</div>
         </div>
-        <div style="flex:1 1 auto;min-width:0;font-size:5.4pt;line-height:1.28;display:flex;flex-direction:column;gap:0.15mm;overflow:hidden">
+        <div style="flex:1 1 auto;min-width:0;font-size:6.2pt;line-height:1.32;display:flex;flex-direction:column;gap:0.2mm;overflow:hidden">
           <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Nom :</strong> ${esc(nom)}</div>
           <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Prénom(s) :</strong> ${esc(prenom)}</div>
           <div><strong>Né(e) le :</strong> ${esc(dob)} à ${esc(lieu)}</div>
           <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>École :</strong> ${esc(cleanValue(schoolName))}</div>
           <div><strong>N° PV :</strong> ${esc(pv)}</div>
-          <div style="overflow-wrap:anywhere"><strong>Contact personne à prévenir :</strong> ${esc(contact)}</div>
+          ${prevenirDisplay !== '—' ? `<div style="overflow-wrap:anywhere"><strong>À prévenir :</strong> ${esc(prevenirDisplay)}</div>` : ''}
         </div>
       </div>
       <div style="flex:0 0 13.6mm;height:13.6mm;display:flex;border-top:0.25mm solid #cbd5e1;padding:0.6mm 1.8mm 0.4mm;box-sizing:border-box;background:#fff">

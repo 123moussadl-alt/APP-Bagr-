@@ -116,7 +116,7 @@ export function renderLanding() {
       </section>
 
       <p class="ceb-devise" data-ceb-slogan style="text-align:center;font-size:12px;color:#64748b;margin:14px 0 0;font-style:italic">${esc(slogan)}</p>
-      <footer class="landing-footer">© ${new Date().getFullYear()} ${esc(brandTitle)} — ${esc(ceb)}</footer>
+      <footer class="landing-footer">© ${new Date().getFullYear()} ${esc(brandTitle)} — ${esc(ceb)} <button type="button" class="btn-install" data-install-app style="margin-left:10px;font-size:12px;padding:4px 10px">📲 Installer l'application</button></footer>
     </div>
   `;
 }

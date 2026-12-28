@@ -88,7 +88,7 @@ import {
 import { upsertInChunks } from '../utils/supabaseBatch.js';
 import { isSchoolYearLocked, nextSchoolYear, schoolYearChoices } from '../utils/school-year.js';
 import { rolloverStudents } from '../utils/rollover.js';
-import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML } from '../utils/carte-scolaire.js';
+import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML, loadCartesScolairesData, renderCartesScolairesHTML, exportCartesScolairesPDF } from '../utils/carte-scolaire.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, finAnneeNextClass,
   loadFinAnneeSignatureContext, loadPropositionRows,
@@ -138,6 +138,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="agents">👥 Présence des agents</button>
           <button class="nav-item" data-view="evaluer">📝 Évaluer une classe</button>
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
+          <button class="nav-item" data-view="cartes-scolaires">🪪 Cartes scolaires (CM2)</button>
           <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
         </nav>
         <div class="role-footer">
@@ -1915,6 +1916,7 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'evaluer': return await renderDirEvaluation();
         case 'bulletins': return await renderBulletinsDir();
         case 'mutuelle': return await mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' });
+        case 'cartes-scolaires': return await renderDirCartesScolaires();
         default: return await renderEcole();
       }
     } catch (err) {
@@ -1922,6 +1924,46 @@ export function setupDirecteur(container, state, render, supabase) {
       viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c;border-left:4px solid #dc2626"><strong>Impossible d'afficher cette section.</strong><br><small>${esc(err?.message || String(err || 'Erreur inconnue'))}</small><div style="margin-top:10px"><button type="button" class="btn secondary" id="dirRetryView">Réessayer</button></div></div>`;
       viewContainer.querySelector('#dirRetryView')?.addEventListener('click', () => renderSubView(view));
     }
+  }
+
+  async function renderDirCartesScolaires() {
+    const sid = schoolId();
+    const year = state.activeSchoolYear || '';
+    viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement des cartes CM2…</div>';
+    let data = null;
+    try {
+      data = await loadCartesScolairesData(supabase, { schoolId: sid, year });
+    } catch (error) {
+      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les cartes : ${esc(error?.message || error)}</div>`;
+      return;
+    }
+    const html = renderCartesScolairesHTML({
+      students: data.students,
+      schoolName: data.schoolName,
+      schoolYear: year || data.year,
+      stampHTML: data.stampHTML,
+      signatureUrl: data.signatureUrl,
+      directorTitle: data.directorTitle
+    });
+    viewContainer.innerHTML = `
+      <div class="card">
+        <h2 style="margin:0 0 12px;color:#0f3d23">🪪 Cartes scolaires — CM2</h2>
+        <p style="margin:0 0 12px;color:#475569;font-size:13px">${data.students.length} élève(s) CM2 — ${esc(data.schoolName || '')} — ${esc(year || data.year || '')}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button type="button" class="btn" id="dirCartesPreview">👁 Aperçu</button>
+          <button type="button" class="btn secondary" id="dirCartesPdf">🖨️ Imprimer / PDF</button>
+        </div>
+        <div id="dirCartesHost">${html}</div>
+      </div>`;
+    const host = viewContainer.querySelector('#dirCartesHost');
+    viewContainer.querySelector('#dirCartesPdf')?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      const sheet = host?.querySelector('.cartes-sheet');
+      if (!sheet || !sheet.querySelector('.carte-scolaire')) return;
+      button.disabled = true;
+      try { await exportCartesScolairesPDF(sheet, `cartes_identite_scolaires_cm2_${String(sid).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`); }
+      finally { button.disabled = false; }
+    });
   }
 
   async function renderDirExamensBlancs() {
@@ -4115,6 +4157,8 @@ const synScopeKey = 'dir';
           ${studentPhotoFieldHTML({ photoUrl: '', inputId: 'dirStuPhotoUrl', buttonId: 'dirStuPhotoBtn', previewId: 'dirStuPhotoPreview', gridColumn: '1' })}
           <div class="form-group"><label>Lieu de naissance (facultatif)</label><input id="dirStuLieu" placeholder="Ex: Bagré"></div>
           <div class="form-group"><label>N° PV (facultatif)</label><input id="dirStuPv" placeholder="Ex: PV-2026-042"></div>
+          <div class="form-group"><label>Personne à prévenir — Nom</label><input id="dirStuPrevenirNom" placeholder="Ex: Mme KOUASSI"></div>
+          <div class="form-group"><label>Personne à prévenir — Téléphone</label><input id="dirStuPrevenirTel" placeholder="Ex: 06 12 34 56 78"></div>
           <div class="form-group"><label>Contact personne à prévenir (facultatif)</label><input id="dirStuContact" placeholder="Ex: Mme KOUASSI — 06 12 34 56 78"></div>` : ''}
         <p id="dirStuStatusMsg" role="status" aria-live="polite" style="font-weight:700"></p>
         <div style="display:flex;gap:8px;justify-content:flex-end">
@@ -4149,6 +4193,8 @@ const synScopeKey = 'dir';
         payload.lieu_naissance = (overlay.querySelector('#dirStuLieu')?.value || '').trim() || null;
         payload.numero_pv = (overlay.querySelector('#dirStuPv')?.value || '').trim() || null;
         payload.contact_urgence = (overlay.querySelector('#dirStuContact')?.value || '').trim() || null;
+        payload.personne_prevenir_nom = (overlay.querySelector('#dirStuPrevenirNom')?.value || '').trim() || null;
+        payload.personne_prevenir_tel = (overlay.querySelector('#dirStuPrevenirTel')?.value || '').trim() || null;
       }
       let { error } = await supabase.from('students').insert(payload);
       if (error) ({ error } = await supabase.from('students').insert({ class_id: classId, nom, prenom, full_name: `${nom} ${prenom}`, gender, statut, status }));

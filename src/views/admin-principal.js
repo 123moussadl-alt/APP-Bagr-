@@ -545,7 +545,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
         <td>${r.f}</td>
         <td>${r.total}</td>
         <td>${r.notes}</td>
-        <td><button type="button" class="btn secondary btn-3d" data-recap-school="${esc(r.schoolId)}" data-recap-school-ceb="${esc(r.ceb)}">Filtrer</button></td>
+        <td><button type="button" class="btn secondary btn-3d" data-recap-school="${esc(r.schoolId)}" data-recap-school-ceb="${esc(r.ceb)}">Filtrer</button> <button type="button" class="btn btn-3d" data-admin-open-cartes="${esc(r.schoolId)}">🪪 Cartes</button></td>
       </tr>`).join('') || '<tr><td colspan="9">Aucune donnée.</td></tr>';
     if (recapStatus) {
       const totNotes = schoolRows.reduce((s,r)=>s+r.notes,0);
@@ -1518,6 +1518,20 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     if (cebFilter) cebFilter.value = ceb || '';
     if (schoolFilter) schoolFilter.value = schoolId || '';
     refreshAdminFilterView();
+  });
+  container.querySelectorAll('[data-admin-open-cartes]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const schoolId = btn.dataset.adminOpenCartes;
+      if (!schoolId) return;
+      // Sélectionne l'onglet Cartes et charge les cartes de l'école.
+      const tab = container.querySelector('[data-admin-tab="cartes"]');
+      if (tab) { tab.click(); }
+      const schoolSelect = container.querySelector('#carteSchoolFilter');
+      if (schoolSelect) {
+        schoolSelect.value = schoolId;
+        await loadCartesPanel();
+      }
+    });
   });
 
   // Settings (local)

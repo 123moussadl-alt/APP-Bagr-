@@ -117,6 +117,7 @@ export function renderTitulaire(state, render, supabase) {
         <nav class="role-nav">
           <button class="nav-item active" data-view="maclasse">🏠 Ma classe</button>
           <button class="nav-item" data-view="eleves">👥 Élèves</button>
+          <button class="nav-item" data-view="cartes-scolaires" id="navCartesScolaires" style="display:none">🪪 Cartes scolaires (CM2)</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="matieres">📚 Matières</button>
           <button class="nav-item" data-view="notes">✍️ Cahier de notes</button>
@@ -675,6 +676,9 @@ export function setupTitulaire(container, state, render, supabase) {
       return renderClassSetup();
     }
     myClassLevel = cls.level || cls.niveau || cls.name || null;
+    // Navigation : montrer l'accès aux cartes scolaires uniquement si la classe active est du CM2.
+    const navCartes = document.getElementById('navCartesScolaires');
+    if (navCartes) navCartes.style.display = isCM2Class ? '' : 'none';
     updateExamBlancNav(cls);
     // Élèves et co-titulaires sont indépendants : une seule attente réseau,
     // avec rendu immédiat depuis le cache lors des clics suivants.
@@ -906,7 +910,6 @@ export function setupTitulaire(container, state, render, supabase) {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">Gestion des élèves — ${esc(formatClassName(cls))}</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            ${isCM2Class ? '<button class="btn" data-action="cartes-scolaires">🪪 Cartes scolaires</button>' : ''}
             <button class="btn" data-action="add-student">+ Ajouter un élève</button>
           </div>
         </div>
@@ -6467,7 +6470,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       option_cep: values.option_cep,
       photo_url: values.photo_url,
       numero_pv: values.numero_pv,
-      contact_urgence: values.contact_urgence,
+      contact_urgence: values.contact_urgence || `${esc(values.personne_prevenir_nom || '')} — ${esc(values.personne_prevenir_tel || '')}`,
+      personne_prevenir_nom: values.personne_prevenir_nom || null,
+      personne_prevenir_tel: values.personne_prevenir_tel || null,
       class_id: cls.id,
       school_id: schoolId,
       is_edf: values.is_edf,
@@ -6651,6 +6656,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const photoValue = isEdit && student && student.photo_url ? String(student.photo_url) : '';
     const pvValue = isEdit && student && student.numero_pv ? String(student.numero_pv) : '';
     const contactValue = isEdit && student && student.contact_urgence ? String(student.contact_urgence) : '';
+    const prevenirNomValue = isEdit && student && student.personne_prevenir_nom ? String(student.personne_prevenir_nom) : '';
+    const prevenirTelValue = isEdit && student && student.personne_prevenir_tel ? String(student.personne_prevenir_tel) : (contactValue || '');
     const pereValue = isEdit && student && student.pere ? String(student.pere) : '';
     const mereValue = isEdit && student && student.mere ? String(student.mere) : '';
     const matriculeValue = isEdit && student && student.matricule ? String(student.matricule) : '';
@@ -6710,8 +6717,11 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">N° PV (facultatif)
             <input type="text" id="stuNumeroPv" value="${esc(pvValue)}" placeholder="Ex: PV-2026-042" style="width:100%;box-sizing:border-box">
           </label>
-          <label style="grid-column:1/-1;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Contact personne à prévenir (facultatif)
-            <input type="text" id="stuContactUrgence" value="${esc(contactValue)}" placeholder="Ex: Mme KOUASSI — 06 12 34 56 78" style="width:100%;box-sizing:border-box">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Nom de la personne à prévenir (facultatif)
+            <input type="text" id="stuPrevenirNom" value="${esc(prevenirNomValue)}" placeholder="Ex: Mme KOUASSI" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Contact téléphonique (facultatif)
+            <input type="text" id="stuPrevenirTel" value="${esc(prevenirTelValue)}" placeholder="Ex: 06 12 34 56 78" style="width:100%;box-sizing:border-box">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Option CEP
             <select id="stuOptionCep" style="width:100%;box-sizing:border-box">
@@ -6903,7 +6913,11 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         values.option_cep = (query('#stuOptionCep')?.value || '').trim() || null;
         values.photo_url = (query('#stuPhotoUrl')?.value || '').trim() || null;
         values.numero_pv = (query('#stuNumeroPv')?.value || '').trim() || null;
-        values.contact_urgence = (query('#stuContactUrgence')?.value || '').trim() || null;
+        values.personne_prevenir_nom = (query('#stuPrevenirNom')?.value || '').trim() || null;
+        values.personne_prevenir_tel = (query('#stuPrevenirTel')?.value || '').trim() || null;
+        values.contact_urgence = values.personne_prevenir_nom && values.personne_prevenir_tel
+          ? `${values.personne_prevenir_nom} — ${values.personne_prevenir_tel}`
+          : (values.personne_prevenir_nom || values.personne_prevenir_tel || null);
       }
     }
 

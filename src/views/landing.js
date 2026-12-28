@@ -13,6 +13,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <button type="button" class="landing-menu-item menu-3d-rose" data-section="testimonials">Témoignages</button>
       <button type="button" class="landing-menu-item menu-3d-blue" data-section="faq">Questions fréquentes</button>
       <button type="button" class="landing-menu-item menu-3d-emerald" data-section="help">Aide WhatsApp</button>
+      <button type="button" class="landing-menu-item" data-install-app>📲 Installer l'application</button>
     </nav>`;
 
   const hero = `    <section class="landing-hero" style="background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 30%, #ec4899 60%, #f472b6 100%); color: #fff; padding-top: 80px; padding-bottom: 40px" aria-label="Bienvenue">
@@ -263,6 +264,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
     ${testimonials}
     ${faq}
     ${help}
+    <footer class="landing-footer" style="text-align:center;padding:16px;color:#64748b;font-size:12px">© ${new Date().getFullYear()} Éduc' Nakambé <button type="button" class="btn-install" data-install-app style="margin-left:10px;font-size:12px;padding:4px 10px">📲 Installer l'application</button></footer>
   </div>`;
 }
 
