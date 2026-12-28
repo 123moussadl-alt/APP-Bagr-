@@ -1593,7 +1593,7 @@ body.app-drawer-open { overflow: hidden; }
   .bulletins-annuels-grid .bulletin-sheet {
     page-break-inside: avoid;
     break-inside: avoid;
-    border: 1px dashed #64748b !important;
+    border: 1px solid #333 !important;
     box-shadow: none !important;
     font-size: 8.5pt;
     line-height: 1.25;

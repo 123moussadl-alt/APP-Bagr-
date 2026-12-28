@@ -813,8 +813,7 @@ export function renderFinAnneeClosingSheetHTML({
       .fin-annee-teacher-signature-row > span { flex:1; }
       .fin-annee-signature-content .blue-circular-stamp { width:130px !important;height:130px !important;min-width:130px !important;min-height:130px !important; }
       @media print {
-        .fin-annee-closing-sheet { min-height:200mm !important; break-inside:avoid !important; page-break-inside:avoid !important; }
-        .fin-annee-closing-sheet[style*="page-break-before"] { break-before:page !important; page-break-before:always !important; }
+        .fin-annee-closing-sheet { min-height:200mm !important; break-inside:avoid !important; page-break-inside:avoid !important; break-before:page !important; page-break-before:always !important; }
         .fin-annee-closing-sheet th,.fin-annee-closing-sheet td { padding:3px 2px !important; }
         .fin-annee-closing-sheet input { border:0 !important; background:transparent !important; appearance:none; }
         .fin-annee-closing-sheet .blue-circular-stamp { width:130px !important;height:130px !important;min-width:130px !important;min-height:130px !important; }
@@ -889,17 +888,9 @@ export function renderFinAnneeStatsHTML({
       .fin-annee-stats-sheet th,.fin-annee-stats-sheet td { word-break:break-word; }
       @media print { .fin-annee-stats-sheet .no-print { display:none !important; } }
     </style>
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:10px">
-      <div style="line-height:1.5;font-weight:700">
-        <div>CEB de Bagré</div>
-        <div>École : ${esc(schoolName || '—')}</div>
-        <div>Classe : ${esc(className || '—')}</div>
-      </div>
-      <div style="text-align:center;flex:1">
-        <div style="font-size:20px;font-weight:900;letter-spacing:.4px">TABLEAU STATISTIQUE DE FIN D'ANNÉE</div>
-        <div style="margin-top:4px;font-weight:700">${esc(titleScope || ('Année scolaire : ' + (schoolYear || '—')))}</div>
-      </div>
-      <div style="width:160px"></div>
+    <div style="text-align:center;margin-bottom:10px">
+      <div style="font-size:20px;font-weight:900;letter-spacing:.4px">TABLEAU STATISTIQUE DE FIN D'ANNÉE</div>
+      <div style="margin-top:4px;font-weight:700">${esc(titleScope || ('Année scolaire : ' + (schoolYear || '—')))}</div>
     </div>
     <div class="table-wrap" style="overflow:auto">
       <table>

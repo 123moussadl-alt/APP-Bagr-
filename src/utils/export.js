@@ -232,7 +232,7 @@ export async function exportBulletinsPDF(element, filename, options = {}) {
       const wrapper = document.createElement('div');
       if (kind === 'annual') {
         wrapper.className = 'bulletins-annuels-grid bulletin-pdf-page';
-        wrapper.setAttribute('style', 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
+        wrapper.setAttribute('style', 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6mm;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
       } else {
         wrapper.className = 'bulletin-trimestre-grid bulletin-pdf-page';
         wrapper.setAttribute('style', 'display:block;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
@@ -473,8 +473,10 @@ export async function exportPDF(element, filename, options = {}) {
     .bulletin-trimestre-grid .bulletin-pair { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 0 !important; width: 100% !important; page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: always !important; break-after: page !important; }
     .bulletin-trimestre-grid .bulletin-pair:last-child { page-break-after: auto !important; break-after: auto !important; }
     .bulletin-trimestre-grid .bulletin-sheet { width: 100% !important; max-width: 100% !important; page-break-after: auto !important; break-after: auto !important; page-break-inside: avoid !important; break-inside: avoid !important; }
-    .bulletin-trimestre-grid .bulletin-sheet:first-child { border-right: 2px dashed #94a3b8 !important; }
     .bulletin-trimestre-grid .bulletin-pair--solo .bulletin-sheet:first-child { border-right: 1.5px solid #000 !important; }
+    .bulletins-annuels-grid .bulletin-sheet { page-break-after: auto !important; break-after: auto !important; }
+    .bulletins-annuels-grid .bulletin-sheet:nth-child(3n) { page-break-after: always !important; break-after: page !important; }
+    .bulletins-annuels-grid .bulletin-sheet:last-child { page-break-after: auto !important; break-after: auto !important; }
     .cahier-notes-sheet { max-width: none !important; box-sizing: border-box !important; padding: 8px 10px !important; page-break-inside: auto !important; break-inside: auto !important; }
     .cahier-notes-sheet .cahier-notes-table { width: 100% !important; max-width: 100% !important; min-width: 0 !important; table-layout: fixed !important; border-collapse: collapse !important; }
     .cahier-notes-sheet table th, .cahier-notes-sheet table td { padding: 3px 2px !important; font-size: 9px !important; line-height: 1.15 !important; overflow: hidden !important; }

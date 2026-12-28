@@ -137,21 +137,6 @@ const TRIMESTER_BULLETIN_STYLE = `
   .bulletin-trimestre-grid .bulletin-sheet td,
   .bulletin-trimestre-grid .bulletin-sheet th { overflow-wrap:anywhere;word-wrap:break-word; }
   .bulletin-sheet .blue-circular-stamp { width:118px !important;height:118px !important;min-width:118px !important;min-height:118px !important; }
-  .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
-    border-right: 1px dashed #94a3b8;
-    position: relative;
-  }
-  .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child::before,
-  .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child::after {
-    content: '✂';
-    position: absolute;
-    right: -7mm;
-    font-size: 10pt;
-    color: #94a3b8;
-    line-height: 1;
-  }
-  .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child::before { top: 2mm; }
-  .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child::after { bottom: 2mm; }
   @media print {
     @page { size: A4 landscape; margin: 6mm; }
     .bulletin-trimestre-grid .bulletin-pair {
@@ -173,9 +158,6 @@ const TRIMESTER_BULLETIN_STYLE = `
       break-inside: avoid !important;
       box-shadow: none !important;
       border: 1.5px solid #000 !important;
-    }
-    .bulletin-trimestre-grid .bulletin-pair:not(.bulletin-pair--solo) > .bulletin-sheet:first-child {
-      border-right: 1px dashed #94a3b8 !important;
     }
   }
 </style>`;
@@ -423,75 +405,40 @@ export function renderBulletinsAnnuelsHTML({
     </div>`;
   });
   const ANNUAL_BULLETIN_STYLE = `<style>
-  .bulletins-annuels-grid { display:block;width:100%;max-width:100%;box-sizing:border-box; }
-  .bulletin-annuel-page {
-    display: flex;
-    flex-direction: column;
-    gap: 6mm;
-    width: 100%;
-    height: 100%;
-    page-break-inside: avoid;
-    break-inside: avoid;
-    page-break-after: always;
-    break-after: page;
-  }
-  .bulletin-annuel-page:last-child {
-    page-break-after: auto;
-    break-after: auto;
-  }
+  .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%;max-width:100%;box-sizing:border-box; }
   .bulletin-annuel-sheet {
-    flex: 1 1 0;
-    min-height: 0;
     box-sizing: border-box;
     page-break-inside: avoid;
     break-inside: avoid;
     border: 1.5px solid #000;
-    position: relative;
   }
-  .bulletin-annuel-page .bulletin-annuel-sheet:not(:last-child) {
-    border-bottom: 1px dashed #94a3b8;
+  .bulletins-annuels-grid .bulletin-annuel-sheet:nth-child(3n) {
+    page-break-after: always;
+    break-after: page;
   }
-  .bulletin-annuel-page .bulletin-annuel-sheet:not(:last-child)::after {
-    content: '✂';
-    position: absolute;
-    right: -6mm;
-    bottom: -4mm;
-    font-size: 10pt;
-    color: #94a3b8;
-    line-height: 1;
+  .bulletins-annuels-grid .bulletin-annuel-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
   @media print {
-    @page { size: A4 portrait; margin: 8mm; }
-    .bulletin-annuel-page {
-      display: flex;
-      flex-direction: column;
-      gap: 6mm;
-      width: 100%;
-      height: 100%;
-      page-break-inside: avoid;
-      break-inside: avoid;
-      page-break-after: always;
-      break-after: page;
-    }
-    .bulletin-annuel-page:last-child {
-      page-break-after: auto;
-      break-after: auto;
-    }
+    @page { size: A4 landscape; margin: 5mm; }
+    .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%; }
     .bulletin-annuel-sheet {
       page-break-inside: avoid !important;
       break-inside: avoid !important;
       box-shadow: none !important;
     }
+    .bulletins-annuels-grid .bulletin-annuel-sheet:nth-child(3n) {
+      page-break-after: always !important;
+      break-after: page !important;
+    }
+    .bulletins-annuels-grid .bulletin-annuel-sheet:last-child {
+      page-break-after: auto !important;
+      break-after: auto !important;
+    }
   }
   </style>`;
-  const groups = [];
-  for (let i = 0; i < cards.length; i += 3) {
-    const chunk = cards.slice(i, i + 3);
-    const isLast = i + 3 >= cards.length;
-    const breakStyle = isLast ? '' : 'page-break-after:always;break-after:page;';
-    groups.push('<div class="bulletin-annuel-page" style="' + breakStyle + '">' + chunk.join('') + '</div>');
-  }
-  return ANNUAL_BULLETIN_STYLE + '<div class="bulletins-annuels-grid">' + groups.join('') + '</div>';
+  return ANNUAL_BULLETIN_STYLE + '<div class="bulletins-annuels-grid">' + cards.join('') + '</div>';
 }
 
 export function annualBulletinCSVRows(rows, className) {
