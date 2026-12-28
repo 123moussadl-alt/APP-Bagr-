@@ -10,7 +10,7 @@ import { exportPDF, downloadXLSX } from '../utils/export.js';
 import { loadDirectoryProfiles, isMainAdmin } from '../utils/profileLite.js';
 import { mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey } from '../utils/schools.js';
 
-export const EVENT_CATEGORIES = ['Mariage', 'Baptême', 'Décès', 'Maladie / Autre dépense'];
+export const EVENT_CATEGORIES = ['Mariage', 'Baptême', 'Décès', 'Maladie / Autre dépense', 'Autres dépenses'];
 const MONTH_NAMES = [
   'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
   'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
@@ -65,7 +65,7 @@ function schoolYearStart(activeYear) {
 }
 
 function buildPeriods(startYear) {
-  const periods = [{ value: 'annee', label: `Bilan Annuel ${startYear}-${startYear + 1}` }];
+  const periods = [{ value: 'annee', label: `Bilan de la mutuelle ${startYear}-${startYear + 1}` }];
   for (let i = 0; i < 12; i++) {
     const monthIndex = (9 + i) % 12;
     const year = startYear + Math.floor((9 + i) / 12);
@@ -395,7 +395,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
             ${rows.map(row => `<tr>
               <td><strong>${esc(row.name)}</strong></td>
               <td>${esc(row.school)}</td>
-              <td style="text-align:right;color:#15803d;font-weight:800">${esc(fmtFCFA(row.montant))}</td>
+              <td style="text-align:right;color:#16a34a;font-weight:700">${esc(fmtFCFA(row.montant))}</td>
               <td style="text-align:center">${esc(fmtDate(row.date))}</td>
             </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:#64748b">Aucune cotisation enregistrée pour cette année.</td></tr>'}
           </tbody>
@@ -406,12 +406,18 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
   function operationFormHTML() {
     if (!model.operationPanel || !canWriteNow()) return '';
     const isDon = model.operationPanel === 'don';
+    const isAutre = model.operationPanel === 'autre-depense';
+    const isDepense = model.operationPanel === 'depense' || isAutre;
     const selectedSchoolId = model.selectedSchoolId || '';
-    return `<div class="card" style="margin-top:12px;border-left:4px solid ${isDon ? '#15803d' : '#b45309'};background:#f8fafc">
-      <h4 style="margin:0 0 10px">${isDon ? '💝 Enregistrer un don' : '💐 Saluer un événement'}</h4>
+    const title = isDon ? '💝 Enregistrer un don' : (isAutre ? '💸 Enregistrer une autre dépense' : '💐 Saluer un événement');
+    const borderColor = isDon ? '#15803d' : (isAutre ? '#dc2626' : '#b45309');
+    const noteLabel = isAutre ? 'Motif / Libellé' : 'Note';
+    const notePlaceholder = isAutre ? 'Motif de la dépense' : 'Observation (facultatif)';
+    return `<div class="card" style="margin-top:12px;border-left:4px solid ${borderColor};background:#f8fafc">
+      <h4 style="margin:0 0 10px">${title}</h4>
       <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-        ${isDon ? '' : `<div class="form-group" style="margin:0;min-width:210px"><label for="mutOpCategory">Catégorie d'événement</label>
-          <select id="mutOpCategory">${EVENT_CATEGORIES.map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></div>`}
+        ${model.operationPanel === 'depense' ? `<div class="form-group" style="margin:0;min-width:210px"><label for="mutOpCategory">Catégorie d'événement</label>
+          <select id="mutOpCategory">${EVENT_CATEGORIES.filter(c => c !== 'Autres dépenses').map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></div>` : ''}
         <div class="form-group" style="margin:0;min-width:230px;flex:1"><label for="mutOpSchool">École</label>
           <select id="mutOpSchool"><option value="">-- Choisir une école --</option>
             ${model.schools.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(selectedSchoolId) ? ' selected' : ''}>${esc(school.name)}</option>`).join('')}
@@ -423,8 +429,8 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
           <input id="mutOpAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="0"></div>
         <div class="form-group" style="margin:0;min-width:160px"><label for="mutOpDate">Date (automatique)</label>
           <input id="mutOpDate" type="text" value="${esc(fmtDate(todayISO()))}" readonly></div>
-        <div class="form-group" style="margin:0;min-width:220px;flex:1"><label for="mutOpNote">Note</label>
-          <input id="mutOpNote" placeholder="Observation (facultatif)"></div>
+        <div class="form-group" style="margin:0;min-width:220px;flex:1"><label for="mutOpNote">${noteLabel}</label>
+          <input id="mutOpNote" placeholder="${notePlaceholder}"></div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <button type="button" class="btn" data-mut-action="save-operation">💾 Enregistrer</button>
@@ -447,13 +453,17 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
           <tbody>
             ${rows.map(row => {
               const isDon = String(row.type_operation || '').toLowerCase() === 'don';
+              const category = categoryOf(row);
+              const isAutre = category === 'Autres dépenses';
+              const typeLabel = isDon ? 'Don' : (isAutre ? 'Autre dépense' : 'Dépense');
+              const typeColor = isDon ? '#16a34a' : '#dc2626';
               return `<tr>
                 <td>${esc(fmtDate(row.date_operation))}</td>
-                <td style="font-weight:800;color:${isDon ? '#15803d' : '#b45309'}">${isDon ? 'Don' : 'Dépense'}</td>
-                <td>${esc(isDon ? 'Don' : categoryOf(row))}</td>
+                <td style="font-weight:700;color:${typeColor}">${esc(typeLabel)}</td>
+                <td>${esc(isDon ? 'Don' : category)}</td>
                 <td>${esc(row.school_name || '—')}</td>
                 <td>${esc(row.member_name || '—')}</td>
-                <td style="text-align:right;font-weight:800">${esc(fmtFCFA(amountOf(row)))}</td>
+                <td style="text-align:right;font-weight:700;color:${typeColor}">${esc(fmtFCFA(amountOf(row)))}</td>
                 <td>${esc(row.note || '—')}</td>
               </tr>`;
             }).join('') || '<tr><td colspan="7" style="text-align:center;color:#64748b">Aucune opération enregistrée.</td></tr>'}
@@ -466,11 +476,11 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     const presidentName = bureauName('president');
     const tresorierName = bureauName('tresorier');
     const title = snapshot.isAnnual
-      ? `Bilan Annuel — ${cotisationYear}`
+      ? `Bilan de la mutuelle — ${cotisationYear}`
       : `Arrêt Mensuel — ${snapshot.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
-    const row = (label, value, strong = false) => `<tr>
-      <td style="border:1px solid #cbd5e1;padding:5px 8px;text-align:left;${strong ? 'font-weight:800;' : ''}">${esc(label)}</td>
-      <td style="border:1px solid #cbd5e1;padding:5px 8px;text-align:right;font-weight:800;${strong ? 'background:#f1f5f9;' : ''}">${esc(value)}</td>
+    const row = (label, value, strong = false, color = '') => `<tr>
+      <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;${strong ? 'font-weight:800;' : ''}">${esc(label)}</td>
+      <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;font-weight:800;${strong ? 'background:#f1f5f9;' : ''}${color ? 'color:' + color + ';' : ''}">${esc(value)}</td>
     </tr>`;
     const soldeColor = snapshot.solde < 0 ? '#b91c1c' : '#15803d';
     return `<div id="mutClosingSheet" class="mutuelle-closing-sheet" style="width:100%;max-width:100%;background:#fff;color:#111827;padding:12px 14px;box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.45;break-inside:avoid;page-break-inside:avoid">
@@ -480,24 +490,24 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       </div>
       <h2 style="text-align:center;font-size:15px;margin:10px 0 4px;text-transform:uppercase"><u>${esc(title)}</u></h2>
       <div style="text-align:center;margin-bottom:8px">Année scolaire : <strong>${esc(cotisationYear)}</strong></div>
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px">
+      <table style="width:100%;max-width:760px;margin:0 auto;border-collapse:collapse;table-layout:fixed;font-size:11.5px">
         <colgroup><col style="width:58%"><col style="width:42%"></colgroup>
         <thead><tr>
-          <th style="border:1px solid #cbd5e1;padding:5px 8px;text-align:left;background:#f1f5f9">Rubrique</th>
-          <th style="border:1px solid #cbd5e1;padding:5px 8px;text-align:right;background:#f1f5f9">Montant / Nombre</th>
+          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;background:#f1f5f9">Rubrique</th>
+          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;background:#f1f5f9">Montant / Nombre</th>
         </tr></thead>
         <tbody>
           ${row("Nombre d'enseignants de la CEB", String(snapshot.totalTeachers))}
           ${row('Nombre à jour', String(snapshot.upToDate))}
-          ${row('Montant encaissé (Cotisations)', fmtFCFA(snapshot.cotisationsTotal))}
-          ${row('Dons', fmtFCFA(snapshot.donsTotal))}
+          ${row('Montant encaissé (Cotisations)', fmtFCFA(snapshot.cotisationsTotal), false, '#16a34a')}
+          ${row('Dons', fmtFCFA(snapshot.donsTotal), false, '#16a34a')}
           ${row(`Mariages salués (${snapshot.categories.Mariage.count})`, fmtFCFA(snapshot.categories.Mariage.amount))}
           ${row(`Baptêmes salués (${snapshot.categories['Baptême'].count})`, fmtFCFA(snapshot.categories['Baptême'].amount))}
           ${row(`Décès salués (${snapshot.categories['Décès'].count})`, fmtFCFA(snapshot.categories['Décès'].amount))}
-          ${row('Total dépensé', fmtFCFA(snapshot.depensesTotal))}
+          ${row('Total dépensé', fmtFCFA(snapshot.depensesTotal), false, '#dc2626')}
           <tr>
             <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:left;font-weight:800">Solde restant en caisse</td>
-            <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;font-weight:900;color:${soldeColor}">${esc(fmtFCFA(snapshot.solde))}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;font-weight:800;color:#16a34a;font-size:1.55rem">${esc(fmtFCFA(snapshot.solde))}</td>
           </tr>
         </tbody>
       </table>
@@ -597,13 +607,14 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         ${canWrite ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn" data-mut-action="open-don">+ Enregistrer un don</button>
           <button type="button" class="btn secondary" data-mut-action="open-depense">💐 Saluer un événement</button>
+          <button type="button" class="btn" data-mut-action="open-autre-depense">💸 Autres dépenses</button>
         </div>
         ${operationFormHTML()}` : `<p style="margin:0;padding:10px 12px;border-radius:10px;background:#f1f5f9;color:#475569;font-size:13px">🔒 Actions <strong>Don</strong> et <strong>Événement salué</strong> réservées au Président(e) et au Trésorier(ère) de la Mutuelle.</p>`}
         ${operationsListHTML()}
       </section>
 
       <section class="card" style="margin-bottom:14px">
-        <h3 style="margin:0 0 6px">📑 Arrêt Mensuel &amp; Bilan Annuel</h3>
+        <h3 style="margin:0 0 6px">📑 Arrêt Mensuel &amp; Bilan de la mutuelle</h3>
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
           <div class="form-group" style="margin:0;min-width:280px;flex:1">
             <label for="mutPeriodSelect">Période</label>
@@ -689,16 +700,18 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       paint();
       return;
     }
-    const type = model.operationPanel === 'depense' ? 'depense' : 'don';
+    const type = model.operationPanel === 'don' ? 'don' : 'depense';
     const schoolId = root.querySelector('#mutOpSchool')?.value || '';
     const school = model.schools.find(item => String(item.id) === String(schoolId));
     const memberName = String(root.querySelector('#mutOpMember')?.value || '').trim();
     const amountRaw = String(root.querySelector('#mutOpAmount')?.value || '').replace(',', '.');
     const montant = Number(amountRaw);
     const note = String(root.querySelector('#mutOpNote')?.value || '').trim();
-    const category = type === 'depense'
-      ? (root.querySelector('#mutOpCategory')?.value || 'Maladie / Autre dépense')
-      : 'Don';
+    let category = 'Don';
+    if (type === 'depense') {
+      if (model.operationPanel === 'autre-depense') category = 'Autres dépenses';
+      else category = (root.querySelector('#mutOpCategory')?.value || 'Maladie / Autre dépense');
+    }
     if (!school) {
       model.message = 'Choisissez une école.';
       model.messageTone = 'error';
@@ -775,7 +788,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     const tresorierName = bureauName('tresorier');
     const summaryRows = [
       ['CEB DE BAGRÉ — MUTUELLE DE LA CEB'],
-      [closing.isAnnual ? 'Bilan Annuel' : 'Arrêt Mensuel', closing.selected.label],
+      [closing.isAnnual ? 'Bilan de la mutuelle' : 'Arrêt Mensuel', closing.selected.label],
       ['Année scolaire', cotisationYear],
       [],
       ['Rubrique', 'Valeur'],
@@ -822,7 +835,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         ];
       })
     ];
-    const safeName = closing.isAnnual ? 'Bilan annuel' : `Arret ${closing.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
+    const safeName = closing.isAnnual ? 'Bilan de la mutuelle' : `Arret ${closing.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
     const sheets = [{ name: 'Bilan', rows: summaryRows }];
     if (canWriteNow()) sheets.push({ name: 'Cotisations', rows: cotRows });
     sheets.push({ name: 'Operations', rows: opRows });
@@ -870,6 +883,9 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       paint();
     } else if (action === 'open-depense') {
       model.operationPanel = model.operationPanel === 'depense' ? '' : 'depense';
+      paint();
+    } else if (action === 'open-autre-depense') {
+      model.operationPanel = model.operationPanel === 'autre-depense' ? '' : 'autre-depense';
       paint();
     } else if (action === 'cancel-operation') {
       model.operationPanel = '';

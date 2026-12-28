@@ -108,7 +108,7 @@ export function renderTitulaire(state, render, supabase) {
   if (!profile) return '<div>Chargement...</div>';
 
   return `
-    <div class="role-layout">
+    <div class="role-layout titulaire-shell">
       <aside class="role-sidebar">
         <div class="role-brand">
           <strong>Educ CEB</strong>
