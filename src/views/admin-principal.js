@@ -104,6 +104,7 @@ export function renderAdminPrincipal(state) {
             <button type="button" class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
           </div>
         </header>
+        <div id="adminPendingBanner" role="alert" style="display:none;margin:0 0 16px;padding:12px 16px;border-radius:12px;background:#fffbeb;border:1px solid #fdba74;color:#92400e;font-weight:700"></div>
         <main class="role-main">
           <section id="adminFilterBar" class="admin-card" style="margin-bottom:16px">
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
@@ -361,6 +362,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   let schoolFilter = container.querySelector('#adminSchoolFilter');
   let adminFilterStatus = container.querySelector('#adminFilterStatus');
   let adminProvinceBanner = container.querySelector('#adminProvinceBanner');
+  let adminPendingBanner = container.querySelector('#adminPendingBanner');
   function isProvinceConnected(id) { return !!getProvince(id).usesOwnDatabase; }
   let recapCebBody = container.querySelector('#recapCebBody');
   let recapSchoolsBody = container.querySelector('#recapSchoolsBody');
@@ -685,6 +687,15 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const activeUsers = statsProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif !== false).length;
     const pendingUsers = statsProfiles.filter(p => !isAccountDeactivated(p) && p.est_actif === false).length;
     setText('#kpiUsersStatus', `${activeUsers} actifs / ${pendingUsers} en attente`);
+    const globalPending = (profiles || []).filter(p => p.role !== 'super_admin' && p.is_super_admin !== true && !isAccountDeactivated(p) && p.est_actif === false).length;
+    if (adminPendingBanner) {
+      if (globalPending > 0) {
+        adminPendingBanner.style.display = '';
+        adminPendingBanner.textContent = `🔔 ${globalPending} compte(s) en attente d'activation`;
+      } else {
+        adminPendingBanner.style.display = 'none';
+      }
+    }
   }
 
   function fillSchoolFilters() {
@@ -1069,7 +1080,21 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
         accountStatus.textContent = '⚠️ Statut enregistré localement : les colonnes de statut ne sont pas disponibles dans la base.';
         accountStatus.style.color = '#b45309';
       }
+      const activatedProfile = profiles.find(p => String(p.id) === String(profileId));
       await loadAdminData();
+      if (nextActive) {
+        const prof = activatedProfile || {};
+        const fullName = prof.full_name || name || '';
+        const rawPhone = String(prof.whatsapp || prof.telephone || '').replace(/\D/g, '');
+        const phone = rawPhone.length === 8 ? '226' + rawPhone : rawPhone;
+        const school = schools.find(s => String(s.id) === String(prof.school_id || prof.ecole_id));
+        const schoolName = prof.ecole_nom || (school && school.name) || '—';
+        const cebName = prof.ceb_nom || prof.ceb || (school && (school.ceb_nom || school.ceb)) || defaultCeb();
+        const text = `Bonjour ${fullName}, votre compte sur Éduc' Nakambé (${cebName} — ${schoolName}) est désormais ACTIVÉ ! Vous pouvez vous connecter dès maintenant sur https://app-bagre.vercel.app`;
+        const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+        const opened = window.open(url, '_blank');
+        if (!opened) window.location.href = url;
+      }
       accountStatus.textContent = nextActive
         ? '✅ Compte réactivé. Vous pouvez lui réattribuer une classe.'
         : '🚪 Compte désactivé : affectation libérée, élèves et notes conservés.';

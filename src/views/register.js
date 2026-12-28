@@ -4,7 +4,7 @@
  */
 
 import { isDemoMode, supabase, getActiveProvince, getActiveProvinceId } from '../supabaseClient.js';
-import { getProvince, DEFAULT_PROVINCE_ID, isValidCeb } from '../config/nakambeRegistry.js';
+import { getProvince, DEFAULT_PROVINCE_ID, isValidCeb, ADMIN_WHATSAPP } from '../config/nakambeRegistry.js';
 import {
   renderProvinceSelect,
   renderCebOptions,
@@ -557,7 +557,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
         : null;
 
       try {
-        await onRegister({
+        const userData = {
           matricule: (formData.get('matricule') || '').trim() || null,
           nom: (formData.get('nom') || '').trim(),
           prenom: (formData.get('prenom') || '').trim(),
@@ -581,7 +581,26 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
           whatsapp: (formData.get('whatsapp') || '').trim(),
           identifiant: formData.get('identifiant'),
           password: formData.get('password')
-        });
+        };
+        await onRegister(userData);
+        // Ouvrir WhatsApp automatiquement a l'inscription
+        const message = `Bonjour Administrateur Educ' Nakambe, je viens de creer mon compte : ${esc(nom)} ${esc(prenom)} | Fonction : ${esc(roleLabel(role) || role)} | Province : ${esc(province.label)} | CEB : ${esc(cebName)} | Ecole : ${esc(schoolName || '—')} | WhatsApp : ${esc((formData.get('whatsapp') || '').trim())}. Merci d'activer mon acces.`;
+        const whatsappUrl = `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(message)}`;
+        const opened = window.open(whatsappUrl, '_blank');
+        if (!opened) window.location.href = whatsappUrl;
+
+        // Afficher message a l'ecran
+        form.style.display = 'none';
+        const successDiv = document.createElement('div');
+        successDiv.style.textAlign = 'center';
+        successDiv.style.marginTop = '20px';
+        successDiv.innerHTML = `
+          <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:20px; max-width:320px; margin:0 auto">
+            <p style="font-size:1rem; color:#166534; margin:0">⏳ Compte enregistré — En attente d'activation. Appuyez sur Envoyer dans WhatsApp pour finaliser votre demande auprès de l'administrateur.</p>
+            <button id="openWhatsAppBtn" style="margin-top:12px; padding:8px 16px; background:#16a34a; color:#fff; border:none; border-radius:4px; font-weight:700; cursor:pointer;">📲 Ouvrir WhatsApp</button>
+          </div>`;
+        form.parentNode.insertBefore(successDiv, form);
+        document.getElementById('openWhatsAppBtn').addEventListener('click', () => window.open(whatsappUrl, '_blank'));
       } catch (err) {
         if (submitBtn) {
           submitBtn.disabled = false;

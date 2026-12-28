@@ -15,6 +15,8 @@ const cleanEnv = value => (typeof value === 'string' ? value.trim() : '');
 const DEFAULT_URL = cleanEnv(env.VITE_SUPABASE_URL) || FALLBACK_SUPABASE_URL;
 const DEFAULT_KEY = cleanEnv(env.VITE_SUPABASE_ANON_KEY) || FALLBACK_SUPABASE_ANON_KEY;
 
+export const ADMIN_WHATSAPP = import.meta.env.VITE_ADMIN_WHATSAPP || '22657537666';
+
 export const NAKAMBE_REGION = 'Nakambé';
 export const NAKAMBE_STORAGE_KEY = 'nakambe_active_province';
 export const NAKAMBE_CEB_STORAGE_KEY = 'nakambe_active_ceb';
