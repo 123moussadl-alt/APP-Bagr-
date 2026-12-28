@@ -300,6 +300,18 @@ create unique index if not exists annees_scolaires_year_uidx on public.annees_sc
 -- 4. FONCTIONS RPC
 -- ----------------------------------------------------------------------------
 
+-- Politiques RLS qui utilisent les fonctions d'aide ci-dessous : on les
+-- retire avant le DROP, elles sont recréées intégralement en section 5.
+drop policy if exists schools_manage_chef_ceb on public.schools;
+drop policy if exists profiles_read_chef_ceb_directory on public.profiles;
+drop policy if exists profiles_read_admin on public.profiles;
+drop policy if exists profiles_read_ceb_signer on public.profiles;
+drop policy if exists profiles_read_agent_attendance on public.profiles;
+drop policy if exists profiles_update_chef_ceb_director_contact on public.profiles;
+drop policy if exists presences_agents_read_scope on public.presences_agents;
+drop policy if exists bilans_agents_read_scope on public.bilans_agents_mensuels;
+
+drop function if exists public.current_agent_app_role() cascade;
 create or replace function public.current_agent_app_role()
 returns text
 language sql
@@ -310,6 +322,7 @@ as $$
   select p.role::text from public.profiles p where p.id = auth.uid() limit 1
 $$;
 
+drop function if exists public.current_agent_app_school_id() cascade;
 create or replace function public.current_agent_app_school_id()
 returns uuid
 language sql
@@ -323,6 +336,7 @@ as $$
   limit 1
 $$;
 
+drop function if exists public.is_principal_admin() cascade;
 create or replace function public.is_principal_admin()
 returns boolean
 language sql
@@ -333,6 +347,7 @@ as $$
   select coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '') = 'super_admin'
 $$;
 
+drop function if exists public.get_active_school_year();
 create or replace function public.get_active_school_year()
 returns text
 language sql
@@ -378,6 +393,7 @@ begin
 end
 $$;
 
+drop function if exists public.admin_update_profile(uuid, text, text, uuid, uuid[]);
 create or replace function public.admin_update_profile(
   p_profile_id uuid,
   p_role text,
@@ -488,6 +504,7 @@ begin
 end
 $$;
 
+drop function if exists public.self_reset_password(text, text, text, text);
 create or replace function public.self_reset_password(
   p_identifiant text,
   p_matricule text,
@@ -530,6 +547,7 @@ begin
 end
 $$;
 
+drop function if exists public.admin_reset_password(uuid, text);
 create or replace function public.admin_reset_password(
   target_user_id uuid,
   new_password text
@@ -555,6 +573,7 @@ $$;
 
 -- Appelée par src/views/admin-principal.js:300, absente de supabase_setup.sql
 -- et des migrations 001..005 : définie ici pour la première fois.
+drop function if exists public.admin_delete_user(uuid);
 create or replace function public.admin_delete_user(target_user_id uuid)
 returns boolean
 language plpgsql
@@ -659,6 +678,7 @@ begin
   end loop;
 end $$;
 
+drop function if exists public.school_code_prefix(text);
 create or replace function public.school_code_prefix(p_name text)
 returns text
 language plpgsql
@@ -712,6 +732,10 @@ begin
 end;
 $$;
 
+-- Le trigger dépend de la fonction : on le retire avant le DROP, il est
+-- recréé juste après la fonction.
+drop trigger if exists trg_schools_code_ecole on public.schools;
+drop function if exists public.set_school_code_ecole() cascade;
 create or replace function public.set_school_code_ecole()
 returns trigger
 language plpgsql
@@ -751,6 +775,7 @@ create trigger trg_schools_code_ecole
   before insert or update of code_ecole, ceb_nom on public.schools
   for each row execute function public.set_school_code_ecole();
 
+drop function if exists public.create_autonomous_school(text, text);
 create or replace function public.create_autonomous_school(
   p_name text,
   p_ceb_nom text default 'CEB de Bagré'

@@ -4,6 +4,8 @@
 -- admin_update_profile() est remplacée pour accepter les nouveaux grades.
 -- ----------------------------------------------------------------------------
 
+drop function if exists public.admin_update_profile(uuid, text, text, uuid, uuid[]);
+
 create or replace function public.admin_update_profile(
   p_profile_id uuid,
   p_role text,
