@@ -2,8 +2,8 @@
  * EDUC CEB BAGRÉ v2 — Point d'entrée principal
  */
 
-import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince, getActiveProvince } from './supabaseClient.js';
-import { resolveInitialCeb, isValidCeb, getProvince } from './config/nakambeRegistry.js';
+import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince } from './supabaseClient.js';
+import { resolveInitialCeb, isValidCeb, getProvince, getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';
 import { setActiveCeb, getActiveCeb, applyCebIdentity } from './utils/provinceSelector.js';
 import { setupOnlineSync } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';

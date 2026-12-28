@@ -5,7 +5,9 @@ import {
   PROVINCES,
   getProvince,
   normalizeProvinceId,
-  resolveInitialProvinceId
+  getActiveProvince,
+  getActiveProvinceId,
+  setActiveProvinceId
 } from './config/nakambeRegistry.js';
 
 export const ADMIN_MASTER_EMAIL = 'admin@ceb-bagre.bf';
@@ -91,18 +93,10 @@ function getClientForProvince(provinceId) {
   return clientsByProvince.get(province.id);
 }
 
-let activeProvinceId = resolveInitialProvinceId();
+export let supabase = getClientForProvince(getActiveProvinceId());
 
-export let supabase = getClientForProvince(activeProvinceId);
-
-export function getActiveProvince() {
-  const province = getProvince(activeProvinceId);
-  return { ...province, cebs: [...province.cebs] };
-}
-
-export function getActiveProvinceId() {
-  return activeProvinceId;
-}
+// Ré-export pour compatibilité avec les imports existants (source : nakambeRegistry).
+export { getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';
 
 /**
  * Bascule dynamique de la province : le client `supabase` exporté change
@@ -111,7 +105,7 @@ export function getActiveProvinceId() {
  */
 export function switchProvince(provinceId) {
   const province = getProvince(normalizeProvinceId(provinceId));
-  activeProvinceId = province.id;
+  setActiveProvinceId(province.id);
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(NAKAMBE_STORAGE_KEY, province.id);
   } catch (_) {}

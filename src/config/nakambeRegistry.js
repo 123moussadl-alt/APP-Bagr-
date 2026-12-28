@@ -185,6 +185,30 @@ export function findOfficialCeb(provinceId, ceb) {
  * CEB active : paramètre d'URL ?ceb=... prioritaire, puis localStorage
  * (nakambe_active_ceb), puis CEB par défaut de la province.
  */
+/**
+ * Province active (source unique) : état mutable partagé par tous les
+ * modules. Initialisé depuis l'URL / localStorage / défaut Boulgou.
+ */
+let activeProvinceId = resolveInitialProvinceId();
+
+export function getActiveProvinceId() {
+  return activeProvinceId;
+}
+
+export function setActiveProvinceId(provinceId) {
+  activeProvinceId = normalizeProvinceId(provinceId);
+  return activeProvinceId;
+}
+
+export function getActiveProvince() {
+  const province = getProvince(activeProvinceId);
+  return { ...province, cebs: [...province.cebs] };
+}
+
+/**
+ * CEB active : paramètre d'URL ?ceb=... prioritaire, puis localStorage
+ * (nakambe_active_ceb), puis CEB par défaut de la province.
+ */
 export function resolveInitialCeb(provinceId) {
   const province = getProvince(provinceId);
   try {
