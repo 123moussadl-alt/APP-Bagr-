@@ -118,6 +118,19 @@ const TRIMESTER_BULLETIN_STYLE = `
     page-break-after: auto;
     break-after: auto;
   }
+  .bulletin-trimestre-grid .print-sheet-box {
+    border: 2px solid #000;
+    padding: 6mm;
+    box-sizing: border-box;
+    page-break-after: always;
+    break-after: page;
+    margin-bottom: 12px;
+  }
+  .bulletin-trimestre-grid .print-sheet-box:last-child {
+    page-break-after: auto;
+    break-after: auto;
+    margin-bottom: 0;
+  }
   .bulletin-trimestre-grid .bulletin-sheet {
     max-width: 100%;
     width: 100%;
@@ -289,7 +302,7 @@ export function renderBulletinsHTML({
   const pairs = [];
   for (let i = 0; i < cards.length; i += 2) {
     const second = cards[i + 1] || '';
-    const pairClass = second ? 'bulletin-pair' : 'bulletin-pair bulletin-pair--solo';
+    const pairClass = second ? 'bulletin-pair print-sheet-box' : 'bulletin-pair bulletin-pair--solo print-sheet-box';
     const isLast = i + 2 >= cards.length;
     // Saut de page explicite après chaque paire : exactement 2 bulletins par
     // page A4 paysage, y compris lors de l'export PDF mobile (html2pdf).
@@ -405,6 +418,8 @@ export function renderBulletinsAnnuelsHTML({
     </div>`;
   });
   const ANNUAL_BULLETIN_STYLE = `<style>
+  .print-sheet-box { border:2px solid #000;padding:6mm;box-sizing:border-box;page-break-after:always;break-after:page;margin-bottom:12px; }
+  .print-sheet-box:last-child { page-break-after:auto;break-after:auto;margin-bottom:0; }
   .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%;max-width:100%;box-sizing:border-box;align-items:stretch; }
   .bulletin-annuel-sheet {
     box-sizing: border-box;
@@ -438,7 +453,15 @@ export function renderBulletinsAnnuelsHTML({
     }
   }
   </style>`;
-  return ANNUAL_BULLETIN_STYLE + '<div class="bulletins-annuels-grid">' + cards.join('') + '</div>';
+  const groups = [];
+  for (let i = 0; i < cards.length; i += 3) groups.push(cards.slice(i, i + 3));
+  if (!groups.length) groups.push([]);
+  const sheets = groups.map((group, index) => {
+    const isLast = index === groups.length - 1;
+    const breakStyle = isLast ? '' : 'page-break-after:always;break-after:page;margin-bottom:12px;';
+    return `<div class="print-sheet-box bulletins-annuels-grid" style="${breakStyle}">${group.join('')}</div>`;
+  }).join('');
+  return ANNUAL_BULLETIN_STYLE + sheets;
 }
 
 export function annualBulletinCSVRows(rows, className) {

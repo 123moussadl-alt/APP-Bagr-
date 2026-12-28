@@ -3367,7 +3367,7 @@ export function setupTitulaire(container, state, render, supabase) {
       <style>
         @page { size: A4 landscape; margin: 5mm; }
         @page finAnneeListe { size: A4 landscape; margin: 5mm; }
-        .fin-annee-liste-sheet { page: finAnneeListe; width:100%; max-width:297mm; box-sizing:border-box; background:#fff; border:2px solid #1e293b; outline:1px solid #1e293b; outline-offset:-4px; padding:6mm; margin:0 auto 16px; }
+        .fin-annee-liste-sheet { page: finAnneeListe; width:100%; max-width:297mm; box-sizing:border-box; background:#fff; border:2px solid #000; outline:1px solid #000; outline-offset:-4px; padding:6mm; margin:0 auto 16px; }
         .proposition-pages { width:100%; overflow:visible; }
         .prop-table-wrap { width:100%; overflow:visible; }
         .prop-list-header { display:flex; justify-content:space-between; align-items:flex-start; gap:14px; border-bottom:2px solid #000; padding-bottom:6px; margin-bottom:10px; font-size:11px; line-height:1.4; font-weight:700; }
@@ -3401,7 +3401,7 @@ export function setupTitulaire(container, state, render, supabase) {
         }
         @media print {
           .proposition-pages { overflow:visible !important; }
-          .fin-annee-liste-sheet { padding:3mm !important; border:2px solid #1e293b !important; outline:1px solid #1e293b !important; outline-offset:-4px !important; margin:0 !important; }
+          .fin-annee-liste-sheet { padding:3mm !important; border:2px solid #000 !important; outline:1px solid #000 !important; outline-offset:-4px !important; margin:0 !important; }
           .prop-list-table { font-size:8pt !important; }
           .prop-list-table th, .prop-list-table td { padding:4px 3px !important; font-size:8pt !important; line-height:1.05 !important; }
           .prop-list-table .vertical-header { height:82px !important; padding:3px 2px !important; white-space:nowrap !important; }
@@ -3415,11 +3415,14 @@ export function setupTitulaire(container, state, render, supabase) {
         }
       </style>
       <div class="proposition-pages">
-        <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet">
+        <div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet print-sheet-box">
           ${headerHTML}
           <div class="prop-table-wrap">${tableHTML(firstChunk, 0)}</div>
-          ${continuationChunk.length ? `<div class="prop-table-wrap prop-continued-wrap">${tableHTML(continuationChunk, firstPageRows)}</div>` : ''}
         </div>
+        ${continuationChunk.length ? `<div class="proposition-sheet landscape-sheet fin-annee-liste-sheet prop-main-sheet print-sheet-box">
+          ${headerHTML}
+          <div class="prop-table-wrap">${tableHTML(continuationChunk, firstPageRows)}</div>
+        </div>` : ''}
         ${currentPropClosingHTML}
       </div>`;
   }

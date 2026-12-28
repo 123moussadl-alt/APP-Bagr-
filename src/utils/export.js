@@ -226,13 +226,16 @@ export async function exportBulletinsPDF(element, filename, options = {}) {
   // hors écran, avec largeur A4 paysage en pixels et fond clair explicite.
   host.style.cssText = 'position:absolute;left:-10000px;top:0;width:1122px;background:#ffffff;color:#000;z-index:-1;pointer-events:none;';
   document.body.appendChild(host);
+  const exportSheetStyle = document.createElement('style');
+  exportSheetStyle.textContent = '.print-sheet-box{border:2px solid #000;padding:6mm;box-sizing:border-box;} .bulletin-pair{display:grid;grid-template-columns:1fr 1fr;gap:8mm;}';
+  host.appendChild(exportSheetStyle);
   try {
     for (let i = 0; i < pages.length; i++) {
       onProgress?.(i + 1, pages.length);
       const wrapper = document.createElement('div');
       if (kind === 'annual') {
-        wrapper.className = 'bulletins-annuels-grid bulletin-pdf-page';
-        wrapper.setAttribute('style', 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6mm;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
+        wrapper.className = 'bulletins-annuels-grid bulletin-pdf-page print-sheet-box';
+        wrapper.setAttribute('style', 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6mm;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;border:2px solid #000;padding:6mm;');
       } else {
         wrapper.className = 'bulletin-trimestre-grid bulletin-pdf-page';
         wrapper.setAttribute('style', 'display:block;width:1122px;max-width:1122px;background:#ffffff;color:#000;box-sizing:border-box;');
@@ -442,6 +445,7 @@ export async function exportPDF(element, filename, options = {}) {
     .arret-mois th, .arret-mois td { padding: 8px 12px !important; font-size: 13px !important; line-height: 1.3 !important; word-wrap: break-word !important; overflow-wrap: break-word !important; white-space: normal !important; }
     .arret-mois h2 { margin: 8px 0 !important; font-size: 16px !important; line-height: 1.25 !important; }
     .proposition-sheet { width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }
+    .print-sheet-box { border: 2px solid #000 !important; padding: 6mm !important; box-sizing: border-box !important; page-break-after: always !important; break-after: page !important; margin-bottom: 12px !important; }
     .proposition-sheet table, .personnel-directory-table { width: 100% !important; min-width: 0 !important; max-width: 100% !important; table-layout: fixed !important; }
     .proposition-sheet th, .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { overflow-wrap: anywhere !important; white-space: normal !important; }
     .landscape-sheet .proposition-sheet th, .landscape-sheet .proposition-sheet td, .personnel-directory-table th, .personnel-directory-table td { padding: 3px 4px !important; font-size: 9.5pt !important; line-height: 1.15 !important; }

@@ -1565,6 +1565,21 @@ body.app-drawer-open { overflow: hidden; }
 .personnel-summary .femmes { color: #dc2626; }
 .personnel-summary .total { color: #16a34a; }
 
+/* FEUILLES A4 PAYSAGE ENCADREES (bordure noire epaisse + saut de page) */
+.print-sheet-box {
+  border: 2px solid #000;
+  padding: 6mm;
+  box-sizing: border-box;
+  page-break-after: always;
+  break-after: page;
+  margin-bottom: 12px;
+}
+.print-sheet-box:last-child {
+  page-break-after: auto;
+  break-after: auto;
+  margin-bottom: 0;
+}
+
 /* BULLETINS ANNUELS - 3 bulletins par page A4 paysage */
 .bulletins-annuels-grid {
   display: grid;
@@ -1584,11 +1599,21 @@ body.app-drawer-open { overflow: hidden; }
   word-break: normal;
   overflow-wrap: break-word;
 }
-.bulletins-annuels-grid .bulletin-sheet:nth-child(3n) {
-  page-break-after: always;
-}
 @media print {
-  @page { size: A4 landscape; margin: 5mm; }
+  @page { size: A4 landscape; margin: 6mm; }
+  .print-sheet-box {
+    border: 2px solid #000 !important;
+    padding: 6mm !important;
+    box-sizing: border-box !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    margin-bottom: 12px !important;
+  }
+  .print-sheet-box:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+    margin-bottom: 0 !important;
+  }
   .bulletins-annuels-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -1604,10 +1629,6 @@ body.app-drawer-open { overflow: hidden; }
     padding: 6px;
     word-break: normal;
     overflow-wrap: break-word;
-  }
-  .bulletins-annuels-grid .bulletin-sheet:nth-child(3n) {
-    page-break-after: always;
-    break-after: page;
   }
 }
 .ceb-staff-directory { page: landscape; }
