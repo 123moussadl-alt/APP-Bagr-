@@ -5,7 +5,7 @@
  */
 
 import { esc, formatPct } from './format.js';
-import { sortStudents } from './students.js';
+import { isStudentDeces, sortStudents } from './students.js';
 import { signatureImageHTML, signatureUrlForProfile } from './signature.js';
 import { downloadXLSX, wirePDFExportButton } from './export.js';
 import {
@@ -106,6 +106,7 @@ export function computeExamRows(students, subjects, notes) {
       gender: student.gender || '',
       status: student.status || '',
       abandon: student.status === 'A',
+      deces: isStudentDeces(student),
       values: subjects.reduce((acc, subject) => {
         const raw = noteMap[`${student.id}:${subject.id}`];
         acc[subject.id] = (raw === '' || raw == null) ? '' : raw;
@@ -117,7 +118,7 @@ export function computeExamRows(students, subjects, notes) {
     };
   });
 
-  const graded = rows.filter(row => row.moyenne != null && !row.abandon);
+  const graded = rows.filter(row => row.moyenne != null && !row.abandon && !row.deces);
   const sorted = [...graded].sort((a, b) => b.moyenne - a.moyenne);
   const ties = {};
   graded.forEach(row => {
@@ -138,7 +139,7 @@ export function computeExamRows(students, subjects, notes) {
 
   rows.forEach(row => {
     const info = rankMap[row.id];
-    row.rang = row.abandon ? 'A' : (info ? info.rank : '');
+    row.rang = row.deces ? '—' : (row.abandon ? 'A' : (info ? info.rank : ''));
     row.rangTie = info ? info.tie : false;
   });
 
@@ -146,6 +147,7 @@ export function computeExamRows(students, subjects, notes) {
 }
 
 export function rangLabel(row) {
+  if (row.deces) return '—';
   if (row.abandon) return 'A';
   if (!row.rang) return '';
   const suffix = row.rang === 1 ? 'er' : 'e';
@@ -158,10 +160,11 @@ function rate(part, total) {
 }
 
 export function computeExamStats(rows, subjects) {
-  const boys = rows.filter(row => row.gender === 'M');
-  const girls = rows.filter(row => row.gender === 'F');
-  const count = rows.length;
-  const graded = rows.filter(row => row.moyenne != null && !row.abandon);
+  const active = rows.filter(row => !row.deces);
+  const boys = active.filter(row => row.gender === 'M');
+  const girls = active.filter(row => row.gender === 'F');
+  const count = active.length;
+  const graded = active.filter(row => row.moyenne != null && !row.abandon);
   const moyenneValues = graded.map(row => row.moyenne);
   return {
     boys: boys.length,
@@ -225,7 +228,7 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
     return `
       <tr data-exam-overview-row="${esc(row.id)}">
         <td style="${st}">${index + 1}</td>
-        <td style="${st}"><strong>${esc(row.full_name)}</strong>${row.abandon ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}</td>
+        <td style="${st}"><strong>${esc(row.full_name)}</strong>${row.abandon ? ' <span style="color:#64748b;font-weight:700">(A)</span>' : ''}${row.deces ? ' <span style="color:#7f1d1d;font-weight:700">(Décès)</span>' : ''}</td>
         <td style="${st}">${row.gender === 'M' ? 'M' : (row.gender === 'F' ? 'F' : '')}</td>
         ${subjects.map(item => `<td data-exam-subject="${esc(item.id)}" style="${st}">${esc(row.values[item.id] ?? '')}</td>`).join('')}
         <td data-exam-total="${esc(row.id)}" style="${EXAM_TOTAL_STYLE}${st}">${row.total != null ? row.total : '—'}</td>
@@ -257,8 +260,8 @@ export function renderExamSyntheseHTML(context) {
   const number = examNumber || examNumberFromExam({ session_label: sessionLabel, name: sessionLabel });
   const title = examBilanTitle(number, niveau);
 
-  // Candidats ayant composé : au moins une note saisie, hors abandon.
-  const composed = (rows || []).filter(row => !row.abandon && row.count > 0);
+  // Candidats ayant composé : au moins une note saisie, hors abandon / décès.
+  const composed = (rows || []).filter(row => !row.abandon && !row.deces && row.count > 0);
   const boysCompose = composed.filter(row => row.gender === 'M').length;
   const girlsCompose = composed.filter(row => row.gender === 'F').length;
   const totalCompose = composed.length;
@@ -543,7 +546,7 @@ export async function loadExamBilanCEBData(supabase, {
     ];
     const studentRowsComputed = computeExamRows(students, subjects, examNotes);
     studentRowsComputed.forEach(studentRow => {
-      if (studentRow.abandon || !studentRow.count) return;
+      if (studentRow.abandon || studentRow.deces || !studentRow.count) return;
       const isBoy = studentRow.gender === 'M';
       const isGirl = studentRow.gender === 'F';
       if (isBoy) row.composedG += 1;
@@ -819,7 +822,7 @@ export function examSyntheseCSVRows(context) {
   const examNumber = !Array.isArray(context) ? (context.examNumber || examNumberFromExam({ session_label: sessionLabel, name: sessionLabel })) : examNumberFromExam({ session_label: sessionLabel, name: sessionLabel });
   const schoolName = !Array.isArray(context) ? (context.schoolName || '') : '';
   const activeSchoolYear = !Array.isArray(context) ? (context.activeSchoolYear || '') : '';
-  const composed = rows.filter(r => !r.abandon && r.count > 0);
+  const composed = rows.filter(r => !r.abandon && !r.deces && r.count > 0);
   const boysCompose = composed.filter(r => r.gender === 'M').length;
   const girlsCompose = composed.filter(r => r.gender === 'F').length;
   const totalCompose = composed.length;

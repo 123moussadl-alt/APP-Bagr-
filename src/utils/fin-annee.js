@@ -6,7 +6,7 @@
  * Utilisé par Titulaire, Directeur, Chef CEB, Statisticien.
  */
 import { esc, formatClassName } from './format.js';
-import { sortStudents } from './students.js';
+import { isStudentDeces, sortStudents } from './students.js';
 import { getStudentAnnual, rankSuffix } from './stats.js';
 import { downloadXLSX } from './export.js';
 import { signatureImageHTML, signatureStackHTML, signatureUrlForProfile } from './signature.js';
@@ -14,8 +14,13 @@ import { directorStampContext, stampHTMLForProfile } from './stamp.js';
 import { cacheKey, cacheKeys, getCached, setCached, swrQuery } from './fastCache.js';
 
 export const FIN_ANNEE_DECISIONS = [
-  'Passe', 'Admis au CEPD', 'Redouble', 'Abandon'
+  'Passe', 'Admis au CEPD', 'Redouble', 'Abandon', 'Décédé'
 ];
+
+/** Détecte un élève décédé sur une ligne annuelle ou un enregistrement élève. */
+function isDecesRow(row) {
+  return isStudentDeces(row?.s) || isStudentDeces(row) || row?.deces === true;
+}
 
 function normDecision(value, nextClass = '') {
   const raw = String(value || '').trim().toLowerCase();
@@ -202,12 +207,14 @@ export function getStudentFlag(state, studentId, key) {
 }
 
 function defaultPassDecision(row, nextClass = '') {
+  if (isDecesRow(row)) return 'Décédé';
   if (row?.abandon || row?.s?.status === 'A') return 'Abandon';
   if (String(nextClass || '').toUpperCase() === '6E') return 'Admis au CEPD';
   return 'Passe';
 }
 
 export function getStudentDecision(state, row, nextClass = '') {
+  if (isDecesRow(row)) return 'Décédé';
   const id = String(row?.s?.id || row?.id || '');
   const savedRaw = (state.decisions || {})[id];
   if (savedRaw) return normDecision(savedRaw, nextClass);
@@ -277,16 +284,20 @@ export function buildFinAnneeRows(annualRows, state, options = {}) {
   const nextClass = options.nextClass || '';
   return (annualRows || []).map(row => {
     const id = String(row.s.id);
-    const decision = getStudentDecision(state, row, nextClass);
-    const decisionExplicit = Object.prototype.hasOwnProperty.call(state.decisions || {}, id)
+    const deces = isDecesRow(row);
+    const decision = deces ? 'Décédé' : getStudentDecision(state, row, nextClass);
+    const decisionExplicit = !deces
+      && Object.prototype.hasOwnProperty.call(state.decisions || {}, id)
       && !!state.decisions[id];
     const edf = getStudentFlag(state, id, 'edf') || isEDF(row.s);
     const handicap = getStudentFlag(state, id, 'handicap') || isHandicap(row.s);
     const ccebDecision = String((state.ccebDecisions || {})[id] || '');
-    return { ...row, decision, decisionExplicit, ccebDecision, edf, handicap };
+    return { ...row, deces, decision, decisionExplicit, ccebDecision, edf, handicap };
   }).sort((a, b) => {
-    if (a.abandon && !b.abandon) return 1;
-    if (!a.abandon && b.abandon) return -1;
+    const aInactive = a.abandon || a.deces;
+    const bInactive = b.abandon || b.deces;
+    if (aInactive && !bInactive) return 1;
+    if (!aInactive && bInactive) return -1;
     if (a.annual == null && b.annual == null) return 0;
     if (a.annual == null) return 1;
     if (b.annual == null) return -1;
@@ -448,7 +459,8 @@ export function applyStatsOverrides(stats, overrides) {
   const out = JSON.parse(JSON.stringify(stats));
   ['classe','handicap','edf','total'].forEach(block => {
     const b = overrides[block]; if (!b) return;
-    ['debut','fin','promus','redoublants','exclus','abandons','abandonsDeclares','abandonsNonDeclares','transferts','deces'].forEach(field => {
+    // `deces` est toujours calculé depuis les lignes : jamais écrasable par un override.
+    ['debut','fin','promus','redoublants','exclus','abandons','abandonsDeclares','abandonsNonDeclares','transferts'].forEach(field => {
       const f = b[field]; if (!f) return;
       ['g','f','t'].forEach(k => { if (f[k] !== undefined && f[k] !== null && f[k] !== '') out[block][field][k] = Number(f[k]) || 0; });
     });
@@ -511,19 +523,21 @@ export function renderPropositionListHTML({
 
   const decisionStyle = decision => {
     const value = String(decision || '');
+    if (/d[ée]c[ée]d|deces/i.test(value)) return 'color:#7f1d1d;font-weight:800;';
     if (/redoubl/i.test(value)) return 'color:#dc2626;font-weight:700;';
     if (/passe|promu|admis/i.test(value)) return 'color:#15803d;font-weight:700;';
     return 'color:#0f172a;font-weight:700;';
   };
 
   const renderRow = (r, globalIndex) => {
-    const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—');
+    const deces = isDecesRow(r) || String(r.decision || '') === 'Décédé';
+    const rg = deces ? '—' : (r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '—'));
     const genderColor = r.isGirl ? '#dc2626' : '#0f172a';
     const genderTextStyle = `color:${genderColor};`;
     const genderBoldStyle = `color:${genderColor};font-weight:700;`;
     const nameStyle = `color:${genderColor};font-weight:700;`;
-    const annualTxt = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—');
-    const decision = String(r.decision || (editable ? pass : ''));
+    const annualTxt = deces ? '—' : (r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '—'));
+    const decision = deces ? 'Décédé' : String(r.decision || (editable ? pass : ''));
     const ageLabel = ageFromBirthDate(r.s) || '—';
     const scolarite = computeStudentScolarite(r.s, cls?.level || cls?.niveau || cls?.name || '');
     const handicapType = (r.s?.is_handicap || String(r.s?.handicap || '').trim() || getHandicapCode(r.s)) ? getHandicapCode(r.s) : '';
@@ -533,7 +547,7 @@ export function renderPropositionListHTML({
     const t3Style = 'color:#b45309;background:#fffbeb;font-weight:700;';
     const annualStyle = 'color:#15803d;background:#f0fdf4;font-weight:700;';
     const checked = /redoubl/i.test(decision) ? ' checked' : '';
-    const numberCell = showChecks
+    const numberCell = showChecks && !deces && !r.abandon
       ? `<label class="prop-redoubler-cell"><input type="checkbox" class="prop-redoubler-check no-print" data-redoubler-id="${esc(r.s.id)}"${checked} aria-label="Redoubler ${esc(r.s.full_name || '')}"><span class="prop-row-number">${globalIndex + 1}</span></label>`
       : `${globalIndex + 1}`;
     return `<tr style="${genderTextStyle}">
@@ -666,8 +680,9 @@ export function exportPropositionXLSX({
 } = {}) {
   const listHeader = ['N°', 'Nom et Prénom(s)', 'Sexe', 'Âge', 'Scolarité', 'Handicap', 'Moy. T1', 'Moy. T2', 'Moy. T3', 'Moy. Gén.', 'Rang', 'Proposition', 'Décision du CCEB'];
   const listRows = (rows || []).map((r, i) => {
-    const rg = r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : '');
-    const annual = r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : '');
+    const deces = isDecesRow(r) || String(r.decision || '') === 'Décédé';
+    const rg = deces ? '—' : (r.abandon ? 'A' : (r.rankInfo ? rankSuffix(r.rankInfo.rank, r.isGirl, r.rankInfo.tie) : ''));
+    const annual = deces ? '—' : (r.abandon ? '0.00' : (r.annual != null ? Number(r.annual).toFixed(2) : ''));
     const scolarite = computeStudentScolarite(r.s, '');
     return [
       i + 1,
@@ -677,7 +692,7 @@ export function exportPropositionXLSX({
       scolarite > 0 ? String(scolarite).padStart(2, '0') : '',
       getHandicapCode(r.s),
       r.t1 ?? '', r.t2 ?? '', r.t3 ?? '', annual, rg,
-      r.decision || '', r.ccebDecision || ''
+      deces ? 'Décédé' : (r.decision || ''), r.ccebDecision || ''
     ];
   });
   const stats = computeFinAnneeStats(rows || []);
@@ -727,7 +742,7 @@ export function renderFinAnneeClosingSheetHTML({
     ['abandonsNonDeclares', 'Abandons non déclarés']
   ];
   const padCount = value => String(Math.max(0, Number(value) || 0)).padStart(2, '0');
-  const cell = (blockKey, field, count, key, color) => editable
+  const cell = (blockKey, field, count, key, color) => editable && field !== 'deces'
     ? `<td><input type="text" inputmode="numeric" pattern="[0-9]*" data-finstats-block="${esc(blockKey)}" data-finstats-field="${esc(field)}" data-finstats-gft="${key}" value="${padCount(count)}" style="width:100%;box-sizing:border-box;text-align:center;border:1px solid #cbd5e1;padding:2px;color:${color};font-weight:700"></td>`
     : `<td style="color:${color};font-weight:700">${padCount(count)}</td>`;
   const groupCells = (blockKey, field, counts, edi = false) => {
@@ -852,7 +867,7 @@ export function renderFinAnneeStatsHTML({
   const group = label => `<th colspan="3" style="border:1px solid #334155;padding:6px;text-align:center;background:#e2e8f0;font-size:11px">${esc(label)}</th>`;
   const gftHead = () => `<th style="border:1px solid #334155;padding:4px;text-align:center;color:#0f172a;font-size:10px">G</th><th style="border:1px solid #334155;padding:4px;text-align:center;color:#dc2626;font-size:10px">F</th><th style="border:1px solid #334155;padding:4px;text-align:center;color:#16a34a;font-size:10px">T</th>`;
   const inputCell = (blockKey, field, key, value, color) => {
-    if (!editable) return cellGFT(value, color, false);
+    if (!editable || field === 'deces') return cellGFT(value, color, false);
     return `<td style="border:1px solid #334155;padding:2px;text-align:center"><input type="number" min="0" step="1" data-finstats-block="${esc(blockKey)}" data-finstats-field="${esc(field)}" data-finstats-gft="${esc(key)}" value="${Number(value || 0)}" style="width:52px;text-align:center;border:1px solid #cbd5e1;border-radius:4px;padding:2px;${color ? `color:${color};font-weight:700;` : ''}"></td>`;
   };
   const blockLine = (blockKey, block, isGrand = false) => {
@@ -884,13 +899,13 @@ export function renderFinAnneeStatsHTML({
     </style>
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:10px">
       <div style="line-height:1.5;font-weight:700">
-        <div>CEB de Bagr?</div>
-        <div>?cole : ${esc(schoolName || '?')}</div>
-        <div>Classe : ${esc(className || '?')}</div>
+        <div>CEB de Bagré</div>
+        <div>École : ${esc(schoolName || '—')}</div>
+        <div>Classe : ${esc(className || '—')}</div>
       </div>
       <div style="text-align:center;flex:1">
-        <div style="font-size:20px;font-weight:900;letter-spacing:.4px">TABLEAU STATISTIQUE DE FIN D'ANN?E</div>
-        <div style="margin-top:4px;font-weight:700">${esc(titleScope || ('Ann?e scolaire : ' + (schoolYear || '?')))}</div>
+        <div style="font-size:20px;font-weight:900;letter-spacing:.4px">TABLEAU STATISTIQUE DE FIN D'ANNÉE</div>
+        <div style="margin-top:4px;font-weight:700">${esc(titleScope || ('Année scolaire : ' + (schoolYear || '—')))}</div>
       </div>
       <div style="width:160px"></div>
     </div>
@@ -899,7 +914,7 @@ export function renderFinAnneeStatsHTML({
         <thead>
           <tr>
             <th rowspan="2" style="border:1px solid #334155;padding:6px;text-align:left;background:#f1f5f9;min-width:170px">Bloc / Indicateur</th>
-            ${group("Effectif en d?but d'ann?e")}${group("Effectif en fin d'ann?e")}${group('Promus')}${group('Redoublants')}${group('Abandons')}${group('Transferts')}${group('D?c?s')}
+            ${group("Effectif en début d'année")}${group("Effectif en fin d'année")}${group('Promus')}${group('Redoublants')}${group('Abandons')}${group('Transferts')}${group('Décès')}
           </tr>
           <tr style="background:#f8fafc">${gftHead()}${gftHead()}${gftHead()}${gftHead()}${gftHead()}${gftHead()}${gftHead()}</tr>
         </thead>
@@ -907,7 +922,7 @@ export function renderFinAnneeStatsHTML({
       </table>
     </div>
     <div style="display:flex;justify-content:space-between;gap:24px;margin-top:28px;align-items:flex-end">
-      ${signBlock('Le Ma?tre charg? du cours', teacherName, teacherSignatureUrl)}
+      ${signBlock('Le Maître chargé du cours', teacherName, teacherSignatureUrl)}
       <div style="flex:0 0 170px;text-align:center">${directorStampHTML || ''}</div>
       ${signBlock('Le Directeur / La Directrice', directorName, directorSignatureUrl)}
     </div>

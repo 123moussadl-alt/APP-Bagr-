@@ -3,7 +3,7 @@
  */
 
 import { esc, formatClassName } from '../utils/format.js';
-import { sortStudents } from '../utils/students.js';
+import { isActiveStudent, sortStudents } from '../utils/students.js';
 import { downloadCSV, printPage, wirePDFExportButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { signatureBlockHTML } from '../utils/signature.js';
@@ -179,7 +179,7 @@ export function setupStatisticien(container, state, render, supabase) {
   }
 
   function matchedStudents() {
-    return students.filter(student => student.status !== 'A' && isMatched(student));
+    return students.filter(student => isActiveStudent(student) && isMatched(student));
   }
 
   function studentLevel(student, classById) {
@@ -535,7 +535,7 @@ export function setupStatisticien(container, state, render, supabase) {
           classes: classesResult.data || []
         };
       }, data => {
-        students = sortStudents((data.students || []).slice()).filter(student => student.status !== 'A');
+        students = sortStudents((data.students || []).slice()).filter(isActiveStudent);
         schools = mergeSchoolChoices(data.schools || []);
         classes = data.classes || [];
         if (activeView !== 'mutuelle') renderView();

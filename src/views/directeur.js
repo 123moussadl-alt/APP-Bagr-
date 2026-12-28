@@ -5,7 +5,10 @@
 
 import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { loadClassNotes } from '../utils/notes.js';
-import { sortStudents, studentStatusLabel } from '../utils/students.js';
+import { isActiveStudent, sortStudents, studentStatusLabel } from '../utils/students.js';
+import {
+  fetchExamNotesFresh, mergeExamNotesIntoInputs, saveExamNotesAtomic
+} from '../utils/atomic-notes.js';
 import { cacheKey, cacheKeys, getCached, invalidateTable, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS, PROFILE_LITE_WITH_NAME_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, exportPDF, printPage, sharePDF, wirePDFExportButton } from '../utils/export.js';
@@ -39,7 +42,8 @@ import {
   examSessionLabel,
   examSyntheseCSVRows,
   renderExamEntryTable,
-  renderExamSyntheseHTML
+  renderExamSyntheseHTML,
+  rangLabel
 } from '../utils/examens-blancs.js';
 import {
   computeSportRows,
@@ -366,6 +370,30 @@ export function setupDirecteur(container, state, render, supabase) {
   let dirExamSubjectId = '';
   let dirExamSportRows = [];
   let dirExamSportContext = {};
+  let dirExamLive = null;
+  let dirExamMerging = false;
+
+  if (typeof window !== 'undefined') {
+    window.__dirExamSyncTick = () => {
+      if (activeView !== 'examens-blancs' || dirExamTab !== 'notes') return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (!viewContainer || !viewContainer.isConnected) return;
+      const exam = dirExamLive?.exam;
+      if (exam) mergeDirExamFromServer(exam);
+    };
+    if (!window.__dirExamSyncBound) {
+      window.__dirExamSyncBound = true;
+      let lastTick = 0;
+      const throttledTick = () => {
+        const now = Date.now();
+        if (now - lastTick < 12000) return;
+        lastTick = now;
+        if (window.__dirExamSyncTick) window.__dirExamSyncTick();
+      };
+      window.addEventListener('focus', throttledTick);
+      setInterval(throttledTick, 25000);
+    }
+  }
   let effectifsRows = [];
   let dirFicheMonthIdx = 0;
   let dirCurrentFiche = null;
@@ -402,9 +430,20 @@ export function setupDirecteur(container, state, render, supabase) {
       if (String(input.dataset.subject) !== String(subjectId)) return;
       const studentId = input.dataset.student;
       if (!studentId) return;
-      values[String(studentId)] = String(input.value ?? '').trim();
+      const raw = String(input.value ?? '').trim();
+      const saved = String(input.dataset.saved ?? '').trim();
+      // Ne mémorise QUE les cellules réellement modifiées : un brouillon complet
+      // ne doit jamais revenir écraser une note saisie entre-temps par un collègue.
+      if (raw !== '' && gradeValueToken(raw) !== gradeValueToken(saved)) {
+        values[String(studentId)] = raw;
+      }
     });
     try {
+      if (!Object.keys(values).length) {
+        localStorage.removeItem(dirExamDraftKey(examId, subjectId));
+        setUnsavedGradesGuard(false);
+        return;
+      }
       localStorage.setItem(dirExamDraftKey(examId, subjectId), JSON.stringify({
         examId: String(examId), subjectId: String(subjectId), values, savedAt: new Date().toISOString()
       }));
@@ -423,11 +462,93 @@ export function setupDirecteur(container, state, render, supabase) {
       const key = String(input.dataset.student || '');
       if (!Object.prototype.hasOwnProperty.call(draft.values, key)) return;
       const next = String(draft.values[key] ?? '').trim();
+      if (next === '') return;
+      // Ignore une valeur de brouillon identique à la valeur déjà enregistrée sur le serveur.
+      if (gradeValueToken(next) === gradeValueToken(input.dataset.saved ?? '')) return;
       if (String(input.value ?? '').trim() === next) return;
       input.value = next;
       restored += 1;
     });
     return restored;
+  }
+
+  function dirExamEffectiveNotes(baseNotes, sportSubjectId = null) {
+    const overrides = [];
+    viewContainer.querySelectorAll('.exam-grade-input').forEach(input => {
+      if (sportSubjectId && String(input.dataset.subject) === String(sportSubjectId)) return;
+      const raw = String(input.value ?? '').trim();
+      if (raw === '' || !Number.isFinite(Number(raw.replace(',', '.')))) return;
+      overrides.push({ eleve_id: input.dataset.student, matiere_id: input.dataset.subject, note: raw.replace(',', '.') });
+    });
+    const map = new Map();
+    [...(baseNotes || []), ...overrides].forEach(n => {
+      if (n?.eleve_id != null && n?.matiere_id != null) map.set(`${n.eleve_id}:${n.matiere_id}`, n);
+    });
+    return Array.from(map.values());
+  }
+
+  function recomputeDirExamDerived(baseNotes) {
+    if (!dirExamLive) return;
+    const { students, subjects, exam, classe, contextBase, sportSubjectId, sportNotes } = dirExamLive;
+    const merged = dirExamEffectiveNotes([...(baseNotes || []), ...(sportNotes || [])], sportSubjectId);
+    const rows = computeExamRows(students, subjects, merged);
+    const rowsById = new Map(rows.map(r => [String(r.id), r]));
+    rows.forEach(row => {
+      const overviewRowEl = viewContainer.querySelector(`[data-exam-overview-row="${row.id}"]`);
+      if (overviewRowEl) {
+        subjects.forEach(sub => {
+          const cell = overviewRowEl.querySelector(`[data-exam-subject="${sub.id}"]`);
+          if (cell) cell.textContent = row.values[sub.id] ?? '';
+        });
+      }
+      const inactive = row.abandon || row.deces;
+      const totalCell = viewContainer.querySelector(`[data-exam-total="${row.id}"]`);
+      const moyenneCell = viewContainer.querySelector(`[data-exam-moyenne="${row.id}"]`);
+      const rangCell = viewContainer.querySelector(`[data-exam-rang="${row.id}"]`);
+      if (totalCell) totalCell.textContent = inactive ? '—' : (row.total != null ? row.total : '—');
+      if (moyenneCell) moyenneCell.textContent = inactive ? '—' : (row.moyenne != null ? row.moyenne.toFixed(2) : '—');
+      if (rangCell) rangCell.textContent = inactive ? '—' : rangLabel(row);
+    });
+    rowsById.forEach(r => {
+      viewContainer.querySelectorAll(`.exam-grade-input[data-student="${r.id}"]`).forEach(input => {
+        if (String(input.dataset.subject) !== String(dirExamSubjectId)) return;
+        const cur = String(input.value ?? '').trim();
+        const saved = String(input.dataset.saved ?? '').trim();
+        if (cur !== saved && cur !== '') input.dataset.dirty = 'true';
+        else delete input.dataset.dirty;
+      });
+    });
+    const syntheseHost = viewContainer.querySelector('#dirExamSyntheseHost');
+    if (syntheseHost) syntheseHost.innerHTML = renderExamSyntheseHTML({ ...contextBase, rows });
+  }
+
+  async function mergeDirExamFromServer(exam, { announce = false } = {}) {
+    if (!exam || dirExamMerging) return;
+    if (!viewContainer.querySelector('#dirExamArea .exam-grade-input')) return;
+    dirExamMerging = true;
+    try {
+      invalidateTable('notes_examens_blancs');
+      const fresh = await fetchExamNotesFresh(supabase, exam.id);
+      if (!viewContainer.querySelector('#dirExamArea .exam-grade-input')) return;
+      mergeExamNotesIntoInputs({
+        root: viewContainer,
+        notes: fresh,
+        selector: '.exam-grade-input'
+      });
+      const sportSubjectId = dirExamLive?.sportSubjectId || null;
+      const sportNotes = dirExamLive?.sportNotes || [];
+      const filteredFresh = fresh.filter(n => !sportSubjectId || String(n.matiere_id) !== String(sportSubjectId));
+      recomputeDirExamDerived([...filteredFresh, ...sportNotes]);
+      if (dirExamLive) dirExamLive.baseNotes = filteredFresh;
+      if (announce) {
+        const status = viewContainer.querySelector('#dirExamSaveStatus');
+        if (status) status.textContent = `✅ Notes actualisées (${new Date().toLocaleTimeString('fr-FR')}) — vos saisies en cours sont conservées.`;
+      }
+    } catch (error) {
+      if (announce) showToast('⚠️ Actualisation impossible : ' + (error?.message || error));
+    } finally {
+      dirExamMerging = false;
+    }
   }
   function dirYearLocked() {
     return isSchoolYearLocked(state.activeSchoolYear);
@@ -437,16 +558,21 @@ export function setupDirecteur(container, state, render, supabase) {
     const inputs = Array.from(viewContainer.querySelectorAll('.exam-grade-input'));
     if (!inputs.length) { showToast('Aucune note à enregistrer.'); return; }
     if (inputs.some(input => input.dataset.gradeRejected === '1')) return;
+
+    // 1) Récupère les notes saisies entre-temps par les collègues sur les cases NON modifiées.
+    await mergeDirExamFromServer(exam);
+
+    // 2) Ne conserve QUE les cellules réellement modifiées localement.
     const payloads = [];
     inputs.forEach(input => {
-      if (input.readOnly) return;
+      if (input.readOnly || input.disabled) return;
       const studentId = input.dataset.student;
       const subjectId = input.dataset.subject;
       if (!studentId || !subjectId) return;
       const raw = String(input.value ?? '').trim();
       if (raw === '') return;
       const saved = String(input.dataset.saved ?? '').trim();
-      if (raw === saved) return;
+      if (gradeValueToken(raw) === gradeValueToken(saved)) return;
       const value = Number(raw.replace(',', '.'));
       if (!Number.isFinite(value)) return;
       payloads.push({ exam_blanc_id: exam.id, eleve_id: studentId, matiere_id: subjectId, note: value });
@@ -455,15 +581,30 @@ export function setupDirecteur(container, state, render, supabase) {
     const button = viewContainer.querySelector('#dirExamSaveNotesBtn');
     if (button) button.disabled = true;
     try {
-      const result = await upsertInChunks(supabase, 'notes_examens_blancs', payloads, 'exam_blanc_id,eleve_id,matiere_id', {
-        chunkSize: Math.max(payloads.length, 1)
-      });
+      const result = await saveExamNotesAtomic(supabase, payloads, { examBlancId: exam.id });
       const ok = result.saved || 0;
-      const fail = payloads.length - ok;
-      if (fail === 0) { clearDirExamDraft(exam.id, dirExamSubjectId); setUnsavedGradesGuard(false); }
-      showToast(fail === 0 ? `✅ ${ok} note(s) enregistrée(s), 0 échec` : `${ok} note(s) enregistrée(s), ${fail} échec(s)`);
+      const fail = result.failed || 0;
+      result.savedCells.forEach(cell => {
+        viewContainer.querySelectorAll(`.exam-grade-input[data-student="${cell.eleve_id}"][data-subject="${cell.matiere_id}"]`).forEach(input => {
+          if (gradeValueToken(input.value) === gradeValueToken(cell.note)) {
+            input.dataset.saved = String(cell.note);
+            delete input.dataset.dirty;
+          }
+        });
+      });
+      if (fail === 0) clearDirExamDraft(exam.id, dirExamSubjectId);
+      const stillDirty = Array.from(viewContainer.querySelectorAll('.exam-grade-input')).some(i => String(i.value ?? '').trim() !== String(i.dataset.saved ?? '').trim());
+      if (!stillDirty) { clearDirExamDraft(exam.id, dirExamSubjectId); setUnsavedGradesGuard(false); }
+
+      // 3) Fusionne les notes des collègues saisies pendant notre sauvegarde sans toucher aux cases encore modifiées.
+      await mergeDirExamFromServer(exam);
+
+      showToast(fail === 0
+        ? `✅ ${ok} note(s) enregistrée(s), 0 échec`
+        : `${ok} note(s) enregistrée(s), ${fail} échec(s)`);
+      const status = viewContainer.querySelector('#dirExamSaveStatus');
+      if (status) status.textContent = `Dernière sauvegarde : ${new Date().toLocaleTimeString('fr-FR')} (${ok} cellule(s))`;
       if (result.error) console.warn('Enregistrement des notes examen blanc incomplet.', result.error);
-      await renderDirExamSheet(classId);
     } catch (error) {
       showToast('❌ ' + (error.message || error));
     } finally {
@@ -2030,10 +2171,20 @@ export function setupDirecteur(container, state, render, supabase) {
   async function renderDirExamSheet(classId) {
     const area = viewContainer.querySelector('#dirExamArea');
     if (!area) return;
+    // Préserve en mémoire les cellules modifiées non enregistrées avant tout re-rendu.
+    const pendingBeforeRender = new Map();
+    viewContainer.querySelectorAll('#dirExamArea .exam-grade-input').forEach(input => {
+      const raw = String(input.value ?? '').trim();
+      const saved = String(input.dataset.saved ?? '').trim();
+      if (raw !== '' && gradeValueToken(raw) !== gradeValueToken(saved)) {
+        pendingBeforeRender.set(`${input.dataset.student}:${input.dataset.subject}`, raw);
+      }
+    });
     dirExamSportRows = [];
     dirExamSportContext = {};
-    if (!classId) { area.innerHTML = ''; return; }
+    if (!classId) { dirExamLive = null; area.innerHTML = ''; return; }
     const tab = dirExamTab;
+    invalidateTable('notes_examens_blancs');
     const selectedExamNumber = parseInt(viewContainer.querySelector('#dirExamNumber')?.value || '1', 10) || 1;
     const selectedScope = examLevelLabel(viewContainer.querySelector('#dirExamLevel')?.value || 'Niveau École');
     const key = cacheKey('notes_examens_blancs', { sheet: 'dir_exam', classId, tab, n: selectedExamNumber, scope: selectedScope });
@@ -2051,10 +2202,10 @@ export function setupDirecteur(container, state, render, supabase) {
           || all[0] || null;
         if (!exam) return { exam: null };
         // Une seule attente pour les notes,Sport et la classe (déjà en cache).
-        const [students, subjects, notesRes, sportRecords, classes] = await Promise.all([
+        const [students, subjects, notesFresh, sportRecords, classes] = await Promise.all([
           getStudents(classId),
           getMatieres(classId),
-          supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', exam.id),
+          fetchExamNotesFresh(supabase, exam.id).catch(() => []),
           loadSportRecords(supabase, exam.id).catch(() => []),
           getClasses()
         ]);
@@ -2062,7 +2213,7 @@ export function setupDirecteur(container, state, render, supabase) {
           exam,
           students: students || [],
           subjects: subjects || [],
-          notes: notesRes.data || [],
+          notes: notesFresh || [],
           sportRecords: sportRecords || [],
           classes: classes || []
         };
@@ -2156,6 +2307,7 @@ export function setupDirecteur(container, state, render, supabase) {
               </select>
             </div>
             <button type="button" class="btn" id="dirExamSaveNotesBtn" data-action="dir-exam-save-notes">💾 Enregistrer les notes</button>
+            <button type="button" class="btn secondary" data-action="dir-exam-refresh-notes" title="Recharger les notes saisies par vos collègues sans effacer vos saisies">🔄 Actualiser les notes</button>
             <span id="dirExamSaveStatus" style="color:#64748b;font-size:13px"></span>
           </div>
           <div class="table-wrap" style="margin-top:12px">
@@ -2170,18 +2322,41 @@ export function setupDirecteur(container, state, render, supabase) {
           </div>
         </div>
       `;
-      const rowsById = new Map(rows.map(row => [String(row.id), row]));
-      target.querySelectorAll('.exam-grade-input').forEach(input => {
-        const row = rowsById.get(String(input.dataset.student));
-        input.dataset.saved = row && row.values[String(input.dataset.subject)] != null ? String(row.values[String(input.dataset.subject)]) : '';
+      const sportSubjectId = sportSubject ? sportSubject.id : null;
+      const sportNotesOnly = sportExamNotes(dirExamSportRows, sportSubjectId);
+      const serverNoteMap = new Map();
+      examNotes.forEach(n => {
+        if (n?.eleve_id != null && n?.matiere_id != null) serverNoteMap.set(`${n.eleve_id}:${n.matiere_id}`, n.note);
       });
+      target.querySelectorAll('.exam-grade-input').forEach(input => {
+        const val = serverNoteMap.get(`${input.dataset.student}:${input.dataset.subject}`);
+        input.dataset.saved = val != null && String(val).trim() !== '' ? String(val) : '';
+        input.value = input.dataset.saved;
+      });
+      dirExamLive = {
+        exam, students, subjects, classe, sportSubjectId,
+        sportNotes: sportNotesOnly,
+        baseNotes: examNotes,
+        contextBase: { ...context, rows: undefined }
+      };
+      delete dirExamLive.contextBase.rows;
       const restoredDraft = applyDirExamDraft(exam.id, dirExamSubjectId);
+      // Réapplique par-dessus les saisies locales non enregistrées (ex. changement de matière).
+      let restoredMem = 0;
+      target.querySelectorAll('.exam-grade-input').forEach(input => {
+        const pairKey = `${input.dataset.student}:${input.dataset.subject}`;
+        if (!pendingBeforeRender.has(pairKey)) return;
+        const val = pendingBeforeRender.get(pairKey);
+        if (gradeValueToken(val) !== gradeValueToken(input.dataset.saved ?? '')) {
+          if (String(input.value ?? '').trim() !== val) { input.value = val; restoredMem += 1; }
+        }
+      });
       wireDirectorExamGradeValidation(target, subjects);
-      if (restoredDraft > 0) {
+      if (restoredDraft + restoredMem > 0) {
         const banner = target.querySelector('#dirExamDraftBanner');
         if (banner) {
           banner.style.display = 'block';
-          banner.textContent = `💾 Brouillon local restauré (${restoredDraft} note(s) récupérée(s) automatiquement). Cliquez sur Enregistrer les notes pour valider.`;
+          banner.textContent = `💾 Brouillon local restauré (${restoredDraft + restoredMem} note(s) récupérée(s) automatiquement). Cliquez sur Enregistrer les notes pour valider.`;
         }
       }
       target.querySelector('#dirExamSubject')?.addEventListener('change', event => {
@@ -2189,10 +2364,15 @@ export function setupDirecteur(container, state, render, supabase) {
         renderDirExamSheet(classId);
       });
       target.querySelectorAll('.exam-grade-input').forEach(input => {
-        input.addEventListener('input', () => writeDirExamDraft(exam.id, dirExamSubjectId));
-        input.addEventListener('change', () => writeDirExamDraft(exam.id, dirExamSubjectId));
+        const onEdit = () => {
+          writeDirExamDraft(exam.id, dirExamSubjectId);
+          recomputeDirExamDerived(dirExamLive?.baseNotes || examNotes);
+        };
+        input.addEventListener('input', onEdit);
+        input.addEventListener('change', onEdit);
       });
       target.querySelector('[data-action="dir-exam-save-notes"]')?.addEventListener('click', () => saveDirExamNotes(exam, classId));
+      target.querySelector('[data-action="dir-exam-refresh-notes"]')?.addEventListener('click', () => mergeDirExamFromServer(exam, { announce: true }));
       const buildDirExamContext = async () => {
         const directorCtx = await directorStampContext(supabase, { schoolId: classe.school_id || schoolId(), name: state.profile?.full_name || '', schoolName: state.profile?.ecole_nom || stampSchoolName || 'CEB de Bagré' });
         return { ...context, examNumber: examNumberFromExam(exam), activeSchoolYear: state.activeSchoolYear || classe.year || '', directorName: directorCtx.profile?.full_name || state.profile?.full_name || '', directorSignature: directorCtx.signatureUrl || state.profile?.signature_url || '', directorStampSVG: directorCtx.stampHTML || '', teacherSigners: (context.titulaireName || classe.titulaire_nom) ? [{ name: context.titulaireName || classe.titulaire_nom || '', signature_url: context.titulaireSignature || '' }] : [] };
@@ -3706,8 +3886,9 @@ const synScopeKey = 'dir';
       const classes = data.classes || [];
       const titulaires = data.titulaires || [];
       const studentList = sortStudents(data.students || []);
-      const boys = studentList.filter(s => s.gender === 'M').length;
-      const girls = studentList.filter(s => s.gender === 'F').length;
+      const activeStudents = studentList.filter(isActiveStudent);
+      const boys = activeStudents.filter(s => s.gender === 'M').length;
+      const girls = activeStudents.filter(s => s.gender === 'F').length;
 
       const tituName = {};
       titulaires.forEach(t => { tituName[t.id] = t.full_name; });
@@ -3721,7 +3902,7 @@ const synScopeKey = 'dir';
         <h3>${esc((school && school.name) || 'École')}</h3>
         <p>CEB : ${esc((school && school.ceb) || 'BAGRÉ')}</p>
         ${kpiCardsHTML([
-          { icon: '👥', label: 'Effectif total', value: studentList.length, tone: 'green', color: '#15803d' },
+          { icon: '👥', label: 'Effectif actif', value: activeStudents.length, tone: 'green', color: '#15803d' },
           { icon: '👦', label: 'Garçons', value: boys, tone: 'sky', color: '#0f172a' },
           { icon: '👧', label: 'Filles', value: girls, tone: 'green', color: '#dc2626' }
         ])}

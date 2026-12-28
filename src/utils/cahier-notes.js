@@ -1,5 +1,5 @@
 import { esc, formatClassName, formatNumber } from './format.js';
-import { sortStudents, studentFullName } from './students.js';
+import { isStudentDeces, sortStudents, studentFullName } from './students.js';
 
 function isFemale(student) {
   const gender = String(student?.gender || student?.sexe || '')
@@ -82,7 +82,8 @@ export function createCahierNotesDocument({
       }
       return { raw: null, max };
     });
-    const abandoned = student.status === 'A';
+    const deces = isStudentDeces(student);
+    const abandon = !deces && student.status === 'A';
     return {
       s: student,
       index: index + 1,
@@ -90,11 +91,12 @@ export function createCahierNotesDocument({
       sumPoints: count ? sumPoints : null,
       moyenne: count && sumCoef ? (sumWeighted / sumCoef) * 10 : null,
       isGirl: isFemale(student),
-      abandon: abandoned
+      abandon,
+      deces
     };
   });
 
-  const graded = rows.filter(row => row.moyenne != null && !row.abandon).sort((a, b) => b.moyenne - a.moyenne);
+  const graded = rows.filter(row => row.moyenne != null && !row.abandon && !row.deces).sort((a, b) => b.moyenne - a.moyenne);
   const counts = new Map();
   graded.forEach(row => {
     const key = row.moyenne.toFixed(4);
@@ -133,14 +135,15 @@ export function createCahierNotesDocument({
  */
 export function sortCahierRowsByMerit(rows = []) {
   const byName = (a, b) => studentFullName(a.s).localeCompare(studentFullName(b.s), 'fr', { sensitivity: 'base' });
+  const inactive = row => row.abandon || row.deces || isStudentDeces(row.s);
   const graded = rows
-    .filter(row => !row.abandon && row.moyenne != null)
+    .filter(row => !inactive(row) && row.moyenne != null)
     .sort((a, b) => (b.moyenne - a.moyenne) || byName(a, b));
   const ungraded = rows
-    .filter(row => !row.abandon && row.moyenne == null)
+    .filter(row => !inactive(row) && row.moyenne == null)
     .sort(byName);
   const abandoned = rows
-    .filter(row => row.abandon)
+    .filter(inactive)
     .sort(byName);
   return [...graded, ...ungraded, ...abandoned];
 }
@@ -182,12 +185,14 @@ export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
       const text = value.raw == null ? '' : formatNumber(value.raw);
       return `<td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${row.isGirl ? 'color:#dc2626;' : ''}${printColor}">${esc(text)}</td>`;
     }).join('');
-    const total = row.abandon ? '0.00' : (row.sumPoints == null ? '' : formatNumber(row.sumPoints));
-    const average = row.abandon ? '0.00' : (row.moyenne == null ? '' : row.moyenne.toFixed(2));
-    const rank = row.abandon ? 'A' : (doc.ranks.get(studentId(row.s)) || '');
+    const deces = row.deces || isStudentDeces(row.s);
+    const inactive = row.abandon || deces;
+    const total = inactive ? (deces ? '—' : '0.00') : (row.sumPoints == null ? '' : formatNumber(row.sumPoints));
+    const average = inactive ? (deces ? '—' : '0.00') : (row.moyenne == null ? '' : row.moyenne.toFixed(2));
+    const rank = deces ? '—' : (row.abandon ? 'A' : (doc.ranks.get(studentId(row.s)) || ''));
     return `<tr>
       <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;width:22px;max-width:22px;${printColor}">${row.index}</td>
-      <td class="cahier-name-cell" style="border:1px solid #cbd5e1;padding:3px 4px;font-size:9px;line-height:1.15;white-space:normal;word-break:break-word;overflow-wrap:anywhere;width:115px;max-width:115px;${nameStyle};${printColor}">${esc(row.s.full_name || studentFullName(row.s))}${row.abandon ? ' <span style="color:#64748b">(A)</span>' : ''}</td>
+      <td class="cahier-name-cell" style="border:1px solid #cbd5e1;padding:3px 4px;font-size:9px;line-height:1.15;white-space:normal;word-break:break-word;overflow-wrap:anywhere;width:115px;max-width:115px;${nameStyle};${printColor}">${esc(row.s.full_name || studentFullName(row.s))}${deces ? ' <span style="color:#7f1d1d">(Décès)</span>' : (row.abandon ? ' <span style="color:#64748b">(A)</span>' : '')}</td>
       <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;width:22px;max-width:22px;${row.isGirl ? 'color:#dc2626;font-weight:700;' : ''}${printColor}">${row.isGirl ? 'F' : 'M'}</td>
       ${cells}
       <td style="border:1px solid #cbd5e1;padding:3px 2px;text-align:center;font-size:9px;overflow:hidden;${totalStyle}">${esc(total)}</td>

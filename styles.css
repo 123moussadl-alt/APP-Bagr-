@@ -4190,3 +4190,169 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
 .landing-faq .faq-reponse:not(.open) { display: none; }
 .landing-faq .faq-question:hover { background: #ffffff; border-color: #cbd5e1; }
 .landing-faq .faq-question[aria-expanded="true"] { border-color: #059669; }
+
+/* ==========================================================================
+   FAÇADE D'ACCUEIL MODERNE & LUMINEUSE (remplace l'ancien fond bleu pâle)
+   Corps #ffffff / #fafaf9, Hero dégradé émeraude → teal → bleu royal, texte blanc,
+   cartes blanches nettes (20px) et accents vifs (#059669, #2563eb, #d97706, #e11d48).
+   Ne modifie ni le menu fixe ☰ (top:68px, z-index:99999, .menu-3d-*) ni la FAQ fermée.
+   ========================================================================== */
+.landing-page,
+.landing-page.landing-page {
+  background: linear-gradient(180deg, #ffffff 0%, #fafaf9 50%, #ffffff 100%) !important;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+.landing-page::before { background: #059669; opacity: 0.07; }
+.landing-page::after { background: #2563eb; opacity: 0.07; }
+
+.landing-header {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.9) !important;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06) !important;
+}
+.landing-brand strong { color: #065f46 !important; }
+
+.landing-hero {
+  max-width: 1180px !important;
+  margin: 28px auto 24px !important;
+  padding: 64px 32px 60px !important;
+  border-radius: 28px !important;
+  background: linear-gradient(135deg, #065f46 0%, #0f766e 50%, #1d4ed8 100%) !important;
+  box-shadow:
+    0 26px 60px -18px rgba(15, 118, 110, 0.45),
+    0 12px 28px -12px rgba(29, 78, 216, 0.32),
+    0 6px 0 rgba(6, 95, 70, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  position: relative;
+  overflow: hidden;
+}
+.landing-hero::before {
+  content: '';
+  position: absolute;
+  top: -90px;
+  right: -60px;
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
+}
+.landing-hero h1 {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.32) !important;
+  font-weight: 900 !important;
+  letter-spacing: -0.5px !important;
+  margin: 0 0 16px !important;
+  position: relative;
+}
+.landing-hero p,
+.landing-hero p * {
+  color: rgba(255, 255, 255, 0.96) !important;
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.96) !important;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
+  font-size: clamp(16px, 2.2vw, 20px) !important;
+  font-weight: 600 !important;
+  max-width: 780px !important;
+  position: relative;
+}
+
+.landing-features > h2,
+.landing-modules > h2 { grid-column: 1 / -1; }
+.landing-features h2,
+.landing-modules h2,
+.landing-security h2,
+.landing-testimonials h2,
+.landing-faq h2,
+.landing-help h2,
+.landing-notes-simul h3,
+.landing-call-simul h3 {
+  color: #0f172a !important;
+  font-weight: 900 !important;
+}
+.landing-features h2, .landing-modules h2 { position: relative; }
+
+.landing-card,
+.module-card {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-radius: 20px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 14px 34px -12px rgba(15, 23, 42, 0.14), 0 4px 0 rgba(15, 23, 42, 0.04) !important;
+}
+.landing-card:hover,
+.module-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 22px 44px -14px rgba(5, 150, 105, 0.2), 0 6px 0 rgba(5, 150, 105, 0.08) !important;
+}
+.landing-card h3 { color: #0f172a !important; font-weight: 800; }
+.landing-card p { color: #475569 !important; }
+.landing-card .landing-card-icon { color: #ffffff !important; }
+
+.note-card,
+.call-props-item {
+  background: #ffffff !important;
+  border-radius: 20px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 14px 32px -14px rgba(15, 23, 42, 0.13) !important;
+}
+.note-card { border-top: 4px solid #059669 !important; }
+.call-props-item { border-top: 4px solid #2563eb !important; }
+
+.landing-security,
+.landing-help {
+  background: #ffffff !important;
+  border-radius: 20px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 16px 36px -16px rgba(15, 23, 42, 0.14) !important;
+  max-width: 980px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+.landing-security { border-top: 5px solid #2563eb !important; }
+.landing-help { border-top: 5px solid #059669 !important; }
+
+.landing-testimonial {
+  background: #ffffff !important;
+  border-radius: 20px !important;
+  border: 1px solid #e2e8f0 !important;
+  border-left: 5px solid #d97706 !important;
+  box-shadow: 0 14px 32px -14px rgba(15, 23, 42, 0.12) !important;
+}
+.landing-testimonials .testim-role { color: #d97706 !important; }
+
+.landing-faq .faq-question,
+.faq-question {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 10px 24px -14px rgba(15, 23, 42, 0.14) !important;
+  font-weight: 700 !important;
+}
+.landing-faq .faq-question:hover,
+.faq-question:hover {
+  background: #ffffff !important;
+  border-color: #059669 !important;
+}
+.landing-faq .faq-question[aria-expanded="true"] {
+  border-color: #059669 !important;
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.12) !important;
+}
+.faq-reponse { background: #ffffff !important; color: #334155 !important; }
+
+.landing-footer {
+  background: #ffffff !important;
+  color: #64748b !important;
+  border-top: 1px solid #e2e8f0 !important;
+}
+
+@media (max-width: 768px) {
+  .landing-hero {
+    margin: 16px 12px 20px !important;
+    padding: 40px 20px !important;
+    border-radius: 22px !important;
+  }
+}

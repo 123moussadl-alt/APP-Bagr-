@@ -35,7 +35,7 @@ import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
-import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML } from '../utils/carte-scolaire.js';
+import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML, loadCartesScolairesData, renderCartesScolairesHTML, exportCartesScolairesPDF } from '../utils/carte-scolaire.js';
 import {
   EXAM_LEVELS,
   computeExamRows,
@@ -905,7 +905,10 @@ export function setupTitulaire(container, state, render, supabase) {
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap">
           <h3 style="margin:0">Gestion des élèves — ${esc(formatClassName(cls))}</h3>
-          <button class="btn" data-action="add-student">+ Ajouter un élève</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${isCM2Class ? '<button class="btn" data-action="cartes-scolaires">🪪 Cartes scolaires</button>' : ''}
+            <button class="btn" data-action="add-student">+ Ajouter un élève</button>
+          </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;max-width:520px">
           <input type="text" id="elevesSearchInput" aria-label="Rechercher un élève par nom ou prénom" placeholder="🔍 Rechercher un élève par nom ou prénom..." style="flex:1;min-width:220px">
@@ -6403,6 +6406,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (!s.sexe && s.gender) s.sexe = s.gender;
     if (!s.status && s.statut) s.status = s.statut;
     if (!s.statut && s.status) s.statut = s.status;
+    s.deces = (s.deces === true || s.deces === 1 || s.deces === 'true' || s.deces === '1');
     if (s.edi === undefined && s.is_edf !== undefined) s.edi = !!s.is_edf;
     if (s.is_edf === undefined && s.edi !== undefined) s.is_edf = !!s.edi;
     const rawType = String(s.type_handicap ?? s.handicap_type ?? '').trim().toUpperCase();
@@ -6441,6 +6445,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       age: values.age,
       date_naissance: values.date_naissance,
       lieu_naissance: values.lieu_naissance,
+      pere: values.pere,
+      mere: values.mere,
+      matricule: values.matricule,
       option_cep: values.option_cep,
       photo_url: values.photo_url,
       numero_pv: values.numero_pv,
@@ -6451,7 +6458,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       edi: values.edi,
       is_handicap: values.is_handicap,
       handicap: values.handicap,
-      type_handicap: values.type_handicap
+      type_handicap: values.type_handicap,
+      deces: values.deces
     };
     Object.keys(payload).forEach(key => {
       if (payload[key] === undefined) delete payload[key];
@@ -6470,8 +6478,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     } else {
       const canonical = [
         'nom', 'prenom', 'sexe', 'statut', 'age', 'date_naissance',
-        'lieu_naissance', 'option_cep', 'photo_url', 'numero_pv', 'contact_urgence',
-        'class_id', 'school_id', 'is_edf', 'is_handicap', 'handicap', 'type_handicap'
+        'lieu_naissance', 'pere', 'mere', 'matricule', 'option_cep', 'photo_url', 'numero_pv', 'contact_urgence',
+        'class_id', 'school_id', 'is_edf', 'is_handicap', 'handicap', 'type_handicap', 'deces'
       ];
       finalPayload = {};
       canonical.forEach(key => {
@@ -6516,6 +6524,77 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (fromUser) { try { window.__educPopModalState?.(); } catch(_){} }
   }
 
+  async function openCartesScolairesView() {
+    const cls = await getMyClass();
+    if (!cls) { alert('Veuillez d\'abord créer votre classe.'); return; }
+    const schoolId = cls.school_id || (state.profile && (state.profile.school_id || state.profile.ecole_id)) || '';
+    const year = cls.year || cls.annee_scolaire || state.activeSchoolYear || '';
+    let data = null;
+    try {
+      data = await loadCartesScolairesData(supabase, { schoolId, year });
+    } catch (e) {
+      alert('Impossible de charger les cartes scolaires : ' + (e?.message || e));
+      return;
+    }
+    const students = data.students || [];
+    const overlay = document.createElement('div');
+    overlay.id = 'cartesScolairesOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:20000;background:rgba(15,23,42,.62);padding:16px;overflow:auto;box-sizing:border-box;font-family:inherit';
+    overlay.innerHTML = `
+      <div style="max-width:960px;margin:0 auto;background:#fff;border-radius:14px;padding:20px;box-shadow:0 24px 70px rgba(0,0,0,.4)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap">
+          <h2 style="margin:0;font-size:18px;color:#0f3d23">🪪 Cartes scolaires — CM2</h2>
+          <button type="button" class="btn secondary" data-cartes-close>✕ Fermer</button>
+        </div>
+        <p style="margin:0 0 12px;font-size:13px;color:#475569">Complétez la date et le lieu de naissance, le père/mère et le matricule de chaque élève avant l'aperçu/impression. Cliquez sur « ✏️ » pour modifier un élève.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Date naissance</th><th>Lieu naissance</th><th>Père / Mère</th><th>Matricule</th><th>Photo</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${students.map((s, i) => {
+                const parts = studentNameParts(s);
+                return `<tr>
+                  <td>${i + 1}</td>
+                  <td>${esc(parts.nom)} ${esc(parts.prenom)}</td>
+                  <td>${esc(s.date_naissance || '—')}</td>
+                  <td>${esc(s.lieu_naissance || '—')}</td>
+                  <td>${esc(s.pere || s.mere ? `${s.pere || '—'} / ${s.mere || '—'}` : '—')}</td>
+                  <td>${esc(s.matricule || '—')}</td>
+                  <td>${s.photo_url ? '📷' : '—'}</td>
+                  <td><button class="btn small" data-action="edit-student" data-id="${esc(s.id)}">✏️</button></td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="8">Aucun élève CM2.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap">
+          <button type="button" class="btn" data-cartes-preview>👁 Aperçu des cartes</button>
+          <button type="button" class="btn secondary" data-cartes-pdf>🖨️ Imprimer / PDF</button>
+        </div>
+        <div id="cartesPreviewHost" style="margin-top:16px"></div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelector('[data-cartes-close]')?.addEventListener('click', () => overlay.remove());
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    const previewBtn = overlay.querySelector('[data-cartes-preview]');
+    const pdfBtn = overlay.querySelector('[data-cartes-pdf]');
+    const host = overlay.querySelector('#cartesPreviewHost');
+    const renderPreview = () => {
+      host.innerHTML = renderCartesScolairesHTML({
+        students, schoolName: data.schoolName || '', schoolYear: data.year || '',
+        stampHTML: data.stampHTML || '', signatureUrl: data.signatureUrl || '',
+        directorTitle: data.directorTitle || 'Le Directeur'
+      });
+    };
+    previewBtn?.addEventListener('click', renderPreview);
+    pdfBtn?.addEventListener('click', async () => {
+      renderPreview();
+      try {
+        await exportCartesScolairesPDF(host.querySelector('.cartes-sheet') || host, 'cartes_identite_scolaires_cm2.pdf');
+      } catch (err) { alert('Erreur PDF : ' + (err?.message || err)); }
+    });
+  }
+
   function openStudentForm(student) {
     const isEdit = !!student;
     editingId = isEdit ? student.id : null;
@@ -6546,6 +6625,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       || String(student?.handicap || '').trim() !== ''
     ));
     const isEdf = !!(isEdit && (student.edi || student.is_edf));
+    const isDeces = !!(isEdit && (student.deces === true || student.deces === 1 || student.deces === 'true' || student.deces === '1'));
     const ageValue = isEdit
       ? (student.age != null ? student.age : (studentAgeValue(student) ?? ''))
       : '';
@@ -6555,6 +6635,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const photoValue = isEdit && student && student.photo_url ? String(student.photo_url) : '';
     const pvValue = isEdit && student && student.numero_pv ? String(student.numero_pv) : '';
     const contactValue = isEdit && student && student.contact_urgence ? String(student.contact_urgence) : '';
+    const pereValue = isEdit && student && student.pere ? String(student.pere) : '';
+    const mereValue = isEdit && student && student.mere ? String(student.mere) : '';
+    const matriculeValue = isEdit && student && student.matricule ? String(student.matricule) : '';
 
     const overlay = document.createElement('div');
     overlay.id = 'studentModalOverlay';
@@ -6590,13 +6673,22 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Âge (années)
             <input type="number" id="stuAge" min="3" max="30" step="1" value="${esc(ageValue)}" placeholder="Ex: 11" style="width:100%;box-sizing:border-box">
           </label>
-          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Date de naissance${isCM2Level ? ' (obligatoire en CM2)' : ''}
-            <input type="date" id="stuDob" value="${esc(dobValue)}" ${isCM2Level ? 'required' : ''} style="width:100%;box-sizing:border-box">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Date de naissance
+            <input type="date" id="stuDob" value="${esc(dobValue)}" style="width:100%;box-sizing:border-box">
             <span id="stuDobApprox" style="font-size:11px;color:#475569;display:none">(date approximative)</span>
           </label>` : ''}
           ${isCM2Level ? `
-          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Lieu de naissance (obligatoire en CM2)
-            <input type="text" id="stuLieuNaissance" value="${esc(lieuValue)}" required placeholder="Ex: Bagré" style="width:100%;box-sizing:border-box">
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Lieu de naissance
+            <input type="text" id="stuLieuNaissance" value="${esc(lieuValue)}" placeholder="Ex: Bagré" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Père
+            <input type="text" id="stuPere" value="${esc(pereValue)}" placeholder="Ex: KOUAME" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Mère
+            <input type="text" id="stuMere" value="${esc(mereValue)}" placeholder="Ex: ADJOVI" style="width:100%;box-sizing:border-box">
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Matricule
+            <input type="text" id="stuMatricule" value="${esc(matriculeValue)}" placeholder="Ex: MAT-001" style="width:100%;box-sizing:border-box">
           </label>
           ${studentPhotoFieldHTML({ photoUrl: photoValue })}
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">N° PV (facultatif)
@@ -6606,7 +6698,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             <input type="text" id="stuContactUrgence" value="${esc(contactValue)}" placeholder="Ex: Mme KOUASSI — 06 12 34 56 78" style="width:100%;box-sizing:border-box">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">Option CEP
-            <select id="stuOptionCep" required style="width:100%;box-sizing:border-box">
+            <select id="stuOptionCep" style="width:100%;box-sizing:border-box">
               <option value="CEP seul" ${optionValue === 'CEP seul' ? 'selected' : ''}>CEP seul</option>
               <option value="CEP + EG" ${optionValue === 'CEP + EG' ? 'selected' : ''}>CEP + EG</option>
               <option value="CEP + BP" ${optionValue === 'CEP + BP' ? 'selected' : ''}>CEP + BP</option>
@@ -6629,6 +6721,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           </label>
           <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
             <input type="checkbox" id="stuAbandon" ${currentStatus === 'A' ? 'checked' : ''} style="width:auto"> Abandon (A)
+          </label>
+          <label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700">
+            <input type="checkbox" id="stuDeces" ${isDeces ? 'checked' : ''} style="width:auto"> Décès
           </label>
           <div style="grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
             <button type="button" class="btn secondary" data-student-modal-close>Annuler</button>
@@ -6730,9 +6825,12 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
     const gender = query('#stuGender')?.value || 'M';
     const abandon = !!query('#stuAbandon')?.checked;
-    const status = abandon
-      ? 'A'
-      : (query('#stuStatus')?.value === 'Redoublant' ? 'Redoublant' : 'Nouveau');
+    const deces = !!query('#stuDeces')?.checked;
+    const status = deces
+      ? (query('#stuStatus')?.value === 'Redoublant' ? 'Redoublant' : 'Nouveau')
+      : (abandon
+        ? 'A'
+        : (query('#stuStatus')?.value === 'Redoublant' ? 'Redoublant' : 'Nouveau'));
     const isEdf = !!query('#stuEdi')?.checked;
     const handicapChecked = !!query('#stuHandicap')?.checked;
     const handicapType = handicapChecked ? (query('#stuHandicapType')?.value || '').trim().toUpperCase() : '';
@@ -6754,7 +6852,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       edi: isEdf,
       is_handicap: handicapChecked,
       handicap,
-      type_handicap: handicapType
+      type_handicap: handicapType,
+      deces
     };
 
     if (isExamLevel) {
@@ -6782,6 +6881,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
       if (isCM2Level) {
         values.lieu_naissance = (query('#stuLieuNaissance')?.value || '').trim() || null;
+        values.pere = (query('#stuPere')?.value || '').trim() || null;
+        values.mere = (query('#stuMere')?.value || '').trim() || null;
+        values.matricule = (query('#stuMatricule')?.value || '').trim() || null;
         values.option_cep = (query('#stuOptionCep')?.value || '').trim() || null;
         values.photo_url = (query('#stuPhotoUrl')?.value || '').trim() || null;
         values.numero_pv = (query('#stuNumeroPv')?.value || '').trim() || null;
@@ -6796,20 +6898,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
     const isEdit = !!editingId;
     try {
-      if (isCM2Level) {
-        if (!values.date_naissance) {
-          alert('La date de naissance est obligatoire pour la classe CM2.');
-          return;
-        }
-        if (!values.lieu_naissance) {
-          alert('Le lieu de naissance est obligatoire pour la classe CM2.');
-          return;
-        }
-        if (!values.option_cep) {
-          alert("L'option CEP est obligatoire pour la classe CM2.");
-          return;
-        }
-      }
+      // Inscription standardisée en CM2 : pas de blocage par la photo ni l'état civil complet.
+      // La complétion obligatoire se fait via le bouton « 🪪 Cartes scolaires ».
 
       const saved = await writeStudent(buildStudentPayload(values, cls), editingId);
       invalidateTable('students');
@@ -7281,6 +7371,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     const action = btn.dataset.action;
     if (action === 'delete-student') deleteStudent(btn.dataset.id);
     else if (action === 'add-student') openStudentForm(null);
+    else if (action === 'cartes-scolaires') openCartesScolairesView();
     else if (action === 'create-class') createClass();
     else if (action === 'choose-class') chooseExistingClass();
     else if (action === 'edit-matiere') editMatiere(btn);

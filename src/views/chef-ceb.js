@@ -1,6 +1,6 @@
 /** Espace Chef de la CEB : consultation centralisée des fiches, registres et agents. */
 import { esc, formatClassName, formatPct } from '../utils/format.js';
-import { sortStudents, studentFullName } from '../utils/students.js';
+import { isActiveStudent, sortStudents, studentFullName } from '../utils/students.js';
 import { downloadXLSX, exportPDF, printPage, wirePDFShareButton } from '../utils/export.js';
 import { openPreview } from '../utils/preview.js';
 import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading } from '../utils/bilan-a4.js';
@@ -399,7 +399,7 @@ export function setupChefCEB(container, state, render, supabase) {
         row.name, row.bPass, formatPct(row.pctG), row.gPass, formatPct(row.pctF), row.tPass, formatPct(row.pctT)
       ])
     ];
-    const averages = (students || []).filter(student => student.status !== 'A').map(student => {
+    const averages = (students || []).filter(isActiveStudent).map(student => {
       let weighted = 0, totalCoef = 0, count = 0;
       (subjects || []).forEach(subject => {
         const note = (notes || []).find(row =>
@@ -460,7 +460,7 @@ export function setupChefCEB(container, state, render, supabase) {
     catch (error) { target.innerHTML = errorCard(error, 'charger le registre'); }
   }
   function renderDailyRegister(target, ctx) {
-    const info = monthInfo(), config = ctx.configs.find(row => row.mois === selectedMonth) || {}, dates = (config.jours_valides?.length ? config.jours_valides : (config.jours_pointes?.length ? config.jours_pointes : weekdays(info))).slice(0, 31), absent = new Set(ctx.presences.filter(row => row.statut === 'A').map(row => `${row.eleve_id}|${row.date_jour}`)), students = ctx.students.filter(row => row.status !== 'A');
+    const info = monthInfo(), config = ctx.configs.find(row => row.mois === selectedMonth) || {}, dates = (config.jours_valides?.length ? config.jours_valides : (config.jours_pointes?.length ? config.jours_pointes : weekdays(info))).slice(0, 31), absent = new Set(ctx.presences.filter(row => row.statut === 'A').map(row => `${row.eleve_id}|${row.date_jour}`)), students = ctx.students.filter(isActiveStudent);
     currentRegister = { mode: 'daily', ctx, dates, absent };
     target.innerHTML = `<div class="no-print" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px"><button class="btn" data-action="register-excel">📥 Exporter en Excel</button><button class="btn secondary" data-action="register-print">📄 Exporter en PDF</button></div><section class="monthly-register-sheet"><h3 style="margin-top:0">📋 Registre d'appel journalier — ${esc(selectedMonth)}</h3><p><strong>École :</strong> ${esc(ctx.schoolName)} &nbsp; <strong>Classe :</strong> ${esc(formatClassName(ctx.cls))}</p><div class="table-wrap" style="overflow-x:auto"><table style="min-width:${Math.max(900, 260 + dates.length * 42)}px"><thead><tr><th rowspan="2">N°</th><th rowspan="2">Nom et Prénom(s)</th><th rowspan="2">Sexe</th><th colspan="${dates.length}">Jours pointés</th><th rowspan="2">Abs.</th></tr><tr>${dates.map(d => `<th>${esc(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${students.map((student, index) => { const count = dates.filter(d => absent.has(`${student.id}|${d}`)).length, female = String(student.gender || '').toUpperCase() === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${index + 1}</td><td>${esc(studentFullName(student))}</td><td>${esc(student.gender || '—')}</td>${dates.map(d => `<td style="text-align:center;color:${absent.has(`${student.id}|${d}`) ? '#dc2626' : '#16a34a'};font-weight:700">${absent.has(`${student.id}|${d}`) ? 'A' : 'P'}</td>`).join('')}<td style="text-align:center;color:#dc2626;font-weight:700">${count}</td></tr>`; }).join('') || `<tr><td colspan="${dates.length + 4}">Aucun élève enregistré.</td></tr>`}</tbody></table></div><p style="margin-bottom:0;color:#64748b">P = Présent · A = Absent. Consultation en lecture seule.</p></section>`;
   }
@@ -483,7 +483,7 @@ export function setupChefCEB(container, state, render, supabase) {
     const baseName = String(className).replace(/\s+/g, '_');
 
     if (mode === 'daily') {
-      const students = ctx.students.filter(student => student.status !== 'A');
+      const students = ctx.students.filter(isActiveStudent);
       const rows = [
         ...contextRows,
         [],

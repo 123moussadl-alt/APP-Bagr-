@@ -6,6 +6,8 @@
  * les colonnes n'ont pas encore été appliquées (voir migration 004).
  */
 
+import { isActiveStudent } from './students.js';
+
 const STORAGE_PREFIX = 'educ_ceb_bilan_effectifs_';
 
 const FIELDS = [
@@ -61,7 +63,7 @@ function uniqueStudents(students) {
 }
 
 export function computeComposedDefaults(students, notes, term) {
-  const list = uniqueStudents(students).filter(s => s?.status !== 'A');
+  const list = uniqueStudents(students).filter(isActiveStudent);
   const byId = new Map(list.map(s => [String(s.id), s]));
   const composedIds = new Set();
   (notes || []).forEach(note => {

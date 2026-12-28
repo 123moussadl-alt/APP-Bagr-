@@ -30,8 +30,19 @@ export function studentFullName(student) {
   return [nom, prenom].filter(Boolean).join(' ');
 }
 
-/** Statut affichable dans les tableaux (Nouveau / Redoublant / A). */
+/** Un élève est décédé si la colonne booléenne `deces` est positionnée. */
+export function isStudentDeces(s) {
+  return s?.deces === true || s?.deces === 1 || s?.deces === 'true' || s?.deces === '1';
+}
+
+/** Un élève actif n'est ni décédé ni abandonneur (statut 'A' / « Abandon »). */
+export function isActiveStudent(s) {
+  return !isStudentDeces(s) && String(s?.status || s?.statut || '').trim() !== 'A' && !/abandon/i.test(String(s?.status || s?.statut || ''));
+}
+
+/** Statut affichable dans les tableaux (Décédé / Nouveau / Redoublant / A). */
 export function studentStatusLabel(student) {
+  if (isStudentDeces(student)) return 'Décédé';
   const status = String((student && student.status) || '').trim();
   if (status === 'A') return 'A';
   if (status === 'Redoublant') return 'Redoublant';

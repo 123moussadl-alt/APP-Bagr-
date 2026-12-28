@@ -1,10 +1,12 @@
 /**
  * Vue Responsable des Examens et Concours — Candidats au CEP (CM2) de la CEB de Bagré.
- * Lecture seule : filtres École / Option CEP, KPI, tableau officiel, exports PDF / Excel / Word.
+ * Consultation des listes CEP & Sport — Saisie multi-agents des examens blancs.
  */
 
 import { esc } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
+import { fetchSchoolExamBlancs } from '../utils/atomic-notes.js';
+import { renderSchoolExamNoterListHTML, mountExamNoterWidget } from '../utils/exam-blanc-noter.js';
 import { downloadCSV, printPage, wirePDFExportButton, downloadWord } from '../utils/export.js';
 import {
   computeSportRows,
@@ -31,7 +33,7 @@ export function renderResponsableExamens(state, render, supabase) {
         <header class="role-topbar">
           <div>
             <h1>🎓 Responsable des Examens et Concours</h1>
-            <p>Candidats au CEP — CEB de Bagré</p>
+            <p>Consultation des listes CEP &amp; Sport — Saisie multi-agents des examens blancs — CEB de Bagré</p>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="re-export-pdf">📄 PDF</button>
@@ -45,6 +47,7 @@ export function renderResponsableExamens(state, render, supabase) {
           <div class="card no-print" style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn" data-action="re-tab" data-tab="candidats">🎓 Candidats CEP</button>
             <button class="btn secondary" data-action="re-tab" data-tab="sport">🏃 Épreuve de Sport (EPS) — CM1 / CM2</button>
+            <button class="btn secondary" data-action="re-tab" data-tab="noter">📝 Noter un examen blanc</button>
           </div>
           <div id="reCandidatePanel" style="margin-top:16px">
             <div class="card">
@@ -94,6 +97,10 @@ export function renderResponsableExamens(state, render, supabase) {
               <div id="reSportSheet" style="margin-top:12px"></div>
             </div>
           </div>
+          <div id="reNoterPanel" style="display:none;margin-top:16px">
+            <div id="reNoterListHost"></div>
+            <div id="reNoterHost"></div>
+          </div>
         </main>
       </div>
     </div>
@@ -107,6 +114,9 @@ export function setupResponsableExamens(container, state, render, supabase) {
   const optionFilter = container.querySelector('#reOptionFilter');
   const candidatePanel = container.querySelector('#reCandidatePanel');
   const sportPanel = container.querySelector('#reSportPanel');
+  const noterPanel = container.querySelector('#reNoterPanel');
+  const noterListHost = container.querySelector('#reNoterListHost');
+  const noterHost = container.querySelector('#reNoterHost');
   const sportSheetEl = container.querySelector('#reSportSheet');
   const sportClassSelect = container.querySelector('#reSportClass');
   const session = state.activeSchoolYear || '';
@@ -121,11 +131,28 @@ export function setupResponsableExamens(container, state, render, supabase) {
   let sportRows = [];
   let sportContext = {};
   let studentsByClass = new Map();
+  let reNoterWidget = null;
+  let reNoterSeq = 0;
+  let reNoterExams = [];
+  let reNoterClassesById = {};
+  let reNoterSchoolsById = {};
+
+  function destroyReNoterWidget() {
+    reNoterSeq += 1;
+    if (reNoterWidget) {
+      try { reNoterWidget.destroy(); } catch (_) {}
+      reNoterWidget = null;
+    }
+  }
+
+  function reNoterState() {
+    return { ...state, profile: state.profile, activeSchoolYear: state.activeSchoolYear };
+  }
 
   wirePDFExportButton(
     container.querySelector('[data-action="re-export-pdf"]'),
-    () => (reTab === 'sport' ? sportSheetEl : sheetEl),
-    () => (reTab === 'sport' ? 'epreuve_sport_eps.pdf' : 'liste_candidats_cep.pdf'),
+    () => (reTab === 'sport' ? sportSheetEl : (reTab === 'noter' ? noterPanel : sheetEl)),
+    () => (reTab === 'sport' ? 'epreuve_sport_eps.pdf' : (reTab === 'noter' ? 'examens_blancs_a_noter.pdf' : 'liste_candidats_cep.pdf')),
     { orientation: 'landscape', format: 'a4', margin: 10 }
   );
   container.querySelector('[data-action="re-export-csv"]')?.addEventListener('click', exportCSV);
@@ -135,11 +162,22 @@ export function setupResponsableExamens(container, state, render, supabase) {
   schoolFilter?.addEventListener('change', applyFilters);
   optionFilter?.addEventListener('change', applyFilters);
   sportClassSelect?.addEventListener('change', () => loadSportForClass(sportClassSelect.value));
-  container.addEventListener('click', (e) => {
+  container.addEventListener('click', async (e) => {
     const tab = e.target.closest('[data-action="re-tab"]');
     if (tab) {
       setTab(tab.dataset.tab || 'candidats');
       return;
+    }
+    if (reTab === 'noter') {
+      const noterBtn = e.target.closest('[data-action="shared-exam-noter"]');
+      if (noterBtn) {
+        await openReNoterWidget(noterBtn.dataset.examId, noterBtn.dataset.classId);
+        return;
+      }
+      if (e.target.closest('[data-action="re-noter-refresh"]')) {
+        await loadReNoterList();
+        return;
+      }
     }
     if (e.target.closest('[data-action="re-sport-print"]')) {
       if (sportSheetEl && sportSheetEl.innerHTML.trim()) printPage();
@@ -151,11 +189,16 @@ export function setupResponsableExamens(container, state, render, supabase) {
   });
 
   function setTab(tab) {
-    reTab = tab === 'sport' ? 'sport' : 'candidats';
-    if (candidatePanel) candidatePanel.style.display = reTab === 'sport' ? 'none' : '';
+    reTab = tab === 'sport' ? 'sport' : (tab === 'noter' ? 'noter' : 'candidats');
+    if (reTab !== 'noter') destroyReNoterWidget();
+    if (candidatePanel) candidatePanel.style.display = reTab === 'candidats' ? '' : 'none';
     if (sportPanel) sportPanel.style.display = reTab === 'sport' ? '' : 'none';
+    if (noterPanel) noterPanel.style.display = reTab === 'noter' ? '' : 'none';
     container.querySelectorAll('[data-action="re-tab"]').forEach(button => {
       button.classList.toggle('secondary', button.dataset.tab !== reTab);
+    });
+    if (reTab === 'noter') loadReNoterList().catch(error => {
+      if (noterListHost) noterListHost.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Erreur de chargement : ${esc(error && error.message ? error.message : String(error))}</div>`;
     });
   }
 
@@ -276,13 +319,111 @@ export function setupResponsableExamens(container, state, render, supabase) {
   }
 
   function exportWord() {
-    const target = reTab === 'sport' ? sportSheetEl : sheetEl;
+    const target = reTab === 'sport' ? sportSheetEl : (reTab === 'noter' ? noterPanel : sheetEl);
     if (!target || !target.innerHTML.trim()) return;
     downloadWord(
       target,
-      reTab === 'sport' ? 'epreuve_sport_eps.doc' : 'liste_candidats_cep.doc',
-      reTab === 'sport' ? 'Épreuve de Sport — Vitesse & Saut' : 'LISTE DES CANDIDATS AU CEP — Session ' + sessionLabel
+      reTab === 'sport' ? 'epreuve_sport_eps.doc' : (reTab === 'noter' ? 'examens_blancs_a_noter.doc' : 'liste_candidats_cep.doc'),
+      reTab === 'sport' ? 'Épreuve de Sport — Vitesse & Saut'
+        : (reTab === 'noter' ? 'Examens blancs à noter' : 'LISTE DES CANDIDATS AU CEP — Session ' + sessionLabel)
     );
+  }
+
+  async function loadReNoterList() {
+    destroyReNoterWidget();
+    const seq = ++reNoterSeq;
+    if (!noterListHost) return;
+    if (noterHost) noterHost.innerHTML = '';
+    noterListHost.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Chargement des examens blancs à noter…</p></div>';
+    try {
+      const [classesRes, schoolsRes] = await Promise.all([
+        supabase.from('classes').select('*').order('name').limit(500),
+        supabase.from('schools').select('*').order('name').limit(500)
+      ]);
+      let classes = classesRes.data || [];
+      const classIds = classes.map(c => c.id).filter(Boolean);
+      let exams = await fetchSchoolExamBlancs(supabase, { classIds, year: '' });
+      if (!exams.length) {
+        const fallback = await supabase.from('exam_blancs').select('*')
+          .order('created_at', { ascending: false }).limit(100);
+        exams = fallback.data || [];
+      }
+      const missingClassIds = [...new Set(exams.map(e => e.class_id).filter(Boolean).map(String))]
+        .filter(id => !classes.some(c => String(c.id) === id));
+      if (missingClassIds.length) {
+        const moreClasses = await supabase.from('classes').select('*')
+          .in('id', missingClassIds.slice(0, 50)).order('name');
+        classes = [...classes, ...(moreClasses.data || [])];
+      }
+      reNoterClassesById = Object.fromEntries(classes.map(c => [String(c.id), c]));
+      reNoterSchoolsById = Object.fromEntries((schoolsRes.data || schools || []).map(s => [String(s.id), s]));
+      reNoterExams = exams;
+      if (seq !== reNoterSeq || reTab !== 'noter' || !noterListHost.isConnected) return;
+      noterListHost.innerHTML = `
+        <div class="card no-print" style="margin-bottom:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <strong style="color:#065f46">📝 Examens blancs à noter (toutes les classes de la CEB)</strong>
+            <button type="button" class="btn secondary" data-action="re-noter-refresh">🔄 Actualiser</button>
+          </div>
+        </div>
+        ${renderSchoolExamNoterListHTML({
+          exams,
+          classesById: reNoterClassesById,
+          schoolsById: reNoterSchoolsById,
+          title: '📝 Examens blancs créés par le Directeur — cliquez sur « Noter »'
+        })}
+      `;
+    } catch (error) {
+      if (seq !== reNoterSeq || reTab !== 'noter' || !noterListHost.isConnected) return;
+      noterListHost.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Erreur de chargement : ${esc(error && error.message ? error.message : String(error))}</div>`;
+    }
+  }
+
+  async function openReNoterWidget(examId, classId) {
+    const seq = ++reNoterSeq;
+    if (reNoterWidget) {
+      try { reNoterWidget.destroy(); } catch (_) {}
+      reNoterWidget = null;
+    }
+    if (!noterHost || !examId) return;
+    let exam = reNoterExams.find(row => String(row.id) === String(examId));
+    if (!exam) {
+      const res = await supabase.from('exam_blancs').select('*').eq('id', examId).limit(1);
+      exam = (res.data || [])[0] || null;
+    }
+    if (seq !== reNoterSeq || reTab !== 'noter' || !noterHost.isConnected) return;
+    if (!exam) {
+      noterHost.innerHTML = '<div class="card" role="alert" style="color:#b91c1c">Examen blanc introuvable.</div>';
+      return;
+    }
+    const classe = reNoterClassesById[String(classId || exam.class_id || '')] || null;
+    noterHost.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Chargement de la feuille de notes…</p></div>';
+    try {
+      const widget = await mountExamNoterWidget({
+        container: noterHost,
+        supabase,
+        state: reNoterState(),
+        exam,
+        classe,
+        schoolsById: reNoterSchoolsById,
+        onClose: () => {
+          reNoterSeq += 1;
+          if (reNoterWidget) {
+            try { reNoterWidget.destroy(); } catch (_) {}
+            reNoterWidget = null;
+          }
+          if (noterHost && noterHost.isConnected) noterHost.innerHTML = '';
+        }
+      });
+      if (seq !== reNoterSeq || reTab !== 'noter' || !noterHost.isConnected) {
+        widget.destroy();
+        return;
+      }
+      reNoterWidget = widget;
+    } catch (error) {
+      if (seq !== reNoterSeq || reTab !== 'noter' || !noterHost.isConnected) return;
+      noterHost.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible d'ouvrir la feuille de notes : ${esc(error && error.message ? error.message : String(error))}</div>`;
+    }
   }
 
   async function loadSportForClass(classId) {

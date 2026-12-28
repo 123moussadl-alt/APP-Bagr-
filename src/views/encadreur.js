@@ -5,6 +5,9 @@
 
 import { esc, formatClassName, formatPct } from '../utils/format.js';
 import { sortStudents } from '../utils/students.js';
+import * as studentStatusUtils from '../utils/students.js';
+import { fetchSchoolExamBlancs } from '../utils/atomic-notes.js';
+import { renderSchoolExamNoterListHTML, mountExamNoterWidget } from '../utils/exam-blanc-noter.js';
 import { cacheKey, cacheKeys, getCached, swrQuery } from '../utils/fastCache.js';
 import { PROFILE_DIRECTORY_COLUMNS } from '../utils/profileLite.js';
 import { downloadCSV, downloadXLSX, exportPDF, printPage, wirePDFExportButton, wireWordExportButton } from '../utils/export.js';
@@ -72,6 +75,7 @@ export function renderEncadreur(state, render, supabase) {
           <button class="nav-item active" data-view="ecoles">🏫 Mes écoles</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="examens-blancs">🎓 Examens Blancs</button>
+          <button class="nav-item" data-view="examens-noter">📝 Noter un examen blanc</button>
           <button class="nav-item" data-view="bilan-examens-blancs">📊 Bilan Examens Blancs CEB</button>
           <button class="nav-item" data-view="fiche-synthese">📋 Fiche Synthèse</button>
           <button class="nav-item" data-view="class-synthese">📊 Synoptique de la classe</button>
@@ -164,7 +168,8 @@ export function setupEncadreur(container, state, render, supabase) {
     { view: 'class-synthese', label: '📊 Synoptique classe' },
     { view: 'school-synthese', label: '📊 Synoptique école' },
     { view: 'ceb-synthese', label: '📊 Synthèse CEB' },
-    { view: 'examens-blancs', label: '🎓 Examens' }
+    { view: 'examens-blancs', label: '🎓 Examens' },
+    { view: 'examens-noter', label: '📝 Noter' }
   ]);
   const actualProfile = state.realProfile || state.profile || {};
   const encadreurSigners = actualProfile.role === 'encadreur' ? [actualProfile] : [];
@@ -188,6 +193,37 @@ export function setupEncadreur(container, state, render, supabase) {
   let encPropSchoolId = '';
   let encPropClassId = '';
   let encPropositionContext = null;
+
+  // Feuille de notes partagée (examens blancs du Directeur, saisie atomique).
+  let encNoterWidget = null;
+  let noterRenderSeq = 0;
+  let encNoterExams = [];
+  let encNoterClassesById = {};
+  let encNoterSchoolsById = {};
+  let encNoterFilterSchool = '';
+  let encNoterFilterClass = '';
+  let encNoterTitle = '📝 Examens blancs à noter (toutes les classes des écoles suivies)';
+
+  function isActiveEncStudent(student) {
+    if (typeof studentStatusUtils.isActiveStudent === 'function') {
+      return !!studentStatusUtils.isActiveStudent(student);
+    }
+    const s = student || {};
+    const status = String(s.status || s.statut || s.etat || '');
+    return !(/d[eé]c[eè]d|d[eé]c[eè]s|deceased/i.test(status) || s.deces || s.deceased);
+  }
+
+  function destroyEncNoterWidget() {
+    noterRenderSeq += 1;
+    if (encNoterWidget) {
+      try { encNoterWidget.destroy(); } catch (_) {}
+      encNoterWidget = null;
+    }
+  }
+
+  function encNoterWidgetState() {
+    return { ...state, profile: state.profile, activeSchoolYear: state.activeSchoolYear };
+  }
 
   wirePDFExportButton(
     container.querySelector('[data-action="export-pdf"]'),
@@ -214,10 +250,31 @@ export function setupEncadreur(container, state, render, supabase) {
     } else if (e.target.id === 'encPropClass') {
       encPropClassId = e.target.value;
       renderEncPropositionSheet();
+    } else if (e.target.id === 'encNoterSchoolFilter') {
+      encNoterFilterSchool = e.target.value;
+      encNoterFilterClass = '';
+      refreshEncNoterList();
+    } else if (e.target.id === 'encNoterClassFilter') {
+      encNoterFilterClass = e.target.value;
+      refreshEncNoterList();
     }
   });
 
   viewContainer.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-action="shared-exam-noter"]')) {
+      const btn = e.target.closest('[data-action="shared-exam-noter"]');
+      await openEncExamNoter(btn.dataset.examId, btn.dataset.classId);
+      return;
+    }
+    if (e.target.closest('[data-action="enc-noter-refresh"]')) {
+      await reloadEncNoterData();
+      return;
+    }
+    if (e.target.closest('[data-action="enc-noter-open-tab"]')) {
+      const nav = container.querySelector('.nav-item[data-view="examens-noter"]');
+      if (nav) nav.click();
+      return;
+    }
     if (e.target.closest('[data-action="fs-synth-pdf"]')) {
       const sheet = viewContainer.querySelector('#fsSheet');
       if (sheet) exportPDF(sheet, `fiche_synthese_T${viewContainer.querySelector('#fsTerm')?.value || '1'}.pdf`, { orientation: 'portrait', format: 'a4', margin: 5 });
@@ -313,6 +370,7 @@ export function setupEncadreur(container, state, render, supabase) {
         ecoles: ['Mes écoles suivies', 'Consultation lecture seule'],
         registre: ["Registre d'appel", 'Appel journalier et arrêt mensuel'],
         'examens-blancs': ['Examens Blancs', 'Saisie et résultats'],
+        'examens-noter': ['Noter un examen blanc', 'Saisie simultanée multi-agents des examens du Directeur'],
         'bilan-examens-blancs': ['Bilan Examens Blancs CEB', 'Une ligne par école — TOTAL CEB'],
         'fiche-synthese': ['Fiche Synthèse Trimestrielle', 'Résultats de la classe par trimestre'],
         'class-synthese': ['Synoptique de la classe', 'Résultats de la classe par trimestre'],
@@ -491,14 +549,184 @@ export function setupEncadreur(container, state, render, supabase) {
     return rows;
   }
 
+  function encNoterListHTML({ showFilters = false, showOpenFull = false } = {}) {
+    const classes = Object.values(encNoterClassesById)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fr'));
+    const schools = Object.values(encNoterSchoolsById)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fr'));
+    const exams = encNoterExams.filter(exam => {
+      const cls = encNoterClassesById[String(exam.class_id)] || null;
+      const schoolId = String(exam.school_id || cls?.school_id || '');
+      if (encNoterFilterSchool && schoolId !== String(encNoterFilterSchool)) return false;
+      if (encNoterFilterClass && String(exam.class_id || '') !== String(encNoterFilterClass)) return false;
+      return true;
+    });
+    const visibleClasses = encNoterFilterSchool
+      ? classes.filter(cls => String(cls.school_id || '') === String(encNoterFilterSchool))
+      : classes;
+    return `
+      <div class="card no-print" style="margin-bottom:14px">
+        <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          ${showFilters ? `
+            <div class="form-group" style="margin:0;min-width:220px">
+              <label for="encNoterSchoolFilter">École</label>
+              <select id="encNoterSchoolFilter">
+                <option value="">Toutes les écoles suivies</option>
+                ${schools.map(s => `<option value="${esc(s.id)}"${String(encNoterFilterSchool) === String(s.id) ? ' selected' : ''}>${esc(s.name || s.ecole_nom || s.id)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;min-width:200px">
+              <label for="encNoterClassFilter">Classe</label>
+              <select id="encNoterClassFilter">
+                <option value="">Toutes les classes</option>
+                ${visibleClasses.map(c => `<option value="${esc(c.id)}"${String(encNoterFilterClass) === String(c.id) ? ' selected' : ''}>${esc(formatClassName(c))}</option>`).join('')}
+              </select>
+            </div>` : ''}
+          <button type="button" class="btn secondary" data-action="enc-noter-refresh" style="margin-bottom:2px">🔄 Actualiser</button>
+          ${showOpenFull ? '<button type="button" class="btn" data-action="enc-noter-open-tab" style="margin-bottom:2px">📝 Liste complète</button>' : ''}
+        </div>
+      </div>
+      ${renderSchoolExamNoterListHTML({
+        exams,
+        classesById: encNoterClassesById,
+        schoolsById: encNoterSchoolsById,
+        title: encNoterTitle
+      })}
+    `;
+  }
+
+  function refreshEncNoterList() {
+    const host = viewContainer.querySelector('#encNoterListHost');
+    if (!host) return;
+    host.innerHTML = encNoterListHTML({
+      showFilters: activeEncView === 'examens-noter',
+      showOpenFull: activeEncView !== 'examens-noter'
+    });
+  }
+
+  async function loadEncNoterData() {
+    try {
+      const followedSchools = await getFollowedSchools();
+      const schoolIds = (followedSchools || []).map(s => s.id).filter(Boolean);
+      let classesRes;
+      if (schoolIds.length) {
+        classesRes = await supabase.from('classes').select('*').in('school_id', schoolIds).order('name');
+      } else {
+        classesRes = await supabase.from('classes').select('*').order('name').limit(500);
+      }
+      let classes = classesRes.data || [];
+      const classIds = classes.map(c => c.id).filter(Boolean);
+      const exams = await fetchSchoolExamBlancs(supabase, {
+        schoolIds,
+        classIds,
+        year: ''
+      });
+      const missingClassIds = [...new Set(exams.map(e => e.class_id).filter(Boolean).map(String))]
+        .filter(id => !classes.some(c => String(c.id) === id));
+      if (missingClassIds.length) {
+        const moreClasses = await supabase.from('classes').select('*')
+          .in('id', missingClassIds.slice(0, 50)).order('name');
+        classes = [...classes, ...(moreClasses.data || [])];
+      }
+      encNoterClassesById = Object.fromEntries(classes.map(c => [String(c.id), c]));
+      const neededSchoolIds = [...new Set([
+        ...schoolIds.map(String),
+        ...classes.map(c => String(c.school_id || '')).filter(Boolean),
+        ...exams.map(e => String(e.school_id || '')).filter(Boolean)
+      ])];
+      let schoolsList = (followedSchools || []).slice();
+      const missingSchoolIds = neededSchoolIds.filter(id => !schoolsList.some(s => String(s.id) === id));
+      if (missingSchoolIds.length) {
+        const moreSchools = await supabase.from('schools').select('*')
+          .in('id', missingSchoolIds.slice(0, 50)).order('name');
+        schoolsList = [...schoolsList, ...(moreSchools.data || [])];
+      }
+      encNoterSchoolsById = Object.fromEntries(schoolsList.map(s => [String(s.id), s]));
+      encNoterExams = exams;
+    } catch (error) {
+      console.error('Impossible de charger la liste des examens blancs à noter (Encadreur).', error);
+      encNoterExams = [];
+    }
+  }
+
+  async function openEncExamNoter(examId, classId) {
+    const seq = ++noterRenderSeq;
+    if (encNoterWidget) {
+      try { encNoterWidget.destroy(); } catch (_) {}
+      encNoterWidget = null;
+    }
+    const host = viewContainer.querySelector('#encExamNoterHost');
+    if (!host || !examId) return;
+    let exam = encNoterExams.find(row => String(row.id) === String(examId));
+    if (!exam) {
+      const res = await supabase.from('exam_blancs').select('*').eq('id', examId).limit(1);
+      exam = (res.data || [])[0] || null;
+    }
+    if (seq !== noterRenderSeq || !host.isConnected) return;
+    if (!exam) {
+      host.innerHTML = '<div class="card" role="alert" style="color:#b91c1c">Examen blanc introuvable.</div>';
+      return;
+    }
+    const classe = encNoterClassesById[String(classId || exam.class_id || '')] || null;
+    host.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Chargement de la feuille de notes…</p></div>';
+    try {
+      const widget = await mountExamNoterWidget({
+        container: host,
+        supabase,
+        state: encNoterWidgetState(),
+        exam,
+        classe,
+        schoolsById: encNoterSchoolsById,
+        onClose: () => {
+          noterRenderSeq += 1;
+          if (encNoterWidget) {
+            try { encNoterWidget.destroy(); } catch (_) {}
+            encNoterWidget = null;
+          }
+          if (host.isConnected) host.innerHTML = '';
+          refreshEncNoterList();
+        }
+      });
+      if (seq !== noterRenderSeq || !host.isConnected) {
+        widget.destroy();
+        return;
+      }
+      encNoterWidget = widget;
+    } catch (error) {
+      if (seq !== noterRenderSeq || !host.isConnected) return;
+      host.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible d'ouvrir la feuille de notes : ${esc(error && error.message ? error.message : String(error))}</div>`;
+    }
+  }
+
+  async function reloadEncNoterData() {
+    destroyEncNoterWidget();
+    if (activeEncView === 'examens-noter') await renderEncExamNoter();
+    else if (activeEncView === 'examens-blancs') await renderEncExamensBlancs();
+  }
+
+  async function renderEncExamNoter() {
+    destroyEncNoterWidget();
+    const seq = ++noterRenderSeq;
+    viewContainer.innerHTML = '<div class="card"><p style="color:#64748b;margin:0">Chargement des examens blancs à noter…</p></div>';
+    await loadEncNoterData();
+    if (seq !== noterRenderSeq || activeEncView !== 'examens-noter') return;
+    encNoterTitle = '📝 Examens blancs à noter (toutes les classes des écoles suivies)';
+    viewContainer.innerHTML = `
+      <div id="encNoterListHost">${encNoterListHTML({ showFilters: true })}</div>
+      <div id="encExamNoterHost"></div>
+    `;
+  }
+
   async function renderSubView(view) {
     if (!viewContainer) return;
+    destroyEncNoterWidget();
     activeEncView = view;
     try {
       switch (view) {
         case 'ecoles': return await renderEcoles();
         case 'registre': return await renderEncRegistre();
         case 'examens-blancs': return await renderEncExamensBlancs();
+        case 'examens-noter': return await renderEncExamNoter();
         case 'bilan-examens-blancs': return await renderEncBilanExamensBlancs();
         case 'fiche-synthese': return await renderEncFicheSynthese();
         case 'class-synthese': return await renderEncClassSynoptique();
@@ -516,10 +744,16 @@ export function setupEncadreur(container, state, render, supabase) {
   }
 
   async function renderEncExamensBlancs() {
+    destroyEncNoterWidget();
     const schools = await getFollowedSchools();
     const schoolIds = (schools || []).map(school => school.id);
+    encNoterTitle = '📝 Noter un examen blanc (examens du Directeur — écoles suivies)';
+    await loadEncNoterData();
     if (!schoolIds.length) {
-      viewContainer.innerHTML = '<div class="empty">Aucune école attribuée.</div>';
+      viewContainer.innerHTML = `
+        <div id="encNoterListHost">${encNoterListHTML({ showFilters: false, showOpenFull: true })}</div>
+        <div id="encExamNoterHost"></div>
+        <div class="empty">Aucune école attribuée.</div>`;
       return;
     }
     const key = cacheKey('classes', { sheet: 'enc_examens_shell', school_ids: schoolIds.join(',') });
@@ -545,6 +779,8 @@ export function setupEncadreur(container, state, render, supabase) {
         return found ? (found.name || found.ecole_nom || '') : '';
       };
       viewContainer.innerHTML = `
+        <div id="encNoterListHost">${encNoterListHTML({ showFilters: false, showOpenFull: true })}</div>
+        <div id="encExamNoterHost"></div>
         <div class="card">
           <h3 style="margin-top:0">🎓 Examens Blancs — CM1 / CM2 (écoles encadrées)</h3>
           <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
@@ -1292,11 +1528,12 @@ export function setupEncadreur(container, state, render, supabase) {
       const titulaires = data.titulaires || [];
       const classes = data.classes || [];
       const students = sortStudents(data.students || []);
-      const boys = students.filter(s => s.gender === 'M').length;
-      const girls = students.filter(s => s.gender === 'F').length;
+      const activeStudents = students.filter(isActiveEncStudent);
+      const boys = activeStudents.filter(s => s.gender === 'M').length;
+      const girls = activeStudents.filter(s => s.gender === 'F').length;
 
       const perClass = {};
-      students.forEach(s => {
+      activeStudents.forEach(s => {
         perClass[s.class_id] = perClass[s.class_id] || { boys: 0, girls: 0, total: 0 };
         perClass[s.class_id].total++;
         if (s.gender === 'M') perClass[s.class_id].boys++;
@@ -1322,7 +1559,7 @@ export function setupEncadreur(container, state, render, supabase) {
             </div>
           </div>
           ${kpiCardsHTML([
-            { icon: '👥', label: 'Effectif total', value: students.length, tone: 'green', color: '#15803d' },
+            { icon: '👥', label: 'Effectif total', value: activeStudents.length, tone: 'green', color: '#15803d' },
             { icon: '👦', label: 'Garçons', value: boys, tone: 'sky', color: '#0f172a' },
             { icon: '👧', label: 'Filles', value: girls, tone: 'green', color: '#dc2626' }
           ])}
@@ -1364,7 +1601,7 @@ export function setupEncadreur(container, state, render, supabase) {
                   return `<tr><td>${i + 1}</td><td><strong>${esc(formatClassName(c))}</strong></td><td>${c.titulaire_id ? esc(tituName[c.titulaire_id] || '—') : '—'}</td><td>${p.boys}</td><td>${p.girls}</td><td><strong>${p.total}</strong></td></tr>`;
                 }).join('') || '<tr><td colspan="6">Aucune classe</td></tr>'}
                 <tr style="background:#f8fafc;font-weight:700">
-                  <td></td><td>Total</td><td></td><td>${boys}</td><td>${girls}</td><td>${students.length}</td>
+                  <td></td><td>Total</td><td></td><td>${boys}</td><td>${girls}</td><td>${activeStudents.length}</td>
                 </tr>
               </tbody>
             </table>

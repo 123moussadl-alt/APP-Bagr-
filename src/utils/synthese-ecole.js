@@ -1,6 +1,6 @@
 import { esc, formatPct, normalizeNotes } from './format.js';
 import { loadClassNotes } from './notes.js';
-import { sortStudents } from './students.js';
+import { isActiveStudent, sortStudents } from './students.js';
 import { computeSubjectRows } from './synthese.js';
 import { computeEffectifDefaults, loadEffectifs } from './effectifs.js';
 import { signatureBlockHTML } from './signature.js';
@@ -50,7 +50,7 @@ export async function loadSchoolTermData(supabase, schoolId) {
 function termStudentAverages(classData, term) {
   const notes = normalizeNotes(classData.notes);
   return classData.students.map(student => {
-    if (student.status === 'A') return { student, composed: false, average: null };
+    if (!isActiveStudent(student)) return { student, composed: false, average: null };
     const subjectNotes = notes.filter(note => note.eleve_id === student.id && note.trimestre === term);
     const composed = subjectNotes.some(note => note.note != null && note.note !== '');
     let weightedTotal = 0;

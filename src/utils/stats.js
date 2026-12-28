@@ -5,7 +5,7 @@
  */
 
 import { normalizeNotes } from './format.js';
-import { sortStudents } from './students.js';
+import { isActiveStudent, isStudentDeces, sortStudents } from './students.js';
 
 /**
  * Charge les notes d'une classe quel que soit l'alias de colonne utilisé
@@ -58,11 +58,12 @@ export async function getClassResult(supabase, cls, students) {
   }
   notes = normalizeNotes(notesRows);
 
+  const activeStudents = students.filter(isActiveStudent);
+
   const terms = {};
   for (const term of [1, 2, 3]) {
     const avgs = [];
-    students.forEach(s => {
-      if (s.status === 'A') return; // abandons exclus des moyennes/taux actifs
+    activeStudents.forEach(s => {
       let sumPN = 0, sumCoef = 0, count = 0;
       notes.filter(n => n.eleve_id === s.id && n.trimestre === term && n.note != null).forEach(n => {
         const sub = subjects.find(x => x.id === n.matiere_id);
@@ -82,9 +83,9 @@ export async function getClassResult(supabase, cls, students) {
 
   return {
     cls,
-    boys: students.filter(s => s.gender === 'M').length,
-    girls: students.filter(s => s.gender === 'F').length,
-    total: students.length,
+    boys: activeStudents.filter(s => s.gender === 'M').length,
+    girls: activeStudents.filter(s => s.gender === 'F').length,
+    total: activeStudents.length,
     terms,
     annualAvg
   };
@@ -124,15 +125,17 @@ export async function getStudentAnnual(supabase, cls, students) {
       });
       return (count > 0 && sumCoef > 0) ? (sumPN / sumCoef * 10) : null;
     };
-const t1 = termAvg(1), t2 = termAvg(2), t3 = termAvg(3);
-    const abandon = s.status === 'A';
-    const avail = abandon ? [] : [t1, t2, t3].filter(v => v != null);
-    const annual = abandon ? 0 : (avail.length ? avail.reduce((a, b) => a + b, 0) / avail.length : null);
+    const t1 = termAvg(1), t2 = termAvg(2), t3 = termAvg(3);
+    const deces = isStudentDeces(s);
+    const abandon = !deces && s.status === 'A';
+    const inactive = abandon || deces;
+    const avail = inactive ? [] : [t1, t2, t3].filter(v => v != null);
+    const annual = inactive ? 0 : (avail.length ? avail.reduce((a, b) => a + b, 0) / avail.length : null);
     const round = (v) => v != null ? Math.round(v * 100) / 100 : null;
-    return { s, t1: round(t1), t2: round(t2), t3: round(t3), annual: round(annual), abandon, isGirl: s.gender === 'F' };
+    return { s, t1: round(t1), t2: round(t2), t3: round(t3), annual: round(annual), abandon, deces, isGirl: s.gender === 'F' };
   });
 
-  const graded = result.filter(x => x.annual != null && !x.abandon);
+  const graded = result.filter(x => x.annual != null && !x.abandon && !x.deces);
   const sorted = [...graded].sort((a, b) => b.annual - a.annual);
   const rankMap = {};
   const cnt = {};
@@ -144,5 +147,5 @@ const t1 = termAvg(1), t2 = termAvg(2), t3 = termAvg(3);
     rankMap[x.s.id] = { rank, tie: (cnt[k] || 0) > 1 };
   });
 
-  return result.map(x => ({ ...x, rankInfo: x.abandon ? null : (rankMap[x.s.id] || null) }));
+  return result.map(x => ({ ...x, rankInfo: x.abandon || x.deces ? null : (rankMap[x.s.id] || null) }));
 }
