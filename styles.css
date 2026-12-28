@@ -1565,11 +1565,15 @@ body.app-drawer-open { overflow: hidden; }
 .personnel-summary .femmes { color: #dc2626; }
 .personnel-summary .total { color: #16a34a; }
 
-/* BULLETINS ANNUELS â 3 bulletins par page A4 paysage */
+/* BULLETINS ANNUELS - 3 bulletins par page A4 paysage */
 .bulletins-annuels-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6mm;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  align-items: stretch;
 }
 .bulletins-annuels-grid .bulletin-sheet {
   page-break-inside: avoid;

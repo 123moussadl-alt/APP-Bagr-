@@ -106,9 +106,9 @@ const TRIMESTER_BULLETIN_STYLE = `
   .bulletin-trimestre-grid .bulletin-pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 12mm;
+    gap: 8mm;
     width: 100%;
-    height: 100%;
+    align-items: stretch;
     page-break-inside: avoid;
     break-inside: avoid;
     page-break-after: always;
@@ -364,7 +364,7 @@ export function renderBulletinsAnnuelsHTML({
     const passe = !exclu && !redouble;
     const directorSignature = `
       <div style="font-weight:800;text-decoration:underline">Le Directeur</div>
-      <div style="min-height:118px;margin-top:4px;display:flex;flex-direction:column;align-items:center;justify-content:center">
+      <div style="min-height:118px;margin-top:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative">
         ${directorStampHTML || ''}
         ${signatureImageHTML(directorSignatureUrl, 'Signature du Directeur', 'display:block;margin:2px auto;max-height:30px;width:auto;height:auto;object-fit:contain;')}
         <strong style="font-size:9px">${esc(directorName || '')}</strong>
@@ -405,7 +405,7 @@ export function renderBulletinsAnnuelsHTML({
     </div>`;
   });
   const ANNUAL_BULLETIN_STYLE = `<style>
-  .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%;max-width:100%;box-sizing:border-box; }
+  .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%;max-width:100%;box-sizing:border-box;align-items:stretch; }
   .bulletin-annuel-sheet {
     box-sizing: border-box;
     page-break-inside: avoid;
@@ -421,7 +421,7 @@ export function renderBulletinsAnnuelsHTML({
     break-after: auto;
   }
   @media print {
-    @page { size: A4 landscape; margin: 5mm; }
+    @page { size: A4 landscape; margin: 6mm; }
     .bulletins-annuels-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;width:100%; }
     .bulletin-annuel-sheet {
       page-break-inside: avoid !important;

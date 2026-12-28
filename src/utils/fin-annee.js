@@ -879,8 +879,8 @@ export function renderFinAnneeStatsHTML({
       ${url ? `<img src="${esc(url)}" alt="Signature" style="max-height:54px;max-width:180px;object-fit:contain;filter:contrast(1.1)" />` : '<div style="height:54px"></div>'}
       <div style="margin-top:4px;font-weight:600">${esc(name || '')}</div>
     </div>`;
-  return `
-  <div class="fin-annee-stats-sheet landscape-sheet" id="${esc(idPrefix)}Sheet" style="background:#fff;color:#0f172a;padding:12px;font-size:12px">
+      return `
+  <div class="fin-annee-stats-sheet landscape-sheet" id="${esc(idPrefix)}Sheet" style="background:#fff;color:#0f172a;padding:12px;font-size:12px; page-break-before:always;break-before:page;">
     <style>
       @page finAnneeStats { size: A4 landscape; margin: 8mm; }
       .fin-annee-stats-sheet { page: finAnneeStats; }
@@ -890,7 +890,6 @@ export function renderFinAnneeStatsHTML({
     </style>
     <div style="text-align:center;margin-bottom:10px">
       <div style="font-size:20px;font-weight:900;letter-spacing:.4px">TABLEAU STATISTIQUE DE FIN D'ANNÉE</div>
-      <div style="margin-top:4px;font-weight:700">${esc(titleScope || ('Année scolaire : ' + (schoolYear || '—')))}</div>
     </div>
     <div class="table-wrap" style="overflow:auto">
       <table>
