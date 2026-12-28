@@ -2140,6 +2140,51 @@ async function ensureSchoolId(schoolName) {
   return created.id;
 }
 
+/**
+ * Création autonome d'une école (Directeur / Chef CEB) : utilise la RPC
+ * Supabase si la migration 016 est appliquée, puis retombe sur l'insertion
+ * directe (le trigger SQL génère alors le code_ecole). Les écoles existantes
+ * de même nom sont réutilisées : aucune donnée n'est supprimée.
+ */
+async function createAutonomousSchool(schoolName, cebName) {
+  const name = resolveOfficialSchoolName((schoolName || '').trim());
+  const ceb = (cebName || '').trim() || 'CEB de Bagré';
+  if (!name) throw new Error('school_name_required');
+  try {
+    const { data, error } = await supabase.rpc('create_autonomous_school', { p_name: name, p_ceb_nom: ceb });
+    if (!error && data) {
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && row.id) {
+        return {
+          id: row.id,
+          name: row.name || name,
+          code_ecole: row.code_ecole || null,
+          ceb_nom: row.ceb_nom || ceb
+        };
+      }
+    }
+    if (error) console.warn('RPC create_autonomous_school indisponible :', error.message || error);
+  } catch (rpcError) {
+    console.warn('RPC create_autonomous_school indisponible :', rpcError);
+  }
+
+  const id = await ensureSchoolId(name);
+  try {
+    const { error: cebError } = await supabase.from('schools').update({ ceb_nom: ceb }).eq('id', id);
+    if (cebError) console.warn('ceb_nom non enregistré :', cebError.message || cebError);
+  } catch (cebError) {
+    console.warn('ceb_nom non enregistré :', cebError);
+  }
+  let code = null;
+  try {
+    const { data: row } = await supabase.from('schools').select('code_ecole').eq('id', id).maybeSingle();
+    code = row?.code_ecole || null;
+  } catch (codeError) {
+    console.warn('code_ecole non lu :', codeError);
+  }
+  return { id, name, code_ecole: code, ceb_nom: ceb };
+}
+
 function isUuid(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ''));
 }
@@ -2200,12 +2245,19 @@ async function ensureSharedClass({ schoolId, level, name, division, teacherId, t
   }
 }
 
-async function handleRegister({ identifiant, password, matricule, nom, prenom, sexe, role, emploi, schoolName, schoolId: selectedSchoolId, classLevel, className, divisionClasse, whatsapp, classId, followedSchools, structure, lieuTravail }) {
+async function handleRegister({ identifiant, password, matricule, nom, prenom, sexe, role, emploi, schoolName, schoolId: selectedSchoolId, schoolCode, newSchoolName, createSchool, cebName, classLevel, className, divisionClasse, whatsapp, classId, followedSchools, structure, lieuTravail }) {
   const cleanId = (identifiant || '').trim();
   const email = toInternalEmail(cleanId);
   const isSchoolRole = role === 'titulaire' || role === 'directeur';
+  const needsSchool = isSchoolRole || role === 'chef_ceb';
   const isEncadreur = role === 'encadreur';
-  const cleanSchoolName = isSchoolRole ? (resolveOfficialSchoolName((schoolName || '').trim()) || null) : null;
+  let cleanCebName = (cebName || '').trim() || 'CEB de Bagré';
+  let cleanSchoolName = needsSchool
+    ? (resolveOfficialSchoolName((newSchoolName || schoolName || '').trim()) || null)
+    : null;
+  if (isDemoMode && role === 'chef_ceb' && cleanCebName && cleanCebName !== 'CEB de Bagré') {
+    structure = cleanCebName;
+  }
   const finalFollowed = isEncadreur && Array.isArray(followedSchools) ? [...new Set(followedSchools.map(String))] : [];
   const cleanNom = (nom || '').trim();
   const cleanPrenom = (prenom || '').trim();
@@ -2220,7 +2272,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     throw new Error('invalid_function_or_employment');
   }
   const classeTenue = isSchoolRole ? classLevel || null : null;
-  const profileStructure = isSchoolRole ? cleanSchoolName : (structure || 'CEB de Bagré');
+  const profileStructure = isSchoolRole ? cleanSchoolName : (cleanCebName || structure || 'CEB de Bagré');
   const lieuTravailValue = (lieuTravail === 'Ecole' || lieuTravail === 'CEB')
     ? lieuTravail
     : (isSchoolRole ? 'Ecole' : 'CEB');
@@ -2357,9 +2409,17 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   }
 
   let schoolId = null;
+  let createdSchoolCode = null;
   if (cleanSchoolName) {
     try {
-      schoolId = await ensureSchoolId(cleanSchoolName);
+      if (createSchool || (newSchoolName && (role === 'directeur' || role === 'chef_ceb'))) {
+        const createdSchool = await createAutonomousSchool(cleanSchoolName, cleanCebName);
+        schoolId = createdSchool.id;
+        createdSchoolCode = createdSchool.code_ecole || null;
+        cleanSchoolName = createdSchool.name || cleanSchoolName;
+      } else {
+        schoolId = await ensureSchoolId(cleanSchoolName);
+      }
     } catch (schoolError) {
       showToast('Impossible d’affecter l’école : ' + schoolError.message);
       throw schoolError;
@@ -2475,7 +2535,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     followed_schools: followedSchoolIds,
     structure: profileStructure
   };
-  state.ecole = schoolId ? { id: schoolId, name: cleanSchoolName } : null;
+  state.ecole = schoolId ? { id: schoolId, name: cleanSchoolName, code_ecole: createdSchoolCode } : null;
   state.classe = createdClassId ? { id: createdClassId, name: className || classLevel, level: classLevel, school_id: schoolId } : null;
   showToast('Compte créé avec succès !');
   routeToDashboard();

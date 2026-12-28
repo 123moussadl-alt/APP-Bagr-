@@ -156,6 +156,12 @@ export function renderDirecteur(state, render, supabase) {
             <span class="role-topbar-brand">Educ'CEB Bagré</span>
             <h1 id="pageTitle">Mon école</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
+            <div id="directorSchoolCodeBadge" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0">
+              <span style="font-size:13px;font-weight:700;color:#0f3d23">Code École :</span>
+              <span id="directorSchoolCodeValue" style="font-family:monospace;font-size:15px;font-weight:800;background:#ecfdf5;border:1px solid #86efac;color:#166534;padding:2px 10px;border-radius:6px">—</span>
+              <span style="font-size:12px;color:#475569">(à partager à vos enseignants)</span>
+              <button type="button" class="btn secondary" id="copySchoolCodeBtn" style="min-height:auto;padding:4px 10px;font-size:12px">📋 Copier</button>
+            </div>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>
             <div class="term-buttons" style="display:flex;gap:6px;margin-left:12px;align-items:center">
               <button class="btn term-btn term-1 active" data-term="1" style="min-height:auto;padding:6px 10px;font-size:12px">1er Trimestre</button>
@@ -203,6 +209,60 @@ export function setupDirecteur(container, state, render, supabase) {
   const stampProfile = { ...actualProfile, role: stampRole, ceb: stampSchool?.ceb || actualProfile.ceb || '' };
   const directorStampSVG = stampHTMLForProfile(stampProfile, stampSchoolName);
   const directorSigners = actualProfile.role === 'directeur' ? [actualProfile] : [];
+
+  /** Badge « Code École » de l'établissement, avec bouton Copier. */
+  async function loadDirectorSchoolCode() {
+    const badge = container.querySelector('#directorSchoolCodeBadge');
+    const valueEl = container.querySelector('#directorSchoolCodeValue');
+    if (!badge || !valueEl || !supabase || typeof supabase.from !== 'function') return;
+    try {
+      const schoolId = actualProfile.school_id || actualProfile.ecole_id || '';
+      const schoolName = stampSchoolName || actualProfile.ecole_nom || actualProfile.school_name || '';
+      let row = null;
+      if (schoolId) {
+        let result = await supabase.from('schools').select('id,name,code_ecole').eq('id', schoolId).maybeSingle();
+        if (result.error && /column/i.test(result.error.message || '')) {
+          result = await supabase.from('schools').select('id,name').eq('id', schoolId).maybeSingle();
+        }
+        row = result.data || null;
+      } else if (schoolName) {
+        let result = await supabase.from('schools').select('id,name,code_ecole').ilike('name', schoolName).limit(1);
+        if (result.error && /column/i.test(result.error.message || '')) {
+          result = await supabase.from('schools').select('id,name').ilike('name', schoolName).limit(1);
+        }
+        row = (result.data && result.data[0]) || null;
+      }
+      if (!row || !row.code_ecole) return;
+      const code = String(row.code_ecole).trim();
+      valueEl.textContent = code;
+      badge.style.display = 'flex';
+      const copyBtn = container.querySelector('#copySchoolCodeBtn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(code);
+            } else {
+              const tmp = document.createElement('textarea');
+              tmp.value = code;
+              document.body.appendChild(tmp);
+              tmp.select();
+              document.execCommand('copy');
+              tmp.remove();
+            }
+            const oldLabel = copyBtn.textContent;
+            copyBtn.textContent = '✅ Copié';
+            setTimeout(() => { copyBtn.textContent = oldLabel; }, 1800);
+          } catch (_) {
+            showToast('Copie impossible — Code École : ' + code, 4000);
+          }
+        });
+      }
+    } catch (error) {
+      console.warn('Code École indisponible :', error);
+    }
+  }
+  loadDirectorSchoolCode();
   /** Ensures Director exam navigation UI state is consistent after role switches. */
   function updateDirectorExamBlancNav(classes) {
     const nav = container.querySelector('#navExamensBlancs');
