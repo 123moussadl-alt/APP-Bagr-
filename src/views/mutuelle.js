@@ -520,11 +520,19 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     const title = snapshot.isAnnual
       ? `Bilan de la mutuelle — ${cotisationYear}`
       : `Arrêt Mensuel — ${snapshot.selected.label.replace(/^Arrêt Mensuel — /, '')}`;
-    const row = (label, value, strong = false, color = '') => `<tr>
-      <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;${strong ? 'font-weight:800;' : ''}">${esc(label)}</td>
-      <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;font-weight:800;${strong ? 'background:#f1f5f9;' : ''}${color ? 'color:' + color + ';' : ''}">${esc(value)}</td>
-    </tr>`;
-    const soldeColor = snapshot.solde < 0 ? '#b91c1c' : '#15803d';
+    const periodOps = Array.isArray(snapshot.periodOps) ? snapshot.periodOps : [];
+    const incomeOps = periodOps.filter(row => {
+      const t = String(row.type_operation || '').toLowerCase();
+      return t === 'don' || t === 'entree';
+    });
+    const depenseRows = periodOps.filter(row => String(row.type_operation || '').toLowerCase() === 'depense');
+    const autreDepenses = depenseRows.filter(row => categoryOf(row) === 'Autres dépenses');
+    const eventGroups = ['Mariage', 'Baptême', 'Décès', 'Maladie / Autre dépense'].map(cat => {
+      const rows = depenseRows.filter(row => categoryOf(row) === cat);
+      return { cat, count: rows.length, amount: rows.reduce((s, r) => s + amountOf(r), 0) };
+    });
+    const totalEntrees = snapshot.cotisationsTotal + snapshot.donsTotal;
+    const cell = (text, style = '') => `<td style="border:1px solid #cbd5e1;padding:6px 10px;${style}">${esc(text)}</td>`;
     return `<div id="mutClosingSheet" class="mutuelle-closing-sheet" style="width:100%;max-width:100%;background:#fff;color:#111827;padding:12px 14px;box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.45;break-inside:avoid;page-break-inside:avoid">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f3d23;padding-bottom:8px">
         <div><div style="font-weight:900;font-size:15px;color:#0f3d23">CEB DE BAGRÉ</div><div style="font-weight:700">MUTUELLE DE LA CEB</div></div>
@@ -534,34 +542,49 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
       <div style="text-align:center;margin-bottom:8px">Année scolaire : <strong>${esc(cotisationYear)}</strong></div>
       <div style="text-align:center;margin-bottom:6px;font-size:11.5px;color:#475569">Enseignants de la CEB : <strong>${esc(String(snapshot.totalTeachers))}</strong> — À jour : <strong>${esc(String(snapshot.upToDate))}</strong></div>
       <table style="width:100%;max-width:760px;margin:0 auto;border-collapse:collapse;table-layout:fixed;font-size:11.5px">
-        <colgroup><col style="width:14%"><col style="width:34%"><col style="width:18%"><col style="width:17%"><col style="width:17%"></colgroup>
+        <colgroup><col style="width:52%"><col style="width:24%"><col style="width:24%"></colgroup>
         <thead><tr>
-          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:center;background:#f1f5f9">Date</th>
-          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;background:#f1f5f9">Libellé / Nom de l'opération</th>
-          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;background:#f1f5f9">Catégorie</th>
-          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;background:#f1f5f9">Entrées (+)</th>
-          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;background:#f1f5f9">Sorties (-)</th>
+          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;background:#f1f5f9">Rubrique / Libellé</th>
+          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:center;background:#f1f5f9">Nombre / Détail</th>
+          <th style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;background:#f1f5f9">Montant (FCFA)</th>
         </tr></thead>
         <tbody>
-          ${(snapshot.ledgerRows || []).map(item => {
-            const isEntry = item.entry > 0;
-            const catColor = isEntry ? '#16a34a' : '#dc2626';
-            return `<tr>
-              <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:center">${esc(fmtDate(item.date))}</td>
-              <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left">${esc(item.libelle)}</td>
-              <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;color:${catColor};font-weight:600">${esc(item.category)}</td>
-              <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;color:#16a34a;font-weight:700">${item.entry > 0 ? esc(fmtFCFA(item.entry)) : '—'}</td>
-              <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;color:#dc2626;font-weight:700">${item.sortie > 0 ? esc(fmtFCFA(item.sortie)) : '—'}</td>
-            </tr>`;
-          }).join('') || `<tr><td colspan="5" style="border:1px solid #cbd5e1;padding:6px 10px;text-align:center;color:#64748b">Aucune opération pour cette période.</td></tr>`}
+          <tr><td colspan="3" style="border:1px solid #cbd5e1;padding:6px 10px;background:#dcfce7;color:#166534;font-weight:800;text-align:left">LES ENTRÉES</td></tr>
           <tr>
-            <td colspan="3" style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;font-weight:800;background:#f1f5f9">Total</td>
-            <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;font-weight:800;background:#f1f5f9;color:#16a34a">${esc(fmtFCFA(snapshot.cotisationsTotal + snapshot.donsTotal))}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px 10px;text-align:right;font-weight:800;background:#f1f5f9;color:#dc2626">${esc(fmtFCFA(snapshot.depensesTotal))}</td>
+            ${cell('Cotisations annuelles des membres', 'text-align:left;color:#16a34a;font-weight:600')}
+            ${cell(`${snapshot.periodCots.length} cotisant(s) à jour`, 'text-align:center')}
+            ${cell(fmtFCFA(snapshot.cotisationsTotal), 'text-align:right;color:#16a34a;font-weight:700')}
+          </tr>
+          ${incomeOps.map(op => `<tr>
+            ${cell(op.note || op.member_name || 'Entrée', 'text-align:left;color:#16a34a;font-weight:600')}
+            ${cell('Entrée / Activité', 'text-align:center')}
+            ${cell(fmtFCFA(amountOf(op)), 'text-align:right;color:#16a34a;font-weight:700')}
+          </tr>`).join('')}
+          <tr>
+            ${cell('TOTAL DES ENTRÉES', 'text-align:left;font-weight:800;background:#f0fdf4;color:#16a34a')}
+            ${cell('', 'background:#f0fdf4')}
+            ${cell(fmtFCFA(totalEntrees), 'text-align:right;font-weight:800;background:#f0fdf4;color:#16a34a')}
+          </tr>
+          <tr><td colspan="3" style="border:1px solid #cbd5e1;padding:6px 10px;background:#fee2e2;color:#b91c1c;font-weight:800;text-align:left">LES SORTIES — Événements sociaux &amp; Autres dépenses</td></tr>
+          ${eventGroups.filter(g => g.count > 0).map(g => `<tr>
+            ${cell(g.cat, 'text-align:left;color:#dc2626;font-weight:600')}
+            ${cell(`${g.count} événement(s)`, 'text-align:center')}
+            ${cell(fmtFCFA(g.amount), 'text-align:right;color:#dc2626;font-weight:700')}
+          </tr>`).join('')}
+          ${autreDepenses.map(op => `<tr>
+            ${cell(op.note || op.member_name || 'Autre dépense', 'text-align:left;color:#dc2626;font-weight:600')}
+            ${cell('Autre dépense', 'text-align:center')}
+            ${cell(fmtFCFA(amountOf(op)), 'text-align:right;color:#dc2626;font-weight:700')}
+          </tr>`).join('')}
+          <tr>
+            ${cell('TOTAL DES SORTIES', 'text-align:left;font-weight:800;background:#fef2f2;color:#dc2626')}
+            ${cell('', 'background:#fef2f2')}
+            ${cell(fmtFCFA(snapshot.depensesTotal), 'text-align:right;font-weight:800;background:#fef2f2;color:#dc2626')}
           </tr>
           <tr>
-            <td colspan="3" style="border:1px solid #cbd5e1;padding:6px 10px;text-align:left;font-weight:800">Solde restant en caisse</td>
-            <td colspan="2" style="border:1px solid #cbd5e1;padding:6px 10px;text-align:center;font-weight:800;color:#16a34a;font-size:1.55rem">${esc(fmtFCFA(snapshot.solde))}</td>
+            ${cell('MONTANT RESTANT EN CAISSE', 'text-align:left;font-weight:800;color:#16a34a;font-size:1.6rem')}
+            ${cell('', '')}
+            ${cell(fmtFCFA(snapshot.solde), 'text-align:right;font-weight:800;color:#16a34a;font-size:1.6rem')}
           </tr>
         </tbody>
       </table>
@@ -681,6 +704,25 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
           <button type="button" class="btn secondary" data-mut-action="export-excel">📥 Exporter en Excel</button>
         </div>
         <div class="mut-closing-wrap" style="overflow-x:auto">${closingSheetHTML(closing)}</div>
+        <details style="margin-top:12px;max-width:760px;margin-left:auto;margin-right:auto">
+          <summary style="cursor:pointer;font-weight:700;color:#475569">Journal détaillé des mouvements (dates précises)</summary>
+          <div class="table-wrap" style="overflow-x:auto;margin-top:8px">
+            <table style="width:100%;border-collapse:collapse;min-width:520px;font-size:11.5px">
+              <thead><tr>
+                <th>Date</th><th>Libellé</th><th>Catégorie</th><th style="text-align:right">Entrées (+)</th><th style="text-align:right">Sorties (-)</th>
+              </tr></thead>
+              <tbody>
+                ${(closing.ledgerRows || []).map(item => `<tr>
+                  <td>${esc(fmtDate(item.date))}</td>
+                  <td>${esc(item.libelle)}</td>
+                  <td style="color:${item.entry > 0 ? '#16a34a' : '#dc2626'};font-weight:600">${esc(item.category)}</td>
+                  <td style="text-align:right;color:#16a34a;font-weight:700">${item.entry > 0 ? esc(fmtFCFA(item.entry)) : '—'}</td>
+                  <td style="text-align:right;color:#dc2626;font-weight:700">${item.sortie > 0 ? esc(fmtFCFA(item.sortie)) : '—'}</td>
+                </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#64748b">Aucun mouvement.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </details>
       </section>
     `;
   }
