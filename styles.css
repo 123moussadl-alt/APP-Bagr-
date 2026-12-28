@@ -2248,7 +2248,7 @@ body.bg-mint {
 }
 
 /* BILAN TRIMESTRIEL — feuille A4 paysage et sections compactes */
-@page syntheseLandscape { size: A4 landscape; margin: 7mm; }
+@page syntheseLandscape { size: A4 landscape; margin: 8mm; }
 .synthese-sheet {
   box-sizing: border-box;
   width: 283mm;
@@ -2287,8 +2287,9 @@ body.bg-mint {
 @media print {
   .synthese-sheet {
     page: syntheseLandscape;
-    width: 283mm !important;
+    width: 100% !important;
     max-width: 100% !important;
+    box-sizing: border-box !important;
     margin: 0 auto !important;
     padding: 1mm !important;
     page-break-inside: avoid !important;

@@ -321,8 +321,12 @@ export function renderBilanTrimestrielHTML({
     Array.isArray(subjects) ? subjects.length : 0
   );
   const compactSubjectTable = subjectTableCount >= 14;
-  const subjectTableFont = compactSubjectTable ? '7.5px' : '10px';
-  const subjectTableCellPadding = compactSubjectTable ? '2.5px 1.5px' : '5px 4px';
+  // Écran : lignes plus confortables (surtout CE1/CE2, 17 matières) sans écraser le texte.
+  const subjectTableFont = compactSubjectTable ? '9px' : '11px';
+  const subjectTableCellPadding = compactSubjectTable ? '8px 2px' : '9px 4px';
+  // Impression : le tableau reste compact pour tenir sur une seule page A4.
+  const subjectTablePrintFont = compactSubjectTable ? '7.5px' : '9px';
+  const subjectTableCellPrintPadding = compactSubjectTable ? '1.5px 2px' : '2px 3px';
 
   const avgValues = studentAverages.map(item => item.avg);
   const forte = avgValues.length ? Math.max(...avgValues) : null;
@@ -478,15 +482,16 @@ export function renderBilanTrimestrielHTML({
       .synthese-sheet .synthese-director-signature { flex-direction:row !important; align-items:center !important; justify-content:center !important; }
       .synthese-sheet .synthese-signatures { margin-top:6px !important; }
       @media print {
-        @page { size:A4 landscape; margin:7mm; }
-        .synthese-sheet { width:283mm !important; max-width:283mm !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+        @page { size:A4 landscape; margin:8mm; }
+        .synthese-sheet { width:100% !important; max-width:100% !important; box-sizing:border-box !important; margin:0 auto !important; page-break-inside:avoid !important; break-inside:avoid !important; page-break-after:avoid !important; break-after:avoid !important; }
+        .synthese-sheet table { width:100% !important; max-width:100% !important; box-sizing:border-box !important; }
         .synthese-sheet .synthese-header { height:55px !important; min-height:55px !important; max-height:55px !important; }
         #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table,
-        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table { table-layout:fixed !important; width:100% !important; min-width:100% !important; font-size:${subjectTableFont} !important; }
+        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table { table-layout:fixed !important; width:100% !important; min-width:100% !important; max-width:100% !important; box-sizing:border-box !important; font-size:${subjectTablePrintFont} !important; }
         #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table th,
         #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table th,
         #syntheseSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td,
-        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td { font-size:${subjectTableFont} !important; line-height:1.1 !important; padding:${subjectTableCellPadding} !important; }
+        #schoolTermSheet.fiche-synthese-a4 .synthese-sheet .synthese-overview > div:nth-child(2) table.synthese-subject-table td { font-size:${subjectTablePrintFont} !important; line-height:1.1 !important; padding:${subjectTableCellPrintPadding} !important; }
         .synthese-sheet .synthese-signatures { margin-top:6px !important; }
       }
     </style>
@@ -756,8 +761,8 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     @page { size: A4 landscape; margin: 8mm; }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; color: #000; background: #fff; }
-    body { width: 281mm; margin: 0 auto; }
-    .sheet { width: 100%; min-height: 194mm; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: "Times New Roman", serif; font-size: 10.5pt; color: #000; page-break-inside: avoid; break-inside: avoid; overflow: visible; }
+    body { width: 100%; max-width: 100%; margin: 0 auto; box-sizing: border-box; }
+    .sheet { width: 100%; max-width: 100%; min-height: 194mm; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; font-family: "Times New Roman", serif; font-size: 10.5pt; color: #000; page-break-inside: avoid; break-inside: avoid; overflow: visible; }
     .zone-header { flex: 0 0 auto; }
     .synthese-header { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 5mm !important; padding: 0 0 1mm !important; height: 55px !important; min-height: 55px !important; }
     .synthese-header > div { min-width: 0 !important; flex: 1 !important; font-family: "Times New Roman", serif !important; font-size: 9.5pt !important; line-height: 1.2 !important; text-align: left !important; }
@@ -847,7 +852,7 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
     .digital-signature-ink { min-height: 6mm !important; }
     .synthese-sheet tr { page-break-inside: avoid !important; break-inside: avoid !important; }
     @media print {
-      html, body { width: 281mm; margin: 0 auto; }
+      html, body { width: 100%; max-width: 100%; margin: 0 auto; box-sizing: border-box; }
       .sheet { min-height: 194mm; }
     }
   `;

@@ -1,7 +1,7 @@
 import { esc } from './format.js';
 
 export const BILAN_FIXED_SHEET_CSS = `
-  @page { size: A4 portrait; margin: 0; }
+  @page { size: A4 portrait; margin: 8mm; }
   .fiche-synthese-preview {
     overflow-x: auto !important;
     background: #e2e8f0 !important;
@@ -106,15 +106,18 @@ export const BILAN_FIXED_SHEET_CSS = `
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table {
     table-layout: fixed !important;
-    font-size: 10px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    font-size: 10.5px !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table th,
   #syntheseSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td,
   #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table.synthese-subject-table td {
-    font-size: 10px !important;
-    padding: 2px 3px !important;
-    line-height: 1.08 !important;
+    font-size: 10.5px !important;
+    padding: 8px 3px !important;
+    line-height: 1.12 !important;
   }
   #syntheseSheet.fiche-synthese-a4 .synthese-average-distribution .synthese-average-table td,
   #schoolTermSheet.fiche-synthese-a4 .synthese-average-distribution .synthese-average-table td {
@@ -241,8 +244,9 @@ export const BILAN_FIXED_SHEET_CSS = `
       margin-top: 6px !important;
     }
     html, body {
-      width: 210mm !important;
-      height: 297mm !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 100% !important;
       margin: 0 !important;
       padding: 0 !important;
       overflow: hidden !important;
@@ -253,22 +257,48 @@ export const BILAN_FIXED_SHEET_CSS = `
     .fiche-synthese-a4,
     .fiche-synthese-a4 * { visibility: visible !important; }
     .fiche-synthese-preview {
-      width: 210mm !important;
-      height: 297mm !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 100% !important;
       margin: 0 !important;
       padding: 0 !important;
+      box-sizing: border-box !important;
       overflow: visible !important;
       background: #ffffff !important;
       position: static !important;
     }
-    .fiche-synthese-a4 {
+    .fiche-synthese-a4,
+    #syntheseSheet.fiche-synthese-a4,
+    #schoolTermSheet.fiche-synthese-a4 {
       position: fixed !important;
       left: 0 !important;
       top: 0 !important;
-      margin: 0 !important;
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      max-height: 100% !important;
+      margin: 0 auto !important;
+      padding: 5mm !important;
+      box-sizing: border-box !important;
       box-shadow: none !important;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
+    }
+    #syntheseSheet.fiche-synthese-a4 > .synthese-sheet,
+    #schoolTermSheet.fiche-synthese-a4 > .synthese-sheet {
+      width: 100% !important;
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+      grid-template-columns: minmax(0, 81fr) minmax(0, 103fr) !important;
+      column-gap: 3mm !important;
+    }
+    #syntheseSheet.fiche-synthese-a4 .synthese-sheet table,
+    #schoolTermSheet.fiche-synthese-a4 .synthese-sheet table {
+      width: 100% !important;
+      max-width: 100% !important;
+      box-sizing: border-box !important;
     }
   }
 `;
@@ -310,8 +340,8 @@ export function openBilanTrimestrielPrintWindow(sheetElement, title = 'BILAN Tri
         <meta charset="utf-8">
         <title>${esc(title)}</title>
         <style>
-          @page { size: A4 portrait; margin: 0; }
-          html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; background: #fff; }
+          @page { size: A4 portrait; margin: 8mm; }
+          html, body { width: 100%; max-width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; box-sizing: border-box; }
           body { overflow: hidden; }
         </style>
       </head>

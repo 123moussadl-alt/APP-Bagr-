@@ -3880,9 +3880,9 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
             #syntheseSheet .synthese-sheet .synthese-overview > div:first-child td { padding:1px 2px !important; font-size:9px !important; line-height:1.12 !important; }
             #syntheseSheet .synthese-sheet .synthese-mini-table td { padding:1px 2px !important; font-size:9px !important; line-height:1.15 !important; }
             #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) > div:first-child { font-size:10px !important; line-height:1.2 !important; margin-bottom:1mm !important; }
-            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) table { table-layout:fixed !important; font-size:9px !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) table { table-layout:fixed !important; width:100% !important; max-width:100% !important; box-sizing:border-box !important; font-size:10.5px !important; }
             #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) th,
-            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) td { padding:1px 1.5px !important; font-size:9px !important; line-height:1.08 !important; overflow-wrap:anywhere !important; }
+            #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) td { padding:8px 1.5px !important; font-size:10.5px !important; line-height:1.12 !important; overflow-wrap:anywhere !important; }
             #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) th:first-child,
             #syntheseSheet .synthese-sheet .synthese-overview > div:nth-child(2) td:first-child { width:22% !important; }
             #syntheseSheet .synthese-sheet > div:nth-of-type(4) { display:contents !important; }
