@@ -1892,11 +1892,13 @@ body.comfortable .role-main .card { padding: 22px; }
 .blue-ink-signature { filter: sepia(100%) hue-rotate(190deg) saturate(450%) brightness(60%) contrast(1.5) drop-shadow(0 0 0.35px #1e3a8a); }
 /* Cachets et signatures épaissis pour une impression papier nette */
 .carte-signature { filter: contrast(1.45) brightness(.9) drop-shadow(0 0 0.3px #1e3a8a); }
-/* Pied de carte CM2 : cachet rond 40px avec signature manuscrite superposée */
-.carte-footer { padding-bottom: 4px; box-sizing: border-box; overflow: visible; }
+/* Pied de carte CM2 : 2 blocs alignés en haut, cachet rond 40px à gauche + signature du Directeur à droite */
+.carte-footer { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 4px; box-sizing: border-box; overflow: visible; }
 .carte-stamp-sign { position: relative; flex: 0 0 40px; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; line-height: 0; }
 .carte-stamp-sign .carte-stamp { display: block; width: 40px !important; height: 40px !important; min-width: 40px !important; min-height: 40px !important; max-width: 40px !important; max-height: 40px !important; }
-.carte-signature-overlay { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); max-height: 5.2mm; max-width: 24mm; width: auto; height: auto; object-fit: contain; z-index: 3; pointer-events: none; }
+.carte-stamp-row { display: flex; flex-direction: row; align-items: center; justify-content: center; line-height: 0; }
+.carte-signature-right { display: block; width: auto; height: auto; max-height: 5.4mm; max-width: 17mm; object-fit: contain; margin-left: -1.4mm; flex: 0 0 auto; pointer-events: none; }
+.carte-signature-eleve { display: block; width: auto; height: auto; object-fit: contain; }
 .blue-circular-stamp text, .carte-stamp text { font-weight: 800; }
 .blue-circular-stamp, .carte-stamp { shape-rendering: geometricPrecision; }
 @media print {

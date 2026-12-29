@@ -429,6 +429,15 @@ comment on column public.schools.annee_acces_ecole is
   'Année scolaire couverte par le Forfait Accès École (ex. 2026-2027)';
 
 -- ============================================================================
+-- MIROIR DE 024_signature_eleve.sql
+-- ============================================================================
+-- Signature tactile de l'élève (titulaire de la carte scolaire CM2)
+alter table public.students add column if not exists signature_eleve text;
+
+comment on column public.students.signature_eleve is
+  'Signature tactile de l''élève (data URL PNG) pour la Carte d''Identité Scolaire CM2';
+
+-- ============================================================================
 -- MIROIR DE 016_code_ecole_et_creation_autonome.sql
 -- ============================================================================
 -- ============================================================================

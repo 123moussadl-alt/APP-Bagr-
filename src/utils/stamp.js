@@ -44,12 +44,12 @@ function chefTopText(ceb) {
   return name ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${name}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE";
 }
 const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
-/** Double filet extérieur : grand cercle r=74 + cercle fin parallèle r=70.8 (écart ~3 unités).
- *  Cercle intérieur r=46 ; les textes circulaires sont centrés sur r=59, entre les deux. */
+/** Double filet extérieur : grand cercle r=74 (épais) + cercle fin parallèle r=70.8 (écart ~3 unités).
+ *  Cercle intérieur élargi à r=34 ; les textes circulaires sont centrés sur r=59, entre extérieur et intérieur. */
 const STAMP_CENTER = 80;
 const OUTER_RADIUS = 74;
 const DOUBLE_RADIUS = 70.8;
-const INNER_RADIUS = 29;
+const INNER_RADIUS = 34;
 const ARC_RADIUS = 59;
 let arcIdCounter = 0;
 
@@ -246,13 +246,13 @@ export function stampSVG(config = {}) {
   // Les arcs sont centrés à r=62, entre le cercle extérieur (r=74) et intérieur (r=50).
   const topFontSize = Math.max(4.5, Math.min(10.5, 180 / Math.max(topText.length, 1)));
   const bottomFontSize = Math.max(4.5, Math.min(10.5, 170 / Math.max(bottomText.length * 0.58, 1)));
-  // Texte central centré dans le cercle intérieur (r=29) sans jamais toucher le trait :
-  // LA DIRECTRICE 5.8px, LE DIRECTEUR 6.4px, autres libellés ajustés pour tenir dans le cercle.
+  // Texte central centré dans le cercle intérieur élargi (r=34) sans jamais toucher le trait :
+  // LE DIRECTEUR 7.4px, LA DIRECTRICE 6.8px, autres libellés ajustés pour tenir dans le cercle.
   const centerFontSize = centerLabel === 'LA DIRECTRICE'
-    ? 5.8
+    ? 6.8
     : (centerLabel === 'LE DIRECTEUR'
-      ? 6.4
-      : Math.max(4.2, Math.min(6.4, 88 / Math.max(centerLabel.length, 1))));
+      ? 7.4
+      : Math.max(4.4, Math.min(7.0, 100 / Math.max(centerLabel.length, 1))));
   const topArcId = `stamp-top-arc-${++arcIdCounter}`;
   const bottomArcId = `stamp-bottom-arc-${arcIdCounter}`;
   const left = (STAMP_CENTER - ARC_RADIUS).toFixed(1);
