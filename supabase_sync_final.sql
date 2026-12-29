@@ -1,3 +1,35 @@
+-- ============================================================================
+-- FONCTIONS UTILITAIRES (définies en premier pour idempotence sur base vierge)
+-- ============================================================================
+
+-- 1. Fonction pour générer un suffixe aléatoire de 4 caractères
+create or replace function public.random_school_code_suffix()
+returns text language plpgsql immutable as $
+declare
+  chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  result text := '';
+  i integer;
+begin
+  for i in 1..4 loop
+    result := result || substring(chars, floor(random() * length(chars))::int + 1, 1);
+  end loop;
+  return result;
+end;
+$;
+
+-- 4. Fonction trigger pour définir le code école au moment de l'insertion
+create or replace function public.set_school_code_ecole()
+returns trigger language plpgsql stable as $
+begin
+  -- Si code_ecole non défini, générer un code aléatoire avec préfixe basé sur le nom de l'école
+  if new.code_ecole is null then
+    -- Utiliser les 3 premières lettres du nom de l'école (majuscules) + tiret + suffixe aléatoire de 4 chars
+    new.code_ecole := upper(left(coalesce(new.name, 'ECOL'), 3)) || '-' || public.random_school_code_suffix();
+  end if;
+  return new;
+end;
+$;
+
 -- supabase_sync_final.sql : Mise à jour trigger et attribution codes école aléatoires
 -- Exécution après la migration 018
 
@@ -827,7 +859,7 @@ notify pgrst, 'reload schema';
 
 -- 1. Fonction pour générer un suffixe aléatoire de 4 caractères
 create or replace function public.random_school_code_suffix()
-returns text language sql immutable as $$
+returns text language plpgsql immutable as $
 declare
   chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   result text := '';
@@ -851,7 +883,7 @@ execute function public.set_school_code_ecole();
 
 -- 4. Fonction trigger pour définir le code école au moment de l'insertion
 create or replace function public.set_school_code_ecole()
-returns trigger language sql stable as $$
+returns trigger language plpgsql stable as $
 begin
   -- Si code_ecole non défini, générer un code aléatoire avec préfixe basé sur le nom de l'école
   if new.code_ecole is null then
