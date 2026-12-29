@@ -23,6 +23,83 @@ export const PHOTO_MAX_BYTES = 15 * 1024;
 const CARDS_PER_PAGE = 8;
 
 /* -------------------------------------------------------------------------- */
+/* 0. Persistance signature de l'élève (public.students + cache local)       */
+/* -------------------------------------------------------------------------- */
+
+const SIGNATURE_CACHE_KEY = 'educ_carte_signature_eleve_';
+const signatureMemoryCache = new Map();
+
+function signatureCacheKey(studentId) {
+  return `${SIGNATURE_CACHE_KEY}${String(studentId || '')}`;
+}
+
+export function getCachedStudentSignature(studentId) {
+  const key = String(studentId || '');
+  if (!key) return '';
+  if (signatureMemoryCache.has(key)) return String(signatureMemoryCache.get(key) || '');
+  try {
+    const value = String(localStorage.getItem(signatureCacheKey(key)) || '').trim();
+    if (value) signatureMemoryCache.set(key, value);
+    return value;
+  } catch (_) {
+    return '';
+  }
+}
+
+export function setCachedStudentSignature(studentId, value) {
+  const key = String(studentId || '');
+  if (!key) return;
+  const clean = String(value || '').trim();
+  if (clean) signatureMemoryCache.set(key, clean);
+  else signatureMemoryCache.delete(key);
+  try {
+    if (clean) localStorage.setItem(signatureCacheKey(key), clean);
+    else localStorage.removeItem(signatureCacheKey(key));
+  } catch (_) {}
+}
+
+/** Met à jour le cache local de l'élève (state.students + repli localStorage). */
+export function syncStudentSignatureCache(student, value, state = null) {
+  if (!student || student.id == null) return;
+  const id = String(student.id);
+  const clean = String(value || '').trim();
+  setCachedStudentSignature(id, clean);
+  student.signature_eleve = clean;
+  const lists = [state?.students, typeof window !== 'undefined' ? window.state?.students : null];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    list.forEach(entry => {
+      if (entry && String(entry.id) === id) entry.signature_eleve = clean;
+    });
+  }
+}
+
+function hydrateStudentSignatures(students, state = null) {
+  return (students || []).map(student => {
+    if (!student) return student;
+    const stored = String(student.signature_eleve || '').trim();
+    if (stored) {
+      setCachedStudentSignature(student.id, stored);
+      return student;
+    }
+    const cached = getCachedStudentSignature(student.id)
+      || (Array.isArray(state?.students)
+        ? String((state.students.find(s => s && String(s.id) === String(student.id)) || {}).signature_eleve || '').trim()
+        : '');
+    return cached ? { ...student, signature_eleve: cached } : student;
+  });
+}
+
+/** SELECT students incluant explicitement signature_eleve, avec repli si la colonne SQL n'existe pas encore. */
+export async function selectStudentsWithSignature(supabase, buildQuery) {
+  try {
+    const result = await buildQuery(supabase.from('students').select('*,signature_eleve'));
+    if (!result || !result.error) return result || { data: [], error: null };
+  } catch (_) {}
+  return buildQuery(supabase.from('students').select('*'));
+}
+
+/* -------------------------------------------------------------------------- */
 /* 1. Capture / recadrage photo (modale 3:4 portrait, glisser + zoom)        */
 /* -------------------------------------------------------------------------- */
 
@@ -370,8 +447,21 @@ export function setupStudentPhotoField(root, {
   };
 }
 
+function canvasHasInk(ctx, canvas) {
+  try {
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 0) return true;
+    }
+  } catch (_) {
+    return true; // lecture impossible : on ne jette jamais un tracé réel
+  }
+  return false;
+}
+
 /** Pavé de signature tactile/souris de l'élève : dessine sur un <canvas> et écrit
- *  la data URL PNG dans l'input caché `data-csm-signature`. */
+ *  la data URL PNG dans l'input caché `data-csm-signature` dès la fin du tracé
+ *  (pointerup / mouseup / touchend) ainsi qu'au moment de l'enregistrement. */
 function setupStudentSignaturePad(root, { studentId, existingUrl = '', onDrawn = null } = {}) {
   if (!root) return null;
   const canvas = root.querySelector(`canvas[data-csm-sigpad="${studentId}"]`);
@@ -388,16 +478,17 @@ function setupStudentSignaturePad(root, { studentId, existingUrl = '', onDrawn =
 
   const clearCanvas = () => ctx.clearRect(0, 0, canvas.width, canvas.height);
   const point = event => {
+    const source = (event.touches && event.touches[0]) || (event.changedTouches && event.changedTouches[0]) || event;
     const rect = canvas.getBoundingClientRect();
     return {
-      x: (event.clientX - rect.left) * (canvas.width / Math.max(rect.width, 1)),
-      y: (event.clientY - rect.top) * (canvas.height / Math.max(rect.height, 1))
+      x: (Number(source.clientX) - rect.left) * (canvas.width / Math.max(rect.width, 1)),
+      y: (Number(source.clientY) - rect.top) * (canvas.height / Math.max(rect.height, 1))
     };
   };
   const start = event => {
     event.preventDefault();
     drawing = true;
-    pointerId = event.pointerId;
+    pointerId = event.pointerId != null ? event.pointerId : null;
     const p = point(event);
     lastX = p.x;
     lastY = p.y;
@@ -406,10 +497,12 @@ function setupStudentSignaturePad(root, { studentId, existingUrl = '', onDrawn =
     ctx.arc(p.x, p.y, 1.4, 0, Math.PI * 2);
     ctx.fill();
     hasInk = true;
-    try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+    if (event.pointerId != null) {
+      try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+    }
   };
   const move = event => {
-    if (!drawing || (pointerId != null && event.pointerId !== pointerId)) return;
+    if (!drawing || (pointerId != null && event.pointerId != null && event.pointerId !== pointerId)) return;
     event.preventDefault();
     const p = point(event);
     ctx.strokeStyle = '#1e3a8a';
@@ -422,20 +515,44 @@ function setupStudentSignaturePad(root, { studentId, existingUrl = '', onDrawn =
     ctx.stroke();
     lastX = p.x;
     lastY = p.y;
+    hasInk = true;
+  };
+  const captureSignature = () => {
+    if (!hasInk || !canvasHasInk(ctx, canvas)) {
+      // Canvas strictement vierge : on ignore totalement, sans écraser une signature existante.
+      hasInk = false;
+      return '';
+    }
+    try {
+      const url = canvas.toDataURL('image/png');
+      if (url) hidden.value = url;
+      return url;
+    } catch (_) {
+      return String(hidden.value || '').trim();
+    }
   };
   const commit = event => {
     if (!drawing) return;
-    if (event && pointerId != null && event.pointerId !== pointerId) return;
+    if (event && pointerId != null && event.pointerId != null && event.pointerId !== pointerId) return;
     drawing = false;
     pointerId = null;
-    if (!hasInk) return;
-    try { hidden.value = canvas.toDataURL('image/png'); } catch (_) { return; }
-    if (typeof onDrawn === 'function') onDrawn(hidden.value);
+    const value = captureSignature();
+    if (typeof onDrawn === 'function') onDrawn(value);
   };
+
   canvas.addEventListener('pointerdown', start);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', commit);
   canvas.addEventListener('pointercancel', commit);
+  canvas.addEventListener('mouseup', commit);
+  canvas.addEventListener('touchend', commit);
+  canvas.addEventListener('touchcancel', commit);
+  if (typeof PointerEvent === 'undefined') {
+    canvas.addEventListener('mousedown', start);
+    canvas.addEventListener('mousemove', move);
+    canvas.addEventListener('touchstart', start, { passive: false });
+    canvas.addEventListener('touchmove', move, { passive: false });
+  }
 
   clearBtn?.addEventListener('click', () => {
     hasInk = false;
@@ -460,7 +577,7 @@ function setupStudentSignaturePad(root, { studentId, existingUrl = '', onDrawn =
     };
     img.src = existing;
   }
-  return { clear: clearCanvas };
+  return { clear: clearCanvas, capture: captureSignature };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -491,7 +608,7 @@ function fallbackStampHTML(schoolName, stampConfig, directorSource, cebNom = '')
  * Charge les élèves CM2 d'une école, le directeur (sexe + signature + cachet)
  * et le cachet circulaire standardisé prêt pour la carte.
  */
-export async function loadCartesScolairesData(supabase, { schoolId = '', year = '', profile = null, cebNom: cebNomOption = '' } = {}) {
+export async function loadCartesScolairesData(supabase, { schoolId = '', year = '', profile = null, cebNom: cebNomOption = '', state = null } = {}) {
   const empty = {
     classes: [], students: [], school: null, schoolName: '', year: String(year || ''),
     director: null, directorTitle: 'Le Directeur', directorName: '', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-emeraude', cartesCm2Active: false
@@ -527,20 +644,20 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
   let students = [];
   if (classIds.length) {
     try {
-      let result = await supabase.from('students').select('*').in('class_id', classIds);
-      if (result.error) result = await supabase.from('students').select('*').in('classe_id', classIds);
+      let result = await selectStudentsWithSignature(supabase, q => q.in('class_id', classIds));
+      if (result.error) result = await selectStudentsWithSignature(supabase, q => q.in('classe_id', classIds));
       if (!result.error) students = result.data || [];
     } catch (_) {}
   }
   if (!students.length) {
     try {
-      const { data, error } = await supabase.from('students').select('*').eq('school_id', schoolId);
+      const { data, error } = await selectStudentsWithSignature(supabase, q => q.eq('school_id', schoolId));
       if (!error) {
         students = (data || []).filter(student => classIds.includes(String(student.class_id || student.classe_id || '')));
       }
     } catch (_) {}
   }
-  students = sortStudents(students.filter(s => !isStudentDeces(s)).slice());
+  students = hydrateStudentSignatures(sortStudents(students.filter(s => !isStudentDeces(s)).slice()), state);
 
   let director = null;
   try {
@@ -855,6 +972,10 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
     ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:18pt;background:#f1f5f9">👤</div>`;
   const cebClean = cleanCebName(cebNom);
+  const schoolLabel = cleanValue(schoolName);
+  const cebLine = cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${cebClean}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE";
+  const cebFontSize = cebLine.length > 70 ? 7.2 : (cebLine.length > 55 ? 8.2 : 9.4);
+  const schoolFontSize = schoolLabel.length > 45 ? 4.2 : (schoolLabel.length > 30 ? 4.6 : 5);
   const config = getModelConfig(model);
   const stampBlock = directorStampBlockHTML(stampHTML, signatureUrl);
   const infoLine = (label, value) => `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong style="font-weight:800">${label}</strong> ${value}</div>`;
@@ -868,13 +989,13 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
           <div style="font-size:6.4pt;font-weight:900;color:#000;letter-spacing:0.2pt;white-space:nowrap">BURKINA FASO</div>
           <div style="font-size:4.1pt;font-weight:700;font-style:italic;color:#000;white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
         </div>
-        ${burkinaFlagSVG()}
+        <img class="carte-armoiries-img" src="/armoire-bf.png" alt="Armoiries du Burkina Faso" style="display:block;height:30px;width:auto;object-fit:contain;flex:0 0 auto">
       </div>
       <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 8.8mm;height:8.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.1;padding:0.2mm 1.5mm 0.3mm;overflow:hidden;margin:0 0.6mm">
-        <div style="font-size:${cebClean && cebClean.length > 48 ? 8.2 : 9.4}px;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.2;text-transform:uppercase;margin-top:-1px;margin-bottom:3.5px">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
+        <div style="font-size:${cebFontSize}px;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.2;text-transform:uppercase;margin-top:-1px;margin-bottom:3.5px">${esc(cebLine)}</div>
         <div style="font-size:8.8px;font-weight:800;color:#ffffff;letter-spacing:0.4pt;white-space:nowrap;line-height:1.12;margin-bottom:2px">CARTE D'IDENTITÉ SCOLAIRE</div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:5pt;font-weight:800;color:${config.bandSubColor};line-height:1.15">
-          <span style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0">École : ${esc(cleanValue(schoolName))}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:${schoolFontSize}pt;font-weight:800;color:${config.bandSubColor};line-height:1.15">
+          <span style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0">École : ${esc(schoolLabel)}</span>
           <span style="font-weight:800;white-space:nowrap;flex:0 0 auto">Année Scolaire : ${esc(cleanValue(schoolYear))}</span>
         </div>
       </div>
@@ -951,6 +1072,9 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
     ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:20pt;background:#f1f5f9">👤</div>`;
   const stampWrapper = directorStampBlockHTML(stampHTML, signatureUrl);
+  const bandCebLine = `CIRCONSCRIPTION D'ÉDUCATION DE BASE${cebNom ? ` DE ${String(cebNom).trim().toUpperCase()}` : ''}`;
+  const bandCebFontSize = bandCebLine.length > 70 ? 6.1 : (bandCebLine.length > 55 ? 6.55 : 7.05);
+  const bandSchoolFontSize = cleanValue(schoolName).length > 45 ? 4.6 : (cleanValue(schoolName).length > 30 ? 5 : 5.4);
   return `
     <div class="carte-scolaire" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border:0.3mm solid ${config.trimColor};border-radius:1.8mm;background:${config.bgColor};display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
       <div class="carte-top-republic" style="flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:center;gap:10px;padding:0.4mm 1.4mm;background:${config.headerGradient};box-sizing:border-box;overflow:hidden">
@@ -960,12 +1084,12 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
           <div style="font-size:3.8pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
           <div style="font-size:3.7pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${String(cebNom || '').trim() ? `CEB DE ${esc(String(cebNom).trim().toUpperCase())}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         </div>
-        ${burkinaFlagSVG()}
+        <img class="carte-armoiries-img" src="/armoire-bf.png" alt="Armoiries du Burkina Faso" style="display:block;height:30px;width:auto;object-fit:contain;flex:0 0 auto">
       </div>
       <div style="flex:0 0 7.8mm;height:7.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandColor};border-bottom:0.25mm solid ${config.trimColor};box-sizing:border-box;line-height:1.15;padding:0 1mm;overflow:hidden">
-        <div style="font-size:7.05pt;font-weight:800;color:${config.bandTextColor};letter-spacing:0.3pt;white-space:nowrap;line-height:1.15;margin-top:-1px;margin-bottom:2.3px">CIRCONSCRIPTION D'ÉDUCATION DE BASE${cebNom ? ` DE ${esc(String(cebNom).trim().toUpperCase())}` : ""}</div>
+        <div style="font-size:${bandCebFontSize}pt;font-weight:800;color:${config.bandTextColor};letter-spacing:0.3pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.2;margin-top:-1px;margin-bottom:3.5px">${esc(bandCebLine)}</div>
         <div style="font-size:6.6pt;font-weight:800;color:#ffffff;letter-spacing:0.4pt;white-space:nowrap;line-height:1.15;margin-bottom:1.3px">CARTE D'IDENTITÉ SCOLAIRE</div>
-        <div style="font-size:5.4pt;font-weight:700;color:${config.bandSubColor};margin-top:0.4mm;white-space:nowrap">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
+        <div style="font-size:${bandSchoolFontSize}pt;font-weight:700;color:${config.bandSubColor};margin-top:0.4mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">École : ${esc(cleanValue(schoolName))} · Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
       </div>
       <div style="flex:1 1 auto;min-height:0;display:flex;gap:2mm;padding:1.2mm 2mm 0.8mm;box-sizing:border-box;overflow:hidden;background:${config.bgColor}">
         <div style="flex:0 0 16mm;width:16mm;display:flex;flex-direction:column;align-items:stretch">
@@ -1309,18 +1433,21 @@ export function openCartesScolairesApercu({ getHTML, model = 'faso-emeraude', on
 /** Mise à jour Supabase tolérante aux colonnes absentes (schéma variable selon écoles). */
 async function updateStudentResilient(supabase, studentId, payload) {
   const body = { ...payload };
+  const dropped = [];
   for (let attempt = 0; attempt < 15; attempt++) {
     const { data, error } = await supabase.from('students').update(body).eq('id', studentId).select('*').maybeSingle();
-    if (!error) return { saved: data || { ...body, id: studentId }, applied: body };
+    if (!error) return { saved: data || { ...body, id: studentId }, applied: body, dropped };
     const msg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
     const match = /Could not find the '([^']+)' column/i.exec(msg)
       || /column\s+"?([a-zA-Z0-9_]+)"?\s+(?:does not exist|of)/i.exec(msg);
     const missingCol = match ? match[1] : '';
     if (missingCol && Object.prototype.hasOwnProperty.call(body, missingCol)) {
+      dropped.push(missingCol);
       delete body[missingCol];
       continue;
     }
     if ((/PGRST204|42703/.test(msg)) && /contact_urgence/.test(msg) && 'contact_urgence' in body) {
+      dropped.push('contact_urgence');
       delete body.contact_urgence;
       continue;
     }
@@ -1328,7 +1455,23 @@ async function updateStudentResilient(supabase, studentId, payload) {
   }
   const { data, error } = await supabase.from('students').update(body).eq('id', studentId).select('*').maybeSingle();
   if (error) throw error;
-  return { saved: data || { ...body, id: studentId }, applied: body };
+  return { saved: data || { ...body, id: studentId }, applied: body, dropped };
+}
+
+/** UPDATE dédié de public.students.signature_eleve ; signale explicitement une colonne SQL absente. */
+async function saveStudentSignatureToSupabase(supabase, studentId, value) {
+  if (!supabase || studentId == null) return { ok: false, error: null, missingColumn: false };
+  try {
+    const { error } = await supabase
+      .from('students')
+      .update({ signature_eleve: value || null })
+      .eq('id', studentId);
+    if (!error) return { ok: true, error: null, missingColumn: false };
+    const msg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
+    return { ok: false, error, missingColumn: /signature_eleve/.test(msg) || /PGRST204|42703/.test(msg) };
+  } catch (error) {
+    return { ok: false, error, missingColumn: false };
+  }
 }
 
 /**
@@ -1345,7 +1488,8 @@ export function mountCartesScolairesManager(container, options = {}) {
     cebNom = '',
     allowSchoolPicker = false,
     canEditPhotos = true,
-    onSchoolChange = null
+    onSchoolChange = null,
+    state = null
   } = options;
   let currentSchoolId = String(options.schoolId || (allowSchoolPicker && schools[0]?.id) || '');
   let schoolList = Array.isArray(schools) ? schools.slice() : [];
@@ -1356,12 +1500,14 @@ export function mountCartesScolairesManager(container, options = {}) {
   let loadSeq = 0;
   let photoFields = [];
   let observers = [];
+  const signaturePads = new Map();
   const lastSavedPhoto = {};
   let liveRefreshTimer = null;
 
   function disconnectObservers() {
     observers.forEach(o => { try { o.disconnect(); } catch (_) {} });
     observers = [];
+    signaturePads.clear();
   }
 
   function printedYear() {
@@ -1471,7 +1617,8 @@ export function mountCartesScolairesManager(container, options = {}) {
     photoFields = [];
     const host = container.querySelector('[data-csm-editors]');
     if (!host) return;
-    const students = data?.students || [];
+    const students = hydrateStudentSignatures(data?.students || [], state);
+    if (data) data.students = students;
     if (!students.length) {
       host.innerHTML = `<div style="padding:16px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc;color:#475569;text-align:center">Aucun élève CM2 trouvé dans cette école. Vérifiez l'inscription des élèves dans une classe de niveau <strong>CM2</strong>.</div>`;
       return;
@@ -1533,14 +1680,16 @@ export function mountCartesScolairesManager(container, options = {}) {
     students.forEach(s => {
       const id = String(s.id);
       lastSavedPhoto[id] = String(s.photo_url || '').trim();
-      setupStudentSignaturePad(host, {
+      const pad = setupStudentSignaturePad(host, {
         studentId: id,
-        existingUrl: s.signature_eleve || '',
+        existingUrl: s.signature_eleve || getCachedStudentSignature(id),
         onDrawn: value => {
-          s.signature_eleve = value || '';
+          // Miroir immédiat : le tracé n'est jamais perdu en quittant la vue.
+          syncStudentSignatureCache(s, value || '', state);
           scheduleLiveRefresh();
         }
       });
+      if (pad) signaturePads.set(id, pad);
       if (!canEditPhotos) return;
       const previewId = `csm_prev_${id}`;
       const inputId = `csm_photo_${id}`;
@@ -1616,8 +1765,11 @@ export function mountCartesScolairesManager(container, options = {}) {
     const pTel = value('personne_prevenir_tel');
     const photoInput = cardEl.querySelector('input[type="hidden"][id^="csm_photo_"]');
     const photo = String(photoInput?.value || '').trim();
+    const studentKey = String((cardEl.closest('[data-csm-student]') || cardEl).dataset?.csmStudent || '');
+    // Recapture systématiquement le canvas au moment de l'Enregistrer (et dès mouseup/touchend).
+    const capturedSignature = signaturePads.get(studentKey)?.capture() || '';
     const signatureInput = cardEl.querySelector('[data-csm-signature]');
-    const signature = String(signatureInput?.value || '').trim();
+    const signature = String(capturedSignature || signatureInput?.value || '').trim();
     const sexe = normalizeStudentSexe(value('sexe'));
     return {
       nom,
@@ -1645,23 +1797,59 @@ export function mountCartesScolairesManager(container, options = {}) {
     const btn = cardEl.querySelector('[data-csm-save]');
     if (statusEl) { statusEl.style.color = '#1d4ed8'; statusEl.textContent = 'Enregistrement…'; }
     if (btn) btn.disabled = true;
+    const flashStatus = (text, color, ms = 3000) => {
+      if (!statusEl) return;
+      statusEl.style.color = color;
+      statusEl.textContent = text;
+      setTimeout(() => { if (statusEl.isConnected && statusEl.textContent === text) statusEl.textContent = ''; }, ms);
+    };
     try {
       const payload = await collectStudentPayload(cardEl);
-      const { applied } = await updateStudentResilient(supabase, student.id, payload);
-      Object.assign(student, applied);
+      const signatureValue = String(payload.signature_eleve || '').trim();
+      let signatureLocalOnly = false;
+      let signatureSyncError = null;
+      try {
+        const { applied, dropped } = await updateStudentResilient(supabase, student.id, payload);
+        Object.assign(student, applied);
+        // UPDATE dédié de public.students.signature_eleve (UPDATE students SET ... WHERE id = ...).
+        if (signatureValue && dropped.includes('signature_eleve')) {
+          const direct = await saveStudentSignatureToSupabase(supabase, student.id, signatureValue);
+          if (direct.ok) student.signature_eleve = signatureValue;
+          else {
+            signatureLocalOnly = !!direct.missingColumn;
+            signatureSyncError = direct.error;
+          }
+        }
+      } catch (err) {
+        signatureSyncError = err;
+        if (signatureValue && /signature_eleve|PGRST204|42703/i.test(`${err?.code || ''} ${err?.message || ''}`)) {
+          signatureLocalOnly = true;
+        } else {
+          throw err;
+        }
+      }
+      // Miroir persistant : state.students + localStorage, même si la colonne SQL manque encore.
+      const persistedSignature = signatureValue || String(student.signature_eleve || '').trim();
+      syncStudentSignatureCache(student, persistedSignature, state);
       lastSavedPhoto[String(id)] = String(student.photo_url || '').trim();
       try { invalidateTable('students'); } catch (_) {}
-      if (statusEl) {
-        statusEl.style.color = '#15803d';
-        statusEl.textContent = '✅ Enregistré';
-        setTimeout(() => { if (statusEl.isConnected && statusEl.textContent === '✅ Enregistré') statusEl.textContent = ''; }, 3000);
+      if (signatureLocalOnly) {
+        console.warn('Colonne SQL public.students.signature_eleve absente : signature conservée dans le cache local (localStorage / state.students).', signatureSyncError);
+        flashStatus('⚠️ Enregistré — signature conservée en local (colonne SQL signature_eleve absente)', '#b45309', 6000);
+      } else if (signatureSyncError) {
+        console.warn('Sauvegarde signature_eleve impossible :', signatureSyncError);
+        flashStatus('⚠️ Signature conservée en local (sauvegarde SQL impossible)', '#b45309', 5000);
+      } else {
+        flashStatus('✅ Enregistré', '#15803d');
       }
       const titleEl = cardEl.querySelector('[data-csm-card-title]');
       if (titleEl) titleEl.textContent = [student.nom, student.prenom].filter(Boolean).join(' ');
       renderSheets();
       return true;
     } catch (err) {
-      if (statusEl) { statusEl.style.color = '#dc2626'; statusEl.textContent = '⚠️ ' + (err?.message || 'Erreur'); }
+      const captured = String(cardEl.querySelector('[data-csm-signature]')?.value || '').trim();
+      if (captured) syncStudentSignatureCache(student, captured, state);
+      flashStatus('⚠️ ' + (err?.message || 'Erreur'), '#dc2626', 5000);
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -1686,9 +1874,10 @@ export function mountCartesScolairesManager(container, options = {}) {
       return;
     }
     try {
-      const loaded = await loadCartesScolairesData(supabase, { schoolId: currentSchoolId, year: '', profile, cebNom });
+      const loaded = await loadCartesScolairesData(supabase, { schoolId: currentSchoolId, year: '', profile, cebNom, state });
       if (seq !== loadSeq || !container.isConnected) return;
       data = loaded;
+      data.students = hydrateStudentSignatures(data.students, state);
       model = normalizeCarteModel(loaded.carteModel);
       const yearInput = container.querySelector('[data-csm-year]');
       if (yearInput && !yearInput.value) yearInput.value = initialYear || loaded.year || defaultSchoolYear();

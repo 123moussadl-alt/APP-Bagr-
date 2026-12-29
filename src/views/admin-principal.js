@@ -1083,6 +1083,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       const adminProfile = state.realProfile || state.profile || null;
       adminCartesManager = mountCartesScolairesManager(mount, {
         supabase,
+        state,
         schoolId: carteSchoolId,
         year: state.activeSchoolYear || '',
         schools: options,

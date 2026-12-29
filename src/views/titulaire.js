@@ -35,7 +35,7 @@ import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
-import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager } from '../utils/carte-scolaire.js';
+import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager, selectStudentsWithSignature } from '../utils/carte-scolaire.js';
 import {
   EXAM_LEVELS,
   EXAM_NUMBERS,
@@ -955,8 +955,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (!cls) {
       return renderClassSetup();
     }
-    const students = await cachedRows(cacheKeys.students(cls.id), () => supabase
-      .from('students').select('*').eq('class_id', cls.id), refreshActiveView);
+    const students = await cachedRows(cacheKeys.students(cls.id), () => selectStudentsWithSignature(supabase, q => q.eq('class_id', cls.id)), refreshActiveView);
 
     const list = sortStudents(students || []);
     currentStudents = list;
@@ -2227,7 +2226,7 @@ export function setupTitulaire(container, state, render, supabase) {
       ? evalStudents
       : (currentStudents && currentStudents.length
         ? currentStudents
-        : await cachedRows(cacheKeys.students(cls.id), () => supabase.from('students').select('*').eq('class_id', cls.id), refreshActiveView)));
+        : await cachedRows(cacheKeys.students(cls.id), () => selectStudentsWithSignature(supabase, q => q.eq('class_id', cls.id)), refreshActiveView)));
     students = sortStudents([...(students || [])]);
     let allNotes = options.notes || await cachedRows(cacheKeys.notes(cls.id, { by: 'class-alias' }), () => loadClassNotesRows(cls.id, students));
     if (options.pendingUpdates) allNotes = overlayGradeValues(allNotes, options.pendingUpdates, term, cls.id);
@@ -2546,10 +2545,10 @@ export function setupTitulaire(container, state, render, supabase) {
     for (let from = 0; from < 20000; from += pageSize) {
       let data = null;
       try {
-        const result = await supabase.from('students').select('*')
+        const result = await selectStudentsWithSignature(supabase, q => q
           .eq('class_id', classId)
           .order('full_name', { ascending: true })
-          .range(from, from + pageSize - 1);
+          .range(from, from + pageSize - 1));
         data = result && !result.error ? result.data : null;
       } catch (error) {
         data = null;
@@ -2557,7 +2556,7 @@ export function setupTitulaire(container, state, render, supabase) {
       if (!Array.isArray(data)) {
         if (from > 0) break;
         try {
-          const retry = await supabase.from('students').select('*').eq('class_id', classId);
+          const retry = await selectStudentsWithSignature(supabase, q => q.eq('class_id', classId));
           data = retry && !retry.error && Array.isArray(retry.data) ? retry.data : [];
         } catch (error) {
           data = [];
@@ -4702,8 +4701,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     currentClass = cls;
 
     const [students, presences, configs, school, teacherResult] = await Promise.all([
-      cachedRows(cacheKeys.students(cls.id), () => supabase
-        .from('students').select('*').eq('class_id', cls.id)),
+      cachedRows(cacheKeys.students(cls.id), () => selectStudentsWithSignature(supabase, q => q.eq('class_id', cls.id))),
       cachedRows(cacheKeys.presences(cls.id), () => supabase
         .from('presences').select('*').eq('classe_id', cls.id)),
       cachedRows(cacheKeys.registre(cls.id), () => supabase
@@ -5558,11 +5556,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       evalClass = data;
     }
     evalSubjects = await getSubjectsForClass(evalClass);
-    const { data: students } = await supabase
-      .from('students')
-      .select('*')
-      .eq('class_id', evalClass.id)
-      .order('full_name');
+    const { data: students } = await selectStudentsWithSignature(supabase, q => q.eq('class_id', evalClass.id).order('full_name'));
     evalStudents = sortStudents(students || []);
     if (!evalSubjectId || !evalSubjects.some(s => String(s.id) === String(evalSubjectId))) {
       evalSubjectId = evalSubjects[0] ? evalSubjects[0].id : null;
@@ -5927,7 +5921,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
 
   async function renderExamBlancSession(area, cls) {
     const [studentsRes, subjectsRes, notesRes, sportRecords] = await Promise.all([
-      supabase.from('students').select('*').eq('class_id', cls.id).order('full_name'),
+      selectStudentsWithSignature(supabase, q => q.eq('class_id', cls.id).order('full_name')),
       supabase.from('matieres').select('*').eq('class_id', cls.id).order('created_at'),
       supabase.from('notes_examens_blancs').select('*').eq('exam_blanc_id', examSession.id),
       loadSportRecords(supabase, examSession.id)
@@ -6620,6 +6614,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     viewContainer.appendChild(mountEl);
     titCartesManager = mountCartesScolairesManager(mountEl, {
       supabase,
+      state,
       schoolId,
       year,
       profile: state.profile || null,

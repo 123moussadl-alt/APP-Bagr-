@@ -88,7 +88,7 @@ import {
 import { upsertInChunks } from '../utils/supabaseBatch.js';
 import { isSchoolYearLocked, nextSchoolYear, schoolYearChoices } from '../utils/school-year.js';
 import { rolloverStudents } from '../utils/rollover.js';
-import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager } from '../utils/carte-scolaire.js';
+import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager, selectStudentsWithSignature } from '../utils/carte-scolaire.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, finAnneeNextClass,
   loadFinAnneeSignatureContext, loadPropositionRows,
@@ -1198,8 +1198,7 @@ export function setupDirecteur(container, state, render, supabase) {
     const key = cacheKeys.students(classId);
     await swrQuery(key, async () => {
       try {
-        const { data, error } = await supabase.from('students').select('*')
-          .eq('class_id', classId).order('full_name');
+        const { data, error } = await selectStudentsWithSignature(supabase, q => q.eq('class_id', classId).order('full_name'));
         return error ? (getCached(key) || students) : (data || []);
       } catch (error) {
         return getCached(key) || students;
@@ -1231,7 +1230,7 @@ export function setupDirecteur(container, state, render, supabase) {
     // Une seule requête pour toutes les classes au lieu d'une boucle séquentielle.
     let students = [];
     try {
-      const { data, error } = await supabase.from('students').select('*').in('class_id', ids);
+      const { data, error } = await selectStudentsWithSignature(supabase, q => q.in('class_id', ids));
       if (!error) students = data || [];
     } catch (error) { /* les effectifs restent à zéro si la lecture échoue */ }
     const byClass = new Map();
@@ -1942,6 +1941,7 @@ export function setupDirecteur(container, state, render, supabase) {
     viewContainer.appendChild(mountEl);
     dirCartesManager = mountCartesScolairesManager(mountEl, {
       supabase,
+      state,
       schoolId: sid,
       year: state.activeSchoolYear || '',
       profile: state.profile || null,
@@ -3867,7 +3867,7 @@ const synScopeKey = 'dir';
         supabase.from('schools').select('*').eq('id', sid).maybeSingle(),
         getClasses(),
         getTitulaires(),
-        supabase.from('students').select('*').eq('school_id', sid).order('full_name')
+        selectStudentsWithSignature(supabase, q => q.eq('school_id', sid).order('full_name'))
       ]);
       const schoolResult = schoolSettled.status === 'fulfilled' ? schoolSettled.value : { data: null, error: schoolSettled.reason };
       const studentsResult = studentsSettled.status === 'fulfilled' ? studentsSettled.value : { data: [], error: studentsSettled.reason };
@@ -3892,7 +3892,7 @@ const synScopeKey = 'dir';
       if (!students.length && classes.length) {
         try {
           const classIds = classes.map(c => c.id).filter(Boolean);
-          const fallback = await supabase.from('students').select('*').in('class_id', classIds);
+          const fallback = await selectStudentsWithSignature(supabase, q => q.in('class_id', classIds));
           if (!fallback.error) students = fallback.data || [];
         } catch (_) { /* garde les effectifs à zéro sans bloquer l'écran */ }
       }
