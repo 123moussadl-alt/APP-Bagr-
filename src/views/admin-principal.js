@@ -206,7 +206,8 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel" id="panel-cartes">
             <div class="admin-card">
               <h2>🪪 Cartes scolaires (CM2)</h2>
-              <p class="admin-muted">Consultez, complétez et imprimez les cartes CM2 de n’importe quelle école sélectionnée — 8 cartes par feuille A4 portrait.</p>
+              <p class="admin-muted">Consultez, complétez et imprimez les cartes CM2 de n’importe quelle école sélectionnée — 8 cartes par feuille A4 portrait. En tant que Super Admin, vous voyez toujours les cartes nettes (sans filigrane).</p>
+              <div id="adminCartesActivation" style="margin-bottom:14px"></div>
               <div id="adminCartesManagerMount"></div>
             </div>
           </section>
@@ -258,6 +259,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   const userSchoolFilter = container.querySelector('#userSchoolFilter');
   let schools = [];
   let rawSchools = [];
+  const cartesActivationHost = container.querySelector('#adminCartesActivation');
   let profiles = [];
   let classesCount = 0;
   let studentsCount = 0;
@@ -728,9 +730,65 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     return carteSchoolId;
   }
 
+  /** Option Pro Cartes CM2 : interrupteur 1-clic Activé / Désactivé sur chaque école. */
+  function renderCartesActivation() {
+    if (!cartesActivationHost) return;
+    const list = (rawSchools && rawSchools.length ? rawSchools : schools || []).slice()
+      .sort((a, b) => String(a.name || a.nom || '').localeCompare(String(b.name || b.nom || ''), 'fr'));
+    if (!list.length) {
+      cartesActivationHost.innerHTML = '<p class="admin-muted" style="margin:0">Aucune école disponible pour le moment.</p>';
+      return;
+    }
+    cartesActivationHost.innerHTML = `
+      <div style="border:1px solid #bfdbfe;background:#eff6ff;border-radius:12px;padding:12px 14px">
+        <strong style="display:block;color:#1e3a8a;font-size:14px;margin-bottom:4px">🪪 Option Pro — Activation des Cartes Scolaires CM2 par école</strong>
+        <p style="margin:0 0 10px;font-size:12.5px;color:#334155;line-height:1.45">Activez les cartes pour retirer immédiatement le filigrane « SPÉCIMEN » et débloquer l'impression et l'export PDF du Directeur et du Titulaire CM2 de l'école. Le Super Admin voit toujours les cartes nettes.</p>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${list.map(s => {
+            const active = s.cartes_cm2_active === true;
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid ${active ? '#86efac' : '#e2e8f0'};border-radius:9px;padding:7px 10px">
+              <span style="font-size:13px;font-weight:700;color:#0f172a">${esc(s.name || s.nom || s.id)}</span>
+              <button type="button" data-action="toggle-cartes-cm2" data-school-id="${esc(s.id)}" data-next="${active ? '0' : '1'}" title="Basculer l'option Cartes CM2 pour cette école" style="padding:7px 12px;border:0;border-radius:8px;font-weight:800;font-size:12.5px;cursor:pointer;background:${active ? '#dcfce7' : '#fee2e2'};color:${active ? '#166534' : '#991b1b'}">🪪 Cartes CM2 : ${active ? 'Activé' : 'Désactivé'}</button>
+            </div>`;
+          }).join('')}
+        </div>
+        <p data-cartes-activation-status role="status" aria-live="polite" style="margin:8px 0 0;font-size:12px;font-weight:700;color:#475569"></p>
+      </div>`;
+  }
+
+  container.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-action="toggle-cartes-cm2"]');
+    if (!btn || !btn.isConnected) return;
+    const sid = btn.dataset.schoolId || '';
+    if (!sid) return;
+    const next = btn.dataset.next === '1';
+    btn.disabled = true;
+    const { error } = await supabase.from('schools').update({ cartes_cm2_active: next }).eq('id', sid);
+    btn.disabled = false;
+    if (error) {
+      const statusEl = cartesActivationHost?.querySelector('[data-cartes-activation-status]');
+      if (statusEl) { statusEl.style.color = '#b91c1c'; statusEl.textContent = '⚠️ Échec de la mise à jour : ' + (error.message || error); }
+      return;
+    }
+    try { invalidateTable('schools'); } catch (_) {}
+    rawSchools = rawSchools.map(s => String(s.id) === String(sid) ? { ...s, cartes_cm2_active: next } : s);
+    schools = schools.map(s => String(s.id) === String(sid) ? { ...s, cartes_cm2_active: next } : s);
+    renderCartesActivation();
+    const statusEl = cartesActivationHost?.querySelector('[data-cartes-activation-status]');
+    if (statusEl) {
+      statusEl.style.color = next ? '#15803d' : '#b45309';
+      statusEl.textContent = next ? '✅ Cartes CM2 activées : filigrane retiré, impression et export PDF débloqués pour cette école.' : '🪪 Cartes CM2 désactivées : filigrane réactivé et impression/PDF verrouillés.';
+    }
+    if (adminCartesManager) {
+      adminCartesManager.setSchools(sortedCartesSchools());
+      if (String(carteSchoolId) === String(sid)) await adminCartesManager.reload();
+    }
+  });
+
   async function loadCartesPanel() {
     const mount = container.querySelector('#adminCartesManagerMount');
     if (!mount) return;
+    renderCartesActivation();
     const options = sortedCartesSchools();
     resolveInitialCartesSchoolId(options);
     if (!adminCartesManager) {

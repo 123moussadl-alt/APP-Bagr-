@@ -403,6 +403,16 @@ alter table public.students add column if not exists personne_prevenir_tel text;
 alter table public.schools add column if not exists carte_model text default 'faso-dan-fani';
 
 -- ============================================================================
+-- MIROIR DE 022_option_cartes_cm2.sql
+-- ============================================================================
+-- Option Pro Cartes scolaires CM2 : activation par école
+alter table public.schools
+  add column if not exists cartes_cm2_active boolean not null default false;
+
+comment on column public.schools.cartes_cm2_active is
+  'Option Pro Cartes scolaires CM2 : true = filigrane retiré et impression/export PDF débloqués pour l''école';
+
+-- ============================================================================
 -- MIROIR DE 016_code_ecole_et_creation_autonome.sql
 -- ============================================================================
 -- ============================================================================

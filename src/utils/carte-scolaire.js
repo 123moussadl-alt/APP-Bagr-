@@ -401,7 +401,7 @@ function fallbackStampHTML(schoolName, stampConfig, directorSource, cebNom = '')
 export async function loadCartesScolairesData(supabase, { schoolId = '', year = '', profile = null, cebNom: cebNomOption = '' } = {}) {
   const empty = {
     classes: [], students: [], school: null, schoolName: '', year: String(year || ''),
-    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-emeraude'
+    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-emeraude', cartesCm2Active: false
   };
   if (!supabase || !schoolId) return empty;
 
@@ -487,7 +487,8 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
     stampConfig,
     stampHTML,
     cebNom: realCeb,
-    carteModel: schoolModel
+    carteModel: schoolModel,
+    cartesCm2Active: school?.cartes_cm2_active === true
   };
 }
 
@@ -608,7 +609,11 @@ export const CARTES_SHEET_CSS = `
 .cartes-sheet .carte-scolaire{break-inside:avoid;page-break-inside:avoid;box-sizing:border-box}
 .cartes-sheet .carte-stamp{display:block !important;width:9.4mm !important;height:9.4mm !important;min-width:9.4mm !important;min-height:9.4mm !important;max-width:9.4mm !important;max-height:9.4mm !important}
 .cartes-sheet .carte-scolaire img{max-width:100%}
+.cartes-sheet.cartes-locked,.cartes-sheet.cartes-locked .carte-cut,.cartes-sheet.cartes-locked .carte-scolaire{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.carte-specimen-wm{position:absolute;left:-30%;top:-30%;width:160%;height:160%;display:flex;flex-direction:column;align-items:center;justify-content:center;transform:rotate(-28deg);pointer-events:none;z-index:30;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.carte-specimen-wm span{display:block;width:100%;text-align:center;font-family:Arial,Helvetica,sans-serif;font-weight:900;font-size:12pt;line-height:2;letter-spacing:1pt;color:rgba(220,38,38,0.25);white-space:nowrap;user-select:none;-webkit-user-select:none}
 @media print {
+  .cartes-sheet.cartes-locked,.cartes-sheet.cartes-locked .cartes-page{display:none !important}
   .cartes-sheet{background:#fff !important}
   .cartes-sheet .cartes-page{width:198mm;height:282mm;padding:0;margin:0;box-shadow:none;overflow:hidden;page-break-after:always;break-after:page}
   .cartes-sheet .cartes-page:last-child{page-break-after:auto;break-after:auto}
@@ -863,7 +868,36 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
     </div>`;
 }
 
-function renderCutCellHTML(cardHTML) {
+const SPECIMEN_WATERMARK_HTML = `<div class="carte-specimen-wm" aria-hidden="true">${'<span>SPÉCIMEN • APERÇU NON ACTIVÉ</span>'.repeat(7)}</div>`;
+
+/** Modale valorisante de déblocage de l'impression / export PDF (cartes non activées). */
+export function openCartesActivationModal({ schoolName = '', cebNom = '', province = '', effectif = 0 } = {}) {
+  document.getElementById('cartesActivationOverlay')?.remove();
+  const schoolLabel = String(schoolName || 'notre établissement').trim();
+  const cebLabel = String(cebNom || 'CEB').trim();
+  const provLabel = String(province || '').trim();
+  const count = Number(effectif) || 0;
+  const message = `Bonjour Administrateur Éduc' Nakambé, je souhaite débloquer l'export PDF / Impression des Cartes Scolaires CM2 pour notre établissement : ${schoolLabel} (${cebLabel}${provLabel ? ' — ' + provLabel : ''}) | Effectif CM2 : ${count} élèves.`;
+  const waUrl = `https://wa.me/22657537666?text=${encodeURIComponent(message)}`;
+  const overlay = document.createElement('div');
+  overlay.id = 'cartesActivationOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:16000;background:rgba(15,23,42,.62);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Arial,Helvetica,sans-serif';
+  overlay.innerHTML = `
+    <div role="dialog" aria-modal="true" aria-label="Débloquer l'impression et l'export PDF des Cartes Scolaires" style="width:min(520px,100%);background:#fff;border-radius:18px;padding:22px 22px 18px;box-shadow:0 24px 70px rgba(0,0,0,.45);box-sizing:border-box">
+      <h3 style="margin:0 0 10px;font-size:19px;line-height:1.3;color:#0f172a">🔒 Débloquer l'impression &amp; l'export PDF des Cartes Scolaires</h3>
+      <p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#334155">Vos cartes sont prêtes ! Pour retirer le filigrane d'aperçu et débloquer l'export PDF et l'impression (8 cartes/page) pour votre établissement, demandez l'activation auprès de l'administrateur principal.</p>
+      <div style="display:flex;flex-direction:column;gap:9px">
+        <a href="${waUrl}" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;padding:12px 16px;border-radius:10px;background:#16a34a;color:#fff;font-weight:800;font-size:14.5px">📲 Demander l'activation sur WhatsApp (+226 57 53 76 66)</a>
+        <button type="button" data-cartes-activation-close style="padding:10px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;color:#0f172a;font-weight:700;font-size:13.5px;cursor:pointer">✕ Fermer</button>
+      </div>
+    </div>`;
+  overlay.querySelector('[data-cartes-activation-close]')?.addEventListener('click', () => overlay.remove());
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
+  return overlay;
+}
+
+function renderCutCellHTML(cardHTML, locked = false) {
   const ticks = [
     'left:0;top:0;border-left:0.2mm solid #64748b;border-top:0.2mm solid #64748b',
     'right:0;top:0;border-right:0.2mm solid #64748b;border-top:0.2mm solid #64748b',
@@ -874,6 +908,7 @@ function renderCutCellHTML(cardHTML) {
     <div class="carte-cut" style="position:relative;width:88.6mm;height:57.6mm;margin:auto;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid">
       ${ticks}
       ${cardHTML}
+      ${locked ? SPECIMEN_WATERMARK_HTML : ''}
     </div>`;
 }
 
@@ -889,7 +924,8 @@ export function renderCartesScolairesHTML({
   signatureUrl = '',
   directorTitle = 'Le Directeur',
   model = 'faso-emeraude',
-  cebNom = ''
+  cebNom = '',
+  locked = false
 } = {}) {
   const list = Array.isArray(students) ? students : [];
   const styleTag = `<style>${CARTES_SHEET_CSS}</style>`;
@@ -904,7 +940,7 @@ export function renderCartesScolairesHTML({
     const isLast = pageIndex === pages.length - 1;
     const cards = pageStudents.map(student => renderCutCellHTML(renderCarteCardHTML({
       student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model, cebNom
-    }))).join('');
+    }), locked)).join('');
     const breakStyle = isLast
       ? 'page-break-after:auto;break-after:auto;'
       : 'page-break-after:always;break-after:page;';
@@ -912,7 +948,7 @@ export function renderCartesScolairesHTML({
         <div class="cartes-grid" style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box">${cards}</div>
       </div>`;
   }).join('');
-  return `<div class="cartes-sheet" style="font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a">${styleTag}${pagesHTML}</div>`;
+  return `<div class="cartes-sheet${locked ? ' cartes-locked' : ''}"${locked ? ' oncontextmenu="return false"' : ''} style="font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a">${styleTag}${pagesHTML}</div>`;
 }
 
 function resolveSheetMarkup(source) {
@@ -1199,6 +1235,28 @@ export function mountCartesScolairesManager(container, options = {}) {
     return (container.querySelector('[data-csm-year]')?.value || initialYear || defaultSchoolYear()).trim();
   }
 
+  function isSuperAdminUser() {
+    const roles = [profile?.role, profile?.real_role].map(r => String(r || '').trim().toLowerCase());
+    return roles.includes('super_admin');
+  }
+
+  /** Filigrane + verrouillage impression/PDF tant que l'école n'a pas l'option active (jamais pour le Super Admin). */
+  function cartesLocked() {
+    return !isSuperAdminUser() && data?.cartesCm2Active !== true;
+  }
+
+  function activationInfo() {
+    const school = data?.school || {};
+    const schoolName = data?.schoolName || school.name || school.nom || schoolList.find(s => String(s.id) === String(currentSchoolId))?.name || '';
+    const cebNom = data?.cebNom || school.ceb_nom || school.ceb || profile?.ceb_nom || profile?.ceb || '';
+    const province = school.province || school.province_nom || profile?.province || profile?.province_nom || '';
+    return { schoolName, cebNom, province, effectif: data?.students?.length || 0 };
+  }
+
+  function openLockedModal() {
+    openCartesActivationModal(activationInfo());
+  }
+
   function sheetsHTML() {
     if (!data) return '';
     return renderCartesScolairesHTML({
@@ -1209,13 +1267,15 @@ export function mountCartesScolairesManager(container, options = {}) {
       signatureUrl: data.signatureUrl || '',
       directorTitle: data.directorTitle || 'Le Directeur',
       model,
-      cebNom: data.cebNom || ''
+      cebNom: data.cebNom || '',
+      locked: cartesLocked()
     });
   }
 
   function renderHeroPreview() {
     const hero = container.querySelector('[data-csm-hero]');
     if (!hero || !data) return;
+    const locked = cartesLocked();
     const sampleStudent = (data.students && data.students.find(s => s.photo_url)) || (data.students && data.students[0]) || {
       nom: 'OUÉDRAOGO', prenom: 'Awa', date_naissance: '2016-04-12', lieu_naissance: '', numero_pv: 'CM2-001'
     };
@@ -1223,12 +1283,13 @@ export function mountCartesScolairesManager(container, options = {}) {
       <div style="flex:1 1 300px;min-width:260px">
         <div style="font-weight:800;color:#0f172a;font-size:14px;margin-bottom:4px">${esc(carteModelLabel(model))}</div>
         <p style="margin:0 0 10px;font-size:12px;color:#475569;line-height:1.45">Modèle appliqué en direct sur toutes les cartes CM2 ci-dessous. Cartes de format officiel 85,6 × 54 mm, disposées à raison de <strong>8 cartes par feuille A4 portrait</strong> avec repères de découpe.</p>
+        ${locked ? `<div style="margin:0 0 10px;padding:8px 10px;border-radius:9px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;font-weight:700;line-height:1.4">🔒 Aperçu verrouillé (option Cartes CM2 non activée) : filigrane « SPÉCIMEN » actif, impression et export PDF bloqués.</div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${CARTE_MODEL_OPTIONS.map(o => `<button type="button" data-csm-quick-model="${o.value}" style="padding:7px 11px;border-radius:8px;border:2px solid ${o.value === model ? '#1d4ed8' : '#cbd5e1'};background:${o.value === model ? '#eff6ff' : '#fff'};color:#0f172a;font-weight:700;font-size:12px;cursor:pointer">${esc(o.label.split(' — ')[0])}</button>`).join('')}
         </div>
       </div>
       <div style="flex:1 1 360px;display:flex;justify-content:center;align-items:center;padding:12px;background:#f1f5f9;border-radius:10px;overflow-x:auto">
-        <div style="transform:scale(1.18);transform-origin:center;padding:12px">${renderCarteCardHTML({
+        <div${locked ? ' oncontextmenu="return false" class="carte-hero-locked"' : ''} style="position:relative;transform:scale(1.18);transform-origin:center;padding:12px">${renderCarteCardHTML({
           student: sampleStudent,
           schoolName: data.schoolName,
           schoolYear: printedYear(),
@@ -1237,7 +1298,7 @@ export function mountCartesScolairesManager(container, options = {}) {
           directorTitle: data.directorTitle,
           model,
           cebNom: data.cebNom
-        })}</div>
+        })}${locked ? SPECIMEN_WATERMARK_HTML : ''}</div>
       </div>`;
   }
 
@@ -1543,13 +1604,17 @@ export function mountCartesScolairesManager(container, options = {}) {
         getHTML: sheetsHTML,
         model,
         onModelChange: (m) => { applyModel(m); },
-        onPrint: () => printCartesScolaires(sheetsHTML()),
-        onExportPDF: (onProgress) => exportCartesScolairesPDF(sheetsHTML(), pdfFilename(), { onProgress })
+        onPrint: () => { if (cartesLocked()) { openLockedModal(); return; } printCartesScolaires(sheetsHTML()); },
+        onExportPDF: (onProgress) => {
+          if (cartesLocked()) { openLockedModal(); return Promise.resolve(); }
+          return exportCartesScolairesPDF(sheetsHTML(), pdfFilename(), { onProgress });
+        }
       });
       return;
     }
 
     if (e.target.closest('[data-csm-print]')) {
+      if (cartesLocked()) { openLockedModal(); return; }
       printCartesScolaires(sheetsHTML());
       return;
     }
@@ -1557,6 +1622,7 @@ export function mountCartesScolairesManager(container, options = {}) {
     const pdfBtn = e.target.closest('[data-csm-pdf]');
     if (pdfBtn) {
       if (!data?.students?.length) { alert('Aucun élève CM2 à exporter pour cette école.'); return; }
+      if (cartesLocked()) { openLockedModal(); return; }
       const original = pdfBtn.textContent;
       pdfBtn.disabled = true;
       setStatus('');

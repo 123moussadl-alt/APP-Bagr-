@@ -48,6 +48,11 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
         <h3>Cachets numériques bleus & Signatures tactiles</h3>
         <p>Documents officiels prêts à imprimer en A4, signés et tamponnés.</p>
       </article>
+      <article class="landing-card">
+        <div class="landing-card-icon" aria-hidden="true">🪪</div>
+        <h3>Cartes d'Identité Scolaires CM2 (Faso Dan Fani)</h3>
+        <p>Photo prise ou chargée depuis le téléphone, 5 modèles authentiques inspirés du pagne traditionnel Faso Dan Fani, en-tête républicain officiel, contact d'urgence et mise en page automatique prête à imprimer (8 cartes par feuille A4).</p>
+      </article>
     </section>
 
     <section class="landing-notes-simul" id="notes-simul" aria-label="Simulation notes et rangs">
@@ -184,6 +189,14 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
             <p><strong>Ce que le module fait :</strong> examens blancs CM1/CM2, préparation CEP et EPS (vitesse & saut calibrés sur le barème officiel).</p>
           </div>
         </article>
+        <article class="landing-card module-card ambre-dor" data-module="cartes">
+          <div class="module-icon" aria-hidden="true">🪪</div>
+          <h3>Cartes d'Identité Scolaires CM2 (Faso Dan Fani)</h3>
+          <p>5 modèles de pagne traditionnel, photo depuis le téléphone et impression 8 cartes par feuille A4.</p>
+          <div class="module-detail">
+            <p><strong>Ce que le module fait :</strong> prépare les cartes d'identité scolaires des élèves de CM2 : prise ou chargement de la photo depuis le téléphone, choix parmi 5 modèles authentiques inspirés du pagne traditionnel Faso Dan Fani, en-tête républicain officiel avec les drapeaux du Burkina Faso, contact d'urgence, et mise en page automatique prête à imprimer (8 cartes par feuille A4 portrait).</p>
+          </div>
+        </article>
         <article class="landing-card module-card ardoise-mod" data-module="mutuelle">
           <div class="module-icon" aria-hidden="true">👥</div>
           <h3>Mutuelle & Bureau CEB</h3>
@@ -213,6 +226,10 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <article class="landing-testimonial">
         <span class="testim-role">Enseignant titulaire — Bagré :</span>
         <p>« J'utilise directement mon téléphone en classe pour faire l'appel quotidien et préparer mes bulletins. C'est rapide, clair et mes registres restent toujours en sécurité. »</p>
+      </article>
+      <article class="landing-testimonial">
+        <span class="testim-role">Directeur d'école primaire — Bagré :</span>
+        <p>« Les cartes d'identité scolaires du CM2 avec les motifs tissés Faso Dan Fani et les drapeaux du Burkina Faso ont émerveillé les parents et les élèves. C'est moderne, soigné, fidèle à notre culture, et tout se prépare directement depuis le téléphone. »</p>
       </article>
     </section>`;
 

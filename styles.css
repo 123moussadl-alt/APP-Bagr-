@@ -4567,6 +4567,54 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+/* Option Pro Cartes CM2 : filigrane anti-screenshot et verrouillage impression */
+.cartes-sheet.cartes-locked,
+.cartes-sheet.cartes-locked .carte-cut,
+.cartes-sheet.cartes-locked .carte-scolaire,
+.carte-hero-locked {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.carte-specimen-wm {
+  position: absolute;
+  left: -30%;
+  top: -30%;
+  width: 160%;
+  height: 160%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(-28deg);
+  pointer-events: none;
+  z-index: 30;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.carte-specimen-wm span {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 900;
+  font-size: 12pt;
+  line-height: 2;
+  letter-spacing: 1pt;
+  color: rgba(220, 38, 38, 0.25);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media print {
+  .cartes-sheet.cartes-locked,
+  .cartes-sheet.cartes-locked .cartes-page,
+  .carte-hero-locked {
+    display: none !important;
+  }
+}
 @media print {
   .cartes-sheet .cartes-page {
     width: 198mm;
