@@ -401,7 +401,7 @@ function fallbackStampHTML(schoolName, stampConfig, directorSource, cebNom = '')
 export async function loadCartesScolairesData(supabase, { schoolId = '', year = '', profile = null, cebNom: cebNomOption = '' } = {}) {
   const empty = {
     classes: [], students: [], school: null, schoolName: '', year: String(year || ''),
-    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-dan-fani'
+    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-emeraude'
   };
   if (!supabase || !schoolId) return empty;
 
@@ -474,7 +474,7 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
   );
   let storedModel = '';
   try { storedModel = localStorage.getItem(`educ_carte_model_${schoolId}`) || ''; } catch (_) {}
-  const schoolModel = storedModel || school?.carte_model || 'faso-dan-fani';
+  const schoolModel = normalizeCarteModel(storedModel || school?.carte_model || 'faso-emeraude');
   return {
     classes: cm2Classes,
     students,
@@ -519,63 +519,83 @@ export function defaultSchoolYear() {
 }
 
 export const CARTE_MODEL_OPTIONS = [
-  { value: 'classique-bleu', label: 'Modèle 1 — Classique Bleu Officiel' },
-  { value: 'faso-dan-fani', label: 'Modèle 2 — Héritage Faso Dan Fani' },
-  { value: 'prestige-dore', label: 'Modèle 3 — Prestige Or & Émeraude' }
+  { value: 'faso-emeraude', label: 'Modèle 1 — Faso Dan Fani Émeraude & Or' },
+  { value: 'faso-bleu-indigo', label: 'Modèle 2 — Faso Dan Fani Bleu Indigo & Blanc' },
+  { value: 'faso-blanc-rouge', label: 'Modèle 3 — Faso Dan Fani Blanc & Filets Rouge/Noir' },
+  { value: 'faso-chocolat', label: 'Modèle 4 — Faso Dan Fani Marron Chocolat & Blanc' },
+  { value: 'faso-bordeaux-or', label: 'Modèle 5 — Faso Dan Fani Bordeaux & Or Sable' }
 ];
 
+export const CARTE_MODEL_DEFAULT = 'faso-emeraude';
+
 export function carteModelLabel(model) {
-  return (CARTE_MODEL_OPTIONS.find(o => o.value === model) || CARTE_MODEL_OPTIONS[1]).label;
+  const resolved = normalizeCarteModel(model);
+  return (CARTE_MODEL_OPTIONS.find(o => o.value === resolved) || CARTE_MODEL_OPTIONS[0]).label;
 }
 
-/* Modèles de carte CM2 */
+/* Modèles de carte CM2 — 5 pagnes authentiques Faso Dan Fani */
 const CARD_MODELS = {
-  'classique-bleu': {
-    name: 'Classique Bleu Officiel',
-    headerGradient: 'linear-gradient(135deg,#1d4ed8,#2563eb)',
-    headerTextColor: '#ffffff',
-    headerSubColor: '#dbeafe',
-    bandColor: '#1d4ed8',
-    bandTextColor: '#ffffff',
-    bandSubColor: '#dbeafe',
-    badgeColor: '#1d4ed8',
-    photoBorder: '#1d4ed8',
-    bgColor: '#ffffff',
-    trimColor: '#1d4ed8',
-    accentText: '#1d4ed8'
+  'faso-emeraude': {
+    name: 'Faso Dan Fani Émeraude & Or',
+    bandBackground: '#007A3D',
+    bandSubColor: '#fde047',
+    bandExtra: '',
+    badgeBackground: '#007A3D',
+    badgeExtra: '',
+    bottomBarColor: '#007A3D',
+    trimColor: '#cbd5e1'
   },
-  'faso-dan-fani': {
-    name: 'Héritage Faso Dan Fani',
-    headerGradient: 'linear-gradient(135deg,#047857,#007A3D)',
-    headerTextColor: '#ffffff',
-    headerSubColor: '#fde68a',
-    bandColor: '#0f5132',
-    bandTextColor: '#ffffff',
+  'faso-bleu-indigo': {
+    name: 'Faso Dan Fani Bleu Indigo & Blanc',
+    bandBackground: 'linear-gradient(135deg,#1e3a8a,#2563eb)',
+    bandSubColor: '#e0f2fe',
+    bandExtra: '',
+    badgeBackground: 'linear-gradient(135deg,#1e3a8a,#2563eb)',
+    badgeExtra: '',
+    bottomBarColor: '#1e3a8a',
+    trimColor: '#1e3a8a'
+  },
+  'faso-blanc-rouge': {
+    name: 'Faso Dan Fani Blanc & Filets Rouge/Noir',
+    bandBackground: 'linear-gradient(135deg,#991b1b,#1f2937)',
     bandSubColor: '#fde68a',
-    badgeColor: '#15803d',
-    photoBorder: '#047857',
-    bgColor: '#ffffff',
-    trimColor: '#047857',
-    accentText: '#14532d'
+    bandExtra: '',
+    badgeBackground: 'linear-gradient(135deg,#991b1b,#1f2937)',
+    badgeExtra: '',
+    bottomBarColor: '#991b1b',
+    trimColor: '#991b1b'
   },
-  'prestige-dore': {
-    name: 'Prestige Or & Émeraude',
-    headerGradient: 'linear-gradient(135deg,#065f46,#047857)',
-    headerTextColor: '#ffffff',
-    headerSubColor: '#fde68a',
-    bandColor: '#b45309',
-    bandTextColor: '#ffffff',
+  'faso-chocolat': {
+    name: 'Faso Dan Fani Marron Chocolat & Blanc',
+    bandBackground: 'linear-gradient(135deg,#451a03,#78350f)',
     bandSubColor: '#fef3c7',
-    badgeColor: '#065f46',
-    photoBorder: '#d97706',
-    bgColor: '#fffdf5',
-    trimColor: '#d97706',
-    accentText: '#92400e'
+    bandExtra: '',
+    badgeBackground: 'linear-gradient(135deg,#451a03,#78350f)',
+    badgeExtra: '',
+    bottomBarColor: '#451a03',
+    trimColor: '#451a03'
+  },
+  'faso-bordeaux-or': {
+    name: 'Faso Dan Fani Bordeaux & Or Sable',
+    bandBackground: 'linear-gradient(135deg,#7f1d1d,#991b1b)',
+    bandSubColor: '#fef3c7',
+    bandExtra: ';box-shadow:inset 0 -0.6mm 0 #e7c697',
+    badgeBackground: 'linear-gradient(135deg,#7f1d1d,#991b1b)',
+    badgeExtra: ';box-shadow:0 0 0 0.3mm #e7c697',
+    bottomBarColor: '#7f1d1d',
+    trimColor: '#7f1d1d'
   }
 };
 
+/** Rétrocompatibilité : ancien identifiant faso-dan-fani (et anciens modèles) → modèle émeraude. */
+export function normalizeCarteModel(model) {
+  const key = String(model || '').trim();
+  if (CARD_MODELS[key]) return key;
+  return CARTE_MODEL_DEFAULT;
+}
+
 function getModelConfig(model) {
-  return CARD_MODELS[model] || CARD_MODELS['faso-dan-fani'];
+  return CARD_MODELS[normalizeCarteModel(model)] || CARD_MODELS[CARTE_MODEL_DEFAULT];
 }
 
 export const CARTES_SHEET_CSS = `
@@ -605,18 +625,84 @@ function cleanCebName(value) {
   return text.trim();
 }
 
-/** Ruban tissé diagonal (SVG) aux 4 coins : bandes à 45° bleu indigo, bleu vif, vert, or, blanc. */
-function cornerRibbonSVG(corner) {
-  const colors = ['#1e3a8a', '#2563eb', '#007A3D', '#eab308', '#ffffff'];
-  const stripes = [];
-  let index = 0;
-  for (let c = -96; c <= 96; c += 9) {
-    stripes.push(`<line x1="${c}" y1="0" x2="${c + 100}" y2="100" stroke="${colors[index % colors.length]}" stroke-width="5"/>`);
-    index += 1;
+/** Génère des bandes diagonales (x - y = offset) à partir d'un motif cyclique [largeur, couleur]. */
+function ribbonCycleLines(cycle, from = -120, to = 140) {
+  const total = cycle.reduce((sum, item) => sum + item[0], 0) || 1;
+  const lines = [];
+  for (let start = from; start < to; start += total) {
+    let pos = start;
+    for (let i = 0; i < cycle.length; i += 1) {
+      const width = cycle[i][0];
+      const color = cycle[i][1];
+      if (color) {
+        const offset = pos + width / 2;
+        lines.push(`<line x1="${offset}" y1="0" x2="${offset + 100}" y2="100" stroke="${color}" stroke-width="${width}"/>`);
+      }
+      pos += width;
+    }
+  }
+  return lines;
+}
+
+/**
+ * Rubans tissés diagonaux (SVG) aux 4 coins, assortis au modèle Faso Dan Fani :
+ * - faso-emeraude : bandes vert / bleu / or / blanc (modèle historique).
+ * - faso-bleu-indigo : indigo chiné, blanc pur et filets bleu nuit.
+ * - faso-blanc-rouge : blanc pur, liseré gris perle et trios de filets noir/rouge/noir.
+ * - faso-chocolat : blanc cassé et fines rayures brun chocolat / noir doux.
+ * - faso-bordeaux-or : bordeaux profond, bandes beige doré sable et blanc pur.
+ */
+function cornerRibbonSVG(corner, model = 'faso-emeraude') {
+  const kind = normalizeCarteModel(model);
+  let baseFill = '';
+  let stripes = [];
+  let texture = '';
+  let borderLine = '';
+  if (kind === 'faso-bleu-indigo') {
+    stripes = ribbonCycleLines([
+      [10, '#2563eb'], [1.6, '#1d4ed8'], [9.5, '#2563eb'], [1.4, '#0f172a'],
+      [8, '#ffffff'], [1.6, '#0f172a'], [9.5, '#1d4ed8'], [1.4, '#0f172a'],
+      [8, '#ffffff'], [1.6, '#0f172a']
+    ]);
+    texture = `<rect width="100" height="100" fill="url(#rbt-${kind}-${corner})"/>`;
+  } else if (kind === 'faso-blanc-rouge') {
+    baseFill = '#ffffff';
+    stripes = ribbonCycleLines([
+      [1.3, '#111827'], [1.7, null], [1.8, '#b91c1c'], [1.7, null], [1.3, '#111827'],
+      [13, null]
+    ]);
+    for (let start = -120; start < 140; start += 20.8) {
+      const offset = start + 14.3;
+      stripes.push(`<line x1="${offset}" y1="0" x2="${offset + 100}" y2="100" stroke="#111827" stroke-width="2.6" stroke-dasharray="1.4 2.2"/>`);
+    }
+    borderLine = `<polyline points="100,0 0,100" fill="none" stroke="#e5e7eb" stroke-width="2.4"/>`;
+  } else if (kind === 'faso-chocolat') {
+    baseFill = '#fafaf9';
+    stripes = ribbonCycleLines([
+      [2.2, '#451a03'], [4, null], [1, '#292524'], [3.5, null], [1.4, '#451a03'], [3.5, null],
+      [1, '#292524'], [3.5, null], [1.4, '#451a03'], [3.5, null], [1, '#292524'], [3.5, null]
+    ]);
+  } else if (kind === 'faso-bordeaux-or') {
+    baseFill = '#7f1d1d';
+    stripes = ribbonCycleLines([
+      [7, '#e7c697'], [8, null], [4, '#ffffff'], [3, null], [4, '#ffffff'], [8, null],
+      [7, '#e7c697'], [11, null]
+    ]);
+  } else {
+    const colors = ['#1e3a8a', '#2563eb', '#007A3D', '#eab308', '#ffffff'];
+    let index = 0;
+    for (let c = -96; c <= 96; c += 9) {
+      stripes.push(`<line x1="${c}" y1="0" x2="${c + 100}" y2="100" stroke="${colors[index % colors.length]}" stroke-width="5"/>`);
+      index += 1;
+    }
   }
   const transform = corner === 'tr' ? 'scaleX(-1)' : (corner === 'br' ? 'scale(-1,-1)' : (corner === 'bl' ? 'scaleY(-1)' : 'none'));
   const pos = corner === 'tr' ? 'top:0;right:0' : (corner === 'br' ? 'bottom:0;right:0' : (corner === 'bl' ? 'bottom:0;left:0' : 'top:0;left:0'));
-  return `<svg viewBox="0 0 100 100" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute;${pos};width:11mm;height:11mm;pointer-events:none;z-index:2;transform:${transform};transform-origin:center"><defs><clipPath id="rbc-${corner}"><polygon points="0,0 100,0 0,100"/></clipPath></defs><g clip-path="url(#rbc-${corner})">${stripes.join('')}</g></svg>`;
+  const uid = `rbc-${kind}-${corner}`;
+  const weaveDef = kind === 'faso-bleu-indigo'
+    ? `<pattern id="rbt-${kind}-${corner}" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M0,1 l2.2,0 M0,3.2 l1.2,0 M2.4,4.4 l1.6,0" stroke="#bfdbfe" stroke-width="0.55" opacity="0.6"/><path d="M1,4 l0,0.8 M3.6,0.2 l0,1" stroke="#1e3a8a" stroke-width="0.8" opacity="0.5"/></pattern>`
+    : '';
+  return `<svg viewBox="0 0 100 100" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute;${pos};width:11mm;height:11mm;pointer-events:none;z-index:2;transform:${transform};transform-origin:center"><defs><clipPath id="${uid}"><polygon points="0,0 100,0 0,100"/></clipPath>${weaveDef}</defs><g clip-path="url(#${uid})">${baseFill ? `<rect width="100" height="100" fill="${baseFill}"/>` : ''}${stripes.join('')}${texture}${borderLine}</g></svg>`;
 }
 
 /** Filigrane discret en ondes fines pastel. */
@@ -629,7 +715,7 @@ function fasoWatermarkSVG() {
   return `<svg viewBox="0 0 320 200" preserveAspectRatio="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.07;pointer-events:none;z-index:0">${waves.join('')}</svg>`;
 }
 
-function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom }) {
+function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom, model = 'faso-emeraude' }) {
   const parts = studentNameParts(student || {});
   const nom = cleanValue(student?.nom || parts.nom).toUpperCase();
   const prenom = cleanValue(student?.prenom ?? parts.prenom);
@@ -644,14 +730,15 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
     ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:18pt;background:#f1f5f9">👤</div>`;
   const cebClean = cleanCebName(cebNom);
+  const config = getModelConfig(model);
   const stampBlock = stampHTML
     ? `<div style="flex:0 0 9.4mm;width:9.4mm;height:9.4mm;line-height:0;opacity:.95">${stampHTML}</div>`
     : '';
   const infoLine = (label, value) => `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong style="font-weight:800">${label}</strong> ${value}</div>`;
   return `
-    <div class="carte-scolaire carte-faso-dan-fani" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border-radius:10px;border:1.5px solid #cbd5e1;background:#fcfdfb;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
+    <div class="carte-scolaire carte-faso-dan-fani" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border-radius:10px;border:1.5px solid ${config.trimColor};background:#fcfdfb;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
       ${fasoWatermarkSVG()}
-      ${cornerRibbonSVG('tl')}${cornerRibbonSVG('tr')}${cornerRibbonSVG('bl')}${cornerRibbonSVG('br')}
+      ${cornerRibbonSVG('tl', model)}${cornerRibbonSVG('tr', model)}${cornerRibbonSVG('bl', model)}${cornerRibbonSVG('br', model)}
       <div style="position:relative;z-index:3;flex:0 0 6.4mm;height:6.4mm;display:flex;align-items:center;justify-content:center;gap:2mm;padding:0.6mm 3mm 0;box-sizing:border-box">
         ${burkinaFlagSVG()}
         <div style="text-align:center;line-height:1.1">
@@ -660,15 +747,15 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
         </div>
         ${burkinaFlagSVG()}
       </div>
-      <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 10.2mm;height:10.2mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#007A3D;border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.12;padding:0.3mm 1.5mm 0.5mm;overflow:hidden;margin:0 0.6mm">
+      <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 10.2mm;height:10.2mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.12;padding:0.3mm 1.5mm 0.5mm;overflow:hidden;margin:0 0.6mm">
         <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         <div style="font-size:8.2pt;font-weight:900;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
-        <div style="font-size:5.4pt;font-weight:800;color:#fde047;white-space:nowrap;line-height:1.15">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
+        <div style="font-size:5.4pt;font-weight:800;color:${config.bandSubColor};white-space:nowrap;line-height:1.15">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
       </div>
       <div style="position:relative;z-index:3;flex:1 1 auto;min-height:0;display:flex;gap:2.2mm;padding:1.2mm 2.4mm 0.6mm;box-sizing:border-box;overflow:hidden">
         <div style="flex:0 0 30%;max-width:30%;display:flex;flex-direction:column;align-items:center">
           <div style="width:100%;max-width:17.5mm;height:17.8mm;box-sizing:border-box;border-radius:8px;border:1px solid #94a3b8;overflow:hidden;background:#f1f5f9">${photoInner}</div>
-          <div style="margin-top:1mm;background:#007A3D;color:#fff;font-size:5.5pt;font-weight:800;text-align:center;border-radius:999px;padding:0.6mm 2.4mm;line-height:1.05;white-space:nowrap">Classe : CM2</div>
+          <div style="margin-top:1mm;background:${config.badgeBackground}${config.badgeExtra};color:#fff;font-size:5.5pt;font-weight:800;text-align:center;border-radius:999px;padding:0.6mm 2.4mm;line-height:1.05;white-space:nowrap">Classe : CM2</div>
         </div>
         <div style="flex:1 1 70%;min-width:0;font-size:5.8pt;line-height:1.34;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;color:#000">
           ${infoLine('Nom :', `<span style="font-weight:800">${esc(nom)}</span>`)}
@@ -695,7 +782,7 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
           </div>
         </div>
       </div>
-      <div style="position:absolute;left:0;right:0;bottom:0;height:1.1mm;background:#007A3D;z-index:4"></div>
+      <div style="position:absolute;left:0;right:0;bottom:0;height:1.1mm;background:${config.bottomBarColor};z-index:4"></div>
     </div>`;
 }
 
@@ -704,11 +791,12 @@ function signatureURLSafe(url) {
   return `<img class="carte-signature" src="${esc(url)}" alt="Signature du directeur" style="max-height:4.4mm;max-width:17mm;width:auto;height:auto;object-fit:contain;display:block;margin-top:0.2mm">`;
 }
 
-function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model = 'faso-dan-fani', cebNom = '' }) {
-  if (!model || model === 'faso-dan-fani') {
-    return renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom });
+function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model = 'faso-emeraude', cebNom = '' }) {
+  const resolvedModel = normalizeCarteModel(model);
+  if (resolvedModel.startsWith('faso-')) {
+    return renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom, model: resolvedModel });
   }
-  const config = getModelConfig(model);
+  const config = getModelConfig(resolvedModel);
   const parts = studentNameParts(student || {});
   const nom = cleanValue(student?.nom || parts.nom).toUpperCase();
   const prenom = cleanValue(student?.prenom ?? parts.prenom);
@@ -800,7 +888,7 @@ export function renderCartesScolairesHTML({
   stampHTML = '',
   signatureUrl = '',
   directorTitle = 'Le Directeur',
-  model = 'faso-dan-fani',
+  model = 'faso-emeraude',
   cebNom = ''
 } = {}) {
   const list = Array.isArray(students) ? students : [];
@@ -995,7 +1083,7 @@ export async function exportCartesScolairesPDF(source, filename = 'cartes_identi
  * Fenêtre d'aperçu dédiée aux cartes : affiche uniquement les feuilles A4 et propose
  * Imprimer / Exporter PDF / Fermer (+ changement de modèle en direct).
  */
-export function openCartesScolairesApercu({ getHTML, model = 'faso-dan-fani', onModelChange, onPrint, onExportPDF } = {}) {
+export function openCartesScolairesApercu({ getHTML, model = 'faso-emeraude', onModelChange, onPrint, onExportPDF } = {}) {
   document.getElementById('cartesApercuOverlay')?.remove();
   const overlay = document.createElement('div');
   overlay.id = 'cartesApercuOverlay';
@@ -1076,7 +1164,7 @@ async function updateStudentResilient(supabase, studentId, payload) {
 
 /**
  * Vue « 🪪 Cartes scolaires » partagée et identique pour Titulaire/Co-titulaire CM2,
- * Directeur et Super Admin : sélecteur des 3 modèles en direct, grille complétable
+ * Directeur et Super Admin : sélecteur des 5 modèles en direct, grille complétable
  * (photo caméra/galerie + infos), Aperçu / Imprimer / Exporter PDF en 8 cartes/page A4.
  */
 export function mountCartesScolairesManager(container, options = {}) {
@@ -1093,7 +1181,7 @@ export function mountCartesScolairesManager(container, options = {}) {
   let currentSchoolId = String(options.schoolId || (allowSchoolPicker && schools[0]?.id) || '');
   let schoolList = Array.isArray(schools) ? schools.slice() : [];
   let initialYear = String(options.year || '').trim();
-  let model = 'faso-dan-fani';
+  let model = 'faso-emeraude';
   let data = null;
   let loading = false;
   let loadSeq = 0;
@@ -1279,7 +1367,7 @@ export function mountCartesScolairesManager(container, options = {}) {
   }
 
   async function applyModel(nextModel, { save = true } = {}) {
-    model = CARD_MODELS[nextModel] ? nextModel : 'faso-dan-fani';
+    model = normalizeCarteModel(nextModel);
     const select = container.querySelector('[data-csm-model]');
     if (select && select.value !== model) select.value = model;
     try { if (currentSchoolId) localStorage.setItem(`educ_carte_model_${currentSchoolId}`, model); } catch (_) {}
@@ -1369,7 +1457,7 @@ export function mountCartesScolairesManager(container, options = {}) {
       const loaded = await loadCartesScolairesData(supabase, { schoolId: currentSchoolId, year: '', profile, cebNom });
       if (seq !== loadSeq || !container.isConnected) return;
       data = loaded;
-      model = CARD_MODELS[loaded.carteModel] ? loaded.carteModel : 'faso-dan-fani';
+      model = normalizeCarteModel(loaded.carteModel);
       const yearInput = container.querySelector('[data-csm-year]');
       if (yearInput && !yearInput.value) yearInput.value = initialYear || loaded.year || defaultSchoolYear();
       const select = container.querySelector('[data-csm-model]');
@@ -1406,7 +1494,7 @@ export function mountCartesScolairesManager(container, options = {}) {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
           <div>
             <h2 style="margin:0;font-size:20px;color:#0f172a">🪪 Cartes scolaires — CM2</h2>
-            <p style="margin:4px 0 0;font-size:13px;color:#475569">3 modèles officiels · impression et export PDF stricts à <strong>8 cartes par feuille A4 portrait</strong>.</p>
+            <p style="margin:4px 0 0;font-size:13px;color:#475569">5 modèles officiels · impression et export PDF stricts à <strong>8 cartes par feuille A4 portrait</strong>.</p>
           </div>
           <span data-csm-summary style="font-size:12.5px;font-weight:700;color:#1e3a8a;background:#eff6ff;padding:6px 10px;border-radius:999px">Chargement…</span>
         </div>

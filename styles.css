@@ -4561,6 +4561,12 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   break-inside: avoid;
   page-break-inside: avoid;
 }
+/* Fond central très clair des 5 modèles Faso Dan Fani (lisibilité impression noir et couleur) */
+.cartes-sheet .carte-scolaire {
+  background: #fcfdfb !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
 @media print {
   .cartes-sheet .cartes-page {
     width: 198mm;
