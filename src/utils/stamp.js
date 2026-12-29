@@ -44,13 +44,13 @@ function chefTopText(ceb) {
   return name ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${name}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE";
 }
 const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
-/** Double filet extérieur : grand cercle r=74 (épais) + cercle fin parallèle r=70.8 (écart ~3 unités).
- *  Cercle intérieur élargi à r=34 ; les textes circulaires sont centrés sur r=59, entre extérieur et intérieur. */
-const STAMP_CENTER = 80;
-const OUTER_RADIUS = 74;
-const DOUBLE_RADIUS = 70.8;
-const INNER_RADIUS = 34;
-const ARC_RADIUS = 59;
+/** Double filet extérieur (viewBox 100) : grand cercle r=48 (épais) + cercle fin parallèle r=45.5.
+ *  Cercle intérieur élargi à r=36 ; les textes circulaires sont centrés sur r=40.75, entre r=36 et r=45.5. */
+const STAMP_CENTER = 50;
+const OUTER_RADIUS = 48;
+const DOUBLE_RADIUS = 45.5;
+const INNER_RADIUS = 36;
+const ARC_RADIUS = 40.75;
 let arcIdCounter = 0;
 
 export function stampStorageKey(userId) {
@@ -243,38 +243,38 @@ export function stampSVG(config = {}) {
       defaultCenterLabel(role, config.sexe || config.gender)
     );
   const pxSize = Number(config.pxSize) > 0 ? Math.round(Number(config.pxSize)) : 118;
-  // Les arcs sont centrés à r=62, entre le cercle extérieur (r=74) et intérieur (r=50).
-  const topFontSize = Math.max(4.5, Math.min(10.5, 180 / Math.max(topText.length, 1)));
-  const bottomFontSize = Math.max(4.5, Math.min(10.5, 170 / Math.max(bottomText.length * 0.58, 1)));
-  // Texte central centré dans le cercle intérieur élargi (r=34) sans jamais toucher le trait :
-  // LE DIRECTEUR 7.4px, LA DIRECTRICE 6.8px, autres libellés ajustés pour tenir dans le cercle.
+  // Les arcs sont centrés à r=40.75, dans l'anneau entre r=36 (intérieur) et r=45.5 (extérieur fin).
+  const topFontSize = Math.max(3.2, Math.min(5.2, 110 / Math.max(topText.length, 1)));
+  const bottomFontSize = Math.max(3.2, Math.min(5.0, 105 / Math.max(bottomText.length * 0.58, 1)));
+  // Texte central centré dans le cercle intérieur élargi (r=36) sans jamais toucher le trait :
+  // LE DIRECTEUR 8.2px, LA DIRECTRICE 7.4px, autres libellés ajustés pour tenir dans le cercle.
   const centerFontSize = centerLabel === 'LA DIRECTRICE'
-    ? 6.8
+    ? 7.4
     : (centerLabel === 'LE DIRECTEUR'
-      ? 7.4
-      : Math.max(4.4, Math.min(7.0, 100 / Math.max(centerLabel.length, 1))));
+      ? 8.2
+      : Math.max(4.4, Math.min(7.6, 110 / Math.max(centerLabel.length, 1))));
   const topArcId = `stamp-top-arc-${++arcIdCounter}`;
   const bottomArcId = `stamp-bottom-arc-${arcIdCounter}`;
   const left = (STAMP_CENTER - ARC_RADIUS).toFixed(1);
   const right = (STAMP_CENTER + ARC_RADIUS).toFixed(1);
-  return `<svg class="blue-circular-stamp" width="${pxSize}" height="${pxSize}" viewBox="0 0 160 160" style="width:${pxSize}px;height:${pxSize}px;min-width:${pxSize}px;min-height:${pxSize}px" role="img" aria-label="Cachet numérique circulaire officiel" xmlns="http://www.w3.org/2000/svg">
+  return `<svg class="blue-circular-stamp" width="${pxSize}" height="${pxSize}" viewBox="0 0 100 100" style="width:${pxSize}px;height:${pxSize}px;min-width:${pxSize}px;min-height:${pxSize}px" role="img" aria-label="Cachet numérique circulaire officiel" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <path id="${topArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},${STAMP_CENTER}" />
       <path id="${bottomArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 0 ${right},${STAMP_CENTER}" />
     </defs>
-    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${color}" stroke-width="2.4" />
-    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${DOUBLE_RADIUS}" fill="none" stroke="${color}" stroke-width="1.1" />
-    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${INNER_RADIUS}" fill="none" stroke="${color}" stroke-width="1.6" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${color}" stroke-width="2.3" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${DOUBLE_RADIUS}" fill="none" stroke="${color}" stroke-width="1.0" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${INNER_RADIUS}" fill="none" stroke="${color}" stroke-width="1.5" />
     <text fill="${color}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="800" letter-spacing="0.2" dominant-baseline="central">
       <textPath href="#${topArcId}" startOffset="50%" text-anchor="middle">${esc(topText)}</textPath>
     </text>
     <text fill="${color}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="800" letter-spacing="0.1" dominant-baseline="central">
       <textPath href="#${bottomArcId}" startOffset="50%" text-anchor="middle">${esc(bottomText)}</textPath>
     </text>
-    <text x="${left}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" font-weight="800" text-anchor="middle" dominant-baseline="central">★</text>
-    <text x="${right}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" font-weight="800" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${left}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="7" font-weight="800" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${right}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="7" font-weight="800" text-anchor="middle" dominant-baseline="central">★</text>
     <text x="${STAMP_CENTER}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="${centerFontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central">${esc(centerLabel)}</text>
-    <text x="${STAMP_CENTER}" y="99" fill="${color}" font-family="Arial, sans-serif" font-size="10" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${STAMP_CENTER}" y="70" fill="${color}" font-family="Arial, sans-serif" font-size="7" text-anchor="middle" dominant-baseline="central">★</text>
   </svg>`;
 }
 

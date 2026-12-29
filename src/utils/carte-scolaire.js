@@ -603,7 +603,7 @@ function burkinaFlagSVG() {
 /** Emplacement de l'emblème à droite de l'en-tête : utilise /armoiries-bf.png dès
  *  qu'il existe dans public/, sinon le repli vectoriel intégré reste affiché. */
 function burkinaEmblemeHTML() {
-  return `<span style="display:inline-flex;align-items:center;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso"><img src="/armoiries-bf.png" alt="Armoiries du Burkina Faso" style="height:4.2mm;width:auto;display:block" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='inline-block'}"><span style="display:none">${burkinaEmblemeSVG()}</span></span>`;
+  return `<span style="display:inline-flex;align-items:center;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso"><img src="/armoire-bf.png" alt="Armoiries du Burkina Faso" class="carte-armoiries-img" style="height:32px;width:auto;object-fit:contain;display:block" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='inline-block'}"><span style="display:none">${burkinaEmblemeSVG()}</span></span>`;
 }
 
 function burkinaEmblemeSVG() {
@@ -898,9 +898,9 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
     <div class="carte-scolaire carte-faso-dan-fani" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border-radius:10px;border:1.5px solid ${config.trimColor};background:#fcfdfb;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
       ${fasoWatermarkSVG()}
       ${cornerRibbonSVG('tl', model)}${cornerRibbonSVG('tr', model)}${cornerRibbonSVG('bl', model)}${cornerRibbonSVG('br', model)}
-      <div style="position:relative;z-index:3;flex:0 0 5.6mm;height:5.6mm;display:flex;align-items:center;justify-content:center;gap:1.6mm;padding:0.4mm 2.4mm 0;box-sizing:border-box">
+      <div style="position:relative;z-index:3;flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:space-between;gap:1.6mm;padding:0.2mm 2.4mm 0;box-sizing:border-box">
         ${burkinaFlagSVG()}
-        <div style="text-align:center;line-height:1.08">
+        <div style="text-align:center;line-height:1.08;flex:1 1 auto;min-width:0">
           <div style="font-size:6.4pt;font-weight:900;color:#000;letter-spacing:0.2pt;white-space:nowrap">BURKINA FASO</div>
           <div style="font-size:4.1pt;font-weight:700;font-style:italic;color:#000;white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
         </div>
@@ -909,7 +909,10 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
       <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 8.8mm;height:8.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.1;padding:0.2mm 1.5mm 0.3mm;overflow:hidden;margin:0 0.6mm">
         <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         <div style="font-size:8.2pt;font-weight:900;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
-        <div style="font-size:5.4pt;font-weight:800;color:${config.bandSubColor};white-space:nowrap;line-height:1.15">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:5pt;font-weight:800;color:${config.bandSubColor};line-height:1.15">
+          <span style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">École : ${esc(cleanValue(schoolName))}</span>
+          <span style="font-weight:800;white-space:nowrap;flex:0 0 auto">Année Scolaire : ${esc(cleanValue(schoolYear))}</span>
+        </div>
       </div>
       <div style="position:relative;z-index:3;flex:1 1 auto;min-height:0;display:flex;gap:2.2mm;padding:0.8mm 2.4mm 0.3mm;box-sizing:border-box;overflow:hidden">
         <div style="flex:0 0 30%;max-width:30%;display:flex;flex-direction:column;align-items:center">
@@ -921,7 +924,6 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
           ${infoLine('Prénom(s) :', `<span style="font-weight:700">${esc(prenom)}</span>`)}
           ${infoLine('Né(e) le :', esc(dob) + ' à ' + esc(lieu))}
           ${infoLine('Sexe :', esc(sexeLabel))}
-          ${infoLine('École :', esc(cleanValue(schoolName)))}
           ${infoLine('N° PV :', esc(pv))}
           <div style="margin-top:0.8mm;padding-top:0.6mm;border-top:0.2mm solid #94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
             <strong style="font-weight:800">Contact personne à prévenir :</strong>
