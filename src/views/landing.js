@@ -10,9 +10,9 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <button type="button" class="landing-menu-item menu-3d-blue" data-section="features">Fonctionnalités</button>
       <button type="button" class="landing-menu-item menu-3d-emerald" data-section="modules">Modules</button>
       <button type="button" class="landing-menu-item menu-3d-amber" data-section="security">Sécurité & Confidentialité</button>
-      <button type="button" class="landing-menu-item menu-3d-rose" data-section="testimonials">Témoignages</button>
-      <button type="button" class="landing-menu-item menu-3d-blue" data-section="faq">Questions fréquentes</button>
-      <button type="button" class="landing-menu-item menu-3d-emerald" data-section="help">Aide WhatsApp</button>
+      <button type="button" class="landing-menu-item menu-3d-violet" data-section="testimonials">Témoignages</button>
+      <button type="button" class="landing-menu-item menu-3d-corail" data-section="faq">Questions fréquentes</button>
+      <button type="button" class="landing-menu-item menu-3d-turquoise" data-section="help">Aide WhatsApp</button>
       <button type="button" class="landing-menu-item" data-install-app>📲 Installer l'application</button>
     </nav>`;
 
@@ -254,7 +254,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <a href="https://wa.me/+22657537666" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
     </section>`;
 
-  return `  <div class="landing-page" style="background: linear-gradient(135deg, #d1fae5 0%, #dbeafe 35%, #fef3c7 70%, #ede9fe 100%); background-attachment: fixed;">
+  return `  <div class="landing-page" style="background: linear-gradient(135deg, #bae6fd 0%, #bbf7d0 35%, #fef08a 70%, #ddd6fe 100%); background-attachment: fixed;">
     <header class="landing-header">
       <div class="landing-brand">
         <button type="button" class="landing-btn menu-btn-3d" id="menuBtn" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="landingDrawer">☰</button>

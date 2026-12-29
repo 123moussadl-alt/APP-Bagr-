@@ -45,12 +45,46 @@ export async function buildZip({ selectedFolders = [], period = 'Année', onProg
 
       onProgress(100 * (i / total), `Génération en cours : ${innerFolder}...`);
 
-      // Capture la vue courante selon le type de dossier
-      // Chaque type aura son propre renderer ; ici on place les PDFs générés
-      // En attendant, on ajoute un fichier indicateur
+      // Capture le document du dossier (arraybuffer ou data: URL)
       const pdfContent = await captureFolderPDF(folderKey, period);
-      if (pdfContent && pdfContent.trim()) {
-        zip.file(`${innerFolder}/rapport.pdf`, pdfContent, { base64: true });
+
+      // Ignore proprement tout document vide (byteLength === 0)
+      if (pdfContent) {
+        let dataToAdd = null;
+        if (pdfContent instanceof ArrayBuffer) {
+          if (pdfContent.byteLength > 0) dataToAdd = pdfContent;
+        } else if (pdfContent instanceof Uint8Array) {
+          if (pdfContent.byteLength > 0) dataToAdd = pdfContent;
+        } else if (pdfContent instanceof Blob) {
+          if (pdfContent.size > 0) {
+            const ab = await pdfContent.arrayBuffer();
+            if (ab.byteLength > 0) dataToAdd = ab;
+          }
+        } else if (typeof pdfContent === 'string' && pdfContent.trim()) {
+          // Si une chaîne data:...;base64,... → extraire la partie après la virgule, nettoyer, convertir en Uint8Array
+          let base64Str = pdfContent;
+          if (base64Str.includes(',')) {
+            base64Str = base64Str.split(',').pop();
+          }
+          // Nettoie les espaces/sauts de ligne
+          base64Str = base64Str.replace(/\s/g, '');
+          if (base64Str) {
+            try {
+              const binaryStr = atob(base64Str);
+              const bytes = new Uint8Array(binaryStr.length);
+              for (let j = 0; j < binaryStr.length; j++) {
+                bytes[j] = binaryStr.charCodeAt(j);
+              }
+              if (bytes.byteLength > 0) dataToAdd = bytes;
+            } catch (e) {
+              console.warn(`Impossible de décoder le base64 pour ${folderKey}:`, e);
+            }
+          }
+        }
+        // Ajoute le fichier au ZIP sans { base64: true }
+        if (dataToAdd) {
+          zip.file(`${innerFolder}/rapport.pdf`, dataToAdd);
+        }
       }
     }
 
@@ -70,7 +104,7 @@ export async function buildZip({ selectedFolders = [], period = 'Année', onProg
  * Capture le PDF d'un dossier donné en utilisant html2canvas sur l'élément ciblé.
  * @param {string} folderKey - Clé du dossier (ex: 'cahiers-notes')
  * @param {string} period - Période scolaire
- * @returns {Promise<string>} Contenu PDF en base64
+ * @returns {Promise<ArrayBuffer|Uint8Array|Blob|string>} Contenu PDF sous forme binaire ou data: URL
  */
 async function captureFolderPDF(folderKey, period) {
   // S attempt to find and render the appropriate view element
@@ -85,18 +119,24 @@ async function captureFolderPDF(folderKey, period) {
         format: 'a4',
         margin: 8
       });
-      // Convertit en base64 pour le ZIP
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result.split(',')[1]);
-        reader.readAsDataURL(pdfBlob);
-      });
+      // Récupère directement sous forme binaire (arraybuffer) pour le ZIP
+      if (pdfBlob) {
+        if (pdfBlob instanceof Blob) {
+          const ab = await pdfBlob.arrayBuffer();
+          return ab;
+        }
+        if (pdfBlob instanceof ArrayBuffer) {
+          return pdfBlob;
+        }
+        return pdfBlob;
+      }
     }
-    // Si aucun élément trouvé, retourne un PDF vide avec message
-    return `%PDF-1.4%ããäÑÈÒč£ëêëÝæääãääãääãä{Folder ${folderKey} non trouvé - période: ${period}}`;
+    // Si aucun élément trouvé, retourne un PDF vide avec message (ou rien)
+    // On ignore les documents vides : ne pas bloquer le ZIP
+    return null;
   } catch (e) {
     console.warn(`Impossible de capturer le PDF du dossier ${folderKey}:`, e);
-    return '';
+    return null;
   }
 }
 
