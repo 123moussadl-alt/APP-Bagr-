@@ -16,18 +16,6 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <button type="button" class="landing-menu-item" data-install-app>📲 Installer l'application</button>
     </nav>`;
 
-  const hero = `    <section class="landing-hero" aria-label="Bienvenue">
-      <div class="landing-hero-inner">
-        <span class="landing-hero-badge">🇧🇫 Plateforme de gestion scolaire — Nakambé</span>
-        <h1>Éduc' <span>Nakambé</span></h1>
-        <p>La plateforme de gestion scolaire pour la région du Nakambé</p>
-        <div class="landing-hero-cta">
-          <button type="button" class="landing-btn btn-3d" data-action="go-login">Se connecter</button>
-          <button type="button" class="landing-btn btn-3d secondary" data-action="go-register">Créer un compte</button>
-        </div>
-      </div>
-    </section>`;
-
   const features = `    <section class="landing-features" id="features" aria-label="Fonctionnalités clés">
       <h2>Fonctionnalités</h2>
       <article class="landing-card">
@@ -262,7 +250,6 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       </div>
     </header>
     ${renderMenu()}
-    ${hero}
     ${features}
     ${modules}
     ${security}

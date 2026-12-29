@@ -6622,6 +6622,8 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       supabase,
       schoolId,
       year,
+      profile: state.profile || null,
+      cebNom: state.profile?.ceb_nom || state.profile?.ceb || '',
       canEditPhotos: true,
       allowSchoolPicker: false
     });

@@ -1944,6 +1944,8 @@ export function setupDirecteur(container, state, render, supabase) {
       supabase,
       schoolId: sid,
       year: state.activeSchoolYear || '',
+      profile: state.profile || null,
+      cebNom: state.profile?.ceb_nom || state.profile?.ceb || '',
       canEditPhotos: true,
       allowSchoolPicker: false
     });

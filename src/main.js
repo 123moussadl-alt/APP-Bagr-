@@ -1971,7 +1971,14 @@ function mountSettingsButton() {
         brand.className = 'role-header-brand';
         const brandTitle = document.createElement('strong');
         const identity = document.createElement('span');
-        brandTitle.textContent = "Educ'CEB Bagré";
+        const cebSource = [
+          profile.ceb_nom,
+          profile.ceb,
+          /^CEB\b/i.test(String(profile.structure || '')) ? profile.structure : '',
+          state.school?.ceb_nom,
+          state.school?.ceb
+        ].map(v => String(v || '').trim()).find(Boolean) || '';
+        brandTitle.textContent = cebSource ? `Éduc' ${cebSource}` : "Éduc' Nakambé";
         identity.textContent = `${profile.full_name || 'Utilisateur'}`;
         brand.append(brandTitle, identity);
         insertBeforeSafe(roleHeader, brand, headingContainer);

@@ -4591,14 +4591,14 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
 .landing-page::before { background: #EEF0FF; }
 .landing-page::after { background: #E8F8F0; }
 
-/* Barre du haut bleu nuit élégant */
+/* Barre du haut claire et lumineuse (pas de fond bleu nuit) */
 .landing-header {
-  background: #1E2640 !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.18) !important;
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.9) !important;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06) !important;
 }
-.landing-brand { color: #ffffff !important; }
-.landing-brand strong { color: #ffffff !important; }
+.landing-brand { color: #1E2640 !important; }
+.landing-brand strong { color: #065f46 !important; }
 .landing-btn {
   background: #4F6EF7 !important;
   box-shadow: 0 4px 0 #3a55cf, 0 8px 18px rgba(79, 110, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3) !important;
@@ -4617,26 +4617,26 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   box-shadow: 0 4px 0 #3a55cf, 0 8px 18px rgba(79, 110, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
 }
 
-/* Tiroir de menu bleu nuit */
+/* Tiroir de menu clair */
 .landing-page .landing-menu-panel,
 .landing-menu-panel {
-  background: #1E2640 !important;
-  color: #ffffff !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 20px 45px rgba(30, 38, 64, 0.38) !important;
+  background: #ffffff !important;
+  color: #1E2640 !important;
+  border: 1px solid rgba(30, 38, 64, 0.08) !important;
+  box-shadow: 0 20px 45px rgba(30, 38, 64, 0.18) !important;
 }
-.landing-menu-header { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
-.landing-menu-header strong { color: #ffffff; }
+.landing-menu-header { border-bottom: 1px solid rgba(30, 38, 64, 0.1); }
+.landing-menu-header strong { color: #1E2640; }
 .landing-menu-close {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  background: #F6F8FC;
+  border-color: rgba(30, 38, 64, 0.12);
+  color: #1E2640;
 }
 .landing-menu-close:hover { background: #4F6EF7; color: #ffffff; }
 .landing-menu-item,
 .landing-menu-panel .landing-menu-item {
-  background: rgba(255, 255, 255, 0.06) !important;
-  color: #ffffff !important;
+  background: #F6F8FC !important;
+  color: #1E2640 !important;
   border-radius: 12px;
   box-shadow: none !important;
   font-weight: 600;

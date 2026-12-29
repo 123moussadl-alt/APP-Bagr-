@@ -734,11 +734,14 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const options = sortedCartesSchools();
     resolveInitialCartesSchoolId(options);
     if (!adminCartesManager) {
+      const adminProfile = state.realProfile || state.profile || null;
       adminCartesManager = mountCartesScolairesManager(mount, {
         supabase,
         schoolId: carteSchoolId,
         year: state.activeSchoolYear || '',
         schools: options,
+        profile: adminProfile,
+        cebNom: adminProfile?.ceb_nom || adminProfile?.ceb || '',
         allowSchoolPicker: true,
         canEditPhotos: true,
         onSchoolChange: (sid) => { carteSchoolId = sid; }

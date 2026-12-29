@@ -1,5 +1,5 @@
 /**
- * Cachet numérique circulaire officiel — Educ CEB Bagré.
+ * Cachet numérique circulaire officiel — Éduc' Nakambé (CEB dynamique).
  *
  * Le cachet est un SVG vectoriel (118 × 118) généré côté client. Sa
  * configuration est légère (texte + couleur), sauvegardée dans le profil
@@ -21,10 +21,28 @@ export const STAMP_COLORS = [
 ];
 
 const STAMP_STORAGE_PREFIX = 'educ_ceb_stamp_';
-const DIRECTOR_TOP_TEXT = 'CEB DE BAGRÉ';
-const SCHOOL_TOP_TEXT = 'C.E.B. BAGRÉ';
-const CHEF_BOTTOM_TEXT = 'BAGRÉ';
-const CHEF_TOP_TEXT = "CIRCONSCRIPTION D'ÉDUCATION DE BASE DE BAGRÉ";
+const DIRECTOR_TOP_TEXT = 'C.E.B.';
+const CHEF_BOTTOM_TEXT = '';
+
+/** Nettoie le nom de la CEB : « CEB de Tenkodogo 1 » → « TENKODOGO 1 ». */
+function cleanCebForStamp(value) {
+  let text = String(value || '').trim().toUpperCase();
+  text = text.replace(/^CIRCONSCRIPTION\s+D['’`]?\s*[ÉE]DUCATION\s+DE\s+BASE\s+(DE\s+|DU\s+|D['’]\s*)?/i, '');
+  text = text.replace(/^C\.?\s*E\.?\s*B\.?\s*(DE\s+|DU\s+|D['’]\s*)?/i, '');
+  text = text.replace(/^(DE|DU)\s+/i, '');
+  return text.trim();
+}
+
+/** Texte supérieur du cachet du Directeur : « C.E.B. <vraie CEB> », sans CEB codée en dur. */
+function directorTopText(ceb) {
+  const name = cleanCebForStamp(ceb);
+  return name ? `C.E.B. ${name}` : DIRECTOR_TOP_TEXT;
+}
+
+function chefTopText(ceb) {
+  const name = cleanCebForStamp(ceb);
+  return name ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${name}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE";
+}
 const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
 /** Cercle extérieur r=74, cercle intérieur r=50 : les textes sont centrés sur r=62. */
 const STAMP_CENTER = 80;
@@ -104,7 +122,7 @@ function normalizeCenterLabel(role, label, fallback) {
 }
 
 function defaultTopText(role, ceb) {
-  if (role === 'chef_ceb') return CHEF_TOP_TEXT;
+  if (role === 'chef_ceb') return chefTopText(ceb);
   const value = String(ceb || '').trim();
   return value ? value.toUpperCase() : DIRECTOR_TOP_TEXT;
 }
@@ -117,10 +135,11 @@ function defaultBottomText(role, schoolName) {
 export function defaultStampConfig(role = '', profile = {}, schoolName = '') {
   const isDirector = role === 'directeur';
   const school = schoolName || profile.ecole_nom || profile.structure || '';
+  const ceb = profile.ceb_nom || profile.ceb || '';
   return {
     enabled: true,
     role,
-    topText: isDirector ? SCHOOL_TOP_TEXT : defaultTopText(role, profile.ceb),
+    topText: isDirector ? directorTopText(ceb) : defaultTopText(role, ceb),
     centerLabel: isDirector
       ? resolveDirectorCenterLabel(profile, '')
       : defaultCenterLabel(role, profile.sexe || profile.gender),
@@ -143,11 +162,12 @@ function readLocalConfig(userId) {
 }
 
 /** Configuration effective : profil > localStorage > valeurs par défaut. */
-export function loadStampConfig(profile = {}, schoolName = '') {
+export function loadStampConfig(profile = {}, schoolName = '', cebName = '') {
   const role = profile.role || '';
   const local = readLocalConfig(profile.id) || {};
   const profileConfig = parseConfig(profile.stamp_config) || {};
-  const fallback = defaultStampConfig(role, profile, schoolName);
+  const ceb = String(cebName || profile.ceb_nom || profile.ceb || '').trim();
+  const fallback = defaultStampConfig(role, { ...profile, ceb_nom: ceb }, schoolName);
   const merged = { ...fallback, ...local, ...profileConfig };
 
   // Champs historiques du profil, conservés pour ne pas perdre les anciens réglages.
@@ -158,10 +178,10 @@ export function loadStampConfig(profile = {}, schoolName = '') {
   const isDirector = role === 'directeur';
   const school = schoolName || profile.ecole_nom || profile.structure || merged.bottomText || '';
   // Cachet scolaire standardisé pour tous les documents officiels :
-  // dessus « C.E.B. BAGRÉ », dessous « ÉCOLE [Nom] », centre LE DIRECTEUR / LA DIRECTRICE.
+  // dessus « C.E.B. <vraie CEB> », dessous « ÉCOLE [Nom] », centre LE DIRECTEUR / LA DIRECTRICE.
   const topText = isDirector
-    ? SCHOOL_TOP_TEXT
-    : (String(merged.topText || '').trim() || fallback.topText);
+    ? directorTopText(ceb)
+    : (role === 'chef_ceb' ? chefTopText(ceb) : (String(merged.topText || '').trim() || fallback.topText));
   const bottomText = isDirector
     ? schoolBottomText(school)
     : (String(merged.bottomText || '').trim() || fallback.bottomText);
@@ -205,10 +225,11 @@ export function stampSVG(config = {}) {
   const isDirector = role === 'directeur';
   const rawSchool = config.schoolName || config.ecole_nom || config.structure
     || (isDirector ? String(config.bottomText || '').replace(/^[ÉE]COLE\s+/i, '') : '');
-  const fallback = defaultStampConfig(role, config, rawSchool);
+  const ceb = String(config.ceb_nom || config.ceb || config.cebNom || '').trim();
+  const fallback = defaultStampConfig(role, { ...config, ceb_nom: ceb }, rawSchool);
   const topText = isDirector
-    ? SCHOOL_TOP_TEXT
-    : (String(config.topText || '').trim() || fallback.topText);
+    ? directorTopText(ceb)
+    : (role === 'chef_ceb' ? chefTopText(ceb) : (String(config.topText || '').trim() || fallback.topText));
   const bottomText = isDirector
     ? schoolBottomText(rawSchool)
     : (String(config.bottomText || '').trim() || fallback.bottomText);

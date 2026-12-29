@@ -1,12 +1,12 @@
 /**
- * Carte d'Identité Scolaire (CM2) — Educ CEB Bagré
+ * Carte d'Identité Scolaire (CM2) — Éduc' Nakambé (CEB et école dynamiques)
  *
  * - Capture photo interactive (cadrage portrait, tête + épaules) puis
  *   compression automatique en JPEG 150 × 180 px (< 15 Ko) dans `photo_url`.
  * - Rendu de la carte recto 85,6 × 54 mm, 8 cartes par page A4 avec traits
  *   de coupe, et export PDF prêt à imprimer / plastifier.
  * - Le cachet circulaire de l'école utilise le format standardisé :
- *   « C.E.B. BAGRÉ » (haut), « ÉCOLE [Nom] » (bas), « LE DIRECTEUR » ou
+ *   « C.E.B. [CEB réelle] » (haut), « ÉCOLE [Nom réel] » (bas), « LE DIRECTEUR » ou
  *   « LA DIRECTRICE » (centre).
  */
 
@@ -384,12 +384,13 @@ export function isCM2Class(cls) {
     .some(value => isCM2Text(value));
 }
 
-function fallbackStampHTML(schoolName, stampConfig, directorSource) {
+function fallbackStampHTML(schoolName, stampConfig, directorSource, cebNom = '') {
   const config = loadStampConfig(
     { ...(directorSource || {}), role: 'directeur' },
-    schoolName
+    schoolName,
+    cebNom
   );
-  const merged = { ...(stampConfig || config), role: 'directeur', schoolName, pxSize: 36 };
+  const merged = { ...(stampConfig || config), role: 'directeur', schoolName, ceb: cebNom, ceb_nom: cebNom, pxSize: 36 };
   return stampSVG(merged).replace('class="blue-circular-stamp"', 'class="carte-stamp"');
 }
 
@@ -397,10 +398,10 @@ function fallbackStampHTML(schoolName, stampConfig, directorSource) {
  * Charge les élèves CM2 d'une école, le directeur (sexe + signature + cachet)
  * et le cachet circulaire standardisé prêt pour la carte.
  */
-export async function loadCartesScolairesData(supabase, { schoolId = '', year = '' } = {}) {
+export async function loadCartesScolairesData(supabase, { schoolId = '', year = '', profile = null, cebNom: cebNomOption = '' } = {}) {
   const empty = {
     classes: [], students: [], school: null, schoolName: '', year: String(year || ''),
-    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: 'BAGRÉ', carteModel: 'faso-dan-fani'
+    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-dan-fani'
   };
   if (!supabase || !schoolId) return empty;
 
@@ -409,7 +410,11 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
     const { data } = await supabase.from('schools').select('*').eq('id', schoolId).maybeSingle();
     school = data || null;
   } catch (_) {}
-  const schoolName = resolveOfficialSchoolName(school?.name || school?.nom || '') || String(school?.name || '');
+  const realCeb = String(
+    school?.ceb_nom || school?.ceb || profile?.ceb_nom || profile?.ceb || cebNomOption || ''
+  ).trim();
+  const rawSchoolName = String(school?.name || school?.nom || profile?.school_name || profile?.ecole_nom || '').trim();
+  const schoolName = resolveOfficialSchoolName(rawSchoolName) || rawSchoolName;
 
   let classes = [];
   try {
@@ -459,14 +464,14 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
   const directorSource = director ? { ...director, ...metadata, role: 'directeur' } : null;
   const stampConfig = loadStampConfig(
     directorSource || { role: 'directeur' },
-    schoolName
+    schoolName,
+    realCeb
   );
-  const stampHTML = fallbackStampHTML(schoolName, stampConfig, directorSource);
+  const stampHTML = fallbackStampHTML(schoolName, stampConfig, directorSource, realCeb);
   const signatureUrl = director ? signatureUrlForProfile(director) : '';
   const female = ['F', 'FEMME', 'FILLE', 'FÉMININ', 'FEMININ'].includes(
     String(directorSource?.sexe || directorSource?.gender || '').trim().toUpperCase()
   );
-  const schoolCeb = school?.ceb_nom || school?.ceb || '';
   let storedModel = '';
   try { storedModel = localStorage.getItem(`educ_carte_model_${schoolId}`) || ''; } catch (_) {}
   const schoolModel = storedModel || school?.carte_model || 'faso-dan-fani';
@@ -481,7 +486,7 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
     signatureUrl,
     stampConfig,
     stampHTML,
-    cebNom: schoolCeb || 'BAGRÉ',
+    cebNom: realCeb,
     carteModel: schoolModel
   };
 }
@@ -597,7 +602,7 @@ function cleanCebName(value) {
   text = text.replace(/^CIRCONSCRIPTION\s+D['’`]?\s*[ÉE]DUCATION\s+DE\s+BASE\s+(DE\s+|DU\s+|D['’]\s*)?/i, '');
   text = text.replace(/^C\.?\s*E\.?\s*B\.?\s*(DE\s+|DU\s+|D['’]\s*)?/i, '');
   text = text.replace(/^(DE|DU)\s+/i, '');
-  return text.trim() || 'BAGRÉ';
+  return text.trim();
 }
 
 /** Ruban tissé diagonal (SVG) aux 4 coins : bandes à 45° bleu indigo, bleu vif, vert, or, blanc. */
@@ -656,7 +661,7 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
         ${burkinaFlagSVG()}
       </div>
       <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 10.2mm;height:10.2mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#007A3D;border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.12;padding:0.3mm 1.5mm 0.5mm;overflow:hidden;margin:0 0.6mm">
-        <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}</div>
+        <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         <div style="font-size:8.2pt;font-weight:900;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
         <div style="font-size:5.4pt;font-weight:800;color:#fde047;white-space:nowrap;line-height:1.15">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
       </div>
@@ -732,7 +737,7 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
         <div style="flex:1 1 auto;min-width:0;text-align:center;line-height:1.12">
           <div style="font-size:5.5pt;font-weight:800;letter-spacing:0.2pt;color:${config.headerTextColor};white-space:nowrap">BURKINA FASO</div>
           <div style="font-size:3.8pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
-          <div style="font-size:3.7pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">CEB DE ${esc(String(cebNom || 'BAGRÉ').toUpperCase())}</div>
+          <div style="font-size:3.7pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${String(cebNom || '').trim() ? `CEB DE ${esc(String(cebNom).trim().toUpperCase())}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         </div>
         ${burkinaFlagSVG()}
       </div>
@@ -1079,6 +1084,8 @@ export function mountCartesScolairesManager(container, options = {}) {
   const {
     supabase,
     schools = [],
+    profile = null,
+    cebNom = '',
     allowSchoolPicker = false,
     canEditPhotos = true,
     onSchoolChange = null
@@ -1114,7 +1121,7 @@ export function mountCartesScolairesManager(container, options = {}) {
       signatureUrl: data.signatureUrl || '',
       directorTitle: data.directorTitle || 'Le Directeur',
       model,
-      cebNom: data.cebNom || 'BAGRÉ'
+      cebNom: data.cebNom || ''
     });
   }
 
@@ -1122,7 +1129,7 @@ export function mountCartesScolairesManager(container, options = {}) {
     const hero = container.querySelector('[data-csm-hero]');
     if (!hero || !data) return;
     const sampleStudent = (data.students && data.students.find(s => s.photo_url)) || (data.students && data.students[0]) || {
-      nom: 'OUÉDRAOGO', prenom: 'Awa', date_naissance: '2016-04-12', lieu_naissance: 'Bagré', numero_pv: 'CM2-001'
+      nom: 'OUÉDRAOGO', prenom: 'Awa', date_naissance: '2016-04-12', lieu_naissance: '', numero_pv: 'CM2-001'
     };
     hero.innerHTML = `
       <div style="flex:1 1 300px;min-width:260px">
@@ -1203,7 +1210,7 @@ export function mountCartesScolairesManager(container, options = {}) {
               ${fieldInputHTML(id, 'nom', 'Nom', nom)}
               ${fieldInputHTML(id, 'prenom', 'Prénom(s)', prenom)}
               ${fieldInputHTML(id, 'date_naissance', 'Date de naissance', dob, 'date')}
-              ${fieldInputHTML(id, 'lieu_naissance', 'Lieu de naissance', s.lieu_naissance || '', 'text', 'Ex. Bagré')}
+              ${fieldInputHTML(id, 'lieu_naissance', 'Lieu de naissance', s.lieu_naissance || '', 'text', 'Ex. Tenkodogo')}
               ${fieldInputHTML(id, 'numero_pv', "N° PV (procès-verbal)", s.numero_pv || '')}
               ${fieldInputHTML(id, 'matricule', 'Matricule (optionnel)', s.matricule || '')}
               ${fieldInputHTML(id, 'personne_prevenir_nom', 'Personne à prévenir (nom)', s.personne_prevenir_nom || '')}
@@ -1359,7 +1366,7 @@ export function mountCartesScolairesManager(container, options = {}) {
       return;
     }
     try {
-      const loaded = await loadCartesScolairesData(supabase, { schoolId: currentSchoolId, year: '' });
+      const loaded = await loadCartesScolairesData(supabase, { schoolId: currentSchoolId, year: '', profile, cebNom });
       if (seq !== loadSeq || !container.isConnected) return;
       data = loaded;
       model = CARD_MODELS[loaded.carteModel] ? loaded.carteModel : 'faso-dan-fani';
