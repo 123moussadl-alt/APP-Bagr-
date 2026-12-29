@@ -871,8 +871,8 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
         ${burkinaFlagSVG()}
       </div>
       <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 8.8mm;height:8.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.1;padding:0.2mm 1.5mm 0.3mm;overflow:hidden;margin:0 0.6mm">
-        <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
-        <div style="font-size:8.2pt;font-weight:900;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
+        <div style="font-size:9.2px;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.1;text-transform:uppercase">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
+        <div style="font-size:8.0px;font-weight:700;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:5pt;font-weight:800;color:${config.bandSubColor};line-height:1.15">
           <span style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">École : ${esc(cleanValue(schoolName))}</span>
           <span style="font-weight:800;white-space:nowrap;flex:0 0 auto">Année Scolaire : ${esc(cleanValue(schoolYear))}</span>

@@ -1899,8 +1899,9 @@ body.comfortable .role-main .card { padding: 22px; }
 .carte-stamp-row { display: flex; flex-direction: row; align-items: center; justify-content: center; line-height: 0; }
 .carte-signature-right { display: block; width: auto; height: auto; max-height: 5.4mm; max-width: 17mm; object-fit: contain; margin-left: -1.4mm; flex: 0 0 auto; pointer-events: none; }
 .carte-signature-eleve { display: block; width: auto; height: auto; object-fit: contain; }
-/* En-tête supérieur de la carte : drapeau + BURKINA FASO/devise + drapeau, centrés et rapprochés */
+/* En-tête supérieur de la carte : drapeau + BURKINA FASO/devise + emblème, centrés et rapprochés */
 .carte-top-republic { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.carte-armoiries-img { display: block; height: 30px; width: auto; object-fit: contain; flex: 0 0 auto; }
 .blue-circular-stamp text, .carte-stamp text { font-weight: 800; }
 .blue-circular-stamp, .carte-stamp { shape-rendering: geometricPrecision; }
 @media print {
