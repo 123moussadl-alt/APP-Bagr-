@@ -1,5 +1,5 @@
 /**
- * Fiches officielles de présence des agents (CEB de Bagré) — FICHE A (journalière) & FICHE B (mensuelle).
+ * Fiches officielles de présence des agents (CEB) — FICHE A (journalière) & FICHE B (mensuelle).
  */
 
 import { esc } from './format.js';
@@ -62,7 +62,7 @@ function footer(structureLabel, date, signerLabel, signatureUrl, leftNote, signe
         ${leftNote}
       </div>
       <div style="flex:1;display:flex;flex-direction:column;align-items:center;text-align:center">
-        <div>Fait à ${esc(structureLabel || 'Bagré')}, le ${esc(date)}</div>
+        <div>Fait à ${esc(structureLabel || '')}, le ${esc(date)}</div>
         <div style="margin-top:14px">${signer}</div>
       </div>
     </div>`;
@@ -144,7 +144,7 @@ export function renderFicheA({
     <div class="presence-official-sheet" style="font-family:Arial,sans-serif;color:#111;background:#fff;padding:10px;box-sizing:border-box">
       ${officialHeader()}
       ${grayTitle('FICHE A : SITUATION JOURNALIERE DE PRESENCE DES AGENTS')}
-      ${metaBox('STRUCTURE :', structure || 'CEB de Bagré / Boulgou')}
+      ${metaBox('STRUCTURE :', structure || '')}
       ${metaBox('Date :', date)}
       ${metaBox('Heure :', heureDisplay, editable, 'class="fiche-heure-appel" placeholder="Ex: 07h30 à 17h00"')}
       <table style="border:1px solid #000;border-collapse:collapse;width:100%;font-size:9pt;margin-top:8px">
@@ -205,7 +205,7 @@ export function renderFicheB({
       ${officialHeader()}
       ${grayTitle('FICHE B : SITUATION MENSUELLE DE PRESENCE DES AGENTS')}
       <div style="font-size:10pt;line-height:1.5;margin-bottom:8px">
-        <div><span style="text-decoration:underline;font-weight:700">STRUCTURE :</span> ${esc(structure || 'CEB de Bagré / Boulgou')}</div>
+        <div><span style="text-decoration:underline;font-weight:700">STRUCTURE :</span> ${esc(structure || '')}</div>
         <div><strong>Date :</strong> ${esc(date)}</div>
         <div><strong>Mois :</strong> ${esc(mois || '')} &nbsp;&nbsp; <strong>Année :</strong> ${esc(annee || '')}</div>
       </div>

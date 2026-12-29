@@ -5,7 +5,7 @@ export function renderAgentBureauCEB(state) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
-            <h1>🗂️ Agent de bureau — CEB de Bagré</h1>
+            <h1>🗂️ Agent de bureau — CEB</h1>
             <p>Espace personnel de l'agent de bureau de la circonscription</p>
           </div>
           <div class="top-actions">
@@ -18,7 +18,7 @@ export function renderAgentBureauCEB(state) {
             <p><strong>Nom :</strong> ${escape(profile.full_name || profile.nom || '')}</p>
             <p><strong>Identifiant :</strong> ${escape(profile.identifiant || '')}</p>
             <p><strong>Fonction :</strong> Agent de bureau CEB</p>
-            <p><strong>Structure :</strong> CEB de Bagré</p>
+            <p><strong>Structure :</strong> CEB</p>
           </div>
         </main>
       </div>

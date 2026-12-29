@@ -1,5 +1,5 @@
 /**
- * EDUC CEB BAGRÉ v2 — Point d'entrée principal
+ * EDUC CEB — Point d'entrée principal
  */
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince } from './supabaseClient.js';
@@ -169,7 +169,7 @@ function applyDemoUser(account) {
     ecole_nom: account.schoolName || null,
     classe_id: account.classId || null,
     ecoles_encadrees: account.ecolesEncadrees || account.followedSchools || [],
-    structure: account.structure || (account.schoolName || 'CEB de Bagré'),
+    structure: account.structure || (account.schoolName || ''),
     whatsapp_phone: account.whatsapp || account.whatsappPhone,
     whatsapp: account.whatsapp || account.whatsappPhone,
     statut: account.statut || null,
@@ -400,7 +400,7 @@ async function loadProfile() {
         supabase.from('profiles').update({ ecole_nom: canonicalSchoolName }).eq('id', state.user.id).then(() => {}, () => {});
       }
     }
-    if (state.profile.structure && state.profile.structure !== 'CEB de Bagré') {
+    if (state.profile.structure && state.profile.structure !== '') {
       state.profile.structure = resolveOfficialSchoolName(state.profile.structure);
     }
     state.authenticatedRole = data.role;
@@ -730,7 +730,7 @@ function render() {
         <div style="max-width:640px;margin:60px auto;padding:32px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);text-align:center;font-family:inherit">
           <div style="font-size:42px;margin-bottom:10px">⏳</div>
           <h2 style="margin:0 0 10px">Compte en attente d'autorisation</h2>
-          <p style="color:#475569;margin:0 0 22px">Compte en attente d'autorisation par l'Administrateur Principal de la CEB de Bagré</p>
+          <p style="color:#475569;margin:0 0 22px">Compte en attente d'autorisation par l'Administrateur Principal de la CEB</p>
           <button type="button" class="btn" onclick="window.logout()">Se déconnecter</button>
         </div>`;
       return;
@@ -1126,7 +1126,7 @@ async function openSettings() {
           ${canAssignClass ? `<div class="form-group"><label for="settingsClass">Classe tenue</label><select id="settingsClass" required><option value="">-- Choisir --</option>${classOptions.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select></div>` : ''}
           ${canAssignClass ? `<div class="form-group"><label for="settingsDivision">Division / Groupe</label><select id="settingsDivision"><option value="">Classe unique</option><option value="A"${currentDivision === 'A' ? ' selected' : ''}>A</option><option value="B"${currentDivision === 'B' ? ' selected' : ''}>B</option><option value="C"${currentDivision === 'C' ? ' selected' : ''}>C</option></select><small>« Classe unique » affiche « CP1 » ; « A » affiche « CP1 A ».</small></div>` : ''}
           ${isEncadreur ? `<div class="form-group" style="grid-column:1/-1"><label>Écoles encadrées / Zone d'encadrement</label><div id="settingsEncadreeSchools" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">${schools.map(school => `<label style="display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff"><input type="checkbox" name="settingsEncadreeSchool" value="${esc(school.id)}" ${savedEncadreeIds.includes(String(school.id)) ? 'checked' : ''}><span>${esc(school.name)}</span></label>`).join('')}</div></div>` : ''}
-          ${isDistrictRole ? `<div class="form-group"><label for="settingsStructure">Structure</label><input id="settingsStructure" value="CEB de Bagré" readonly></div>` : ''}
+          ${isDistrictRole ? `<div class="form-group"><label for="settingsStructure">Structure</label><input id="settingsStructure" value="" readonly></div>` : ''}
           <div class="form-group"><label for="settingsWhatsApp">Contact WhatsApp</label><input id="settingsWhatsApp" type="tel" value="${esc(profile.whatsapp || profile.whatsapp_phone || '')}"></div>
           <div class="form-group settings-signature-field">
             <label>Signature (encre bleue officielle)</label>
@@ -1142,7 +1142,7 @@ async function openSettings() {
                 <label class="settings-stamp-toggle"><input type="checkbox" id="settingsStampEnabled" ${savedStampConfig.enabled ? 'checked' : ''}> Activer le cachet sur les documents officiels</label>
                 <div class="form-group">
                   <label for="settingsStampTop">Mention haut du cercle</label>
-                  <input id="settingsStampTop" value="${esc(savedStampConfig.topText)}" placeholder="CEB DE BAGRÉ">
+                  <input id="settingsStampTop" value="${esc(savedStampConfig.topText)}" placeholder="CEB">
                 </div>
                 <div class="form-group">
                   <label for="settingsStampBottom">Nom de l'école bas du cercle</label>
@@ -1597,7 +1597,7 @@ async function openSettings() {
       }
       school = schools.find(item => String(item.id) === String(schoolId)) || school;
       const structure = isDistrictRole || isEncadreur
-        ? 'CEB de Bagré'
+        ? ''
         : (school ? school.name : null);
       if (shouldLinkClass && !schoolId) {
         throw new Error('Choisissez une école avant d’affecter une classe.');
@@ -2090,7 +2090,7 @@ function mountProvinceBadge(actions, reference) {
       }
       const found = data && (data.ceb_nom || data.ceb);
       const normalized = String(found || '').trim();
-      if (normalized && normalized.toUpperCase() !== 'BAGRÉ' && normalized.toUpperCase() !== 'ARCHIVE') {
+      if (normalized && normalized.toUpperCase() !== 'ARCHIVE') {
         paint(normalized);
       }
     };
@@ -2416,7 +2416,7 @@ async function ensureSchoolId(schoolName) {
     || rows.find(row => schoolNameKey(resolveOfficialSchoolName(row.name)) === targetKey);
   if (match) {
     if (String(match.name || '').trim() !== name) {
-      let { error: renameError } = await supabase.from('schools').update({ name, ceb: 'BAGRÉ' }).eq('id', match.id);
+      let { error: renameError } = await supabase.from('schools').update({ name, ceb: '' }).eq('id', match.id);
       if (renameError) ({ error: renameError } = await supabase.from('schools').update({ name }).eq('id', match.id));
       if (renameError) throw renameError;
     }
@@ -2425,7 +2425,7 @@ async function ensureSchoolId(schoolName) {
 
   const { data: created, error: createError } = await supabase
     .from('schools')
-    .insert({ name, ceb: 'BAGRÉ' })
+    .insert({ name, ceb: '' })
     .select('id')
     .single();
   if (createError) throw createError;
@@ -2440,7 +2440,7 @@ async function ensureSchoolId(schoolName) {
  */
 async function createAutonomousSchool(schoolName, cebName) {
   const name = resolveOfficialSchoolName((schoolName || '').trim());
-  const ceb = (cebName || '').trim() || 'CEB de Bagré';
+  const ceb = (cebName || '').trim() || '';
   if (!name) throw new Error('school_name_required');
   try {
     const { data, error } = await supabase.rpc('create_autonomous_school', { p_name: name, p_ceb_nom: ceb });
@@ -2543,7 +2543,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   const isSchoolRole = role === 'titulaire' || role === 'directeur';
   const needsSchool = isSchoolRole || role === 'chef_ceb';
   const isEncadreur = role === 'encadreur';
-  let cleanCebName = (cebName || '').trim() || 'CEB de Bagré';
+  let cleanCebName = (cebName || '').trim() || '';
   let cleanSchoolName = needsSchool
     ? (resolveOfficialSchoolName((newSchoolName || schoolName || '').trim()) || null)
     : null;
@@ -2553,7 +2553,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
       : 'Saisissez le Code École fourni par votre directeur, ou choisissez votre école dans la liste.');
     throw new Error('school_required');
   }
-  if (isDemoMode && role === 'chef_ceb' && cleanCebName && cleanCebName !== 'CEB de Bagré') {
+  if (isDemoMode && role === 'chef_ceb' && cleanCebName && cleanCebName !== 'CEB') {
     structure = cleanCebName;
   }
   const finalFollowed = isEncadreur && Array.isArray(followedSchools) ? [...new Set(followedSchools.map(String))] : [];
@@ -2570,7 +2570,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     throw new Error('invalid_function_or_employment');
   }
   const classeTenue = isSchoolRole ? classLevel || null : null;
-  const profileStructure = isSchoolRole ? cleanSchoolName : (cleanCebName || structure || 'CEB de Bagré');
+  const profileStructure = isSchoolRole ? cleanSchoolName : (cleanCebName || structure || '');
   const lieuTravailValue = (lieuTravail === 'Ecole' || lieuTravail === 'CEB')
     ? lieuTravail
     : (isSchoolRole ? 'Ecole' : 'CEB');

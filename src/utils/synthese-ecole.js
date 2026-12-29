@@ -175,7 +175,7 @@ export function computeSchoolTermSynthesis(classesData, term) {
   return { rows, totals };
 }
 
-export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, directorSigners, cebSigners }) {
+export function renderSchoolTermSynthesisHTML({ schoolName, cebName = '', term, summary, directorSigners, cebSigners }) {
   const termLabel = term === 1 ? '1er Trimestre' : term === 2 ? '2e Trimestre' : '3e Trimestre';
   const groups = [
     { key: 'boys', label: 'G', color: '#111827' },
@@ -227,7 +227,7 @@ export function renderSchoolTermSynthesisHTML({ schoolName, term, summary, direc
   return `
     <div class="landscape-sheet wide-sheet school-synthesis-sheet" style="background:#fff;color:#111827;padding:18px">
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;align-items:start;border-bottom:2px solid #111827;padding-bottom:10px">
-        <div style="font-size:14px;line-height:1.5"><strong>CEB de Bagré</strong><br><strong>École : ${esc(schoolName || '')}</strong><br><strong>Trimestre : ${esc(termLabel)}</strong></div>
+        <div style="font-size:14px;line-height:1.5"><strong>CEB de ${esc(cebName || '')}</strong><br><strong>École : ${esc(schoolName || '')}</strong><br><strong>Trimestre : ${esc(termLabel)}</strong></div>
         <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.5"><strong>Burkina Faso</strong><em>La Patrie ou la Mort, nous vaincrons</em></div>
         <div></div>
       </div>

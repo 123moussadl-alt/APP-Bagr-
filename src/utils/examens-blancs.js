@@ -257,6 +257,7 @@ export function renderExamSyntheseHTML(context) {
     sessionLabel,
     examNumber,
     schoolName,
+    cebName = '',
     activeSchoolYear,
     titulaireName,
     titulaireSignature,
@@ -335,7 +336,7 @@ export function renderExamSyntheseHTML(context) {
     <div class="exam-synthese-sheet synthese-sheet">
       <div class="synthese-header">
         <div style="text-align:left;flex:1">
-          <strong style="font-size:11pt">CEB de Bagré</strong><br>
+          <strong style="font-size:11pt">CEB de ${esc(cebName || '')}</strong><br>
           <strong>École :</strong> ${esc(schoolName || '—')}<br>
           <strong>Classe :</strong> ${esc(classeLabel || '—')}
         </div>
@@ -647,7 +648,7 @@ export function renderExamBilanCEBHTML({
     <div class="landscape-sheet wide-sheet exam-bilan-ceb-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
         <div style="font-size:9.5pt;line-height:1.35;font-weight:700;text-align:left">
-          <div>Circonscription d'Éducation de Base de Bagré</div>
+          <div>Circonscription d'Éducation de Base de ${cebName || ''}</div>
           <div>Classes : ${esc(classesLabel)}</div>
         </div>
         <div style="text-align:right;font-size:9.5pt;line-height:1.35;font-weight:700;white-space:nowrap">
@@ -702,7 +703,7 @@ export function renderExamBilanCEBHTML({
 
       <div style="margin-top:14px;display:flex;justify-content:flex-end;break-inside:avoid">
         <div style="text-align:center;min-width:280px">
-          <div style="font-size:10px">Fait à Bagré, le ${esc(new Date().toLocaleDateString('fr-FR'))}</div>
+          <div style="font-size:10px">Fait à ${cebName || ''}, le ${esc(new Date().toLocaleDateString('fr-FR'))}</div>
           <div style="font-weight:800;margin-top:6px">${esc(signerTitle)}</div>
           ${signatureUrl ? `<div style="margin-top:4px"><img src="${esc(signatureUrl)}" alt="" style="max-height:48px;max-width:150px"></div>` : '<div style="height:48px"></div>'}
           <div style="border-top:1px solid #000;margin-top:6px;padding-top:3px;font-weight:700">${esc(signerName || '________________')}</div>
@@ -728,7 +729,7 @@ export function examBilanCEBExcelRows(data, { activeSchoolYear = '' } = {}) {
     row.passT, bilanPctText(row.passT, row.composedT)
   ];
   return [
-    ['CEB DE BAGRÉ'],
+    ['CEB DE ' + (cebName || '').toUpperCase()],
     [`Année scolaire : ${activeSchoolYear || ''}`],
     [`BILAN DE L'EXAMEN BLANC N° ${(data && data.examNumber) || 1} — CLASSE / NIVEAU : ${(data && data.classeLevel) || 'CM2'}`],
     [],
@@ -865,7 +866,7 @@ export function examSyntheseCSVRows(context) {
   const pct = (p,t)=> t ? ((p/t)*100).toFixed(2).replace('.', ',') : '';
   const title = examBilanTitle(examNumber, niveau);
   const lines = [
-    ['CEB de Bagré', '', '', '', '', '', '', '', '', 'Burkina Faso'],
+    ['CEB de ' + (cebName || ''), '', '', '', '', '', '', '', '', 'Burkina Faso'],
     [schoolName ? 'École : ' + schoolName : 'École : —', '', '', '', '', '', '', '', '', 'La Patrie ou la Mort, nous vaincrons'],
     ['Classe : ' + (classeLabel || ''), '', '', '', '', '', '', '', '', 'Année scolaire : ' + (activeSchoolYear || '')],
     [],

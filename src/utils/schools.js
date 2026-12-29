@@ -1,4 +1,4 @@
-// Liste officielle des 26 écoles de la CEB de Bagré (orthographe exacte).
+// Liste officielle des 26 écoles de la CEB (orthographe exacte).
 export const DEFAULT_SCHOOL_NAMES = [
   'Bagré Périmètre "A"',
   'Bagré Périmètre "B"',
@@ -328,7 +328,7 @@ export async function normalizeLegacySchools(supabase) {
 
     if (String(primary.name || '').trim() !== canonical) {
       try {
-        await updateSchoolRow(supabase, primary.id, { name: canonical, ceb: 'BAGRÉ' });
+        await updateSchoolRow(supabase, primary.id, { name: canonical, ceb: '' });
         report.renamed += 1;
       } catch (error) {
         console.warn('Renommage école impossible :', primary.name, error);
@@ -385,7 +385,7 @@ export async function normalizeLegacySchools(supabase) {
     finalByKey.set(group.key, {
       ...primary,
       name: canonical,
-      ceb: 'BAGRÉ'
+      ceb: ''
     });
   }
 
@@ -394,7 +394,7 @@ export async function normalizeLegacySchools(supabase) {
     const key = schoolNameKey(officialName);
     if (finalByKey.has(key)) continue;
     try {
-      let { data, error } = await supabase.from('schools').insert({ name: officialName, ceb: 'BAGRÉ' }).select('id,name,ceb');
+      let { data, error } = await supabase.from('schools').insert({ name: officialName, ceb: '' }).select('id,name,ceb');
       if (error && /column/i.test(error.message || '')) {
         ({ data, error } = await supabase.from('schools').insert({ name: officialName }).select('id,name'));
       }
@@ -420,7 +420,7 @@ export async function normalizeLegacySchools(supabase) {
     if (!nextName && profile.ecole_nom) nextName = resolveOfficialSchoolName(profile.ecole_nom);
     if (!nextName || nextName === profile.ecole_nom) continue;
     const payload = { ecole_nom: nextName };
-    if ((profile.role === 'titulaire' || profile.role === 'directeur') && profile.structure && profile.structure !== 'CEB de Bagré') {
+    if ((profile.role === 'titulaire' || profile.role === 'directeur') && profile.structure && profile.structure !== '') {
       payload.structure = nextName;
     }
     try {

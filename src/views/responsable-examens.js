@@ -1,5 +1,5 @@
 /**
- * Vue Responsable des Examens et Concours — Candidats au CEP (CM2) de la CEB de Bagré.
+ * Vue Responsable des Examens et Concours — Candidats au CEP (CM2) de la CEB.
  * Consultation des listes CEP & Sport — Saisie multi-agents des examens blancs.
  */
 
@@ -33,7 +33,7 @@ export function renderResponsableExamens(state, render, supabase) {
         <header class="role-topbar">
           <div>
             <h1>🎓 Responsable des Examens et Concours</h1>
-            <p>Consultation des listes CEP &amp; Sport — Saisie multi-agents des examens blancs — CEB de Bagré</p>
+            <p>Consultation des listes CEP &amp; Sport — Saisie multi-agents des examens blancs — CEB</p>
           </div>
           <div class="top-actions">
             <button class="btn" data-action="re-export-pdf">📄 PDF</button>
@@ -253,8 +253,8 @@ export function setupResponsableExamens(container, state, render, supabase) {
     const schoolId = schoolFilter ? schoolFilter.value : '';
     const selectedSchool = schools.find(s => String(s.id) === String(schoolId)) || null;
     const leftBlock = selectedSchool
-      ? `<div>Circonscription d'Éducation de Base de Bagré</div><div>École : ${esc(selectedSchool.name)}</div><div>Classe : CM2</div>`
-      : "<div>Circonscription d'Éducation de Base de Bagré</div>";
+      ? `<div>Circonscription d'Éducation de Base de ${esc(state.profile?.ceb || state.profile?.structure || '')}</div><div>École : ${esc(selectedSchool.name)}</div><div>Classe : CM2</div>`
+      : "<div>Circonscription d'Éducation de Base de ${esc(state.profile?.ceb || state.profile?.structure || '')}</div>";
     const headerRows = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px;font-size:13px;font-weight:700;line-height:1.4">
         <div style="text-align:left">${leftBlock}</div>
@@ -299,7 +299,7 @@ export function setupResponsableExamens(container, state, render, supabase) {
   function currentRows() {
     if (reTab === 'sport') return sportCSVRows(sportRows, sportContext);
     return [
-      ["Circonscription d'Éducation de Base de Bagré", '', '', '', '', '', '', ''],
+      [`Circonscription d'Éducation de Base de ${state.profile?.ceb || state.profile?.structure || ''}`, '', '', '', '', '', '', ''],
       ...(schoolFilter && schoolFilter.value
         ? [[`École : ${(schools.find(s => String(s.id) === String(schoolFilter.value)) || {}).name || ''}`, '', '', '', '', '', '', ''], ['Classe : CM2', '', '', '', '', '', '', '']]
         : []),
@@ -464,7 +464,7 @@ export function setupResponsableExamens(container, state, render, supabase) {
         sessionLabel: examSessionLabel(exam),
         niveau: exam.niveau || '',
         schoolName: schools.find(school => String(school.id) === String(cls.school_id))?.name
-          || (state.profile && (state.profile.ecole_nom || state.profile.schoolName)) || 'CEB de Bagré',
+          || (state.profile && (state.profile.ecole_nom || state.profile.schoolName)) || '',
         activeSchoolYear: session
       };
       sportSheetEl.innerHTML = renderSportSheetHTML(sportRows, sportContext);

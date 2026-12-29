@@ -1,5 +1,5 @@
 /**
- * Fiche Synthèse Trimestrielle officielle (Burkina Faso / CEB de Bagré).
+ * Fiche Synthèse Trimestrielle officielle (Burkina Faso / CEB).
  * Utilisée par le Titulaire, le Directeur, l'Encadreur et le Chef de la CEB.
  */
 

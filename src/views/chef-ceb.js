@@ -107,7 +107,7 @@ export function setupChefCEB(container, state, render, supabase) {
   ]);
   const actualProfile = state.realProfile || state.profile || {};
   const stampProfile = { ...actualProfile, role: state.profile?.role || actualProfile.role };
-  const chefStamp = stampHTMLForProfile(stampProfile, 'CEB de Bagré');
+  const chefStamp = stampHTMLForProfile(stampProfile, '');
   let activeView = 'fiches', schools = [], selectedSchoolId = '', selectedClassId = '', selectedTerm = 1;
   let selectedMonth = REGISTER_MONTHS.includes(monthName()) ? monthName() : 'Octobre', registerMode = 'daily';
   let staffProfiles = [], staffSchools = [], staffClasses = [], staffSearch = '', staffSchoolFilter = '';
@@ -135,7 +135,7 @@ export function setupChefCEB(container, state, render, supabase) {
   function phoneOf(profile) { return profile.whatsapp || profile.whatsapp_phone || profile.telephone || '—'; }
   function agentGender(profile) { const value = String(profile.sexe || profile.gender || '').toUpperCase(); return value === 'M' || value === 'F' ? value : '—'; }
   function directorPhone(profile) { return profile.telephone || '—'; }
-  function profileSchoolName(profile, list = staffSchools) { const id = profile.school_id || profile.ecole_id; return profile.ecole_nom || list.find(s => String(s.id) === String(id))?.name || (profile.structure && profile.structure !== 'CEB de Bagré' ? profile.structure : 'CEB de Bagré'); }
+  function profileSchoolName(profile, list = staffSchools) { const id = profile.school_id || profile.ecole_id; return profile.ecole_nom || list.find(s => String(s.id) === String(id))?.name || profile.structure || ''; }
   function profileClassName(profile) { const cls = staffClasses.find(row => String(row.id) === String(profile.class_id || profile.classe_id)); return profile.classe_tenue || profile.classe_niveau || (cls ? formatClassName(cls) : '—'); }
   function printSheet(selector, title) { const sheet = viewContainer.querySelector(selector); if (sheet) openPreview({ title, html: sheet.innerHTML, onPrint: printPage }); }
   /** Accepte les lignes nues ou un résultat Supabase { data } déjà mis en cache. */
@@ -268,7 +268,7 @@ export function setupChefCEB(container, state, render, supabase) {
   async function renderFiches() {
     try {
       await loadSchools();
-      const currentCeb = String(actualProfile.ceb || 'CEB de Bagré').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
+      const currentCeb = String(actualProfile.ceb || '').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
       const schoolOptions = schools.filter(school => {
         if (school.isFallback) return false;
         const schoolCeb = String(school.ceb || '').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
@@ -550,7 +550,7 @@ export function setupChefCEB(container, state, render, supabase) {
   }
   function filteredStaff() { const search = staffSearch.trim().toLocaleLowerCase('fr-FR'); return staffProfiles.filter(profile => { const school = profileSchoolName(profile).toLocaleLowerCase('fr-FR'), text = [profile.full_name, profile.nom, profile.prenom, profile.matricule, getAgentEmployment(profile), getAgentFunction(profile), school, profileClassName(profile), phoneOf(profile)].join(' ').toLocaleLowerCase('fr-FR'); const schoolMatches = !staffSchoolFilter || String(profile.school_id || profile.ecole_id || '') === staffSchoolFilter || school === staffSchoolFilter.toLocaleLowerCase('fr-FR'); return schoolMatches && (!search || text.includes(search)); }); }
   function renderAgentTable() {
-    const rows = filteredStaff(); viewContainer.innerHTML = `<section id="agentsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px"><div class="form-group" style="margin:0;min-width:240px;flex:1"><label for="staffSearch">Rechercher</label><input id="staffSearch" value="${esc(staffSearch)}" placeholder="Nom, matricule, emploi, contact…"></div><div class="form-group" style="margin:0;min-width:240px"><label for="staffSchoolFilter">École / Structure</label><select id="staffSchoolFilter"><option value="">Toutes les écoles / structures</option>${staffSchools.map(s => `<option value="${esc(s.id)}"${staffSchoolFilter === String(s.id) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="CEB de Bagré"${staffSchoolFilter === 'CEB de Bagré' ? ' selected' : ''}>CEB de Bagré</option></select></div><button class="btn" data-action="agents-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="agents-print">🖨️ Imprimer / PDF</button></div><h3>👥 Liste de tous les agents de la CEB</h3><div class="table-wrap"><table><thead><tr><th>Matricule</th><th>Nom &amp; Prénom(s)</th><th>Sexe</th><th>Emploi</th><th>Fonction</th><th>École / Structure</th><th>Classe tenue</th><th>Contact</th></tr></thead><tbody>${rows.map(p => { const female = agentGender(p) === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${esc(p.matricule || '—')}</td><td><strong>${esc(p.full_name || [p.nom, p.prenom].filter(Boolean).join(' ') || '—')}</strong></td><td>${esc(agentGender(p))}</td><td>${esc(getAgentEmployment(p) || profilePostLabel(p) || '—')}</td><td>${esc(getAgentFunction(p))}</td><td>${esc(profileSchoolName(p))}</td><td>${esc(profileClassName(p))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="8">Aucun agent correspondant.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="7">TOTAL DES AGENTS AFFICHÉS</td><td>${rows.length}</td></tr></tfoot></table></div></section>`;
+    const rows = filteredStaff(); viewContainer.innerHTML = `<section id="agentsSheet" class="card landscape-sheet wide-sheet"><div class="no-print" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px"><div class="form-group" style="margin:0;min-width:240px;flex:1"><label for="staffSearch">Rechercher</label><input id="staffSearch" value="${esc(staffSearch)}" placeholder="Nom, matricule, emploi, contact…"></div><div class="form-group" style="margin:0;min-width:240px"><label for="staffSchoolFilter">École / Structure</label><select id="staffSchoolFilter"><option value="">Toutes les écoles / structures</option>${staffSchools.map(s => `<option value="${esc(s.id)}"${staffSchoolFilter === String(s.id) ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><button class="btn" data-action="agents-excel">📊 Exporter Excel</button><button class="btn secondary" data-action="agents-print">🖨️ Imprimer / PDF</button></div><h3>👥 Liste de tous les agents de la CEB</h3><div class="table-wrap"><table><thead><tr><th>Matricule</th><th>Nom &amp; Prénom(s)</th><th>Sexe</th><th>Emploi</th><th>Fonction</th><th>École / Structure</th><th>Classe tenue</th><th>Contact</th></tr></thead><tbody>${rows.map(p => { const female = agentGender(p) === 'F'; return `<tr style="${female ? 'color:#dc2626' : ''}"><td>${esc(p.matricule || '—')}</td><td><strong>${esc(p.full_name || [p.nom, p.prenom].filter(Boolean).join(' ') || '—')}</strong></td><td>${esc(agentGender(p))}</td><td>${esc(getAgentEmployment(p) || profilePostLabel(p) || '—')}</td><td>${esc(getAgentFunction(p))}</td><td>${esc(profileSchoolName(p))}</td><td>${esc(profileClassName(p))}</td><td>${esc(phoneOf(p))}</td></tr>`; }).join('') || '<tr><td colspan="8">Aucun agent correspondant.</td></tr>'}</tbody><tfoot><tr style="color:#16a34a;font-weight:800"><td colspan="7">TOTAL DES AGENTS AFFICHÉS</td><td>${rows.length}</td></tr></tfoot></table></div></section>`;
   }
   function exportAgentsExcel() {
     const rows = filteredStaff();
@@ -655,13 +655,13 @@ export function setupChefCEB(container, state, render, supabase) {
     selectedClassId = cls.id;
     const school = schools.find(row => String(row.id) === String(cls.school_id || selectedSchoolId)) || {};
     const schoolName = school.name || '';
-    const cebName = school.ceb || actualProfile.ceb || 'BAGRÉ';
+    const cebName = school.ceb || actualProfile.ceb || '';
     const schoolYear = cls.year || state.activeSchoolYear || '';
     const { rows } = await loadPropositionRows(supabase, cls, schoolYear);
     const signatureContext = await loadFinAnneeSignatureContext(supabase, {
       cls, schoolName, cebName, actualProfile,
       chefProfile: actualProfile,
-      chefTitle: 'Le Chef de la Circonscription (CEB de Bagré)'
+      chefTitle: 'Le Chef de la Circonscription'
     });
     const stats = computeFinAnneeStats(rows);
     const className = formatClassName(cls);
@@ -679,7 +679,7 @@ export function setupChefCEB(container, state, render, supabase) {
   }
 
   function chefExamSchoolOptions() {
-    const currentCeb = String(actualProfile.ceb || 'CEB de Bagré').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
+    const currentCeb = String(actualProfile.ceb || '').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');
     return schools.filter(school => {
       if (school.isFallback) return false;
       const schoolCeb = String(school.ceb || '').trim().toLocaleLowerCase('fr-FR').replace(/^ceb\s+de\s+/, '');

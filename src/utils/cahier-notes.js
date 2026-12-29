@@ -49,7 +49,7 @@ export function overlayGradeValues(notes, updates, term, classId) {
 }
 
 export function createCahierNotesDocument({
-  cls, term, schoolYear = '', schoolName = '', subjects = [], students = [], notes = [], teacherLabel = '—'
+  cls, term, schoolYear = '', schoolName = '', cebName = '', subjects = [], students = [], notes = [], teacherLabel = '—'
 }) {
   const selectedTerm = Number(term) || 1;
   const list = sortStudents(students || []);
@@ -222,7 +222,7 @@ export function renderCahierNotesHTML(doc, { ranked = false } = {}) {
         <div><strong>Année scolaire :</strong> ${esc(doc.schoolYear)}</div>
       </div>
       <div style="text-align:right;line-height:1.5">
-        <div style="font-weight:700;font-size:12px;color:#0f3d23">CEB de Bagré</div>
+        <div style="font-weight:700;font-size:12px;color:#0f3d23">CEB de ${esc(cebName || '')}</div>
         <div><strong>Titulaire(s) :</strong> ${esc(doc.teacherLabel)}</div>
       </div>
     </div>

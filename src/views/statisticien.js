@@ -22,6 +22,7 @@ const CATEGORY_OPTIONS = [
 
 export function renderStatisticien(state) {
   const profile = state.profile;
+  const cebName = profile.ceb || profile.structure || '';
   if (!profile) return '<div>Chargement...</div>';
 
   return `
@@ -246,7 +247,7 @@ export function setupStatisticien(container, state, render, supabase) {
         mode: 'schools',
         rows,
         totals: groupStats(cebStudents),
-        scope: selectedClassLevel ? `Toute la CEB de Bagré — ${selectedClassLevel}` : 'Toute la CEB de Bagré',
+        scope: selectedClassLevel ? `Toute la CEB — ${selectedClassLevel}` : 'Toute la CEB',
         totalLabel: 'TOTAL CEB'
       };
     }
@@ -437,7 +438,7 @@ export function setupStatisticien(container, state, render, supabase) {
       <article id="statDocument" class="card landscape-sheet statistician-wide-sheet wide-sheet" style="margin-top:16px;background:#fff;color:#111827">
         <style>@page statistician-landscape { size: A4 landscape; margin: 8mm; } .statistician-wide-sheet { page: statistician-landscape; }</style>
         <header style="display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:16px;margin-bottom:12px">
-          <div><strong>CEB de Bagré</strong><br><span>École : ${esc(report.scope)}</span></div>
+          <div><strong>CEB de ${cebName || ''}</strong><br><span>École : ${esc(report.scope)}</span></div>
           <div class="official-motto"><strong>Burkina Faso</strong><span>La Patrie ou la Mort, nous vaincrons</span></div>
         </header>
         <h2 style="margin:8px 0;text-align:center;font-size:18px">${esc(categoryTitle())}</h2>
@@ -469,7 +470,7 @@ export function setupStatisticien(container, state, render, supabase) {
       return [entry.boys, entry.girls, entry.total];
     });
     const rows = [
-      ['CEB de Bagré'],
+      ['CEB de ' + (cebName || '')],
       ['Rapport', categoryDescription()],
       ['Périmètre', report.scope],
       ['Classe', selectedClassLevel || 'Toutes les classes'],

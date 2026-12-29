@@ -27,12 +27,11 @@ export const PROVINCES = [
     id: 'boulgou',
     name: 'Boulgou',
     label: 'Province du Boulgou',
-    defaultCeb: 'CEB de Bagré',
+    defaultCeb: '',
     url: DEFAULT_URL,
     anonKey: DEFAULT_KEY,
     usesOwnDatabase: true,
     cebs: [
-      'CEB de Bagré',
       'CEB de Tenkodogo 1',
       'CEB de Tenkodogo 2',
       'CEB de Tenkodogo 3',

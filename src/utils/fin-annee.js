@@ -333,10 +333,10 @@ export async function loadPropositionRows(supabase, cls, schoolYear = '') {
 export async function loadFinAnneeSignatureContext(supabase, {
   cls = {},
   schoolName = '',
-  cebName = 'BAGRÉ',
+  cebName = '',
   actualProfile = null,
   chefProfile = null,
-  chefTitle = 'Le Chef de la Circonscription (CEB de Bagré)'
+  chefTitle = 'Le Chef de la Circonscription'
 } = {}) {
   const schoolId = cls?.school_id || cls?.ecole_id || '';
   let teacherSigners = [];
@@ -508,7 +508,7 @@ function blockRows(block, isGrand = false) {
  * afin que tous les profils voient exactement le même document.
  */
 export function renderPropositionListHTML({
-  rows = [], cls = {}, schoolName = '', cebName = 'BAGRÉ', schoolYear = '',
+  rows = [], cls = {}, schoolName = '', cebName = '', schoolYear = '',
   editable = false, showChecks = false, passLabel = '', closingHTML = ''
 } = {}) {
   const list = rows || [];
@@ -524,7 +524,7 @@ export function renderPropositionListHTML({
     continuationChunks.push(continuationChunk.slice(i, i + continuationPageRows));
   }
   const yearLabel = schoolYear || cls?.year || '—';
-  const cebLabel = cebName || 'BAGRÉ';
+  const cebLabel = cebName || '';
 
   const decisionStyle = decision => {
     const value = String(decision || '');
@@ -707,7 +707,7 @@ export function exportPropositionXLSX({
     {
       name: 'Liste nominative',
       rows: [
-        ['CEB de BAGRÉ'],
+        ['CEB de ' + (cebName || '').toUpperCase()],
         [`École : ${schoolName || ''}`],
         [`Classe : ${className || ''}`, '', '', `Année scolaire : ${schoolYear || ''}`],
         ["PROPOSITIONS DE FIN D'ANNÉE"],
@@ -729,7 +729,7 @@ export function renderFinAnneeClosingSheetHTML({
   titleScope = '', pageBreakBefore = false,
   teachersTitle = "Les Titulaires de l'école",
   directorTitle = 'Le / La Directeur / Directrice de l\'école',
-  chefTitle = 'Le Chef de la Circonscription (CEB de Bagré)'
+  chefTitle = 'Le Chef de la Circonscription'
 }) {
   const stats = statsIn || computeFinAnneeStats(rows || []);
   const rowsByGroup = [
@@ -930,7 +930,7 @@ export function finAnneeStatsToAOA({ rows, stats: statsIn, schoolName = '', clas
     b.abandons.g, b.abandons.f, b.abandons.t, b.transferts.g, b.transferts.f, b.transferts.t,
     b.deces.g, b.deces.f, b.deces.t];
   return [
-    ['CEB de Bagré'],
+    ['CEB de ' + (cebName || '')],
     [`École : ${schoolName || ''}`],
     [`Classe : ${className || ''}`, '', '', `Année scolaire : ${schoolYear || ''}`],
     ["TABLEAU STATISTIQUE DE FIN D'ANNÉE"],

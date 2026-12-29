@@ -388,7 +388,7 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
     <div class="arret-mois" style="font-family:inherit;width:100%;max-width:100%;background:#ffffff;color:#111827;padding:8px;box-sizing:border-box;font-size:14px;line-height:1.6">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:18px">
         <div style="font-size:14px;line-height:1.6">
-          <div style="font-weight:900;font-size:15px">CEB de Bagré</div>
+          <div style="font-weight:900;font-size:15px">CEB de ${esc(cebName || '')}</div>
           <div><strong>École : ${esc(schoolName || '—')}</strong></div>
           <div><strong>Classe : ${esc(className || '—')}</strong></div>
         </div>

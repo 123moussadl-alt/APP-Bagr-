@@ -151,7 +151,7 @@ export function renderRegister({ onLogin, onRegister }) {
             </div>
             <div id="districtStructureGroup" class="form-group" style="display:none">
               <label for="districtStructure">Structure</label>
-              <input id="districtStructure" value="CEB de Bagré" readonly>
+              <input id="districtStructure" value="" readonly>
               <small>Votre fonction est rattachée à la circonscription.</small>
             </div>
             <p id="schoolLoadStatus" role="status" aria-live="polite"></p>
@@ -242,7 +242,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   }
 
   function getSelectedCeb() {
-    const fallback = (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
+    const fallback = (activeProvince && activeProvince.defaultCeb) || '';
     if (!cebSelect) return fallback;
     if (cebSelect.value === '__autre__') return (cebAutreInput ? cebAutreInput.value : '').trim() || fallback;
     return (cebSelect.value || '').trim() || fallback;
@@ -255,7 +255,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       cebAutreInput.required = isAutre;
     }
     const structureInput = container.querySelector('#districtStructure');
-    if (structureInput) structureInput.value = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
+    if (structureInput) structureInput.value = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || '';
     if (!cebChosenByUser) return;
     const isAutreEmpty = !!(cebSelect && cebSelect.value === '__autre__') && !(cebAutreInput && cebAutreInput.value.trim());
     if (isAutreEmpty) applyNakambeIdentity();
@@ -287,7 +287,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   }
 
   function getSchoolCeb(school) {
-          return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
+          return String((school && (school.ceb_nom || school.ceb)) || '').trim() || getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || '';
   }
 
   function updateSchoolCodeFeedback() {
@@ -529,7 +529,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       let schoolName = null;
       let schoolIdValue = null;
       let newSchoolName = null;
-      const cebName = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
+      const cebName = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || '';
       if (activeProvince && isValidCeb(activeProvince.id, cebName)) setActiveCeb(cebName, activeProvince.id);
       else applyCebIdentity(cebName);
       const selectedSchools = Array.from(container.querySelectorAll('input[name="encadreeSchool"]:checked'))
@@ -733,7 +733,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
         try { await onProvinceChange(next.id); } catch (error) { console.warn('Changement de province :', error); }
       }
       cebChosenByUser = false;
-      setActiveCeb((next && next.defaultCeb) || 'CEB de Bagré', next.id, false);
+      setActiveCeb((next && next.defaultCeb) || '', next.id, false);
       renderCebChoices();
       await loadSchoolsFromBase();
     });

@@ -344,7 +344,7 @@ export function renderSportSheetHTML(rows, context = {}) {
       <div style="text-align:center;margin-bottom:6px;font-size:10pt;line-height:1.5">
         <div style="font-weight:800">BURKINA FASO</div>
         <div>*-*-*-*-*-*</div>
-        <div>${esc(schoolName || 'CEB de Bagré')}</div>
+        <div>${esc(schoolName || '')}</div>
         <div style="font-weight:700">${esc(classeLabel || '')}</div>
         <div style="font-weight:800;text-decoration:underline;margin-top:6px">${esc(title)}</div>
         <div>${esc(niveau || '')}${sessionLabel ? ' — ' + esc(sessionLabel) : ''}${activeSchoolYear ? ' — Année scolaire ' + esc(activeSchoolYear) : ''}</div>
@@ -374,7 +374,7 @@ export function sportCSVRows(rows, context = {}) {
   return [
     ['BURKINA FASO', '', '', '', '', '', '', '', '', '', ''],
     ['La Patrie ou la Mort, nous vaincrons', '', '', '', '', '', '', '', '', '', ''],
-    [schoolName || 'CEB de Bagré', '', '', '', '', '', '', '', '', '', ''],
+    [schoolName || '', '', '', '', '', '', '', '', '', '', ''],
     [`${classeLabel || ''} ${sessionLabel ? '— ' + sessionLabel : ''} ${niveau || ''} ${activeSchoolYear || ''}`.trim(), '', '', '', '', '', '', '', '', '', ''],
     ['ÉPREUVE DE SPORT — VITESSE & SAUT', '', '', '', '', '', '', '', '', '', ''],
     ['N°', 'Nom & Prénom(s)', 'Sexe', 'Âge', 'Perf. Vitesse (s)', 'Barème retenu', 'Note Vitesse (/20)', 'Meilleur Saut (m)', 'Barème retenu', 'Note Saut (/20)', 'Note Sport (/10)'],

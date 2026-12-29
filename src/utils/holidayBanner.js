@@ -11,14 +11,14 @@ export function getHolidayMessage(date = new Date()) {
 
   // Fin d'année & Nouvel An
   if (m === 12 && d >= 25 && d <= 31) {
-    return `✨ Joyeuses fêtes de fin d'année et meilleurs vœux de Bonne Année ${year + 1} à toute la CEB de Bagré ! ✨`;
+    return `✨ Joyeuses fêtes de fin d'année et meilleurs vœux de Bonne Année ${year + 1} à toute la CEB ! ✨`;
   }
   if (m === 1 && d >= 1 && d <= 15) {
-    return `🎉 Bonne et heureuse année ${year} à toute la communauté éducative de la CEB de Bagré ! 🎉`;
+    return `🎉 Bonne et heureuse année ${year} à toute la communauté éducative de la CEB ! 🎉`;
   }
   // 8 mars - Fête de la Femme
   if (m === 3 && d === 8) {
-    return `🌸 Bonne fête de la Femme ! Hommage à toutes les enseignantes, directrices et actrices de l'éducation de la CEB de Bagré. 🌸`;
+    return `🌸 Bonne fête de la Femme ! Hommage à toutes les enseignantes, directrices et actrices de l'éducation de la CEB. 🌸`;
   }
   // 11 décembre - Fête nationale de l'Indépendance du Burkina Faso
   if (m === 12 && d === 11) {

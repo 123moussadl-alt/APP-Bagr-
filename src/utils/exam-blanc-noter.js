@@ -141,7 +141,7 @@ export async function mountExamNoterWidget({
   function contextForSheet(rows) {
     const profile = state.profile || {};
     const sch = schoolsById[String(exam.school_id || classe?.school_id || '')];
-    const schoolName = sch?.name || profile.ecole_nom || profile.school_name || 'CEB de Bagré';
+    const schoolName = sch?.name || profile.ecole_nom || profile.school_name || '';
     return {
       rows,
       subjects,

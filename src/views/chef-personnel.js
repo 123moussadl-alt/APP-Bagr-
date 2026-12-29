@@ -102,6 +102,7 @@ export function setupChefPersonnel(container, state, render, supabase) {
   const pageTitle = container.querySelector('#pageTitle');
   const pageSubtitle = container.querySelector('#pageSubtitle');
   const activeProfile = state.realProfile || state.profile || {};
+  const cebName = activeProfile.ceb || activeProfile.structure || '';
   const personnelSigners = activeProfile.role === 'chef_personnel' ? [activeProfile] : [];
   let allProfiles = [];
   let allSchools = [];
@@ -538,7 +539,7 @@ export function setupChefPersonnel(container, state, render, supabase) {
     target.innerHTML = `
       <div id="agentReportsDocument" class="card landscape-sheet agent-reports-document wide-sheet" style="margin-top:16px;background:#fff;color:#111">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center">
-          <div><strong>CEB de Bagré</strong><br><strong>Mois : ${esc(agentReportMonth)}</strong></div>
+          <div><strong>CEB de ${cebName || ''}</strong><br><strong>Mois : ${esc(agentReportMonth)}</strong></div>
           <div class="official-motto" style="display:flex;flex-direction:column;align-items:center;text-align:center"><strong>Burkina Faso</strong><em>La Patrie ou la Mort, nous vaincrons</em></div>
         </div>
         <h2 style="text-align:center;margin:20px 0">BILAN MENSUEL DE PRÉSENCE DES AGENTS PAR ÉCOLE</h2>

@@ -237,7 +237,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   if (!isAdminPrincipal(state)) return;
   let supabase = initialSupabase;
   let activeProvinceId = getActiveProvinceId();
-     const defaultCeb = () => (getProvince(activeProvinceId)?.defaultCeb) || 'CEB de Bagré';
+     const defaultCeb = () => (getProvince(activeProvinceId)?.defaultCeb) || '';
 
   const accountBody = container.querySelector('#adminAccounts');
   const accountStatus = container.querySelector('#accountsStatus');
@@ -1723,7 +1723,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     return `
       <div class="portrait-sheet" style="padding:14px;background:#fff;color:#111;font-family:Arial,sans-serif">
         <h2 style="margin:0 0 4px;font-size:16px;text-align:center">Suivi des notes saisies (Par École &amp; Classe)</h2>
-        <p style="margin:0 0 10px;text-align:center;font-size:12px">Année scolaire ${esc(notesYear())} — ${notesTermLabel()} — CEB de Bagré</p>
+        <p style="margin:0 0 10px;text-align:center;font-size:12px">Année scolaire ${esc(notesYear())} — ${notesTermLabel()} — CEB</p>
         <p style="margin:0 0 10px;font-size:12px"><strong>Total de notes enregistrées : ${totalNotes.toLocaleString('fr-FR')}</strong></p>
         <table style="width:100%;border-collapse:collapse;font-size:11px;margin-bottom:14px">
           <thead><tr>${['École', 'Classes actives', 'Effectif total élèves', 'Notes saisies', 'Taux de complétion']

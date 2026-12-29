@@ -513,14 +513,14 @@ export function setupEncadreur(container, state, render, supabase) {
     const followedSchools = await getFollowedSchools();
     const school = followedSchools.find(row => String(row.id) === String(encPropSchoolId)) || {};
     const schoolName = school.name || '';
-    const cebName = school.ceb || state.profile?.ceb || 'BAGRÉ';
+    const cebName = school.ceb || state.profile?.ceb || '';
     const schoolYear = cls.year || state.activeSchoolYear || '';
     const { rows } = await loadPropositionRows(supabase, cls, schoolYear);
     const signatureContext = await loadFinAnneeSignatureContext(supabase, {
       cls, schoolName, cebName,
       actualProfile: state.realProfile || state.profile,
       chefProfile: state.profile,
-      chefTitle: 'Le Chef de la Circonscription (CEB de Bagré) / Inspecteur par ordre'
+      chefTitle: 'Le Chef de la Circonscription / Inspecteur par ordre'
     });
     const stats = computeFinAnneeStats(rows);
     const className = formatClassName(cls);
@@ -889,7 +889,7 @@ export function setupEncadreur(container, state, render, supabase) {
         niveau: exam.niveau,
         sessionLabel: examSessionLabel(exam),
         examNumber: examNumberFromExam(exam),
-        schoolName: classe.school_id ? schoolName(classe.school_id) : 'CEB de Bagré',
+        schoolName: classe.school_id ? schoolName(classe.school_id) : '',
         activeSchoolYear: state.activeSchoolYear || classe.year || '',
         titulaireName: classe.titulaire_nom || '',
         titulaireSignature: '',
@@ -920,7 +920,7 @@ export function setupEncadreur(container, state, render, supabase) {
       `;
       const buildEncExamContext = async () => {
         const directorCtx = classe.school_id
-          ? await directorStampContext(supabase, { schoolId: classe.school_id, schoolName: schoolName(classe.school_id) || 'CEB de Bagré' }).catch(() => ({ profile: null, signatureUrl: '', stampHTML: '' }))
+          ? await directorStampContext(supabase, { schoolId: classe.school_id, schoolName: schoolName(classe.school_id) || '' }).catch(() => ({ profile: null, signatureUrl: '', stampHTML: '' }))
           : { profile: null, signatureUrl: '', stampHTML: '' };
         return {
           ...context,

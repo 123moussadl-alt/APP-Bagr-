@@ -176,7 +176,7 @@ const TRIMESTER_BULLETIN_STYLE = `
 </style>`;
 
 export function renderBulletinsHTML({
-  students, subjects, notes, term, className, schoolName, teacherName, teacherSigners,
+  students, subjects, notes, term, className, schoolName, cebName = '', teacherName, teacherSigners,
   directorName = '', directorSignatureUrl = '', directorStampHTML = ''
 }) {
   const signerList = (Array.isArray(teacherSigners) ? teacherSigners : []).filter(Boolean);
@@ -265,7 +265,7 @@ export function renderBulletinsHTML({
       <div class="bulletin-sheet">
         <div class="bulletin-header" style="border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.2">
-            <strong style="font-size:15px;letter-spacing:.4px">CEB de Bagré</strong>
+            <strong style="font-size:15px;letter-spacing:.4px">CEB de ${esc(cebName || '')}</strong>
             <span style="font-size:13px;text-align:right"><strong>École :</strong> ${esc(schoolName || '')}</span>
           </div>
           <div style="text-align:center;font-weight:800;font-size:14px;letter-spacing:.4px;margin-top:4px">BULLETIN DU ${esc(termLabel)}</div>
@@ -346,7 +346,7 @@ function decisionMarkup(row) {
 }
 
 export function renderBulletinsAnnuelsHTML({
-  rows, className, schoolName, teacherName, teacherSigners, studentId, schoolYear,
+  rows, className, schoolName, cebName = '', teacherName, teacherSigners, studentId, schoolYear,
   directorSignatureUrl, directorName = '', directorStampHTML = ''
 }) {
   const list = rows || [];
@@ -385,7 +385,7 @@ export function renderBulletinsAnnuelsHTML({
     return `<div class="bulletin-sheet bulletin-annuel-sheet" style="font-family:Arial,sans-serif;width:100%;max-width:100%;margin:0 auto 18px;background:#fff;color:#111;padding:8px 10px;box-sizing:border-box;font-size:10pt;line-height:1.45;border:1.5px solid #000">
       <div class="bulletin-header" style="border-bottom:1px solid #111;padding-bottom:5px;margin-bottom:6px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;line-height:1.2;font-size:10pt">
-          <strong style="font-size:12px;letter-spacing:.3px">CEB de Bagré</strong>
+          <strong style="font-size:12px;letter-spacing:.3px">CEB de ${esc(cebName || '')}</strong>
           <span style="text-align:right"><strong>École :</strong> ${esc(schoolName || '—')}</span>
         </div>
         <div style="text-align:center;font-weight:800;font-size:11pt;letter-spacing:.3px;margin-top:4px">BULLETIN DE FIN D'ANNÉE</div>
@@ -540,7 +540,7 @@ export function bulletinTrimestreCSVRows({ students, subjects, notes, term, clas
     'Total', 'Moyenne /10', 'Rang', 'Appréciation'
   ];
   const rows = [
-    ['CEB de Bagré'],
+    ['CEB de ' + (cebName || '')],
     ['École', schoolName || ''],
     ['Classe', className || ''],
     [`BULLETINS DU ${termLabel}`],

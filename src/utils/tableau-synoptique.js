@@ -639,6 +639,7 @@ function cebCountOrPctCell(value, color, options = {}) {
 export function renderTableauSynoptiqueCEBHTML({
   computed,
   activeSchoolYear = '',
+  cebName = '',
   signerTitle = 'Le Chef de la CEB',
   signerName = '',
   signatureUrl = ''
@@ -708,7 +709,7 @@ export function renderTableauSynoptiqueCEBHTML({
     <div class="landscape-sheet wide-sheet synoptique-sheet ceb-synoptique-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif;width:100%;box-sizing:border-box">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
         <div style="font-size:9.5pt;line-height:1.35;font-weight:700">
-          <div>Circonscription d'Éducation de Base de Bagré</div>
+          <div>Circonscription d'Éducation de Base de ${esc(cebName || '')}</div>
           <div>Division / Sous-cycle : ${esc(divisionText)}</div>
         </div>
         <div style="text-align:right;font-size:9.5pt;line-height:1.35;white-space:nowrap">
@@ -732,7 +733,7 @@ export function renderTableauSynoptiqueCEBHTML({
 
       <div style="margin-top:14px;display:flex;justify-content:flex-end;break-inside:avoid">
         <div style="text-align:center;min-width:280px">
-          <div style="font-size:10px">Fait à Bagré, le ${esc(new Date().toLocaleDateString('fr-FR'))}</div>
+          <div style="font-size:10px">Fait à ${esc(cebName || '')}, le ${esc(new Date().toLocaleDateString('fr-FR'))}</div>
           <div style="font-weight:800;margin-top:6px">${esc(signerTitle)}</div>
           ${signatureUrl ? `<div style="margin-top:4px"><img src="${esc(signatureUrl)}" alt="" style="max-height:48px;max-width:150px"></div>` : '<div style="height:48px"></div>'}
           <div style="border-top:1px solid #000;margin-top:6px;padding-top:3px;font-weight:700">${esc(signerName || '________________')}</div>
@@ -753,7 +754,7 @@ export function exportTableauSynoptiqueCEBXLSX({
     ? cycles.map(cycle => `${cycle.key} (${toList(cycle.levels).join('+')})`).join(' / ')
     : '—';
   const headerRows = [
-    ["Circonscription d'Éducation de Base de Bagré"],
+    [`Circonscription d'Éducation de Base de ${esc(cebName || '')}`],
     [`Division / Sous-cycle : ${divisionText}`],
     ['Burkina Faso'],
     ['La Patrie ou la Mort, nous vaincrons'],
@@ -921,6 +922,7 @@ export function renderTableauSynoptiqueHTML({
   activeSchoolYear = '',
   isSingleSchool = true,
   schoolName = '',
+  cebName = '',
   className = '',
   signerTitle = "Le Directeur de l'École",
   signerName = '',
@@ -1002,7 +1004,7 @@ export function renderTableauSynoptiqueHTML({
     <div class="landscape-sheet wide-sheet synoptique-sheet" style="background:#fff;color:#111827;padding:14px 16px;font-family:Arial,sans-serif">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">
         <div style="font-size:9.5pt;line-height:1.35;font-weight:700">
-          <div>Circonscription d'Éducation de Base de Bagré</div>
+          <div>Circonscription d'Éducation de Base de ${esc(cebName || '')}</div>
           <div>${isSingleSchool ? `École : ${esc(schoolName || '—')}` : `Nombre d'écoles : ${esc(computed.schoolCount)}`}</div>
           ${className ? `<div>Classe : ${esc(className)}</div>` : ''}
           <div>Année scolaire : ${esc(yearLabel || '—')}</div>
@@ -1195,7 +1197,7 @@ export function exportTableauSynoptiqueXLSX({
   const termOrdinal = computed.term === 1 ? '1er' : computed.term === 2 ? '2e' : '3e';
   const sheets = [];
   const headerRows = [
-    ["Circonscription d'Éducation de Base de Bagré"],
+    [`Circonscription d'Éducation de Base de ${esc(cebName || '')}`],
     [isSingleSchool ? `École : ${schoolName}` : `Nombre d'écoles : ${computed.schoolCount}`],
     ...(className ? [[`Classe : ${className}`]] : []),
     [`Année scolaire : ${activeSchoolYear || ''}`],

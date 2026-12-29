@@ -92,6 +92,7 @@ async function safeCall(fn, fallback = { data: [], error: null }) {
 export function mountMutuelleView({ container, state, supabase, isActive = () => true }) {
   if (!container) return;
   const currentProfile = state.realProfile || state.profile || {};
+  const mutCebName = String(currentProfile.structure || currentProfile.ceb || '').trim();
   const currentId = currentProfile.id || (state.user && state.user.id) || '';
   const startYear = schoolYearStart(state.activeSchoolYear);
   const cotisationYear = state.activeSchoolYear || `${startYear}-${startYear + 1}`;
@@ -219,7 +220,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
         name: displayName(profile),
         profile,
         schoolId: found ? String(found.id) : rawId,
-        schoolName: found ? found.name : (canonical || 'CEB de Bagré'),
+        schoolName: found ? found.name : (canonical || ''),
         schoolKey: schoolNameKey(found ? found.name : canonical)
       };
     }).filter(member => member.id);
@@ -542,7 +543,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     const thStyle = 'border:1px solid #cbd5e1;padding:6px 10px;background:#f1f5f9';
     return `<div id="mutClosingSheet" class="mutuelle-closing-sheet" style="width:100%;max-width:100%;background:#fff;color:#111827;padding:12px 14px;box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.45;break-inside:avoid;page-break-inside:avoid">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #0f3d23;padding-bottom:8px">
-        <div><div style="font-weight:900;font-size:15px;color:#0f3d23">CEB DE BAGRÉ</div><div style="font-weight:700">MUTUELLE DE LA CEB</div></div>
+        <div><div style="font-weight:900;font-size:15px;color:#0f3d23">${esc(mutCebName.toUpperCase())}</div><div style="font-weight:700">MUTUELLE DE LA CEB</div></div>
         <div style="text-align:right"><div style="font-weight:800">Burkina Faso</div><div>La Patrie ou la Mort, nous vaincrons</div></div>
       </div>
       <h2 style="text-align:center;font-size:15px;margin:10px 0 4px;text-transform:uppercase"><u>${esc(title)}</u></h2>
@@ -951,7 +952,7 @@ export function mountMutuelleView({ container, state, supabase, isActive = () =>
     const presidentName = bureauName('president');
     const tresorierName = bureauName('tresorier');
     const summaryRows = [
-      ['CEB DE BAGRÉ — MUTUELLE DE LA CEB'],
+      [`${mutCebName.toUpperCase()} — MUTUELLE DE LA CEB`],
       [closing.isAnnual ? 'Bilan de la mutuelle' : 'Arrêt Mensuel', closing.selected.label],
       ['Année scolaire', cotisationYear],
       [],
