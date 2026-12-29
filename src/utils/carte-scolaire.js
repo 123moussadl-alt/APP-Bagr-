@@ -993,6 +993,7 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
       </div>
       <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 8.8mm;height:8.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.1;padding:0.2mm 1.5mm 0.3mm;overflow:hidden;margin:0 0.6mm">
         <div style="font-size:${cebFontSize}px;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.2;text-transform:uppercase;margin-top:-1px;margin-bottom:3.5px">${esc(cebLine)}</div>
+        <div style="width:55%;height:1px;background:rgba(255,255,255,0.55);margin:2.5px auto 0;display:block"></div>
         <div style="font-size:8.8px;font-weight:800;color:#ffffff;letter-spacing:0.4pt;white-space:nowrap;line-height:1.12;margin-bottom:2px">CARTE D'IDENTITÉ SCOLAIRE</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:${schoolFontSize}pt;font-weight:800;color:${config.bandSubColor};line-height:1.15">
           <span style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0">École : ${esc(schoolLabel)}</span>
