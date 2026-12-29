@@ -590,7 +590,119 @@ export const CARTES_SHEET_CSS = `
 }
 `;
 
+/* ---- Modèle « CARTE D'IDENTITÉ SCOLAIRE (FASO DAN FANI) » fidèle à la maquette ---- */
+
+function cleanCebName(value) {
+  let text = String(value || '').trim().toUpperCase();
+  text = text.replace(/^CIRCONSCRIPTION\s+D['’`]?\s*[ÉE]DUCATION\s+DE\s+BASE\s+(DE\s+|DU\s+|D['’]\s*)?/i, '');
+  text = text.replace(/^C\.?\s*E\.?\s*B\.?\s*(DE\s+|DU\s+|D['’]\s*)?/i, '');
+  text = text.replace(/^(DE|DU)\s+/i, '');
+  return text.trim() || 'BAGRÉ';
+}
+
+/** Ruban tissé diagonal (SVG) aux 4 coins : bandes à 45° bleu indigo, bleu vif, vert, or, blanc. */
+function cornerRibbonSVG(corner) {
+  const colors = ['#1e3a8a', '#2563eb', '#007A3D', '#eab308', '#ffffff'];
+  const stripes = [];
+  let index = 0;
+  for (let c = -96; c <= 96; c += 9) {
+    stripes.push(`<line x1="${c}" y1="0" x2="${c + 100}" y2="100" stroke="${colors[index % colors.length]}" stroke-width="5"/>`);
+    index += 1;
+  }
+  const transform = corner === 'tr' ? 'scaleX(-1)' : (corner === 'br' ? 'scale(-1,-1)' : (corner === 'bl' ? 'scaleY(-1)' : 'none'));
+  const pos = corner === 'tr' ? 'top:0;right:0' : (corner === 'br' ? 'bottom:0;right:0' : (corner === 'bl' ? 'bottom:0;left:0' : 'top:0;left:0'));
+  return `<svg viewBox="0 0 100 100" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute;${pos};width:11mm;height:11mm;pointer-events:none;z-index:2;transform:${transform};transform-origin:center"><defs><clipPath id="rbc-${corner}"><polygon points="0,0 100,0 0,100"/></clipPath></defs><g clip-path="url(#rbc-${corner})">${stripes.join('')}</g></svg>`;
+}
+
+/** Filigrane discret en ondes fines pastel. */
+function fasoWatermarkSVG() {
+  const cols = ['#5B5CE6', '#2563EB', '#10B981', '#F59E0B'];
+  const waves = [];
+  for (let y = 10, i = 0; y < 200; y += 13, i += 1) {
+    waves.push(`<path d="M0,${y} q40,-7 80,0 t80,0 t80,0 t80,0" fill="none" stroke="${cols[i % cols.length]}" stroke-width="1.4"/>`);
+  }
+  return `<svg viewBox="0 0 320 200" preserveAspectRatio="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.07;pointer-events:none;z-index:0">${waves.join('')}</svg>`;
+}
+
+function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom }) {
+  const parts = studentNameParts(student || {});
+  const nom = cleanValue(student?.nom || parts.nom).toUpperCase();
+  const prenom = cleanValue(student?.prenom ?? parts.prenom);
+  const dob = formatCardDate(student?.date_naissance);
+  const lieu = cleanValue(student?.lieu_naissance);
+  const pv = cleanValue(student?.numero_pv);
+  const pNom = String(student?.personne_prevenir_nom || '').trim();
+  const pTel = String(student?.personne_prevenir_tel || student?.contact_urgence || '').trim();
+  const contactDisplay = pNom || pTel ? `${pNom || '—'}${pTel ? ' — ' + pTel : ''}` : '—';
+  const photo = String(student?.photo_url || '').trim();
+  const photoInner = photo
+    ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
+    : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:18pt;background:#f1f5f9">👤</div>`;
+  const cebClean = cleanCebName(cebNom);
+  const stampBlock = stampHTML
+    ? `<div style="flex:0 0 9.4mm;width:9.4mm;height:9.4mm;line-height:0;opacity:.95">${stampHTML}</div>`
+    : '';
+  const infoLine = (label, value) => `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong style="font-weight:800">${label}</strong> ${value}</div>`;
+  return `
+    <div class="carte-scolaire carte-faso-dan-fani" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border-radius:10px;border:1.5px solid #cbd5e1;background:#fcfdfb;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
+      ${fasoWatermarkSVG()}
+      ${cornerRibbonSVG('tl')}${cornerRibbonSVG('tr')}${cornerRibbonSVG('bl')}${cornerRibbonSVG('br')}
+      <div style="position:relative;z-index:3;flex:0 0 6.4mm;height:6.4mm;display:flex;align-items:center;justify-content:center;gap:2mm;padding:0.6mm 3mm 0;box-sizing:border-box">
+        ${burkinaFlagSVG()}
+        <div style="text-align:center;line-height:1.1">
+          <div style="font-size:6.4pt;font-weight:900;color:#000;letter-spacing:0.2pt;white-space:nowrap">BURKINA FASO</div>
+          <div style="font-size:4.1pt;font-weight:700;font-style:italic;color:#000;white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
+        </div>
+        ${burkinaFlagSVG()}
+      </div>
+      <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 10.2mm;height:10.2mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#007A3D;border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.12;padding:0.3mm 1.5mm 0.5mm;overflow:hidden;margin:0 0.6mm">
+        <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}</div>
+        <div style="font-size:8.2pt;font-weight:900;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
+        <div style="font-size:5.4pt;font-weight:800;color:#fde047;white-space:nowrap;line-height:1.15">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
+      </div>
+      <div style="position:relative;z-index:3;flex:1 1 auto;min-height:0;display:flex;gap:2.2mm;padding:1.2mm 2.4mm 0.6mm;box-sizing:border-box;overflow:hidden">
+        <div style="flex:0 0 30%;max-width:30%;display:flex;flex-direction:column;align-items:center">
+          <div style="width:100%;max-width:17.5mm;height:17.8mm;box-sizing:border-box;border-radius:8px;border:1px solid #94a3b8;overflow:hidden;background:#f1f5f9">${photoInner}</div>
+          <div style="margin-top:1mm;background:#007A3D;color:#fff;font-size:5.5pt;font-weight:800;text-align:center;border-radius:999px;padding:0.6mm 2.4mm;line-height:1.05;white-space:nowrap">Classe : CM2</div>
+        </div>
+        <div style="flex:1 1 70%;min-width:0;font-size:5.8pt;line-height:1.34;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;color:#000">
+          ${infoLine('Nom :', `<span style="font-weight:800">${esc(nom)}</span>`)}
+          ${infoLine('Prénom(s) :', `<span style="font-weight:700">${esc(prenom)}</span>`)}
+          ${infoLine('Né(e) le :', esc(dob) + ' à ' + esc(lieu))}
+          ${infoLine('École :', esc(cleanValue(schoolName)))}
+          ${infoLine('N° PV :', esc(pv))}
+          <div style="margin-top:0.8mm;padding-top:0.6mm;border-top:0.2mm solid #94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+            <strong style="font-weight:800">Contact personne à prévenir :</strong>
+            <div style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(contactDisplay)}</div>
+          </div>
+        </div>
+      </div>
+      <div style="position:relative;z-index:3;flex:0 0 11.2mm;height:11.2mm;display:flex;align-items:center;justify-content:space-between;gap:2mm;padding:0.6mm 2.4mm 1.5mm;box-sizing:border-box">
+        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:flex-start;min-width:0">
+          <div style="font-size:4.8pt;font-weight:800;color:#0f172a;line-height:1.1">Signature du titulaire</div>
+          <div style="height:4.6mm;width:24mm;max-width:100%;border-bottom:0.25mm solid #475569;margin-top:0.8mm"></div>
+        </div>
+        <div style="flex:1 1 50%;display:flex;align-items:center;justify-content:flex-end;gap:1mm;min-width:0">
+          ${stampBlock}
+          <div style="display:flex;flex-direction:column;align-items:center;min-width:0">
+            <div style="font-size:5pt;font-weight:800;color:#0f172a;line-height:1.1;white-space:nowrap">${esc(directorTitle || 'Le Directeur')}</div>
+            ${signatureURLSafe(signatureUrl)}
+          </div>
+        </div>
+      </div>
+      <div style="position:absolute;left:0;right:0;bottom:0;height:1.1mm;background:#007A3D;z-index:4"></div>
+    </div>`;
+}
+
+function signatureURLSafe(url) {
+  if (!url) return '';
+  return `<img class="carte-signature" src="${esc(url)}" alt="Signature du directeur" style="max-height:4.4mm;max-width:17mm;width:auto;height:auto;object-fit:contain;display:block;margin-top:0.2mm">`;
+}
+
 function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model = 'faso-dan-fani', cebNom = '' }) {
+  if (!model || model === 'faso-dan-fani') {
+    return renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom });
+  }
   const config = getModelConfig(model);
   const parts = studentNameParts(student || {});
   const nom = cleanValue(student?.nom || parts.nom).toUpperCase();

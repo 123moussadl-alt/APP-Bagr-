@@ -4576,3 +4576,232 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
     break-after: auto;
   }
 }
+
+/* ============================================================================
+   ACCUEIL ÉDUC' NAKAMBÉ — PALETTE MODERNE ÉPURÉE (inspirée de la maquette)
+   Fond perle #F6F8FC · Bleu nuit #1E2640 · Accent bleu roi #4F6EF7
+   4 teintes pastel : Lavande / Bleu ciel / Menthe / Pêche-Ambre
+   ============================================================================ */
+.landing-page {
+  background: #F6F8FC !important;
+  color: #1E2640;
+}
+.landing-page::before,
+.landing-page::after { opacity: 0.5; filter: blur(90px); }
+.landing-page::before { background: #EEF0FF; }
+.landing-page::after { background: #E8F8F0; }
+
+/* Barre du haut bleu nuit élégant */
+.landing-header {
+  background: #1E2640 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.18) !important;
+}
+.landing-brand { color: #ffffff !important; }
+.landing-brand strong { color: #ffffff !important; }
+.landing-btn {
+  background: #4F6EF7 !important;
+  box-shadow: 0 4px 0 #3a55cf, 0 8px 18px rgba(79, 110, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3) !important;
+}
+.landing-btn:hover { box-shadow: 0 5px 0 #3a55cf, 0 10px 20px rgba(79, 110, 247, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35) !important; }
+.landing-btn:active { box-shadow: 0 1px 0 #3a55cf, 0 3px 8px rgba(79, 110, 247, 0.22) !important; }
+.landing-btn.secondary {
+  background: #ffffff !important;
+  color: #1E2640 !important;
+  box-shadow: 0 4px 0 #c9d3ea, 0 8px 18px rgba(30, 38, 64, 0.18), inset 0 1px 0 #ffffff !important;
+}
+.landing-btn.secondary:hover { box-shadow: 0 5px 0 #c9d3ea, 0 10px 20px rgba(30, 38, 64, 0.22) !important; }
+.landing-btn.secondary:active { box-shadow: 0 1px 0 #c9d3ea, 0 3px 8px rgba(30, 38, 64, 0.18) !important; }
+.landing-btn.menu-btn-3d {
+  background: #4F6EF7 !important;
+  box-shadow: 0 4px 0 #3a55cf, 0 8px 18px rgba(79, 110, 247, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+}
+
+/* Tiroir de menu bleu nuit */
+.landing-page .landing-menu-panel,
+.landing-menu-panel {
+  background: #1E2640 !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 20px 45px rgba(30, 38, 64, 0.38) !important;
+}
+.landing-menu-header { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.landing-menu-header strong { color: #ffffff; }
+.landing-menu-close {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+.landing-menu-close:hover { background: #4F6EF7; color: #ffffff; }
+.landing-menu-item,
+.landing-menu-panel .landing-menu-item {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #ffffff !important;
+  border-radius: 12px;
+  box-shadow: none !important;
+  font-weight: 600;
+}
+.landing-menu-item:hover,
+.landing-menu-item:focus-visible,
+.landing-menu-item.active,
+.landing-menu-panel .landing-menu-item:hover {
+  background: #4F6EF7 !important;
+  color: #ffffff !important;
+  transform: none;
+  filter: none;
+  box-shadow: 0 6px 16px rgba(79, 110, 247, 0.35) !important;
+}
+
+/* Héros épuré */
+.landing-hero {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 46px 20px 22px;
+  text-align: center;
+  background: transparent;
+}
+.landing-hero-inner {
+  background: #ffffff;
+  border: 1px solid rgba(30, 38, 64, 0.06);
+  border-radius: 22px;
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.05);
+  padding: 34px 22px 30px;
+}
+.landing-hero-badge {
+  display: inline-block;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: #EEF0FF;
+  color: #5B5CE6;
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+.landing-hero h1 {
+  font-size: clamp(32px, 5vw, 46px);
+  margin: 0 0 12px;
+  letter-spacing: .3px;
+  color: #1E2640;
+}
+.landing-hero h1 span { color: #4F6EF7; }
+.landing-hero p { color: #5b6478; margin: 0 auto; max-width: 720px; font-size: 16px; line-height: 1.6; }
+.landing-hero-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+
+/* Titres de sections */
+.landing-features h2,
+.landing-modules h2,
+.landing-security h2,
+.landing-testimonials h2,
+.landing-faq h2,
+.landing-help h2 { color: #1E2640; }
+
+/* Cartes des Fonctionnalités & Modules : blanches, 18px, ombre douce, 4 teintes pastel */
+.landing-card {
+  background: #FFFFFF !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(30, 38, 64, 0.06) !important;
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.05) !important;
+  color: #1E2640;
+  overflow: hidden;
+}
+.landing-card:hover { box-shadow: 0 12px 28px rgba(30, 38, 64, 0.09) !important; }
+.landing-card h3 { color: #1E2640; }
+.landing-card p { color: #5b6478; }
+
+.landing-features .landing-card:nth-child(4n+1),
+.modules-grid .landing-card:nth-child(4n+1) { border-top: 4px solid #5B5CE6 !important; }
+.landing-features .landing-card:nth-child(4n+2),
+.modules-grid .landing-card:nth-child(4n+2) { border-top: 4px solid #2563EB !important; }
+.landing-features .landing-card:nth-child(4n+3),
+.modules-grid .landing-card:nth-child(4n+3) { border-top: 4px solid #10B981 !important; }
+.landing-features .landing-card:nth-child(4n+4),
+.modules-grid .landing-card:nth-child(4n+4) { border-top: 4px solid #F59E0B !important; }
+
+.landing-features .landing-card-icon,
+.landing-card-icon {
+  background: #EEF0FF !important;
+  color: #5B5CE6 !important;
+  box-shadow: none !important;
+  border-radius: 14px;
+}
+.landing-features .landing-card:nth-child(4n+1) .landing-card-icon { background: #EEF0FF !important; color: #5B5CE6 !important; }
+.landing-features .landing-card:nth-child(4n+2) .landing-card-icon { background: #EBF5FF !important; color: #2563EB !important; }
+.landing-features .landing-card:nth-child(4n+3) .landing-card-icon { background: #E8F8F0 !important; color: #10B981 !important; }
+.landing-features .landing-card:nth-child(4n+4) .landing-card-icon { background: #FFF4E5 !important; color: #F59E0B !important; }
+
+.modules-grid .module-card .module-icon,
+.modules-grid .landing-card .module-icon {
+  background: #EEF0FF !important;
+  color: #5B5CE6 !important;
+  box-shadow: none !important;
+  border-radius: 14px;
+}
+.modules-grid .landing-card:nth-child(4n+1) .module-icon { background: #EEF0FF !important; color: #5B5CE6 !important; }
+.modules-grid .landing-card:nth-child(4n+2) .module-icon { background: #EBF5FF !important; color: #2563EB !important; }
+.modules-grid .landing-card:nth-child(4n+3) .module-icon { background: #E8F8F0 !important; color: #10B981 !important; }
+.modules-grid .landing-card:nth-child(4n+4) .module-icon { background: #FFF4E5 !important; color: #F59E0B !important; }
+.modules-grid .landing-card:nth-child(4n+1) { border-top-color: #5B5CE6 !important; }
+.modules-grid .landing-card:nth-child(4n+2) { border-top-color: #2563EB !important; }
+.modules-grid .landing-card:nth-child(4n+3) { border-top-color: #10B981 !important; }
+.modules-grid .landing-card:nth-child(4n+4) { border-top-color: #F59E0B !important; }
+
+/* Cartes récapitulatives (simulations) */
+.note-card,
+.call-props-item {
+  background: #FFFFFF !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(30, 38, 64, 0.06) !important;
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.05) !important;
+}
+.notes-grid .note-card:nth-child(4n+1) .note-header,
+.call-props-row .call-props-item:nth-child(4n+1) .call-label { background: #EEF0FF; color: #5B5CE6; }
+.notes-grid .note-card:nth-child(4n+2) .note-header,
+.call-props-row .call-props-item:nth-child(4n+2) .call-label { background: #EBF5FF; color: #2563EB; }
+.notes-grid .note-card:nth-child(4n+3) .note-header,
+.call-props-row .call-props-item:nth-child(4n+3) .call-label { background: #E8F8F0; color: #10B981; }
+.notes-grid .note-card:nth-child(4n+4) .note-header,
+.call-props-row .call-props-item:nth-child(4n+4) .call-label { background: #FFF4E5; color: #F59E0B; }
+.note-header, .call-label {
+  border-radius: 10px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+.landing-notes-simul h3, .landing-call-simul h3 { color: #1E2640; }
+.note-total { color: #1E2640; }
+.note-moyenne, .note-subjects { color: #5b6478; }
+
+/* Sécurité, témoignages, FAQ, aide */
+.landing-security,
+.landing-testimonial,
+.landing-help {
+  background: #FFFFFF !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(30, 38, 64, 0.06) !important;
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.05) !important;
+}
+.landing-security p, .landing-testimonial p, .landing-help p { color: #5b6478; }
+.testim-role { color: #4F6EF7; }
+.faq-question {
+  background: #FFFFFF;
+  border-radius: 14px;
+  border: 1px solid rgba(30, 38, 64, 0.08);
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.05);
+  color: #1E2640;
+}
+.faq-question[aria-expanded="true"] { border-color: #4F6EF7; box-shadow: 0 6px 20px rgba(79, 110, 247, 0.14); }
+.faq-reponse {
+  background: #FFFFFF;
+  border-radius: 14px;
+  border: 1px solid rgba(30, 38, 64, 0.08);
+  box-shadow: 0 6px 20px rgba(30, 38, 64, 0.05);
+  color: #4a5568;
+}
+.faq-whatsapp, .help-whatsapp {
+  background: #10B981;
+  box-shadow: 0 4px 0 #0b8a63, 0 8px 16px rgba(16, 185, 129, 0.22);
+}
+.landing-footer {
+  background: #FFFFFF;
+  border-top: 1px solid rgba(30, 38, 64, 0.08);
+  color: #5b6478;
+}
