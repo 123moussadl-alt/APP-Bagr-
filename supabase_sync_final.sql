@@ -1,10 +1,13 @@
+-- supabase_sync_final.sql : Mise à jour trigger et attribution codes école aléatoires
+-- Exécution après la migration 018
+
 -- ============================================================================
 -- FONCTIONS UTILITAIRES (définies en premier pour idempotence sur base vierge)
 -- ============================================================================
 
 -- 1. Fonction pour générer un suffixe aléatoire de 4 caractères
 create or replace function public.random_school_code_suffix()
-returns text language plpgsql immutable as $
+returns text language plpgsql immutable as $$
 declare
   chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   result text := '';
@@ -15,11 +18,11 @@ begin
   end loop;
   return result;
 end;
-$;
+$$;
 
 -- 4. Fonction trigger pour définir le code école au moment de l'insertion
 create or replace function public.set_school_code_ecole()
-returns trigger language plpgsql stable as $
+returns trigger language plpgsql stable as $$
 begin
   -- Si code_ecole non défini, générer un code aléatoire avec préfixe basé sur le nom de l'école
   if new.code_ecole is null then
@@ -28,7 +31,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 
 -- supabase_sync_final.sql : Mise à jour trigger et attribution codes école aléatoires
 -- Exécution après la migration 018
@@ -173,7 +176,7 @@ revoke all on function public.upsert_notes_examens_blancs_atomiques(jsonb) from 
 grant execute on function public.upsert_notes_examens_blancs_atomiques(jsonb) to authenticated;
 
 alter table public.exam_blancs enable row level security;
-drop policy if exists "exam_blancs_read_scope" on public.exam_blancs;
+drop policy if exists \"exam_blancs_read_scope\" on public.exam_blancs;
 drop policy if exists exam_blancs_school_select on public.exam_blancs;
 create policy exam_blancs_school_select on public.exam_blancs
   for select to authenticated using (true);
@@ -219,7 +222,9 @@ create policy students_school_staff_insert on public.students
   for insert to authenticated with check (true);
 drop policy if exists students_school_staff_update on public.students;
 create policy students_school_staff_update on public.students
-  for update to authenticated using (true) with check (true);-- 012 — Mutuelle de la CEB : rôles du bureau, cotisations 3 000 FCFA / an,
+  for update to authenticated using (true) with check (true);
+
+-- 012 — Mutuelle de la CEB : rôles du bureau, cotisations 3 000 FCFA / an,
 -- dons et événements salués. Idempotente. Ne supprime aucune donnée existante.
 
 alter table public.profiles
@@ -284,12 +289,12 @@ alter table public.mutuelle_operations enable row level security;
 grant select, insert, update, delete on public.mutuelle_cotisations to authenticated;
 grant select, insert, update, delete on public.mutuelle_operations to authenticated;
 
-drop policy if exists "mutuelle_cotisations_read" on public.mutuelle_cotisations;
-create policy "mutuelle_cotisations_read" on public.mutuelle_cotisations
+drop policy if exists \"mutuelle_cotisations_read\" on public.mutuelle_cotisations;
+create policy \"mutuelle_cotisations_read\" on public.mutuelle_cotisations
   for select using (auth.uid() is not null);
 
-drop policy if exists "mutuelle_cotisations_write" on public.mutuelle_cotisations;
-create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
+drop policy if exists \"mutuelle_cotisations_write\" on public.mutuelle_cotisations;
+create policy \"mutuelle_cotisations_write\" on public.mutuelle_cotisations
   for all
   using (
     exists (
@@ -310,12 +315,12 @@ create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
     )
   );
 
-drop policy if exists "mutuelle_operations_read" on public.mutuelle_operations;
-create policy "mutuelle_operations_read" on public.mutuelle_operations
+drop policy if exists \"mutuelle_operations_read\" on public.mutuelle_operations;
+create policy \"mutuelle_operations_read\" on public.mutuelle_operations
   for select using (auth.uid() is not null);
 
-drop policy if exists "mutuelle_operations_write" on public.mutuelle_operations;
-create policy "mutuelle_operations_write" on public.mutuelle_operations
+drop policy if exists \"mutuelle_operations_write\" on public.mutuelle_operations;
+create policy \"mutuelle_operations_write\" on public.mutuelle_operations
   for all
   using (
     exists (
@@ -338,6 +343,7 @@ create policy "mutuelle_operations_write" on public.mutuelle_operations
 
 -- Désignation du Président(e) ou du Trésorier(ère) par le Chef de la CEB
 -- (ou l'Administrateur principal). L'Administrateur principal est exclu.
+
 create or replace function public.set_mutuelle_role(p_profile_id uuid, p_role text)
 returns boolean
 language plpgsql
@@ -407,7 +413,6 @@ grant execute on function public.set_mutuelle_role(uuid, text) to authenticated;
 
 -- ============================================================================
 -- MIROIR DE 013_carte_scolaire.sql
--- ============================================================================
 -- ============================================================================
 -- CARTE D'IDENTITÉ SCOLAIRE (CM2) — colonnes élèves optionnelles
 -- photo_url : photo portrait 150x180 JPEG compressée (< 15 Ko, data URL)
@@ -593,7 +598,7 @@ begin
     return 'ECO';
   end if;
 
-  words := regexp_split_to_array(cleaned, '\s+');
+  words := regexp_split_to_array(cleaned, '\\s+');
   foreach word in array words loop
     if word = '' or word = any(stop_words) then
       continue;
@@ -723,7 +728,6 @@ create policy schools_insert_registration on public.schools
 -- Rafraîchissement du cache de l'API Supabase.
 notify pgrst, 'reload schema';
 
-
 -- ============================================================================
 -- MIROIR DE 017_grades_aasu_aisu.sql
 -- ============================================================================
@@ -849,7 +853,6 @@ grant execute on function public.admin_update_profile(uuid, text, text, uuid, uu
 
 notify pgrst, 'reload schema';
 
-
 -- ============================================================================
 -- MIROIR DE 018_codes_ecoles_aleatoires.sql
 -- ============================================================================
@@ -858,19 +861,7 @@ notify pgrst, 'reload schema';
 -- Format : XXX-XXXX (ex. BAG-7K4M)
 
 -- 1. Fonction pour générer un suffixe aléatoire de 4 caractères
-create or replace function public.random_school_code_suffix()
-returns text language plpgsql immutable as $
-declare
-  chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  result text := '';
-  i integer;
-begin
-  for i in 1..4 loop
-    result := result || substring(chars, floor(random() * length(chars))::int + 1, 1);
-  end loop;
-  return result;
-end;
-$$;
+-- dûpliqué ci-dessus dans la section fonctions utilitaires
 
 -- 2. Mise à jour de la table schools : ajout de la colonne code_ecole si inexistante
 alter table public.schools add column if not exists code_ecole text;
@@ -878,21 +869,10 @@ alter table public.schools add column if not exists code_ecole text;
 -- 3. Mise à jour du trigger set_school_code_ecole pour attribuer un code aléatoire
 create or replace trigger set_school_code_ecole
 before insert on public.schools
-for each row
-execute function public.set_school_code_ecole();
+for each row execute function public.set_school_code_ecole();
 
 -- 4. Fonction trigger pour définir le code école au moment de l'insertion
-create or replace function public.set_school_code_ecole()
-returns trigger language plpgsql stable as $
-begin
-  -- Si code_ecole non défini, générer un code aléatoire avec préfixe basé sur le nom de l'école
-  if new.code_ecole is null then
-    -- Utiliser les 3 premières lettres du nom de l'école (majuscules) + tiret + suffixe aléatoire de 4 chars
-    new.code_ecole := upper(left(coalesce(new.name, 'ECOL'), 3)) || '-' || public.random_school_code_suffix();
-  end if;
-  return new;
-end;
-$$;
+-- dûpliqué ci-dessus dans la section fonctions utilitaires
 
 -- ============================================================================
 -- MIROIR DE 020_annee_scolaire_et_renouvellement.sql
@@ -967,12 +947,12 @@ alter table public.mutuelle_operations enable row level security;
 grant select, insert, update, delete on public.mutuelle_cotisations to authenticated;
 grant select, insert, update, delete on public.mutuelle_operations to authenticated;
 
-drop policy if exists "mutuelle_cotisations_read" on public.mutuelle_cotisations;
-create policy "mutuelle_cotisations_read" on public.mutuelle_cotisations
+drop policy if exists \"mutuelle_cotisations_read\" on public.mutuelle_cotisations;
+create policy \"mutuelle_cotisations_read\" on public.mutuelle_cotisations
   for select using (auth.uid() is not null);
 
-drop policy if exists "mutuelle_cotisations_write" on public.mutuelle_cotisations;
-create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
+drop policy if exists \"mutuelle_cotisations_write\" on public.mutuelle_cotisations;
+create policy \"mutuelle_cotisations_write\" on public.mutuelle_cotisations
   for all
   using (
     exists (
@@ -993,12 +973,12 @@ create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
     )
   );
 
-drop policy if exists "mutuelle_operations_read" on public.mutuelle_operations;
-create policy "mutuelle_operations_read" on public.mutuelle_operations
+drop policy if exists \"mutuelle_operations_read\" on public.mutuelle_operations;
+create policy \"mutuelle_operations_read\" on public.mutuelle_operations
   for select using (auth.uid() is not null);
 
-drop policy if exists "mutuelle_operations_write" on public.mutuelle_operations;
-create policy "mutuelle_operations_write" on public.mutuelle_operations
+drop policy if exists \"mutuelle_operations_write\" on public.mutuelle_operations;
+create policy \"mutuelle_operations_write\" on public.mutuelle_operations
   for all
   using (
     exists (
@@ -1097,7 +1077,7 @@ update public.profiles
 set annee_scolaire_active = '2026-2027'
 where coalesce(est_actif, true) = true
   and coalesce(is_active, true) = true
-  and lower(coalesce(statut, '')) not in ('inactif', 'désactivé', 'desactive', 'deactivated');
+  and lower(coalesce(statut, '')) not in ('inactif', 'désactivé', 'desactivate', 'deactivated');
 
 create index if not exists profiles_annee_scolaire_active_idx
   on public.profiles (annee_scolaire_active);
