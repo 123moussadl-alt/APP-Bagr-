@@ -268,6 +268,7 @@ function ensureTopbarLogo(topbar) {
 
 export function enhanceRoleShell(container, options = {}) {
   if (!container) return;
+  try { window.syncDrawerActive = syncDrawerActive; } catch (_) {}
   const layout = container.querySelector('.role-layout') || container;
   if (layout.dataset.shellEnhanced === 'true') {
     const existingItems = Array.from(container.querySelectorAll('.role-nav .nav-item[data-view]'));
@@ -381,6 +382,10 @@ export function enhanceRoleShell(container, options = {}) {
         drawerNav.querySelectorAll('.app-drawer-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
         closeDrawer(overlay);
       });
+      try {
+        const navObs = new MutationObserver(() => syncDrawerActive(container));
+        navObs.observe(nav, { attributes: true, attributeFilter: ['style', 'class'], subtree: true, childList: true });
+      } catch (_) {}
     }
 
     ensureRetourButton(container);
@@ -396,10 +401,19 @@ export function enhanceRoleShell(container, options = {}) {
   }
 }
 
-function syncDrawerActive(container) {
-  const overlay = container.querySelector('.app-drawer-overlay');
+export function syncDrawerActive(container) {
+  const overlay = container?.querySelector('.app-drawer-overlay');
+  if (!overlay) return;
   const nav = container.querySelector('.role-nav');
-  if (!overlay || !nav) return;
+  if (!nav) {
+    const activeTab = container.querySelector('.admin-tabs [data-admin-tab].active')?.dataset.adminTab;
+    overlay.querySelectorAll('.app-drawer-item[data-admin-tab]').forEach(n => {
+      n.classList.toggle('active', n.dataset.adminTab === activeTab);
+      n.style.display = '';
+      n.disabled = false;
+    });
+    return;
+  }
   const activeView = nav.querySelector('.nav-item.active')?.dataset.view;
   const sourceByView = new Map();
   nav.querySelectorAll('.nav-item[data-view]').forEach(n => sourceByView.set(n.dataset.view, n));

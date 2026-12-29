@@ -4540,6 +4540,7 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   padding: 6mm;
   background: #fff;
   overflow: hidden;
+  margin: 0 auto 12px;
   page-break-after: always;
   break-after: page;
 }
@@ -4559,4 +4560,19 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
 .cartes-sheet .carte-scolaire {
   break-inside: avoid;
   page-break-inside: avoid;
+}
+@media print {
+  .cartes-sheet .cartes-page {
+    width: 198mm;
+    height: 282mm;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    page-break-after: always;
+    break-after: page;
+  }
+  .cartes-sheet .cartes-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
 }

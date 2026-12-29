@@ -35,7 +35,7 @@ import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '
 import { fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
-import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML, loadCartesScolairesData, renderCartesScolairesHTML, exportCartesScolairesPDF } from '../utils/carte-scolaire.js';
+import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager } from '../utils/carte-scolaire.js';
 import {
   EXAM_LEVELS,
   computeExamRows,
@@ -106,6 +106,10 @@ function isFemaleStudent(student) {
 export function renderTitulaire(state, render, supabase) {
   const profile = state.profile;
   if (!profile) return '<div>Chargement...</div>';
+  const initialCM2 = [
+    profile?.classe_nom, profile?.niveau, profile?.classe_tenue, profile?.classe_niveau, profile?.nom_classe,
+    state.classe?.nom, state.classe?.niveau, state.classe?.name, state.classe?.level
+  ].some(v => String(v || '').toUpperCase().includes('CM2'));
 
   return `
     <div class="role-layout titulaire-shell">
@@ -117,7 +121,7 @@ export function renderTitulaire(state, render, supabase) {
         <nav class="role-nav">
           <button class="nav-item active" data-view="maclasse">🏠 Ma classe</button>
           <button class="nav-item" data-view="eleves">👥 Élèves</button>
-          <button class="nav-item" data-view="cartes-scolaires" id="navCartesScolaires" style="display:none">🪪 Cartes scolaires (CM2)</button>
+          <button type="button" class="nav-item" data-view="cartes-scolaires" id="navCartesScolaires"${initialCM2 ? '' : ' style="display:none"'}>🪪 Cartes scolaires</button>
           <button class="nav-item" data-view="registre">📅 Registre d'appel</button>
           <button class="nav-item" data-view="matieres">📚 Matières</button>
           <button class="nav-item" data-view="notes">✍️ Cahier de notes</button>
@@ -329,6 +333,7 @@ export function setupTitulaire(container, state, render, supabase) {
   const titles = {
     maclasse: ["Ma classe", "Vue d'ensemble de votre classe"],
     eleves: ['Élèves', 'Gestion des inscrits'],
+    'cartes-scolaires': ['🪪 Cartes scolaires', 'Cartes d’identité scolaires CM2 — 8 cartes par feuille A4 portrait'],
     registre: ["Registre d'appel", 'Appel journalier + synthèse mensuelle'],
     matieres: ['Matières', 'Gestion des matières et barèmes'],
     notes: ['Cahier de notes', 'Saisie des notes par trimestre'],
@@ -346,6 +351,7 @@ export function setupTitulaire(container, state, render, supabase) {
   };
 
   const viewHints = {
+    'cartes-scolaires': 'Astuce : choisissez l’un des 3 modèles en haut, complétez les photos puis Imprimer ou Exporter PDF (8 cartes par page A4).',
     notes: 'Astuce : entrez une note puis « Suivant » pour passer à l’élève suivant.',
     bulletins: 'Astuce : « Partager le PDF » envoie les bulletins sur WhatsApp.',
     matieres: 'Astuce : utilisez ☰ ou ▲▼ pour changer l’ordre des matières.',
@@ -518,11 +524,16 @@ export function setupTitulaire(container, state, render, supabase) {
       const hint = container.querySelector('#pageHint');
       if (hint) hint.textContent = viewHints[view] || '';
       if (view === 'examblanc') {
+        destroyTitCartesManager();
         // Ouvre toujours la vue, même pour un enseignant hors CM1/CM2 : la
         // sélection de la classe d'examen se fait à l'intérieur de la vue.
         closeMobileSidebar();
         renderExamBlanc();
         return;
+      }
+      if (view === 'cartes-scolaires') {
+        closeMobileSidebar();
+        try { window.syncDrawerActive?.(container); } catch (_) {}
       }
       renderSubView(view);
     });
@@ -553,6 +564,7 @@ export function setupTitulaire(container, state, render, supabase) {
     // Ne pas écraser un formulaire ou une saisie de notes en cours.
     if (document.getElementById('studentModalOverlay') || viewContainer.querySelector('#studentForm, #matiereForm, input:focus')) return;
     const view = container.querySelector('.nav-item.active')?.dataset.view || 'maclasse';
+    if (view === 'cartes-scolaires') return;
     renderSubView(view);
   }
 
@@ -635,15 +647,30 @@ export function setupTitulaire(container, state, render, supabase) {
     return null;
   }
 
+  let titCartesManager = null;
+
+  function destroyTitCartesManager() {
+    if (titCartesManager) {
+      try { titCartesManager.destroy(); } catch (_) {}
+      titCartesManager = null;
+    }
+  }
+
   async function renderSubView(view) {
     if (!viewContainer) return;
+    if (view !== 'cartes-scolaires') destroyTitCartesManager();
     if (view !== 'notes' && dictation.active) stopDictation();
     // En quittant le cahier de notes, les saisies sont déjà conservées dans le
     // brouillon local : on relâche le garde-fou de rechargement.
     if (view !== 'notes') setUnsavedGradesGuard({ active: false });
+    const topExport = container.querySelector('[data-action="export-pdf"]');
+    const topShare = container.querySelector('[data-action="share-pdf"]');
+    if (topExport) topExport.style.display = view === 'cartes-scolaires' ? 'none' : '';
+    if (topShare) topShare.style.display = view === 'cartes-scolaires' ? 'none' : '';
     switch (view) {
       case 'maclasse': return renderMaClasse();
       case 'eleves': return renderEleves();
+      case 'cartes-scolaires': return renderCartesScolairesView();
       case 'registre': return renderRegistre();
       case 'matieres': return renderMatieres();
       case 'notes': return renderNotes();
@@ -670,27 +697,44 @@ export function setupTitulaire(container, state, render, supabase) {
     navExam.disabled = false;
   }
 
-  async function renderMaClasse() {
-    const cls = await getMyClass();
-    if (!cls) {
-      return renderClassSetup();
-    }
-    myClassLevel = cls.level || cls.niveau || cls.name || null;
-    // Navigation : montrer l'accès aux cartes scolaires uniquement si la classe active est du CM2.
-    const navCartes = document.getElementById('navCartesScolaires');
-    const cm2Check = String(cls?.nom || cls?.niveau || profile?.classe_nom || '').toUpperCase().includes('CM2');
-    if (navCartes) navCartes.style.display = cm2Check ? '' : 'none';
-    updateExamBlancNav(cls);
-    try { if (window.syncDrawerActive) window.syncDrawerActive(document.querySelector('.titulaire-shell') || document); } catch (_) {}
-    const drawer = document.querySelector('.app-drawer-overlay');
+  function syncCartesNavVisibility(cls) {
+    const profile = state.profile || {};
+    const source = cls || currentClass || {};
+    const values = [
+      source.nom, source.niveau, source.name, source.level,
+      profile.classe_nom, profile.classe_tenue, profile.classe_niveau, profile.nom_classe
+    ];
+    const cm2Check = values.some(v => String(v || '').toUpperCase().includes('CM2'));
+    container.querySelectorAll('.role-nav .nav-item[data-view="cartes-scolaires"]').forEach(btn => {
+      btn.style.display = cm2Check ? '' : 'none';
+      btn.disabled = !cm2Check;
+      btn.setAttribute('aria-hidden', cm2Check ? 'false' : 'true');
+    });
+    try { window.syncDrawerActive?.(container); } catch (_) {}
+    const drawer = container.querySelector('.app-drawer-overlay');
     if (drawer) {
-      const clone = drawer.querySelector('.app-drawer-item[data-view="cartes-scolaires"]');
-      if (clone) {
+      drawer.querySelectorAll('.app-drawer-item[data-view="cartes-scolaires"]').forEach(clone => {
         clone.style.display = cm2Check ? '' : 'none';
         clone.disabled = !cm2Check;
         clone.setAttribute('aria-hidden', cm2Check ? 'false' : 'true');
-      }
+      });
     }
+    return cm2Check;
+  }
+
+  syncCartesNavVisibility(null);
+
+  async function renderMaClasse() {
+    const cls = await getMyClass();
+    if (!cls) {
+      syncCartesNavVisibility(null);
+      return renderClassSetup();
+    }
+    myClassLevel = cls.level || cls.niveau || cls.name || null;
+    currentClass = cls;
+    // Navigation : montrer l'accès aux cartes scolaires uniquement si la classe active est du CM2.
+    syncCartesNavVisibility(cls);
+    updateExamBlancNav(cls);
     // Élèves et co-titulaires sont indépendants : une seule attente réseau,
     // avec rendu immédiat depuis le cache lors des clics suivants.
     const [students, teacherResult] = await Promise.all([
@@ -6556,98 +6600,40 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
     if (fromUser) { try { window.__educPopModalState?.(); } catch(_){} }
   }
 
-  async function openCartesScolairesView() {
-    const cls = await getMyClass();
-    if (!cls) { alert('Veuillez d\'abord créer votre classe.'); return; }
-    const schoolId = cls.school_id || (state.profile && (state.profile.school_id || state.profile.ecole_id)) || '';
-    const year = cls.year || cls.annee_scolaire || state.activeSchoolYear || '';
-    let data = null;
+  async function renderCartesScolairesView() {
+    if (!viewContainer) return;
+    destroyTitCartesManager();
+    viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement des cartes scolaires…</div>';
+    let cls = null;
     try {
-      data = await loadCartesScolairesData(supabase, { schoolId, year });
-    } catch (e) {
-      alert('Impossible de charger les cartes scolaires : ' + (e?.message || e));
-      return;
-    }
-    const students = data.students || [];
-    const overlay = document.createElement('div');
-    overlay.id = 'cartesScolairesOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:20000;background:rgba(15,23,42,.62);padding:16px;overflow:auto;box-sizing:border-box;font-family:inherit';
-    overlay.innerHTML = `
-      <div style="max-width:960px;margin:0 auto;background:#fff;border-radius:14px;padding:20px;box-shadow:0 24px 70px rgba(0,0,0,.4)">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap">
-          <h2 style="margin:0;font-size:18px;color:#0f3d23">🪪 Cartes scolaires — CM2</h2>
-          <button type="button" class="btn secondary" data-cartes-close>✕ Fermer</button>
-        </div>
-        <p style="margin:0 0 12px;font-size:13px;color:#475569">Complétez la date et le lieu de naissance, le père/mère et le matricule de chaque élève avant l'aperçu/impression. Cliquez sur « ✏️ » pour modifier un élève.</p>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Date naissance</th><th>Lieu naissance</th><th>Père / Mère</th><th>Matricule</th><th>Photo</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${students.map((s, i) => {
-                const parts = studentNameParts(s);
-                return `<tr>
-                  <td>${i + 1}</td>
-                  <td>${esc(parts.nom)} ${esc(parts.prenom)}</td>
-                  <td>${esc(s.date_naissance || '—')}</td>
-                  <td>${esc(s.lieu_naissance || '—')}</td>
-                  <td>${esc(s.pere || s.mere ? `${s.pere || '—'} / ${s.mere || '—'}` : '—')}</td>
-                  <td>${esc(s.matricule || '—')}</td>
-                  <td>${s.photo_url ? '📷' : '—'}</td>
-                  <td><button class="btn small" data-action="edit-student" data-id="${esc(s.id)}">✏️</button></td>
-                </tr>`;
-              }).join('') || '<tr><td colspan="8">Aucun élève CM2.</td></tr>'}
-            </tbody>
-          </table>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
-          <select id="titCartesModel" style="padding:6px 12px;font-size:13px;border-radius:6px;border:1px solid #cbd5e1">
-            <option value="classique-bleu" ${data && data.carteModel === 'classique-bleu' ? 'selected' : ''}>Modèle 1 — Classique Bleu Officiel</option>
-            <option value="faso-dan-fani" ${data && data.carteModel === 'faso-dan-fani' ? 'selected' : ''}>Modèle 2 — Héritage Faso Dan Fani</option>
-            <option value="prestige-dore" ${data && data.carteModel === 'prestige-dore' ? 'selected' : ''}>Modèle 3 — Prestige Or & Émeraude</option>
-          </select>
-        </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap">
-          <button type="button" class="btn" data-cartes-preview>👁️ Aperçu</button>
-          <button type="button" class="btn secondary" data-cartes-print>🖨️ Imprimer</button>
-          <button type="button" class="btn secondary" data-cartes-pdf>📥 Exporter PDF</button>
-        </div>
-        <div id="cartesPreviewHost" style="margin-top:16px"></div>
-      </div>`;
-    document.body.appendChild(overlay);
-    overlay.querySelector('[data-cartes-close]')?.addEventListener('click', () => overlay.remove());
-    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
-    const previewBtn = overlay.querySelector('[data-cartes-preview]');
-    const printBtn = overlay.querySelector('[data-cartes-print]');
-    const pdfBtn = overlay.querySelector('[data-cartes-pdf]');
-    const host = overlay.querySelector('#cartesPreviewHost');
-    const modelSelect = overlay.querySelector('#titCartesModel');
-    const renderPreview = () => {
-      const selectedModel = modelSelect ? modelSelect.value : (data.carteModel || 'faso-dan-fani');
-      host.innerHTML = renderCartesScolairesHTML({
-        students, schoolName: data.schoolName || '', schoolYear: data.year || '',
-        stampHTML: data.stampHTML || '', signatureUrl: data.signatureUrl || '',
-        directorTitle: data.directorTitle || 'Le Directeur',
-        model: selectedModel,
-        cebNom: data.cebNom || ''
-      });
-    };
-    modelSelect?.addEventListener('change', async (event) => {
-      const newModel = event.target.value;
-      try {
-        await supabase.from('schools').update({ carte_model: newModel }).eq('id', schoolId);
-      } catch (_) {}
-      // Update the data for future renders
-      if (data) data.carteModel = newModel;
-      renderPreview();
+      cls = currentClass || (await getMyClass()) || (await ensureClassForCurrentUser());
+    } catch (_) {}
+    syncCartesNavVisibility(cls);
+    const schoolId = cls?.school_id || state.profile?.school_id || state.profile?.ecole_id || '';
+    const year = cls?.year || cls?.annee_scolaire || state.activeSchoolYear || '';
+    viewContainer.innerHTML = '';
+    const mountEl = document.createElement('div');
+    viewContainer.appendChild(mountEl);
+    titCartesManager = mountCartesScolairesManager(mountEl, {
+      supabase,
+      schoolId,
+      year,
+      canEditPhotos: true,
+      allowSchoolPicker: false
     });
-        previewBtn?.addEventListener('click', renderPreview);
-    printBtn?.addEventListener('click', () => { renderPreview(); try { window.print(); } catch (_) {} });
-    pdfBtn?.addEventListener('click', async () => {
-      renderPreview();
-      try {
-        await exportCartesScolairesPDF(host.querySelector('.cartes-sheet') || host, 'cartes_identite_scolaires_cm2.pdf');
-      } catch (err) { alert('Erreur PDF : ' + (err?.message || err)); }
-    });
+  }
+
+  async function openCartesScolairesView() {
+    navItems.forEach(n => n.classList.toggle('active', n.dataset.view === 'cartes-scolaires'));
+    activeView = 'cartes-scolaires';
+    const t = titles['cartes-scolaires'] || ['🪪 Cartes scolaires', ''];
+    if (pageTitle) pageTitle.textContent = t[0];
+    if (pageSubtitle) pageSubtitle.textContent = t[1];
+    const hint = container.querySelector('#pageHint');
+    if (hint) hint.textContent = viewHints['cartes-scolaires'] || '';
+    closeMobileSidebar();
+    try { window.syncDrawerActive?.(container); } catch (_) {}
+    await renderCartesScolairesView();
   }
 
   function openStudentForm(student) {

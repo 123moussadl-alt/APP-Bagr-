@@ -11,11 +11,11 @@
  */
 
 import { esc } from './format.js';
-import { sortStudents, studentNameParts } from './students.js';
+import { sortStudents, studentNameParts, isStudentDeces } from './students.js';
 import { resolveOfficialSchoolName } from './schools.js';
 import { fetchDirectorProfile, loadStampMetadata, loadStampConfig, stampSVG } from './stamp.js';
 import { signatureUrlForProfile } from './signature.js';
-import { exportPDF } from './export.js';
+import { invalidateTable } from './fastCache.js';
 
 export const PHOTO_WIDTH = 150;
 export const PHOTO_HEIGHT = 180;
@@ -380,9 +380,8 @@ export function isCM2Text(value) {
 
 export function isCM2Class(cls) {
   if (!cls) return false;
-  const level = String(cls.level || cls.niveau || '');
-  const name = String(cls.name || cls.classe_nom || '');
-  return isCM2Text(level) || isCM2Text(name);
+  return [cls.level, cls.niveau, cls.name, cls.nom, cls.classe_nom, cls.classe_tenue]
+    .some(value => isCM2Text(value));
 }
 
 function fallbackStampHTML(schoolName, stampConfig, directorSource) {
@@ -443,7 +442,7 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
       }
     } catch (_) {}
   }
-  students = sortStudents(students.slice());
+  students = sortStudents(students.filter(s => !isStudentDeces(s)).slice());
 
   let director = null;
   try {
@@ -468,13 +467,15 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
     String(directorSource?.sexe || directorSource?.gender || '').trim().toUpperCase()
   );
   const schoolCeb = school?.ceb_nom || school?.ceb || '';
-  const schoolModel = school?.carte_model || 'faso-dan-fani';
+  let storedModel = '';
+  try { storedModel = localStorage.getItem(`educ_carte_model_${schoolId}`) || ''; } catch (_) {}
+  const schoolModel = storedModel || school?.carte_model || 'faso-dan-fani';
   return {
     classes: cm2Classes,
     students,
     school,
     schoolName,
-    year: targetYear,
+    year: targetYear || String(school?.year || school?.annee_scolaire || defaultSchoolYear()),
     director: directorSource,
     directorTitle: female ? 'La Directrice' : 'Le Directeur',
     signatureUrl,
@@ -506,6 +507,22 @@ function cleanValue(value, fallback = '—') {
   return text || fallback;
 }
 
+export function defaultSchoolYear() {
+  const now = new Date();
+  const y = now.getFullYear();
+  return now.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+}
+
+export const CARTE_MODEL_OPTIONS = [
+  { value: 'classique-bleu', label: 'Modèle 1 — Classique Bleu Officiel' },
+  { value: 'faso-dan-fani', label: 'Modèle 2 — Héritage Faso Dan Fani' },
+  { value: 'prestige-dore', label: 'Modèle 3 — Prestige Or & Émeraude' }
+];
+
+export function carteModelLabel(model) {
+  return (CARTE_MODEL_OPTIONS.find(o => o.value === model) || CARTE_MODEL_OPTIONS[1]).label;
+}
+
 /* Modèles de carte CM2 */
 const CARD_MODELS = {
   'classique-bleu': {
@@ -514,38 +531,41 @@ const CARD_MODELS = {
     headerTextColor: '#ffffff',
     headerSubColor: '#dbeafe',
     bandColor: '#1d4ed8',
+    bandTextColor: '#ffffff',
+    bandSubColor: '#dbeafe',
     badgeColor: '#1d4ed8',
     photoBorder: '#1d4ed8',
     bgColor: '#ffffff',
     trimColor: '#1d4ed8',
-    ribbons: false,
-    parchemin: false
+    accentText: '#1d4ed8'
   },
   'faso-dan-fani': {
-    name: 'Héritage Faso Dan Fani (Vert & Rubans tissés)',
+    name: 'Héritage Faso Dan Fani',
     headerGradient: 'linear-gradient(135deg,#047857,#007A3D)',
     headerTextColor: '#ffffff',
     headerSubColor: '#fde68a',
     bandColor: '#0f5132',
+    bandTextColor: '#ffffff',
+    bandSubColor: '#fde68a',
     badgeColor: '#15803d',
     photoBorder: '#047857',
     bgColor: '#ffffff',
-    trimColor: '#0f5132',
-    ribbons: true,
-    parchemin: false
+    trimColor: '#047857',
+    accentText: '#14532d'
   },
   'prestige-dore': {
-    name: 'Prestige Or & Émeraude (Koko Dunda)',
+    name: 'Prestige Or & Émeraude',
     headerGradient: 'linear-gradient(135deg,#065f46,#047857)',
-    headerTextColor: '#14532d',
+    headerTextColor: '#ffffff',
     headerSubColor: '#fde68a',
-    bandColor: '#d97706',
+    bandColor: '#b45309',
+    bandTextColor: '#ffffff',
+    bandSubColor: '#fef3c7',
     badgeColor: '#065f46',
     photoBorder: '#d97706',
-    bgColor: '#fdf6e3',
+    bgColor: '#fffdf5',
     trimColor: '#d97706',
-    ribbons: false,
-    parchemin: true
+    accentText: '#92400e'
   }
 };
 
@@ -553,91 +573,84 @@ function getModelConfig(model) {
   return CARD_MODELS[model] || CARD_MODELS['faso-dan-fani'];
 }
 
-function getRibbonSVG(modelConfig) {
-  if (!modelConfig.ribbons) return '';
-  return `
-    <div style="position:absolute;width:40%;height:40%;top:0;left:0;background:linear-gradient(45deg,transparent 49%,rgba(255,255,255,.03) 49%,rgba(255,255,255,.03) 51%,transparent 51%),linear-gradient(-45deg,transparent 49%,rgba(255,255,255,.03) 49%,rgba(255,255,255,.03) 51%,transparent 51%)" aria-hidden="true"></div>`;
-  }
+export const CARTES_SHEET_CSS = `
+@page { size: A4 portrait; margin: 6mm; }
+.cartes-sheet{font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cartes-sheet .cartes-page{width:210mm;height:297mm;box-sizing:border-box;padding:6mm;background:#fff;overflow:hidden;margin:0 auto 12px;box-shadow:0 2px 14px rgba(15,23,42,.14);page-break-after:always;break-after:page}
+.cartes-sheet .cartes-page:last-child{page-break-after:auto;break-after:auto}
+.cartes-sheet .cartes-grid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box}
+.cartes-sheet .carte-cut{position:relative;width:88.6mm;height:57.6mm;margin:auto;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid}
+.cartes-sheet .carte-scolaire{break-inside:avoid;page-break-inside:avoid;box-sizing:border-box}
+.cartes-sheet .carte-stamp{display:block !important;width:9.4mm !important;height:9.4mm !important;min-width:9.4mm !important;min-height:9.4mm !important;max-width:9.4mm !important;max-height:9.4mm !important}
+.cartes-sheet .carte-scolaire img{max-width:100%}
+@media print {
+  .cartes-sheet{background:#fff !important}
+  .cartes-sheet .cartes-page{width:198mm;height:282mm;padding:0;margin:0;box-shadow:none;overflow:hidden;page-break-after:always;break-after:page}
+  .cartes-sheet .cartes-page:last-child{page-break-after:auto;break-after:auto}
+}
+`;
 
 function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model = 'faso-dan-fani', cebNom = '' }) {
   const config = getModelConfig(model);
   const parts = studentNameParts(student || {});
-  const nom = cleanValue(parts.nom).toLocaleUpperCase('fr-FR');
-  const prenom = cleanValue(parts.prenom);
+  const nom = cleanValue(student?.nom || parts.nom).toUpperCase();
+  const prenom = cleanValue(student?.prenom ?? parts.prenom);
   const dob = formatCardDate(student?.date_naissance);
   const lieu = cleanValue(student?.lieu_naissance);
   const pv = cleanValue(student?.numero_pv);
-  const prevenirNom = cleanValue(student?.personne_prevenir_nom, '');
-  const prevenirTel = cleanValue(student?.personne_prevenir_tel || student?.contact_urgence, '');
-  const prevenirDisplay = (prevenirNom === '—' && prevenirTel === '—')
-    ? '—'
-    : `${prevenirNom === '—' ? '' : prevenirNom} — Tél : ${prevenirTel}`.trim();
+  const prevenirNom = String(student?.personne_prevenir_nom || '').trim();
+  const prevenirTel = String(student?.personne_prevenir_tel || student?.contact_urgence || '').trim();
+  const prevenirDisplay = prevenirNom || prevenirTel
+    ? `${prevenirNom ? prevenirNom : ''}${prevenirNom && prevenirTel ? ' — ' : ''}${prevenirTel ? 'Tél : ' + prevenirTel : ''}`.trim()
+    : '—';
   const photo = String(student?.photo_url || '').trim();
-  const photoHTML = photo
-    ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border-radius:8px;border:2px solid ${config.photoBorder}">`
+  const photoInner = photo
+    ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:20pt;background:#f1f5f9">👤</div>`;
   const signatureHTML = signatureUrl
-    ? `<img class="carte-signature" src="${esc(signatureUrl)}" alt="Signature du directeur" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-height:5.6mm;max-width:22mm;width:auto;height:auto;object-fit:contain;z-index:2;filter:sepia(100%) hue-rotate(190deg) saturate(450%) brightness(65%)">`
+    ? `<img class="carte-signature" src="${esc(signatureUrl)}" alt="Signature du directeur" style="position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);max-height:6.2mm;max-width:28mm;width:auto;height:auto;object-fit:contain;z-index:3">`
     : '';
   const stampWrapper = stampHTML
-    ? `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:0;opacity:.93;z-index:1">${stampHTML}</div>`
+    ? `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:0;opacity:.9;z-index:2">${stampHTML}</div>`
     : '';
-  const ribbonHTML = getRibbonSVG(config);
-  const bgStyle = `background:${config.bgColor}`;
-  const bandStyle = `background:${config.headerGradient}`;
-  const trimStyle = `border-color:${config.trimColor}`;
-  const headerTextStyle = `color:${config.headerTextColor};font-weight:800;letter-spacing:0.1pt`;
-  const headerSubStyle = `color:${config.headerSubColor};font-size:5pt;font-weight:700;letter-spacing:0.1pt`;
-  const nomDisplay = cleanValue(nom).toUpperCase();
-  const prenomDisplay = cleanValue(prenom);
-  const dobDisplay = formatCardDate(student?.date_naissance);
-  const lieuDisplay = cleanValue(lieu);
-  const prevenirNom2 = cleanValue(student?.personne_prevenir_nom, '');
-  const prevenirTel2 = cleanValue(student?.personne_prevenir_tel || student?.contact_urgence, '');
-  const prevenirDisplay2 = (prevenirNom2 === '—' && prevenirTel2 === '—')
-    ? '—'
-    : `${prevenirNom2 === '—' ? '' : prevenirNom2} — Tél : ${prevenirTel2}`.trim();
   return `
-    <div class="carte-scolaire" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border:0.3mm solid #0f5132;border-radius:1.6mm;${bgStyle};display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
-      <div style="height:6mm;flex:0 0 6mm;display:flex;align-items:center;justify-content:space-between;gap:1mm;padding:0 1.4mm;background:${config.headerGradient};border-bottom:0.25mm solid ${config.trimColor};box-sizing:border-box;overflow:hidden" aria-labelledby="carte-header\`>
+    <div class="carte-scolaire" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border:0.3mm solid ${config.trimColor};border-radius:1.8mm;background:${config.bgColor};display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
+      <div style="flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:space-between;gap:1.2mm;padding:0.4mm 1.4mm;background:${config.headerGradient};box-sizing:border-box;overflow:hidden">
         ${burkinaFlagSVG()}
-        <div style="flex:1 1 auto;min-width:0;text-align:center;line-height:1.2;color:${config.headerTextColor}" id="carte-header">
-          <div style="font-size:5.2pt;font-weight:800;letter-spacing:0.12pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">BURKINA FASO</div>
-          <div style="font-size:4.4pt;font-weight:700;margin-top:0.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">La Patrie ou la Mort, Nous Vaincrons</div>
+        <div style="flex:1 1 auto;min-width:0;text-align:center;line-height:1.12">
+          <div style="font-size:5.5pt;font-weight:800;letter-spacing:0.2pt;color:${config.headerTextColor};white-space:nowrap">BURKINA FASO</div>
+          <div style="font-size:3.8pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
+          <div style="font-size:3.7pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">CEB DE ${esc(String(cebNom || 'BAGRÉ').toUpperCase())}</div>
         </div>
         ${burkinaFlagSVG()}
-        <div style="flex:1 1 auto;min-width:0;text-align:center;font-size:4.2pt;margin-top:0.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebNom || 'BAGRÉ')}</div>
-        <div style="font-size:5pt;font-weight:700;margin-top:0.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">CARTE D'IDENTITÉ SCOLAIRE</div>
-        <div style="font-size:4.4pt;font-weight:700;margin-top:0.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
       </div>
-      <div style="${bgStyle};flex:0 0 auto;padding:0.75mm 2mm;${trimStyle};text-align:center;line-height:1.12;box-sizing:border-box">
-        <div style="font-size:7.6pt;font-weight:900;color:#ffffff;letter-spacing:0.3pt">CARTE D'IDENTITÉ SCOLAIRE</div>
-        <div style="font-size:5.6pt;font-weight:700;color:${config.headerSubColor}">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
+      <div style="flex:0 0 7.8mm;height:7.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandColor};border-bottom:0.25mm solid ${config.trimColor};box-sizing:border-box;line-height:1.15;padding:0 1mm;overflow:hidden">
+        <div style="font-size:7.4pt;font-weight:900;color:${config.bandTextColor};letter-spacing:0.2pt;white-space:nowrap">CARTE D'IDENTITÉ SCOLAIRE</div>
+        <div style="font-size:5.4pt;font-weight:700;color:${config.bandSubColor};margin-top:0.4mm;white-space:nowrap">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
       </div>
-      <div style="flex:1 1 auto;min-height:0;display:flex;gap:1.6mm;padding:1.2mm 1.8mm 0.7mm;box-sizing:border-box;overflow:hidden">
-        <div style="flex:0 0 15mm;width:15mm;display:flex;flex-direction:column;align-items:stretch;gap:0.8mm">
-          <div style="width:15mm;height:18mm;box-sizing:border-box;border:2px solid ${config.photoBorder};border-radius:8px;overflow:hidden;background:#f1f5f9">${photoHTML}</div>
-          <div style="background:${config.badgeColor};color:#fff;font-size:5.2pt;font-weight:800;text-align:center;border-radius:6mm;padding:0.55mm 0;line-height:1;white-space:nowrap">Classe : CM2</div>
+      <div style="flex:1 1 auto;min-height:0;display:flex;gap:2mm;padding:1.2mm 2mm 0.8mm;box-sizing:border-box;overflow:hidden;background:${config.bgColor}">
+        <div style="flex:0 0 16mm;width:16mm;display:flex;flex-direction:column;align-items:stretch">
+          <div style="width:16mm;height:19.2mm;box-sizing:border-box;border:0.45mm solid ${config.photoBorder};border-radius:1.4mm;overflow:hidden;background:#f1f5f9">${photoInner}</div>
+          <div style="margin-top:1mm;background:${config.badgeColor};color:#fff;font-size:5.4pt;font-weight:800;text-align:center;border-radius:5mm;padding:0.7mm 0;line-height:1;white-space:nowrap">Classe : CM2</div>
         </div>
-        <div style="flex:1 1 auto;min-width:0;font-size:6.2pt;line-height:1.32;display:flex;flex-direction:column;gap:0.2mm;overflow:hidden">
-          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Nom :</strong> ${nomDisplay}</div>
-          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Prénom(s) :</strong> ${prenomDisplay}</div>
-          <div><strong>Né(e) le :</strong> ${dobDisplay} à ${lieuDisplay}</div>
+        <div style="flex:1 1 auto;min-width:0;font-size:6.3pt;line-height:1.4;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden">
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Nom :</strong> ${esc(nom)}</div>
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Prénom(s) :</strong> ${esc(prenom)}</div>
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>Né(e) le :</strong> ${esc(dob)} à ${esc(lieu)}</div>
           <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>École :</strong> ${esc(cleanValue(schoolName))}</div>
-          <div><strong>N° PV :</strong> ${esc(pv)}</div>
-          ${prevenirDisplay2 !== '—' ? `<div style="overflow-wrap:anywhere"><strong>À prévenir :</strong> ${esc(prevenirDisplay2)}</div>` : ''}
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>N° PV :</strong> ${esc(pv)}</div>
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>À prévenir :</strong> ${esc(prevenirDisplay)}</div>
         </div>
       </div>
-      <div style="flex:0 0 13.6mm;height:13.6mm;display:flex;border-top:0.25mm solid #cbd5e1;padding:0.6mm 1.8mm 0.4mm;box-sizing:border-box;${bgStyle}">
+      <div style="flex:0 0 12.4mm;height:12.4mm;display:flex;border-top:0.25mm solid ${config.trimColor};padding:0.5mm 2mm 0.4mm;box-sizing:border-box;background:${config.bgColor}">
         <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0">
-          <div style="font-size:4.8pt;font-weight:800;color:#334155;line-height:1.1;text-align:center">Signature du titulaire</div>
-          <div style="width:26mm;max-width:90%;height:5mm;border-bottom:0.3mm solid #475569;margin-top:2.2mm"></div>
+          <div style="font-size:4.8pt;font-weight:700;color:#334155;line-height:1.1;text-align:center">Signature du titulaire</div>
+          <div style="width:28mm;max-width:92%;height:5.5mm;border-bottom:0.3mm solid #475569;margin-top:1.4mm"></div>
         </div>
         <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0">
-          <div style="font-size:5pt;font-weight:900;color:#14532d;line-height:1.1;text-align:center">${esc(directorTitle)}</div>
-          <div style="position:relative;width:100%;height:9.6mm;margin-top:0.3mm">
+          <div style="font-size:5.2pt;font-weight:900;color:${config.accentText};line-height:1.1;text-align:center">${esc(directorTitle || 'Le Directeur')}</div>
+          <div style="position:relative;width:100%;height:9.4mm;margin-top:0.2mm">
             ${stampWrapper}
-            ${ribbonHTML}
             ${signatureHTML}
           </div>
         </div>
@@ -653,13 +666,16 @@ function renderCutCellHTML(cardHTML) {
     'right:0;bottom:0;border-right:0.2mm solid #64748b;border-bottom:0.2mm solid #64748b'
   ].map(style => `<span style="position:absolute;${style};width:2.2mm;height:2.2mm;box-sizing:border-box"></span>`).join('');
   return `
-    <div class="carte-cut" style="position:relative;width:88.6mm;height:57.6mm;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid">
+    <div class="carte-cut" style="position:relative;width:88.6mm;height:57.6mm;margin:auto;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid">
       ${ticks}
       ${cardHTML}
     </div>`;
 }
 
-/** Feuille A4 complète : 8 cartes par page (2 colonnes × 4 lignes) + traits de coupe. */
+/**
+ * Feuilles A4 portrait strictes : exactement 8 cartes par feuille (2 colonnes × 4 lignes).
+ * Découpe exacte `list.slice(i, i + 8)` et saut de page après chaque paquet sauf la dernière feuille.
+ */
 export function renderCartesScolairesHTML({
   students = [],
   schoolName = '',
@@ -671,39 +687,745 @@ export function renderCartesScolairesHTML({
   cebNom = ''
 } = {}) {
   const list = Array.isArray(students) ? students : [];
+  const styleTag = `<style>${CARTES_SHEET_CSS}</style>`;
   if (!list.length) {
-    return `<div class="cartes-sheet" style="padding:24px;text-align:center;color:#475569;font-family:Arial,sans-serif">Aucun élève CM2 à imprimer pour cette école.</div>`;
+    return `<div class="cartes-sheet" style="font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a">${styleTag}<div class="cartes-empty" style="padding:24px;text-align:center;color:#475569;background:#fff;border:1px dashed #cbd5e1;border-radius:10px">Aucun élève CM2 inscrit pour cette école.</div></div>`;
   }
   const pages = [];
-  for (let i = 0; i < list.length; i += CARDS_PER_PAGE) {
-    pages.push(list.slice(i, i + CARDS_PER_PAGE));
+  for (let i = 0; i < list.length; i += 8) {
+    pages.push(list.slice(i, i + 8));
   }
-  const styleTag = `<style>
-    @page { size: A4 portrait; margin: 6mm; }
-    .cartes-sheet{font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a}
-    .cartes-sheet .cartes-page{width:210mm;height:297mm;box-sizing:border-box;padding:6mm;background:#fff;overflow:hidden;page-break-after:always;break-after:page}
-    .cartes-sheet .cartes-page:last-child{page-break-after:auto;break-after:auto}
-    .cartes-sheet .cartes-grid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box}
-    .cartes-sheet .carte-cut{position:relative;width:88.6mm;height:57.6mm;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid}
-    .cartes-sheet .carte-scolaire{break-inside:avoid;page-break-inside:avoid}
-    .cartes-sheet .carte-stamp{display:block !important;width:36px !important;height:36px !important;min-width:36px !important;min-height:36px !important}
-    .cartes-sheet .carte-scolaire img{max-width:100%}
-  </style>`;
   const pagesHTML = pages.map((pageStudents, pageIndex) => {
     const isLast = pageIndex === pages.length - 1;
     const cards = pageStudents.map(student => renderCutCellHTML(renderCarteCardHTML({
       student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model, cebNom
     }))).join('');
-    return `
-      <div class="cartes-page" style="width:210mm;height:297mm;box-sizing:border-box;padding:6mm;background:#fff;overflow:hidden;page-break-after:${isLast ? 'auto' : 'always'};break-after:${isLast ? 'auto' : 'page'}">
+    const breakStyle = isLast
+      ? 'page-break-after:auto;break-after:auto;'
+      : 'page-break-after:always;break-after:page;';
+    return `<div class="cartes-page" style="width:210mm;height:297mm;box-sizing:border-box;padding:6mm;background:#fff;overflow:hidden;${breakStyle}">
         <div class="cartes-grid" style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box">${cards}</div>
       </div>`;
   }).join('');
   return `<div class="cartes-sheet" style="font-family:Arial,Helvetica,sans-serif;background:#fff;color:#0f172a">${styleTag}${pagesHTML}</div>`;
 }
 
-/** Export PDF A4 portrait : 8 cartes par page, prêt à imprimer et plastifier. */
-export async function exportCartesScolairesPDF(sheetElement, filename = 'cartes_identite_scolaires_cm2.pdf') {
-  if (!sheetElement) throw new Error('Aucune carte à exporter.');
-  return exportPDF(sheetElement, filename, { orientation: 'portrait', format: 'a4', margin: 0 });
+function resolveSheetMarkup(source) {
+  if (!source) return '';
+  if (typeof source === 'string') return source;
+  if (source.classList && source.classList.contains('cartes-sheet')) return source.outerHTML;
+  const inner = source.querySelector ? source.querySelector('.cartes-sheet') : null;
+  if (inner) return inner.outerHTML;
+  if (source.outerHTML) return source.outerHTML;
+  return String(source);
+}
+
+async function waitForImages(root, timeoutMs = 4000) {
+  const imgs = Array.from(root.querySelectorAll ? root.querySelectorAll('img') : []);
+  await Promise.all(imgs.map(img => {
+    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+    return new Promise(resolve => {
+      const done = () => resolve();
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+      setTimeout(done, timeoutMs);
+    });
+  }));
+}
+
+/**
+ * Impression isolée : crée un document propre (iframe dédiée) ne contenant que les
+ * feuilles de cartes avec `@page { size: A4 portrait; margin: 6mm; }`.
+ * Aucun bouton, menu, modale ou barre latérale n'est imprimé.
+ */
+export function printCartesScolaires(source) {
+  const html = resolveSheetMarkup(source);
+  if (!html || !/<div[^>]*class="[^"]*cartes-page/.test(html)) {
+    alert('Aucun élève CM2 à imprimer pour cette école.');
+    return false;
+  }
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm;height:297mm;border:0;background:#fff;';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentDocument || iframe.contentWindow?.document;
+  doc.open();
+  doc.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Cartes scolaires CM2</title>
+<style>
+html,body{margin:0 !important;padding:0 !important;background:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+${CARTES_SHEET_CSS}
+@media print {
+  html,body{width:210mm;margin:0 !important;padding:0 !important}
+  .cartes-sheet{position:static !important;margin:0 !important;padding:0 !important}
+  .cartes-sheet .cartes-page{width:198mm;height:282mm;padding:0;margin:0;box-shadow:none;page-break-after:always;break-after:page}
+  .cartes-sheet .cartes-page:last-child{page-break-after:auto;break-after:auto}
+}
+</style></head><body>${html}</body></html>`);
+  doc.close();
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    setTimeout(() => { try { iframe.remove(); } catch (_) {} }, 500);
+  };
+
+  const triggerPrint = async () => {
+    try { await waitForImages(doc, 4000); } catch (_) {}
+    const win = iframe.contentWindow;
+    if (!win) { cleanup(); return; }
+    try {
+      win.addEventListener('afterprint', cleanup, { once: true });
+      win.focus();
+      win.print();
+      setTimeout(cleanup, 60000);
+    } catch (err) {
+      cleanup();
+      alert('Impression impossible : ' + (err?.message || err));
+    }
+  };
+  setTimeout(triggerPrint, 120);
+  return true;
+}
+
+/**
+ * Export PDF A4 portrait strict (8 cartes par page) : chaque feuille A4 est capturée
+ * individuellement (mémoire légère, aucun canvas géant) puis insérée à sa propre page jsPDF.
+ */
+export async function exportCartesScolairesPDF(source, filename = 'cartes_identite_scolaires_cm2.pdf', options = {}) {
+  const html = resolveSheetMarkup(source);
+  const probe = document.createElement('div');
+  probe.innerHTML = html;
+  const sourcePages = Array.from(probe.querySelectorAll('.cartes-page'));
+  if (!sourcePages.length) throw new Error('Aucun élève CM2 à exporter pour cette école.');
+
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas'),
+    import('jspdf')
+  ]);
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.className = 'cartes-pdf-host';
+  host.style.cssText = 'position:absolute;left:-12000px;top:0;width:210mm;background:#ffffff;z-index:-1;pointer-events:none;';
+  document.body.appendChild(host);
+
+  const styleEl = document.createElement('style');
+  styleEl.textContent = `
+    ${CARTES_SHEET_CSS}
+    .cartes-pdf-host, .cartes-pdf-host .cartes-page{width:210mm !important;height:297mm !important;box-sizing:border-box !important;margin:0 !important;padding:0 !important;box-shadow:none !important;background:#ffffff !important;overflow:hidden !important;page-break-after:auto !important;break-after:auto !important}
+    .cartes-pdf-host .cartes-page-inner{padding:6mm !important;width:210mm !important;height:297mm !important;box-sizing:border-box !important;overflow:hidden !important;background:#fff !important}
+    .cartes-pdf-host .cartes-grid{height:282mm !important}
+    .cartes-pdf-host .cartes-page:last-child{page-break-after:auto !important;break-after:auto !important}
+  `;
+  host.appendChild(styleEl);
+
+  const pxW = Math.round(210 * 96 / 25.4);
+  const pxH = Math.round(297 * 96 / 25.4);
+
+  try {
+    for (let i = 0; i < sourcePages.length; i++) {
+      onProgress?.(i + 1, sourcePages.length);
+      const pageBox = document.createElement('div');
+      pageBox.className = 'cartes-sheet';
+      pageBox.style.cssText = 'width:210mm;height:297mm;margin:0;padding:0;background:#fff;overflow:hidden;box-sizing:border-box;';
+      const inner = document.createElement('div');
+      inner.className = 'cartes-page-inner';
+      const clonedPage = sourcePages[i].cloneNode(true);
+      clonedPage.removeAttribute('style');
+      clonedPage.style.cssText = 'width:100%;height:282mm;box-sizing:border-box;padding:0;margin:0;background:#fff;overflow:hidden;page-break-after:auto;break-after:auto;box-shadow:none;';
+      inner.appendChild(clonedPage);
+      pageBox.appendChild(inner);
+      host.appendChild(pageBox);
+
+      let canvas;
+      try {
+        await waitForImages(pageBox, 4000);
+        canvas = await html2canvas(pageBox, {
+          scale: 2,
+          backgroundColor: '#ffffff',
+          useCORS: true,
+          logging: false,
+          windowWidth: pxW,
+          width: pxW,
+          height: pxH,
+          scrollX: 0,
+          scrollY: 0
+        });
+      } finally {
+        pageBox.remove();
+      }
+      if (!canvas || !canvas.width || !canvas.height) {
+        throw new Error(`La page ${i + 1} du PDF est vide.`);
+      }
+      if (i > 0) pdf.addPage('a4', 'portrait');
+      const image = canvas.toDataURL('image/jpeg', 0.94);
+      pdf.addImage(image, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    if (options.returnBlob) return pdf.output('blob');
+    const safeName = String(filename || 'cartes_identite_scolaires_cm2.pdf').replace(/[^\w.-]+/g, '_');
+    pdf.save(safeName.toLowerCase().endsWith('.pdf') ? safeName : `${safeName}.pdf`);
+  } finally {
+    host.remove();
+  }
+}
+
+/**
+ * Fenêtre d'aperçu dédiée aux cartes : affiche uniquement les feuilles A4 et propose
+ * Imprimer / Exporter PDF / Fermer (+ changement de modèle en direct).
+ */
+export function openCartesScolairesApercu({ getHTML, model = 'faso-dan-fani', onModelChange, onPrint, onExportPDF } = {}) {
+  document.getElementById('cartesApercuOverlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'cartesApercuOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:15000;background:rgba(15,23,42,.62);display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif';
+
+  const modelOptions = CARTE_MODEL_OPTIONS.map(o => `<option value="${o.value}"${o.value === model ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+  overlay.innerHTML = `
+    <div style="flex:0 0 auto;background:#fff;border-bottom:1px solid #cbd5e1;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <strong style="font-size:15px;color:#0f172a">👁️ Aperçu — Cartes scolaires CM2</strong>
+        <select data-apercu-model style="padding:7px 10px;border:1px solid #94a3b8;border-radius:8px;font-weight:700;font-size:13px;background:#f8fafc;color:#0f172a">${modelOptions}</select>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" data-apercu-print style="padding:9px 14px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;cursor:pointer">🖨️ Imprimer</button>
+        <button type="button" data-apercu-pdf style="padding:9px 14px;border:0;border-radius:8px;background:#047857;color:#fff;font-weight:700;cursor:pointer">📥 Exporter PDF</button>
+        <button type="button" data-apercu-close style="padding:9px 14px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#0f172a;font-weight:700;cursor:pointer">✕ Fermer</button>
+      </div>
+    </div>
+    <div data-apercu-body style="flex:1 1 auto;overflow:auto;padding:18px 10px;background:#e2e8f0"></div>`;
+
+  const body = overlay.querySelector('[data-apercu-body]');
+  const refreshBody = () => { body.innerHTML = typeof getHTML === 'function' ? getHTML() : ''; };
+  refreshBody();
+
+  const close = () => {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+
+  overlay.querySelector('[data-apercu-close]').addEventListener('click', close);
+  overlay.querySelector('[data-apercu-model]').addEventListener('change', (e) => {
+    if (typeof onModelChange === 'function') onModelChange(e.target.value);
+    refreshBody();
+  });
+  overlay.querySelector('[data-apercu-print]').addEventListener('click', () => {
+    if (typeof onPrint === 'function') onPrint();
+  });
+  const pdfBtn = overlay.querySelector('[data-apercu-pdf]');
+  pdfBtn.addEventListener('click', async () => {
+    if (typeof onExportPDF !== 'function') return;
+    const original = pdfBtn.textContent;
+    pdfBtn.disabled = true;
+    try { await onExportPDF((done, total) => { pdfBtn.textContent = `Création PDF… ${done}/${total}`; }); }
+    catch (err) { alert('Erreur lors de la création du PDF : ' + (err?.message || err)); }
+    finally { pdfBtn.disabled = false; pdfBtn.textContent = original; }
+  });
+
+  document.body.appendChild(overlay);
+  return { close, refresh: refreshBody, element: overlay };
+}
+
+/** Mise à jour Supabase tolérante aux colonnes absentes (schéma variable selon écoles). */
+async function updateStudentResilient(supabase, studentId, payload) {
+  const body = { ...payload };
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const { data, error } = await supabase.from('students').update(body).eq('id', studentId).select('*').maybeSingle();
+    if (!error) return { saved: data || { ...body, id: studentId }, applied: body };
+    const msg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
+    const match = /Could not find the '([^']+)' column/i.exec(msg)
+      || /column\s+"?([a-zA-Z0-9_]+)"?\s+(?:does not exist|of)/i.exec(msg);
+    const missingCol = match ? match[1] : '';
+    if (missingCol && Object.prototype.hasOwnProperty.call(body, missingCol)) {
+      delete body[missingCol];
+      continue;
+    }
+    if ((/PGRST204|42703/.test(msg)) && /contact_urgence/.test(msg) && 'contact_urgence' in body) {
+      delete body.contact_urgence;
+      continue;
+    }
+    throw error;
+  }
+  const { data, error } = await supabase.from('students').update(body).eq('id', studentId).select('*').maybeSingle();
+  if (error) throw error;
+  return { saved: data || { ...body, id: studentId }, applied: body };
+}
+
+/**
+ * Vue « 🪪 Cartes scolaires » partagée et identique pour Titulaire/Co-titulaire CM2,
+ * Directeur et Super Admin : sélecteur des 3 modèles en direct, grille complétable
+ * (photo caméra/galerie + infos), Aperçu / Imprimer / Exporter PDF en 8 cartes/page A4.
+ */
+export function mountCartesScolairesManager(container, options = {}) {
+  if (!container) return null;
+  const {
+    supabase,
+    schools = [],
+    allowSchoolPicker = false,
+    canEditPhotos = true,
+    onSchoolChange = null
+  } = options;
+  let currentSchoolId = String(options.schoolId || (allowSchoolPicker && schools[0]?.id) || '');
+  let schoolList = Array.isArray(schools) ? schools.slice() : [];
+  let initialYear = String(options.year || '').trim();
+  let model = 'faso-dan-fani';
+  let data = null;
+  let loading = false;
+  let loadSeq = 0;
+  let photoFields = [];
+  let observers = [];
+  const lastSavedPhoto = {};
+  let liveRefreshTimer = null;
+
+  function disconnectObservers() {
+    observers.forEach(o => { try { o.disconnect(); } catch (_) {} });
+    observers = [];
+  }
+
+  function printedYear() {
+    return (container.querySelector('[data-csm-year]')?.value || initialYear || defaultSchoolYear()).trim();
+  }
+
+  function sheetsHTML() {
+    if (!data) return '';
+    return renderCartesScolairesHTML({
+      students: data.students || [],
+      schoolName: data.schoolName || '',
+      schoolYear: printedYear(),
+      stampHTML: data.stampHTML || '',
+      signatureUrl: data.signatureUrl || '',
+      directorTitle: data.directorTitle || 'Le Directeur',
+      model,
+      cebNom: data.cebNom || 'BAGRÉ'
+    });
+  }
+
+  function renderHeroPreview() {
+    const hero = container.querySelector('[data-csm-hero]');
+    if (!hero || !data) return;
+    const sampleStudent = (data.students && data.students.find(s => s.photo_url)) || (data.students && data.students[0]) || {
+      nom: 'OUÉDRAOGO', prenom: 'Awa', date_naissance: '2016-04-12', lieu_naissance: 'Bagré', numero_pv: 'CM2-001'
+    };
+    hero.innerHTML = `
+      <div style="flex:1 1 300px;min-width:260px">
+        <div style="font-weight:800;color:#0f172a;font-size:14px;margin-bottom:4px">${esc(carteModelLabel(model))}</div>
+        <p style="margin:0 0 10px;font-size:12px;color:#475569;line-height:1.45">Modèle appliqué en direct sur toutes les cartes CM2 ci-dessous. Cartes de format officiel 85,6 × 54 mm, disposées à raison de <strong>8 cartes par feuille A4 portrait</strong> avec repères de découpe.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${CARTE_MODEL_OPTIONS.map(o => `<button type="button" data-csm-quick-model="${o.value}" style="padding:7px 11px;border-radius:8px;border:2px solid ${o.value === model ? '#1d4ed8' : '#cbd5e1'};background:${o.value === model ? '#eff6ff' : '#fff'};color:#0f172a;font-weight:700;font-size:12px;cursor:pointer">${esc(o.label.split(' — ')[0])}</button>`).join('')}
+        </div>
+      </div>
+      <div style="flex:1 1 360px;display:flex;justify-content:center;align-items:center;padding:12px;background:#f1f5f9;border-radius:10px;overflow-x:auto">
+        <div style="transform:scale(1.18);transform-origin:center;padding:12px">${renderCarteCardHTML({
+          student: sampleStudent,
+          schoolName: data.schoolName,
+          schoolYear: printedYear(),
+          stampHTML: data.stampHTML,
+          signatureUrl: data.signatureUrl,
+          directorTitle: data.directorTitle,
+          model,
+          cebNom: data.cebNom
+        })}</div>
+      </div>`;
+  }
+
+  function renderSheets() {
+    const sheetsHost = container.querySelector('[data-csm-sheets]');
+    if (!sheetsHost) return;
+    sheetsHost.innerHTML = sheetsHTML();
+    const count = data?.students?.length || 0;
+    const pagesCount = count ? Math.ceil(count / 8) : 0;
+    const summary = container.querySelector('[data-csm-summary]');
+    if (summary) {
+      summary.textContent = loading
+        ? 'Chargement…'
+        : `${count} élève${count > 1 ? 's' : ''} CM2 · ${pagesCount} feuille${pagesCount > 1 ? 's' : ''} A4 portrait (8 cartes par page max)`;
+    }
+    renderHeroPreview();
+  }
+
+  function fieldInputHTML(sid, field, label, value, type = 'text', placeholder = '') {
+    return `<label style="display:flex;flex-direction:column;gap:3px;font-size:11.5px;font-weight:700;color:#334155">${esc(label)}
+      <input type="${type}" data-csm-field="${field}" value="${esc(value ?? '')}" placeholder="${esc(placeholder)}" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #cbd5e1;border-radius:7px;font-size:12.5px;font-weight:500;color:#0f172a;background:#fff">
+    </label>`;
+  }
+
+  function renderEditors() {
+    disconnectObservers();
+    photoFields = [];
+    const host = container.querySelector('[data-csm-editors]');
+    if (!host) return;
+    const students = data?.students || [];
+    if (!students.length) {
+      host.innerHTML = `<div style="padding:16px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc;color:#475569;text-align:center">Aucun élève CM2 trouvé dans cette école. Vérifiez l'inscription des élèves dans une classe de niveau <strong>CM2</strong>.</div>`;
+      return;
+    }
+    host.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <strong style="font-size:14px;color:#0f172a">👥 Élèves inscrits en CM2 — photos &amp; informations des cartes</strong>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span style="font-size:12px;color:#475569">Les photos choisies sont enregistrées automatiquement.</span>
+          <button type="button" data-csm-save-all style="padding:8px 12px;border:0;border-radius:8px;background:#0f5132;color:#fff;font-weight:700;cursor:pointer">💾 Tout enregistrer</button>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px">
+        ${students.map(s => {
+          const id = String(s.id);
+          const dob = String(s.date_naissance || '').slice(0, 10);
+          const prenom = s.prenom || studentNameParts(s).prenom || '';
+          const nom = s.nom || studentNameParts(s).nom || '';
+          return `<div data-csm-student="${esc(id)}" style="border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;padding:12px;box-shadow:0 1px 4px rgba(15,23,42,.05);display:flex;flex-direction:column;gap:8px">
+            <div style="font-weight:800;color:#0f172a;font-size:13.5px" data-csm-card-title>${esc(nom)} ${esc(prenom)}</div>
+            ${canEditPhotos ? studentPhotoFieldHTML({
+              photoUrl: s.photo_url || '',
+              inputId: `csm_photo_${id}`,
+              buttonId: `csm_pbtn_${id}`,
+              previewId: `csm_prev_${id}`
+            }) : ''}
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px">
+              ${fieldInputHTML(id, 'nom', 'Nom', nom)}
+              ${fieldInputHTML(id, 'prenom', 'Prénom(s)', prenom)}
+              ${fieldInputHTML(id, 'date_naissance', 'Date de naissance', dob, 'date')}
+              ${fieldInputHTML(id, 'lieu_naissance', 'Lieu de naissance', s.lieu_naissance || '', 'text', 'Ex. Bagré')}
+              ${fieldInputHTML(id, 'numero_pv', "N° PV (procès-verbal)", s.numero_pv || '')}
+              ${fieldInputHTML(id, 'matricule', 'Matricule (optionnel)', s.matricule || '')}
+              ${fieldInputHTML(id, 'personne_prevenir_nom', 'Personne à prévenir (nom)', s.personne_prevenir_nom || '')}
+              ${fieldInputHTML(id, 'personne_prevenir_tel', 'Téléphone à prévenir', s.personne_prevenir_tel || '', 'tel')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
+              <button type="button" data-csm-save="${esc(id)}" style="padding:8px 12px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">💾 Enregistrer</button>
+              <span data-csm-status style="font-size:12px;font-weight:700;color:#475569"></span>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>`;
+
+    students.forEach(s => {
+      const id = String(s.id);
+      lastSavedPhoto[id] = String(s.photo_url || '').trim();
+      if (!canEditPhotos) return;
+      const previewId = `csm_prev_${id}`;
+      const inputId = `csm_photo_${id}`;
+      setupStudentPhotoField(host, {
+        inputId,
+        buttonId: `csm_pbtn_${id}`,
+        previewId
+      });
+      const previewEl = host.querySelector('#' + previewId);
+      const inputEl = host.querySelector('#' + inputId);
+      if (previewEl && inputEl && typeof MutationObserver !== 'undefined') {
+        let photoTimer = null;
+        const obs = new MutationObserver(() => {
+          if (!previewEl.isConnected) { obs.disconnect(); return; }
+          clearTimeout(photoTimer);
+          photoTimer = setTimeout(async () => {
+            if (!inputEl.isConnected) return;
+            const nextPhoto = String(inputEl.value || '').trim();
+            if (nextPhoto === (lastSavedPhoto[id] || '')) return;
+            lastSavedPhoto[id] = nextPhoto;
+            try {
+              await updateStudentResilient(supabase, s.id, { photo_url: nextPhoto || null });
+              s.photo_url = nextPhoto;
+              try { invalidateTable('students'); } catch (_) {}
+              const statusEl = host.querySelector(`[data-csm-student="${id}"] [data-csm-status]`);
+              if (statusEl) {
+                statusEl.style.color = '#15803d';
+                statusEl.textContent = '📷 Photo enregistrée';
+                setTimeout(() => { if (statusEl.isConnected && statusEl.textContent === '📷 Photo enregistrée') statusEl.textContent = ''; }, 3000);
+              }
+              renderSheets();
+            } catch (err) {
+              const statusEl = host.querySelector(`[data-csm-student="${id}"] [data-csm-status]`);
+              if (statusEl) { statusEl.style.color = '#dc2626'; statusEl.textContent = '⚠️ Échec sauvegarde photo'; }
+              console.warn('Sauvegarde photo impossible :', err);
+            }
+          }, 250);
+        });
+        obs.observe(previewEl, { childList: true, subtree: true });
+        observers.push(obs);
+      }
+    });
+  }
+
+  function setStatus(text, isError = false) {
+    const el = container.querySelector('[data-csm-global-status]');
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.color = isError ? '#dc2626' : '#15803d';
+  }
+
+  async function applyModel(nextModel, { save = true } = {}) {
+    model = CARD_MODELS[nextModel] ? nextModel : 'faso-dan-fani';
+    const select = container.querySelector('[data-csm-model]');
+    if (select && select.value !== model) select.value = model;
+    try { if (currentSchoolId) localStorage.setItem(`educ_carte_model_${currentSchoolId}`, model); } catch (_) {}
+    renderSheets();
+    if (save && supabase && currentSchoolId) {
+      try { await supabase.from('schools').update({ carte_model: model }).eq('id', currentSchoolId); } catch (_) {}
+    }
+  }
+
+  function scheduleLiveRefresh() {
+    clearTimeout(liveRefreshTimer);
+    liveRefreshTimer = setTimeout(() => { if (container.isConnected && !loading) renderSheets(); }, 220);
+  }
+
+  async function collectStudentPayload(cardEl) {
+    const value = (field) => String(cardEl.querySelector(`[data-csm-field="${field}"]`)?.value || '').trim();
+    const nom = value('nom');
+    const prenom = value('prenom');
+    const pNom = value('personne_prevenir_nom');
+    const pTel = value('personne_prevenir_tel');
+    const photoInput = cardEl.querySelector('input[type="hidden"][id^="csm_photo_"]');
+    const photo = String(photoInput?.value || '').trim();
+    return {
+      nom,
+      prenom,
+      full_name: [nom, prenom].filter(Boolean).join(' '),
+      date_naissance: value('date_naissance') || null,
+      lieu_naissance: value('lieu_naissance') || null,
+      numero_pv: value('numero_pv') || null,
+      personne_prevenir_nom: pNom || null,
+      personne_prevenir_tel: pTel || null,
+      contact_urgence: [pNom, pTel].filter(Boolean).join(' — ') || null,
+      matricule: value('matricule') || null,
+      photo_url: photo || null
+    };
+  }
+
+  async function saveStudentById(id) {
+    const student = (data?.students || []).find(s => String(s.id) === String(id));
+    const cardEl = container.querySelector(`[data-csm-student="${id}"]`);
+    if (!student || !cardEl) return false;
+    const statusEl = cardEl.querySelector('[data-csm-status]');
+    const btn = cardEl.querySelector('[data-csm-save]');
+    if (statusEl) { statusEl.style.color = '#1d4ed8'; statusEl.textContent = 'Enregistrement…'; }
+    if (btn) btn.disabled = true;
+    try {
+      const payload = await collectStudentPayload(cardEl);
+      const { applied } = await updateStudentResilient(supabase, student.id, payload);
+      Object.assign(student, applied);
+      lastSavedPhoto[String(id)] = String(student.photo_url || '').trim();
+      try { invalidateTable('students'); } catch (_) {}
+      if (statusEl) {
+        statusEl.style.color = '#15803d';
+        statusEl.textContent = '✅ Enregistré';
+        setTimeout(() => { if (statusEl.isConnected && statusEl.textContent === '✅ Enregistré') statusEl.textContent = ''; }, 3000);
+      }
+      const titleEl = cardEl.querySelector('[data-csm-card-title]');
+      if (titleEl) titleEl.textContent = [student.nom, student.prenom].filter(Boolean).join(' ');
+      renderSheets();
+      return true;
+    } catch (err) {
+      if (statusEl) { statusEl.style.color = '#dc2626'; statusEl.textContent = '⚠️ ' + (err?.message || 'Erreur'); }
+      return false;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function load() {
+    const seq = ++loadSeq;
+    loading = true;
+    data = null;
+    disconnectObservers();
+    const sheetsHost = container.querySelector('[data-csm-sheets]');
+    const editorsHost = container.querySelector('[data-csm-editors]');
+    if (sheetsHost) sheetsHost.innerHTML = `<div style="padding:24px;text-align:center;color:#475569;background:#fff;border-radius:10px">Chargement des cartes CM2…</div>`;
+    if (editorsHost) editorsHost.innerHTML = '';
+    renderSheets();
+    if (!currentSchoolId) {
+      loading = false;
+      if (sheetsHost) sheetsHost.innerHTML = `<div style="padding:20px;background:#fff;border:1px dashed #cbd5e1;border-radius:10px;color:#475569">Veuillez sélectionner une école ci-dessus pour consulter ses cartes scolaires CM2.</div>`;
+      const summary = container.querySelector('[data-csm-summary]');
+      if (summary) summary.textContent = 'Sélectionnez une école';
+      return;
+    }
+    try {
+      const loaded = await loadCartesScolairesData(supabase, { schoolId: currentSchoolId, year: '' });
+      if (seq !== loadSeq || !container.isConnected) return;
+      data = loaded;
+      model = CARD_MODELS[loaded.carteModel] ? loaded.carteModel : 'faso-dan-fani';
+      const yearInput = container.querySelector('[data-csm-year]');
+      if (yearInput && !yearInput.value) yearInput.value = initialYear || loaded.year || defaultSchoolYear();
+      const select = container.querySelector('[data-csm-model]');
+      if (select) select.value = model;
+      loading = false;
+      renderSheets();
+      renderEditors();
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      loading = false;
+      if (sheetsHost) sheetsHost.innerHTML = `<div style="padding:20px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;color:#991b1b">Erreur de chargement : ${esc(err?.message || String(err))}</div>`;
+      renderSheets();
+    }
+  }
+
+  function schoolOptionsHTML() {
+    const options = [];
+    if (allowSchoolPicker && !currentSchoolId) options.push(`<option value="">— Choisir une école —</option>`);
+    let found = false;
+    schoolList.forEach(s => {
+      const sid = String(s?.id || '');
+      if (!sid) return;
+      if (sid === String(currentSchoolId)) found = true;
+      options.push(`<option value="${esc(sid)}"${sid === String(currentSchoolId) ? ' selected' : ''}>${esc(s.name || s.nom || s.school_name || sid)}</option>`);
+    });
+    if (currentSchoolId && !found) options.push(`<option value="${esc(currentSchoolId)}" selected>École sélectionnée</option>`);
+    return options.join('');
+  }
+
+  const modelOptions = CARTE_MODEL_OPTIONS.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join('');
+  container.innerHTML = `
+    <div class="cartes-scolaires-manager" style="display:flex;flex-direction:column;gap:14px;font-family:Arial,Helvetica,sans-serif">
+      <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;box-shadow:0 2px 8px rgba(15,23,42,.04);display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0;font-size:20px;color:#0f172a">🪪 Cartes scolaires — CM2</h2>
+            <p style="margin:4px 0 0;font-size:13px;color:#475569">3 modèles officiels · impression et export PDF stricts à <strong>8 cartes par feuille A4 portrait</strong>.</p>
+          </div>
+          <span data-csm-summary style="font-size:12.5px;font-weight:700;color:#1e3a8a;background:#eff6ff;padding:6px 10px;border-radius:999px">Chargement…</span>
+        </div>
+
+        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+          ${allowSchoolPicker ? `<label style="flex:1 1 260px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">🏫 École
+            <select data-csm-school style="padding:9px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13.5px;background:#fff;color:#0f172a">${schoolOptionsHTML()}</select>
+          </label>` : ''}
+          <label style="flex:1 1 260px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">🎨 Modèle de carte (aperçu en direct)
+            <select data-csm-model style="padding:9px 10px;border:2px solid #1d4ed8;border-radius:8px;font-size:13.5px;font-weight:700;background:#eff6ff;color:#1e3a8a">${modelOptions}</select>
+          </label>
+          <label style="flex:0 1 170px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">📅 Année scolaire
+            <input type="text" data-csm-year value="${esc(initialYear)}" placeholder="${defaultSchoolYear()}" style="padding:9px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13.5px;background:#fff;color:#0f172a">
+          </label>
+          <button type="button" data-csm-refresh style="padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#0f172a;font-weight:700;cursor:pointer">🔄 Actualiser</button>
+        </div>
+
+        <div data-csm-hero style="display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px dashed #cbd5e1;padding-top:12px"></div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;border-top:1px solid #e2e8f0;padding-top:12px">
+          <button type="button" data-csm-preview style="padding:10px 16px;border:1px solid #1d4ed8;border-radius:9px;background:#eff6ff;color:#1d4ed8;font-weight:800;font-size:14px;cursor:pointer">👁️ Aperçu</button>
+          <button type="button" data-csm-print style="padding:10px 16px;border:0;border-radius:9px;background:#1d4ed8;color:#fff;font-weight:800;font-size:14px;cursor:pointer">🖨️ Imprimer</button>
+          <button type="button" data-csm-pdf style="padding:10px 16px;border:0;border-radius:9px;background:#047857;color:#fff;font-weight:800;font-size:14px;cursor:pointer">📥 Exporter PDF</button>
+          <span data-csm-global-status style="font-size:12.5px;font-weight:700"></span>
+        </div>
+      </div>
+
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px;overflow-x:auto">
+        <div style="font-size:12.5px;font-weight:700;color:#475569;margin-bottom:10px">Feuilles A4 (8 cartes par page : 2 colonnes × 4 lignes)</div>
+        <div data-csm-sheets></div>
+      </div>
+
+      <div data-csm-editors style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px"></div>
+    </div>`;
+
+  container.addEventListener('click', async (e) => {
+    if (!container.isConnected) return;
+    const quickModel = e.target.closest('[data-csm-quick-model]');
+    if (quickModel) { applyModel(quickModel.dataset.csmQuickModel); return; }
+
+    if (e.target.closest('[data-csm-refresh]')) { await load(); return; }
+
+    if (e.target.closest('[data-csm-preview]')) {
+      if (!data?.students?.length) { alert('Aucun élève CM2 à afficher pour cette école.'); return; }
+      openCartesScolairesApercu({
+        getHTML: sheetsHTML,
+        model,
+        onModelChange: (m) => { applyModel(m); },
+        onPrint: () => printCartesScolaires(sheetsHTML()),
+        onExportPDF: (onProgress) => exportCartesScolairesPDF(sheetsHTML(), pdfFilename(), { onProgress })
+      });
+      return;
+    }
+
+    if (e.target.closest('[data-csm-print]')) {
+      printCartesScolaires(sheetsHTML());
+      return;
+    }
+
+    const pdfBtn = e.target.closest('[data-csm-pdf]');
+    if (pdfBtn) {
+      if (!data?.students?.length) { alert('Aucun élève CM2 à exporter pour cette école.'); return; }
+      const original = pdfBtn.textContent;
+      pdfBtn.disabled = true;
+      setStatus('');
+      try {
+        await exportCartesScolairesPDF(sheetsHTML(), pdfFilename(), {
+          onProgress: (done, total) => { pdfBtn.textContent = `Création PDF… ${done}/${total}`; setStatus(`Génération page ${done} / ${total}…`); }
+        });
+        setStatus('✅ PDF exporté avec succès');
+        setTimeout(() => setStatus(''), 4000);
+      } catch (err) {
+        setStatus('⚠️ ' + (err?.message || err), true);
+        alert('Erreur lors de la création du PDF : ' + (err?.message || err));
+      } finally {
+        pdfBtn.disabled = false;
+        pdfBtn.textContent = original;
+      }
+      return;
+    }
+
+    const saveBtn = e.target.closest('[data-csm-save]');
+    if (saveBtn) { await saveStudentById(saveBtn.dataset.csmSave); return; }
+
+    if (e.target.closest('[data-csm-save-all]')) {
+      const students = data?.students || [];
+      let ok = 0;
+      for (let i = 0; i < students.length; i++) {
+        setStatus(`Enregistrement ${i + 1} / ${students.length}…`);
+        if (await saveStudentById(students[i].id)) ok++;
+      }
+      setStatus(`✅ ${ok} / ${students.length} fiche(s) enregistrée(s)`, ok !== students.length);
+    }
+  });
+
+  container.addEventListener('input', (e) => {
+    if (!container.isConnected) return;
+    if (e.target.closest('[data-csm-field]') || e.target.hasAttribute('data-csm-year')) {
+      scheduleLiveRefresh();
+    }
+  });
+
+  container.addEventListener('change', (e) => {
+    if (!container.isConnected) return;
+    if (e.target.matches('[data-csm-model]')) { applyModel(e.target.value); return; }
+    if (e.target.matches('[data-csm-school]')) {
+      currentSchoolId = e.target.value || '';
+      try { if (typeof onSchoolChange === 'function') onSchoolChange(currentSchoolId); } catch (_) {}
+      load();
+    }
+  });
+
+  function pdfFilename() {
+    const base = data?.schoolName || currentSchoolId || 'cm2';
+    return `cartes_scolaires_cm2_${base}_${model}`.replace(/[^\w-]+/g, '_') + '.pdf';
+  }
+
+  load();
+
+  return {
+    reload: load,
+    async setSchool(nextSchoolId) {
+      const next = String(nextSchoolId || '');
+      if (next === currentSchoolId) return;
+      currentSchoolId = next;
+      const schoolSelect = container.querySelector('[data-csm-school]');
+      if (schoolSelect) schoolSelect.value = currentSchoolId;
+      await load();
+    },
+    setSchools(list) {
+      schoolList = Array.isArray(list) ? list.slice() : [];
+      const schoolSelect = container.querySelector('[data-csm-school]');
+      if (schoolSelect) schoolSelect.innerHTML = schoolOptionsHTML();
+    },
+    getSchoolId: () => currentSchoolId,
+    destroy() {
+      disconnectObservers();
+      clearTimeout(liveRefreshTimer);
+    }
+  };
 }

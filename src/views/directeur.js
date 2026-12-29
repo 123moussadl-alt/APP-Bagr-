@@ -88,7 +88,7 @@ import {
 import { upsertInChunks } from '../utils/supabaseBatch.js';
 import { isSchoolYearLocked, nextSchoolYear, schoolYearChoices } from '../utils/school-year.js';
 import { rolloverStudents } from '../utils/rollover.js';
-import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML, loadCartesScolairesData, renderCartesScolairesHTML, exportCartesScolairesPDF } from '../utils/carte-scolaire.js';
+import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager } from '../utils/carte-scolaire.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, finAnneeNextClass,
   loadFinAnneeSignatureContext, loadPropositionRows,
@@ -701,13 +701,16 @@ export function setupDirecteur(container, state, render, supabase) {
         agents: 'Présence des agents',
         evaluer: 'Évaluer une classe',
         bulletins: 'Bulletins',
+        'cartes-scolaires': '🪪 Cartes scolaires (CM2)',
         mutuelle: 'Mutuelle de la CEB'
       };
       if (pageTitle) pageTitle.textContent = titles[activeView] || 'Mon école';
       if (pageSubtitle) {
         pageSubtitle.textContent = activeView === 'agents'
           ? 'Appel journalier et bilan mensuel du personnel'
-          : 'Consultation lecture seule';
+          : activeView === 'cartes-scolaires'
+            ? 'Cartes d’identité scolaires CM2 — 8 cartes par feuille A4 portrait'
+            : 'Consultation lecture seule';
       }
       renderSubView(item.dataset.view);
     });
@@ -1888,14 +1891,20 @@ export function setupDirecteur(container, state, render, supabase) {
     if (btn) { btn.disabled = false; btn.textContent = previousLabel; }
   }
 
+  let dirCartesManager = null;
+
   async function renderSubView(view) {
     if (!viewContainer) return;
+    if (dirCartesManager) {
+      try { dirCartesManager.destroy(); } catch (_) {}
+      dirCartesManager = null;
+    }
     // Les notes en cours sont conservées dans le brouillon local : on relâche
     // le garde-fou de rechargement en quittant la saisie des notes.
     if (view !== 'evaluer') setUnsavedGradesGuard({ active: false });
     viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement…</div>';
     try {
-      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'class-synthese', 'school-synthese', 'registre', 'proposition', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins'].includes(view)) {
+      if (!schoolId() && ['ecole', 'classes', 'effectifs', 'fiche-synthese', 'class-synthese', 'school-synthese', 'registre', 'proposition', 'annee-scolaire', 'examens-blancs', 'agents', 'evaluer', 'bulletins', 'cartes-scolaires'].includes(view)) {
         await ensureSchoolId();
       }
       switch (view) {
@@ -1927,76 +1936,16 @@ export function setupDirecteur(container, state, render, supabase) {
   }
 
   async function renderDirCartesScolaires() {
-    const sid = schoolId();
-    const year = state.activeSchoolYear || '';
-    viewContainer.innerHTML = '<div class="card" style="color:#64748b">Chargement des cartes CM2…</div>';
-    let data = null;
-    try {
-      data = await loadCartesScolairesData(supabase, { schoolId: sid, year });
-    } catch (error) {
-      viewContainer.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les cartes : ${esc(error?.message || error)}</div>`;
-      return;
-    }
-    const model = data.carteModel || 'faso-dan-fani';
-    const html = renderCartesScolairesHTML({
-      students: data.students,
-      schoolName: data.schoolName,
-      schoolYear: year || data.year,
-      stampHTML: data.stampHTML,
-      signatureUrl: data.signatureUrl,
-      directorTitle: data.directorTitle,
-      model,
-      cebNom: data.cebNom
-    });
-    viewContainer.innerHTML = `
-      <div class="card">
-        <h2 style="margin:0 0 12px;color:#0f3d23">🪪 Cartes scolaires — CM2</h2>
-        <p style="margin:0 0 12px;color:#475569;font-size:13px">${data.students.length} élève(s) CM2 — ${esc(data.schoolName || '')} — ${esc(year || data.year || '')}</p>
-        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
-          <select id="dirCartesModel" style="padding:6px 12px;font-size:13px;border-radius:6px;border:1px solid #cbd5e1">
-            <option value="classique-bleu" ${model === 'classique-bleu' ? 'selected' : ''}>Modèle 1 — Classique Bleu Officiel</option>
-            <option value="faso-dan-fani" ${model === 'faso-dan-fani' ? 'selected' : ''}>Modèle 2 — Héritage Faso Dan Fani</option>
-            <option value="prestige-dore" ${model === 'prestige-dore' ? 'selected' : ''}>Modèle 3 — Prestige Or & Émeraude</option>
-          </select>
-          <button type="button" class="btn" id="dirCartesPreview">👁️ Aperçu</button>
-          <button type="button" class="btn secondary" id="dirCartesPrint">🖨️ Imprimer</button>
-          <button type="button" class="btn secondary" id="dirCartesPdf">📥 Exporter PDF</button>
-        </div>
-        <div id="dirCartesHost">${html}</div>
-      </div>`;
-    const modelSelect = viewContainer.querySelector('#dirCartesModel');
-    const hostEl = viewContainer.querySelector('#dirCartesHost');
-    const renderPreview = () => {
-      const selectedModel = modelSelect ? modelSelect.value : (model || 'faso-dan-fani');
-      if (hostEl) hostEl.innerHTML = renderCartesScolairesHTML({
-        students: data.students,
-        schoolName: data.schoolName,
-        schoolYear: year || data.year,
-        stampHTML: data.stampHTML,
-        signatureUrl: data.signatureUrl,
-        directorTitle: data.directorTitle,
-        model: selectedModel,
-        cebNom: data.cebNom
-      });
-    };
-    if (modelSelect) {
-      modelSelect.addEventListener('change', async (event) => {
-        const newModel = event.target.value;
-        try {
-          await supabase.from('schools').update({ carte_model: newModel }).eq('id', sid);
-        } catch (_) {}
-        renderPreview();
-      });
-    }
-    viewContainer.querySelector('#dirCartesPreview')?.addEventListener('click', renderPreview);
-    viewContainer.querySelector('#dirCartesPrint')?.addEventListener('click', () => { renderPreview(); try { window.print(); } catch (_) {} });
-    viewContainer.querySelector('#dirCartesPdf')?.addEventListener('click', async (event) => {
-      const button = event.currentTarget;
-      const sheet = hostEl?.querySelector('.cartes-sheet');
-      if (!sheet || !sheet.querySelector('.carte-scolaire')) return;
-      button.disabled = true;
-      try { await exportCartesScolairesPDF(sheet, `cartes_identite_scolaires_cm2_${String(sid).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`); }
-      finally { button.disabled = false; }
+    const sid = schoolId() || (await ensureSchoolId()) || '';
+    const mountEl = document.createElement('div');
+    viewContainer.innerHTML = '';
+    viewContainer.appendChild(mountEl);
+    dirCartesManager = mountCartesScolairesManager(mountEl, {
+      supabase,
+      schoolId: sid,
+      year: state.activeSchoolYear || '',
+      canEditPhotos: true,
+      allowSchoolPicker: false
     });
   }
 

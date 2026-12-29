@@ -6,7 +6,7 @@ import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
 import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassName, classDivisionSuffix, computeStudentScolarite, baseScolariteYearsForLevel } from '../utils/fin-annee.js';
 import { rolloverStudents } from '../utils/rollover.js';
-import { exportCartesScolairesPDF, loadCartesScolairesData, renderCartesScolairesHTML } from '../utils/carte-scolaire.js';
+import { mountCartesScolairesManager } from '../utils/carte-scolaire.js';
 import { downloadXLSX, exportPDF } from '../utils/export.js';
 import { PROVINCES, getProvince } from '../config/nakambeRegistry.js';
 
@@ -100,6 +100,7 @@ export function renderAdminPrincipal(state) {
             <p>Tableau de bord moderne — ${esc(getProvince(getActiveProvinceId()).label)}</p>
           </div>
           <div class="top-actions">
+            <button type="button" class="btn btn-3d" data-action="admin-open-cartes-toolbar" style="background:#1d4ed8;color:#fff;border:0">🪪 Cartes scolaires (CM2)</button>
             <button type="button" class="btn secondary btn-3d" data-action="admin-return">Retour à mon espace</button>
             <button type="button" class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
           </div>
@@ -131,7 +132,7 @@ export function renderAdminPrincipal(state) {
             <button type="button" class="admin-tab active btn-3d" data-admin-tab="year">📅 Année Scolaire & Clôture</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="users">👥 Comptes & Utilisateurs</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="notes">📈 Suivi des notes saisies</button>
-            <button type="button" class="admin-tab btn-3d" data-admin-tab="cartes">🪪 Cartes d'Identité Scolaires (CM2)</button>
+            <button type="button" class="admin-tab btn-3d" data-admin-tab="cartes">🪪 Cartes scolaires (CM2)</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="recap">🗂️ Suivi par CEB & École</button>
             <button type="button" class="admin-tab btn-3d" data-admin-tab="settings">⚙️ Paramètres de la plateforme</button>
           </div>
@@ -204,22 +205,9 @@ export function renderAdminPrincipal(state) {
 
           <section class="admin-panel" id="panel-cartes">
             <div class="admin-card">
-              <h2>🪪 Cartes d'Identité Scolaires — CM2</h2>
-              <p class="admin-muted">Feuille recto 85,6 × 54 mm, 8 cartes par page A4 avec traits de coupe pour plastification. Réservé à l'Administrateur Principal.</p>
-              <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">
-                <div class="form-group" style="margin:0;min-width:260px"><label for="carteSchoolFilter">École</label><select id="carteSchoolFilter"></select></div>
-                <div class="form-group" style="margin:0;min-width:220px"><label for="carteModelFilter">Modèle</label><select id="carteModelFilter">
-                  <option value="classique-bleu">Modèle 1 — Classique Bleu Officiel</option>
-                  <option value="faso-dan-fani">Modèle 2 — Héritage Faso Dan Fani</option>
-                  <option value="prestige-dore">Modèle 3 — Prestige Or & Émeraude</option>
-                </select></div>
-                <button type="button" class="btn secondary btn-3d" id="cartesPreviewBtn">👁️ Aperçu</button>
-                <button type="button" class="btn secondary btn-3d" id="cartesPrintBtn">🖨️ Imprimer</button>
-                <button type="button" class="btn secondary btn-3d" id="cartesRefreshBtn">🔄 Actualiser</button>
-                <button type="button" class="btn btn-3d" id="cartesPdfBtn">📥 Exporter PDF</button>
-              </div>
-              <p id="cartesStatus" role="status" aria-live="polite" class="admin-muted"></p>
-              <div id="cartesSheetHost"></div>
+              <h2>🪪 Cartes scolaires (CM2)</h2>
+              <p class="admin-muted">Consultez, complétez et imprimez les cartes CM2 de n’importe quelle école sélectionnée — 8 cartes par feuille A4 portrait.</p>
+              <div id="adminCartesManagerMount"></div>
             </div>
           </section>
 
@@ -274,8 +262,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   let classesCount = 0;
   let studentsCount = 0;
   let carteSchoolId = '';
-  let cartesSheetHTML = '';
-  let cartesData = null;
+  let adminCartesManager = null;
   let provinceFilter = container.querySelector('#adminProvinceFilter');
   let cebFilter = container.querySelector('#adminCebFilter');
   let schoolFilter = container.querySelector('#adminSchoolFilter');
@@ -309,6 +296,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       b.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     container.querySelectorAll('.admin-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + key));
+    try { window.syncDrawerActive?.(container); } catch (_) {}
     // Le suivi des notes se charge seulement à l'ouverture de son onglet.
     if (key === 'notes') {
       fillNotesYears();
@@ -724,105 +712,48 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     }).join('') || '<tr><td colspan="4">Aucune école.</td></tr>';
   }
 
-  /* Cartes d'identité CM2 — module visible uniquement dans cet espace Admin Principal. */
-  const carteSchoolSelect = container.querySelector('#carteSchoolFilter');
-  const carteModelSelect = container.querySelector('#carteModelFilter');
-  const cartesSheetHost = container.querySelector('#cartesSheetHost');
-  const cartesStatus = container.querySelector('#cartesStatus');
-  let carteModelId = 'faso-dan-fani';
+  /* Cartes scolaires CM2 — vue partagée identique aux autres rôles, avec sélecteur d'école. */
+  function sortedCartesSchools() {
+    return (schools || []).slice().sort((a, b) => String(a.name || a.nom || '').localeCompare(String(b.name || b.nom || ''), 'fr'));
+  }
 
-  function fillCartesSchools() {
-    if (!carteSchoolSelect) return;
-    const options = schools.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fr'));
-    if (!options.some(school => String(school.id) === String(carteSchoolId))) {
-      carteSchoolId = options.length ? options[0].id : '';
+  function resolveInitialCartesSchoolId(options) {
+    if (carteSchoolId && options.some(s => String(s.id) === String(carteSchoolId))) return carteSchoolId;
+    const globalFilter = container.querySelector('#adminSchoolFilter')?.value || '';
+    if (globalFilter && options.some(s => String(s.id) === String(globalFilter))) {
+      carteSchoolId = String(globalFilter);
+      return carteSchoolId;
     }
-    carteSchoolSelect.innerHTML = options.length
-      ? options.map(school => `<option value="${esc(school.id)}"${String(school.id) === String(carteSchoolId) ? ' selected' : ''}>${esc(school.name || '')}</option>`).join('')
-      : '<option value="">Aucune école</option>';
-    if (carteSchoolId) carteSchoolSelect.value = carteSchoolId;
+    carteSchoolId = options.length ? String(options[0].id) : '';
+    return carteSchoolId;
   }
 
   async function loadCartesPanel() {
-    if (!cartesSheetHost) return;
-    fillCartesSchools();
-    if (!carteSchoolId) {
-      cartesSheetHTML = '';
-      cartesSheetHost.innerHTML = '<div class="empty">Aucune école disponible.</div>';
+    const mount = container.querySelector('#adminCartesManagerMount');
+    if (!mount) return;
+    const options = sortedCartesSchools();
+    resolveInitialCartesSchoolId(options);
+    if (!adminCartesManager) {
+      adminCartesManager = mountCartesScolairesManager(mount, {
+        supabase,
+        schoolId: carteSchoolId,
+        year: state.activeSchoolYear || '',
+        schools: options,
+        allowSchoolPicker: true,
+        canEditPhotos: true,
+        onSchoolChange: (sid) => { carteSchoolId = sid; }
+      });
       return;
     }
-    if (cartesStatus) { cartesStatus.textContent = 'Chargement des cartes CM2…'; cartesStatus.style.color = ''; }
-    try {
-      const data = await loadCartesScolairesData(supabase, {
-        schoolId: carteSchoolId,
-        year: state.activeSchoolYear || ''
-      });
-      cartesData = data;
-      const model = data.carteModel || 'faso-dan-fani';
-      carteModelId = model;
-      if (carteModelSelect) carteModelSelect.value = model;
-      const renderPreview = () => {
-        const selectedModel = carteModelSelect ? carteModelSelect.value : (carteModelId || 'faso-dan-fani');
-        cartesSheetHTML = renderCartesScolairesHTML({
-          students: data.students,
-          schoolName: data.schoolName,
-          schoolYear: state.activeSchoolYear || data.year,
-          stampHTML: data.stampHTML,
-          signatureUrl: data.signatureUrl,
-          directorTitle: data.directorTitle,
-          model: selectedModel,
-          cebNom: data.cebNom || ''
-        });
-        cartesSheetHost.innerHTML = cartesSheetHTML;
-      };
-      renderPreview();
-      window.__adminCartesRenderPreview = renderPreview;
-      if (cartesStatus) {
-        cartesStatus.textContent = `${data.students.length} élève(s) CM2 — ${data.schoolName || 'école'} — ${state.activeSchoolYear || data.year || ''}`;
-        cartesStatus.style.color = '#475569';
-      }
-    } catch (error) {
-      cartesSheetHTML = '';
-      cartesSheetHost.innerHTML = `<div class="card" role="alert" style="color:#b91c1c">Impossible de charger les cartes : ${esc(error?.message || error)}</div>`;
-      if (cartesStatus) { cartesStatus.textContent = 'Échec du chargement.'; cartesStatus.style.color = '#b91c1c'; }
-    }
+    adminCartesManager.setSchools(options);
+    if (carteSchoolId) await adminCartesManager.setSchool(carteSchoolId);
   }
 
-  carteSchoolSelect?.addEventListener('change', event => {
-    carteSchoolId = event.target.value;
-    loadCartesPanel();
-  });
-  carteModelSelect?.addEventListener('change', async (event) => {
-    const newModel = event.target.value;
+  container.querySelector('[data-action="admin-open-cartes-toolbar"]')?.addEventListener('click', () => {
+    activateAdminTab('cartes');
     try {
-      await supabase.from('schools').update({ carte_model: newModel }).eq('id', carteSchoolId);
+      document.getElementById('panel-cartes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (_) {}
-    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
-  });
-  container.querySelector('#cartesPreviewBtn')?.addEventListener('click', () => {
-    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
-  });
-  container.querySelector('#cartesPrintBtn')?.addEventListener('click', () => {
-    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
-    try { window.print(); } catch (_) {}
-  });
-  container.querySelector('#cartesRefreshBtn')?.addEventListener('click', () => loadCartesPanel());
-  container.querySelector('#cartesPdfBtn')?.addEventListener('click', async event => {
-    const button = event.currentTarget;
-    if (typeof window.__adminCartesRenderPreview === 'function') window.__adminCartesRenderPreview();
-    const sheet = cartesSheetHost?.querySelector('.cartes-sheet');
-    if (!sheet || !sheet.querySelector('.carte-scolaire')) {
-      if (cartesStatus) { cartesStatus.textContent = 'Aucune carte CM2 à exporter.'; cartesStatus.style.color = '#b91c1c'; }
-      return;
-    }
-    button.disabled = true;
-    try {
-      await exportCartesScolairesPDF(sheet, `cartes_identite_scolaires_cm2_${String(carteSchoolId).replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
-    } catch (error) {
-      if (cartesStatus) { cartesStatus.textContent = `Échec de l'export PDF : ${error?.message || error}`; cartesStatus.style.color = '#b91c1c'; }
-    } finally {
-      button.disabled = false;
-    }
   });
 
   function countOf(result) {
@@ -1560,13 +1491,11 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       const schoolId = btn.dataset.adminOpenCartes;
       if (!schoolId) return;
       // Sélectionne l'onglet Cartes et charge les cartes de l'école.
-      const tab = container.querySelector('[data-admin-tab="cartes"]');
-      if (tab) { tab.click(); }
-      const schoolSelect = container.querySelector('#carteSchoolFilter');
-      if (schoolSelect) {
-        schoolSelect.value = schoolId;
-        await loadCartesPanel();
-      }
+      carteSchoolId = schoolId;
+      const tab = container.querySelector('.admin-tabs [data-admin-tab="cartes"]') || container.querySelector('[data-admin-tab="cartes"]');
+      if (tab) tab.click();
+      await loadCartesPanel();
+      if (adminCartesManager) await adminCartesManager.setSchool(schoolId);
     });
   });
 
