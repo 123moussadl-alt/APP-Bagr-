@@ -44,11 +44,13 @@ function chefTopText(ceb) {
   return name ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${name}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE";
 }
 const DIRECTOR_CENTER_LABELS = ['LE DIRECTEUR', 'LA DIRECTRICE'];
-/** Cercle extérieur r=74, cercle intérieur r=50 : les textes sont centrés sur r=62. */
+/** Double filet extérieur : grand cercle r=74 + cercle fin parallèle r=70.8 (écart ~3 unités).
+ *  Cercle intérieur r=46 ; les textes circulaires sont centrés sur r=59, entre les deux. */
 const STAMP_CENTER = 80;
 const OUTER_RADIUS = 74;
-const INNER_RADIUS = 50;
-const ARC_RADIUS = 62;
+const DOUBLE_RADIUS = 70.8;
+const INNER_RADIUS = 46;
+const ARC_RADIUS = 59;
 let arcIdCounter = 0;
 
 export function stampStorageKey(userId) {
@@ -254,16 +256,17 @@ export function stampSVG(config = {}) {
       <path id="${topArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 1 ${right},${STAMP_CENTER}" />
       <path id="${bottomArcId}" d="M ${left},${STAMP_CENTER} A ${ARC_RADIUS},${ARC_RADIUS} 0 0 0 ${right},${STAMP_CENTER}" />
     </defs>
-    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${color}" stroke-width="2.8" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${OUTER_RADIUS}" fill="none" stroke="${color}" stroke-width="2.4" />
+    <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${DOUBLE_RADIUS}" fill="none" stroke="${color}" stroke-width="1.1" />
     <circle cx="${STAMP_CENTER}" cy="${STAMP_CENTER}" r="${INNER_RADIUS}" fill="none" stroke="${color}" stroke-width="1.6" />
-    <text fill="${color}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="700" letter-spacing="0.2" dominant-baseline="central">
+    <text fill="${color}" font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="800" letter-spacing="0.2" dominant-baseline="central">
       <textPath href="#${topArcId}" startOffset="50%" text-anchor="middle">${esc(topText)}</textPath>
     </text>
-    <text fill="${color}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="700" letter-spacing="0.1" dominant-baseline="central">
+    <text fill="${color}" font-family="Arial, sans-serif" font-size="${bottomFontSize}" font-weight="800" letter-spacing="0.1" dominant-baseline="central">
       <textPath href="#${bottomArcId}" startOffset="50%" text-anchor="middle">${esc(bottomText)}</textPath>
     </text>
-    <text x="${left}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
-    <text x="${right}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${left}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" font-weight="800" text-anchor="middle" dominant-baseline="central">★</text>
+    <text x="${right}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="9.5" font-weight="800" text-anchor="middle" dominant-baseline="central">★</text>
     <text x="${STAMP_CENTER}" y="${STAMP_CENTER}" fill="${color}" font-family="Arial, sans-serif" font-size="${centerFontSize}" font-weight="800" text-anchor="middle" dominant-baseline="central">${esc(centerLabel)}</text>
     <text x="${STAMP_CENTER}" y="99" fill="${color}" font-family="Arial, sans-serif" font-size="10" text-anchor="middle" dominant-baseline="central">★</text>
   </svg>`;

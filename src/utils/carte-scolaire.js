@@ -793,7 +793,7 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
 
 function signatureURLSafe(url) {
   if (!url) return '';
-  return `<img class="carte-signature" src="${esc(url)}" alt="Signature du directeur" style="max-height:4.4mm;max-width:17mm;width:auto;height:auto;object-fit:contain;display:block;margin-top:0.2mm">`;
+  return `<img class="carte-signature" src="${esc(url)}" alt="Signature du directeur" style="max-height:4.4mm;max-width:17mm;width:auto;height:auto;object-fit:contain;display:block;margin-top:0.2mm;filter:contrast(1.45) brightness(.9) drop-shadow(0 0 0.3px #1e3a8a)">`;
 }
 
 function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model = 'faso-emeraude', cebNom = '' }) {
@@ -818,7 +818,7 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
     ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:20pt;background:#f1f5f9">👤</div>`;
   const signatureHTML = signatureUrl
-    ? `<img class="carte-signature" src="${esc(signatureUrl)}" alt="Signature du directeur" style="position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);max-height:6.2mm;max-width:28mm;width:auto;height:auto;object-fit:contain;z-index:3">`
+    ? `<img class="carte-signature" src="${esc(signatureUrl)}" alt="Signature du directeur" style="position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);max-height:6.2mm;max-width:28mm;width:auto;height:auto;object-fit:contain;z-index:3;filter:contrast(1.45) brightness(.9) drop-shadow(0 0 0.3px #1e3a8a)">`
     : '';
   const stampWrapper = stampHTML
     ? `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:0;opacity:.9;z-index:2">${stampHTML}</div>`

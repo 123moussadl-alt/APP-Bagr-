@@ -46,7 +46,7 @@ export function renderDailyVisaBlock({ dateStr, dailyVisas = {}, canVisaDirecteu
     const stamp = visa && visa.nom ? visa : null;
     const signed = !!(stamp && (stamp.nom || stamp.signatureUrl || stamp.date));
     const signer = signed
-      ? signatureStackHTML({ label, name: stamp.nom || '', signatureUrl: stamp.signatureUrl || '', alt: `Signature ${label}` })
+      ? signatureStackHTML({ label, name: stamp.nom || '', signatureUrl: stamp.signatureUrl || '', alt: `Signature ${label}`, titleStyle: 'font-weight:800', nameStyle: 'font-weight:800' })
       : `<div style="color:#64748b;font-style:italic">En attente de visa</div>`;
     const dateLine = stamp && stamp.date ? `<div style="margin-top:4px">Vu ce jour : ${esc(stamp.date)}</div>` : '';
     const btn = canVisa ? `<div class="no-print" style="margin-top:6px"><button type="button" class="btn" data-action="${esc(action)}" data-date="${esc(dateStr)}">✍️ Viser (${esc(role)})</button></div>` : '';
@@ -368,12 +368,12 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
   const directorDate = (stamp && stamp.date) || '';
   const directorSignature = (stamp && stamp.signatureUrl) || signatureUrlForProfile(visaDirecteurSignatureProfile);
   const directorFooter = `<div style="border-top:1px solid #cbd5e1;padding-top:6px">
-    ${signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directorName, signatureUrl: directorSignature, stamp: directorStampSVG, alt: 'Signature du Directeur' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
+    ${signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directorName, signatureUrl: directorSignature, stamp: directorStampSVG, alt: 'Signature du Directeur', titleStyle: 'font-weight:800', nameStyle: 'font-weight:800' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
     ${directorDate ? `<div style="margin-top:4px;text-align:center">Vu ce jour ${esc(directorDate)}</div>` : ''}
   </div>`;
   const cebBlock = cebStampSVG
     ? `<div style="min-width:220px;text-align:center">
-        <div style="border-top:1px solid #cbd5e1;padding-top:6px">${signatureStackHTML({ label: 'Le Chef de la CEB', name: cebName, signatureUrl: cebSignatureUrl, stamp: cebStampSVG, alt: 'Signature du Chef de la CEB' })}</div>
+        <div style="border-top:1px solid #cbd5e1;padding-top:6px">${signatureStackHTML({ label: 'Le Chef de la CEB', name: cebName, signatureUrl: cebSignatureUrl, stamp: cebStampSVG, alt: 'Signature du Chef de la CEB', titleStyle: 'font-weight:800', nameStyle: 'font-weight:800' })}</div>
       </div>`
     : '';
   return `
