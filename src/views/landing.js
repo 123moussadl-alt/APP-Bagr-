@@ -254,7 +254,7 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
       <a href="https://wa.me/+22657537666" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
     </section>`;
 
-  return `  <div class="landing-page" style="background: linear-gradient(135deg, #bae6fd 0%, #bbf7d0 35%, #fef08a 70%, #ddd6fe 100%); background-attachment: fixed;">
+  return `  <div class="landing-page" style="background: linear-gradient(135deg, #bae6fd 0%, #bbf7d0 35%, #fde68a 70%, #ddd6fe 100%); background-attachment: fixed;">
     <header class="landing-header">
       <div class="landing-brand">
         <button type="button" class="landing-btn menu-btn-3d" id="menuBtn" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="landingDrawer">☰</button>

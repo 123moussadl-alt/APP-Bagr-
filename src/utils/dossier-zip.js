@@ -1,12 +1,11 @@
 import JSZip from 'jszip';
-
-/**
- * Module "📁 Mon Dossier / Dossier École (.ZIP)"
- * Génère un fichier ZIP contenant les PDFs cochés organisés dans des sous-dossiers.
- * Utilise html2canvas + jsPDF pour capturer les vues existantes.
- */
-
 import { exportPDF } from './export.js';
+
+/** Module "📁 Mon Dossier / Dossier École (.ZIP)"
+ * Génère un fichier ZIP contenant les PDFs cochés organisés dans des sous-dossiers.
+ * Utilise les fonctions d'export PDF existantes du projet (exportPDF) en mode silencieux,
+ * récupère pdf.output via arrayBuffer, jamais { base64: true }.
+ */
 
 /** Chemins de dossiers internes au ZIP (tels que définis dans le cahier des charges). */
 const ZIP_FOLDERS = {
@@ -20,11 +19,27 @@ const ZIP_FOLDERS = {
   '08_Bilans_Examens_Blancs': 'Bilans examens blancs'
 };
 
-/**
- * Construit un fichier ZIP contenant les PDFs sélectionnés.
+/** Mapping des noms de dossiers vers les sélecteurs/éléments HTML à capturer.
+ * Les valeurs peuvent être des sélecteurs CSS ou des noms de classes qui
+ * correspondent aux feuilles générées par les modules (cahier-notes, synthèse,
+ *bulletin, registre, etc.). Si l'élément n'est pas trouvé dans le DOM actuel,
+ * la fonction tentera tout de même l'export en utilisant le conteneur racine.
+ */
+const FOLDER_RENDER_MAP = {
+  'Cahiers de notes': '.cahier-notes-sheet',
+  'Cahier classé': '.cahier-notes-sheet',
+  'Fiches synthèses': '.synthese-sheet',
+  'Tableaux synoptiques': '.pdf-wide-table',
+  'Bulletins scolaires': '.bulletin-trimestre-grid',
+  'Registre d\'appel': '.monthly-register-sheet',
+  'Propositions de fin d\'année': '.proposition-sheet',
+  'Bilans examens blancs': '.synthese-sheet'
+};
+
+/** Construit un fichier ZIP contenant les PDFs sélectionnés.
  * @param {Object} options - Options de génération
  * @param {Array} options.selectedFolders - Noms de dossiers sélectionnés (ex: ['Cahiers de notes', 'Bulletins scolaires'])
- * @param {string} options.period - Période ('T1', 'T2', 'T3', 'Année')
+ * @param {string} options.period - Période scolaire
  * @param {Function} onProgress - Callback(progress 0-100, message)
  * @returns {Promise<Blob>} Le blob ZIP
  */
@@ -34,58 +49,75 @@ export async function buildZip({ selectedFolders = [], period = 'Année', onProg
   }
 
   const zip = new JSZip();
-  let completed = 0;
   const total = selectedFolders.length;
 
   try {
     for (let i = 0; i < total; i++) {
       const folderName = selectedFolders[i];
-      const folderKey = Object.keys(ZIP_FOLDERS).find(k => ZIP_FOLDERS[k] === folderName) || folderName;
-      const innerFolder = ZIP_FOLDERS[folderKey] || folderName;
+      // Match flexible : le nom sélectionné peut varier (ex: 'Bulletins scolaires — 3 Trimestres')
+      // On cherche le dossier ZIP dont le libellé est inclus dans le nom sélectionné.
+      const folderKey = Object.keys(ZIP_FOLDERS).find(k => {
+        const label = ZIP_FOLDERS[k].toLowerCase();
+        return folderName.toLowerCase().includes(label);
+      }) || folderName;
+      const innerFolder = folderKey;
 
       onProgress(100 * (i / total), `Génération en cours : ${innerFolder}...`);
 
-      // Capture le document du dossier (arraybuffer ou data: URL)
-      const pdfContent = await captureFolderPDF(folderKey, period);
-
-      // Ignore proprement tout document vide (byteLength === 0)
-      if (pdfContent) {
-        let dataToAdd = null;
-        if (pdfContent instanceof ArrayBuffer) {
-          if (pdfContent.byteLength > 0) dataToAdd = pdfContent;
-        } else if (pdfContent instanceof Uint8Array) {
-          if (pdfContent.byteLength > 0) dataToAdd = pdfContent;
-        } else if (pdfContent instanceof Blob) {
-          if (pdfContent.size > 0) {
-            const ab = await pdfContent.arrayBuffer();
-            if (ab.byteLength > 0) dataToAdd = ab;
-          }
-        } else if (typeof pdfContent === 'string' && pdfContent.trim()) {
-          // Si une chaîne data:...;base64,... → extraire la partie après la virgule, nettoyer, convertir en Uint8Array
-          let base64Str = pdfContent;
-          if (base64Str.includes(',')) {
-            base64Str = base64Str.split(',').pop();
-          }
-          // Nettoie les espaces/sauts de ligne
-          base64Str = base64Str.replace(/\s/g, '');
-          if (base64Str) {
-            try {
-              const binaryStr = atob(base64Str);
-              const bytes = new Uint8Array(binaryStr.length);
-              for (let j = 0; j < binaryStr.length; j++) {
-                bytes[j] = binaryStr.charCodeAt(j);
-              }
-              if (bytes.byteLength > 0) dataToAdd = bytes;
-            } catch (e) {
-              console.warn(`Impossible de décoder le base64 pour ${folderKey}:`, e);
-            }
-          }
-        }
-        // Ajoute le fichier au ZIP sans { base64: true }
-        if (dataToAdd) {
-          zip.file(`${innerFolder}/rapport.pdf`, dataToAdd);
-        }
+      // Récupère l'élément DOM cible pour ce dossier (match flexible)
+      const renderSelector = Object.keys(FOLDER_RENDER_MAP).find(k => {
+        const label = k.toLowerCase();
+        return folderName.toLowerCase().includes(label);
+      });
+      const selector = renderSelector ? FOLDER_RENDER_MAP[renderSelector] : null;
+      // Essaye d'abord le sélecteur, puis le conteneur courant
+      let targetEl = selector ? document.querySelector(selector) : null;
+      if (!targetEl) {
+        targetEl = document.querySelector('.app-layout') || document.body;
       }
+
+      // Exporte le PDF en mode silencieux (retourne blob, pas de téléchargement individuel)
+      let pdfBlob = null;
+      try {
+        if (targetEl) {
+          pdfBlob = await exportPDF(targetEl, `dossier_${folderKey}_${period}.pdf`, {
+            orientation: 'portrait',
+            format: 'a4',
+            margin: 8,
+            returnBlob: true
+          });
+        }
+      } catch (e) {
+        console.warn(`Erreur exportPDF pour ${folderName}:`, e);
+      }
+
+      // Ignore proprement tout document vide ou indéfiné
+      if (!pdfBlob || pdfBlob.size === 0) {
+        onProgress(100 * (i / total) + 10, `Aucune données pour ${innerFolder} - passage au suivant.`);
+        continue;
+      }
+
+      // Convertit le blob en arrayBuffer (jamais { base64: true })
+      let arrayBuffer = null;
+      try {
+        arrayBuffer = await pdfBlob.arrayBuffer();
+      } catch (e) {
+        console.warn(`Erreur arrayBuffer pour ${folderName}:`, e);
+      }
+      if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+        onProgress(100 * (i / total) + 10, `PDF vide pour ${innerFolder} - ignoré.`);
+        continue;
+      }
+
+      // Ajoute le fichier au ZIP sans { base64: true }
+      zip.file(`${innerFolder}/rapport.pdf`, arrayBuffer);
+      onProgress(100 * (i / total) + 20, `${innerFolder} ajouté au ZIP.`);
+    }
+
+    // Vérifie qu'au moins un document a été ajouté
+    const hasContent = Object.keys(zip.files).length > 0;
+    if (!hasContent) {
+      throw new Error('Aucune donnée disponible pour les dossiers cochés. L\'archive ZIP n\'a pas été générée.');
     }
 
     // Met à jour la progression finale
@@ -100,48 +132,7 @@ export async function buildZip({ selectedFolders = [], period = 'Année', onProg
   }
 }
 
-/**
- * Capture le PDF d'un dossier donné en utilisant html2canvas sur l'élément ciblé.
- * @param {string} folderKey - Clé du dossier (ex: 'cahiers-notes')
- * @param {string} period - Période scolaire
- * @returns {Promise<ArrayBuffer|Uint8Array|Blob|string>} Contenu PDF sous forme binaire ou data: URL
- */
-async function captureFolderPDF(folderKey, period) {
-  // S attempt to find and render the appropriate view element
-  // This is a placeholder; réel implementation ciblera les éléments DOM
-  // existants dans titulaire.js / directeur.js via des refs.
-  try {
-    // Essaye de trouver un élément portant le data-attribute du dossier
-    const targetEl = document.querySelector(`[data-folder="${folderKey}"]`);
-    if (targetEl) {
-      const pdfBlob = await exportPDF(targetEl, `dossier_${folderKey}_${period}.pdf`, {
-        orientation: 'portrait',
-        format: 'a4',
-        margin: 8
-      });
-      // Récupère directement sous forme binaire (arraybuffer) pour le ZIP
-      if (pdfBlob) {
-        if (pdfBlob instanceof Blob) {
-          const ab = await pdfBlob.arrayBuffer();
-          return ab;
-        }
-        if (pdfBlob instanceof ArrayBuffer) {
-          return pdfBlob;
-        }
-        return pdfBlob;
-      }
-    }
-    // Si aucun élément trouvé, retourne un PDF vide avec message (ou rien)
-    // On ignore les documents vides : ne pas bloquer le ZIP
-    return null;
-  } catch (e) {
-    console.warn(`Impossible de capturer le PDF du dossier ${folderKey}:`, e);
-    return null;
-  }
-}
-
-/**
- * Liste toutes les périodes disponibles pour le sélecteur.
+/** Liste toutes les périodes disponibles pour le sélecteur.
  * @returns {Array<string>} ['T1', 'T2', 'T3', 'Année']
  */
 export function getPeriodOptions() {
