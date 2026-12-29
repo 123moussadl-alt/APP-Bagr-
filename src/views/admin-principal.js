@@ -265,6 +265,9 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   let studentsCount = 0;
   let carteSchoolId = '';
   let adminCartesManager = null;
+  let cartesFilterProvince = '';
+  let cartesFilterCeb = '';
+  let cartesFilterQuery = '';
   let provinceFilter = container.querySelector('#adminProvinceFilter');
   let cebFilter = container.querySelector('#adminCebFilter');
   let schoolFilter = container.querySelector('#adminSchoolFilter');
@@ -715,8 +718,61 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   }
 
   /* Cartes scolaires CM2 — vue partagée identique aux autres rôles, avec sélecteur d'école. */
-  function sortedCartesSchools() {
-    return (schools || []).slice().sort((a, b) => String(a.name || a.nom || '').localeCompare(String(b.name || b.nom || ''), 'fr'));
+  /* --- Filtrage en cascade Province → CEB → Recherche pour l'activation des Cartes CM2 --- */
+  function stripAccentsLower(value) {
+    return String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+  }
+
+  function schoolProvinceId(school) {
+    const rawProvince = stripAccentsLower(school?.province_id || school?.province || school?.province_nom || '');
+    if (rawProvince) {
+      const key = rawProvince.replace(/^province\s+(du|de|d')\s*/, '').replace(/[^a-z]/g, '');
+      const direct = PROVINCES.find(p => p.id === key || stripAccentsLower(p.name).replace(/[^a-z]/g, '') === key);
+      if (direct) return direct.id;
+    }
+    const cebKey = normalizeCebKey(schoolCebValue(school));
+    const byCeb = PROVINCES.find(p => (p.cebs || []).some(c => normalizeCebKey(c) === cebKey));
+    if (byCeb) return byCeb.id;
+    return activeProvinceId;
+  }
+
+  function officialCebLabel(school) {
+    const raw = schoolCebValue(school);
+    const key = normalizeCebKey(raw);
+    const prov = getProvince(schoolProvinceId(school));
+    return (prov.cebs || []).find(c => normalizeCebKey(c) === key) || raw || '—';
+  }
+
+  function allOfficialCebs() {
+    const seen = new Set();
+    const out = [];
+    PROVINCES.forEach(p => (p.cebs || []).forEach(c => {
+      const k = normalizeCebKey(c);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(c);
+    }));
+    return out;
+  }
+
+  /** Liste des écoles filtrée par Province, CEB et recherche (nom d'école ou Code École). */
+  function visibleCartesSchools() {
+    const all = (rawSchools && rawSchools.length ? rawSchools : schools || []).slice();
+    const query = stripAccentsLower(cartesFilterQuery);
+    const provId = cartesFilterProvince;
+    const cebKey = cartesFilterCeb ? normalizeCebKey(cartesFilterCeb) : '';
+    return all.filter(s => {
+      if (provId && schoolProvinceId(s) !== provId) return false;
+      if (cebKey && normalizeCebKey(schoolCebValue(s)) !== cebKey) return false;
+      if (query) {
+        const rawName = String(s.name || s.nom || '').trim();
+        const name = stripAccentsLower(resolveOfficialSchoolName(rawName) || rawName);
+        const rawNameLower = stripAccentsLower(rawName);
+        const code = stripAccentsLower(s.code_ecole || '');
+        if (!name.includes(query) && !rawNameLower.includes(query) && !code.includes(query)) return false;
+      }
+      return true;
+    }).sort((a, b) => String(a.name || a.nom || '').localeCompare(String(b.name || b.nom || ''), 'fr'));
   }
 
   function resolveInitialCartesSchoolId(options) {
@@ -730,33 +786,149 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     return carteSchoolId;
   }
 
-  /** Option Pro Cartes CM2 : interrupteur 1-clic Activé / Désactivé sur chaque école. */
-  function renderCartesActivation() {
+  /** Option Pro Cartes CM2 : filtres en cascade Province → CEB → Recherche + interrupteur 1-clic par école. */
+  function renderCartesActivationFilterOptions() {
     if (!cartesActivationHost) return;
-    const list = (rawSchools && rawSchools.length ? rawSchools : schools || []).slice()
-      .sort((a, b) => String(a.name || a.nom || '').localeCompare(String(b.name || b.nom || ''), 'fr'));
-    if (!list.length) {
-      cartesActivationHost.innerHTML = '<p class="admin-muted" style="margin:0">Aucune école disponible pour le moment.</p>';
-      return;
-    }
-    cartesActivationHost.innerHTML = `
-      <div style="border:1px solid #bfdbfe;background:#eff6ff;border-radius:12px;padding:12px 14px">
-        <strong style="display:block;color:#1e3a8a;font-size:14px;margin-bottom:4px">🪪 Option Pro — Activation des Cartes Scolaires CM2 par école</strong>
-        <p style="margin:0 0 10px;font-size:12.5px;color:#334155;line-height:1.45">Activez les cartes pour retirer immédiatement le filigrane « SPÉCIMEN » et débloquer l'impression et l'export PDF du Directeur et du Titulaire CM2 de l'école. Le Super Admin voit toujours les cartes nettes.</p>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          ${list.map(s => {
-            const active = s.cartes_cm2_active === true;
-            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid ${active ? '#86efac' : '#e2e8f0'};border-radius:9px;padding:7px 10px">
-              <span style="font-size:13px;font-weight:700;color:#0f172a">${esc(s.name || s.nom || s.id)}</span>
-              <button type="button" data-action="toggle-cartes-cm2" data-school-id="${esc(s.id)}" data-next="${active ? '0' : '1'}" title="Basculer l'option Cartes CM2 pour cette école" style="padding:7px 12px;border:0;border-radius:8px;font-weight:800;font-size:12.5px;cursor:pointer;background:${active ? '#dcfce7' : '#fee2e2'};color:${active ? '#166534' : '#991b1b'}">🪪 Cartes CM2 : ${active ? 'Activé' : 'Désactivé'}</button>
-            </div>`;
-          }).join('')}
-        </div>
-        <p data-cartes-activation-status role="status" aria-live="polite" style="margin:8px 0 0;font-size:12px;font-weight:700;color:#475569"></p>
-      </div>`;
+    const provSel = cartesActivationHost.querySelector('[data-cartes-filter="province"]');
+    const cebSel = cartesActivationHost.querySelector('[data-cartes-filter="ceb"]');
+    if (provSel && provSel.value !== cartesFilterProvince) provSel.value = cartesFilterProvince;
+    if (!cebSel) return;
+    const cebs = cartesFilterProvince ? (getProvince(cartesFilterProvince).cebs || []) : allOfficialCebs();
+    if (cartesFilterCeb && !cebs.some(c => normalizeCebKey(c) === normalizeCebKey(cartesFilterCeb))) cartesFilterCeb = '';
+    const current = cartesFilterCeb;
+    cebSel.innerHTML = '<option value="">Toutes les CEB</option>' + cebs.map(c => `<option value="${esc(c)}"${normalizeCebKey(c) === normalizeCebKey(current) ? ' selected' : ''}>${esc(c)}</option>`).join('');
+    cebSel.value = current;
   }
 
+  function renderCartesActivationList() {
+    if (!cartesActivationHost) return;
+    const listEl = cartesActivationHost.querySelector('[data-cartes-list]');
+    const countEl = cartesActivationHost.querySelector('[data-cartes-filter-count]');
+    if (!listEl) return;
+    const all = (rawSchools && rawSchools.length ? rawSchools : schools || []);
+    if (!all.length) {
+      if (countEl) countEl.textContent = '';
+      listEl.innerHTML = '<p class="admin-muted" style="margin:0">Aucune école disponible pour le moment.</p>';
+      return;
+    }
+    const list = visibleCartesSchools();
+    const hasFilter = !!(cartesFilterProvince || cartesFilterCeb || cartesFilterQuery.trim());
+    if (countEl) {
+      countEl.textContent = hasFilter
+        ? `🔎 ${list.length} école${list.length > 1 ? 's' : ''} affichée${list.length > 1 ? 's' : ''} sur ${all.length}${cartesFilterProvince ? ' — Province : ' + getProvince(cartesFilterProvince).name : ''}${cartesFilterCeb ? ' — ' + cartesFilterCeb : ''}`
+        : `🏫 ${all.length} école${all.length > 1 ? 's' : ''} — utilisez les filtres pour retrouver une école.`;
+    }
+    if (!list.length) {
+      listEl.innerHTML = '<p class="admin-muted" style="margin:0;padding:8px 2px">Aucune école ne correspond aux filtres sélectionnés.</p>';
+      return;
+    }
+    listEl.innerHTML = list.map(s => {
+      const active = s.cartes_cm2_active === true;
+      const rawName = String(s.name || s.nom || '').trim();
+      const name = resolveOfficialSchoolName(rawName) || rawName || s.id;
+      const ceb = officialCebLabel(s);
+      const code = String(s.code_ecole || '').trim() || '—';
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid ${active ? '#86efac' : '#e2e8f0'};border-radius:9px;padding:7px 10px">
+        <div style="flex:1 1 240px;min-width:200px">
+          <div style="font-size:13px;font-weight:700;color:#0f172a">${esc(name)}</div>
+          <div style="font-size:11.5px;color:#475569;margin-top:2px">🏛️ CEB : <strong>${esc(ceb)}</strong> · 🏷️ Code École : <strong>${esc(code)}</strong></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;background:${active ? '#dcfce7' : '#fee2e2'};color:${active ? '#166534' : '#991b1b'};white-space:nowrap">${active ? 'Activé ✅' : 'Désactivé 🔒'}</span>
+          <button type="button" data-action="open-cartes-cm2" data-school-id="${esc(s.id)}" title="Voir et imprimer les cartes CM2 de cette école" style="padding:7px 11px;border:1px solid #1d4ed8;border-radius:8px;background:#eff6ff;color:#1d4ed8;font-weight:800;font-size:12.5px;cursor:pointer">👁️ Voir / Imprimer</button>
+          <button type="button" data-action="toggle-cartes-cm2" data-school-id="${esc(s.id)}" data-next="${active ? '0' : '1'}" title="${active ? 'Désactiver les Cartes CM2 pour cette école' : 'Activer les Cartes CM2 pour cette école'}" style="padding:7px 12px;border:0;border-radius:8px;font-weight:800;font-size:12.5px;cursor:pointer;background:${active ? '#fee2e2' : '#16a34a'};color:${active ? '#991b1b' : '#fff'}">${active ? '🔒 Désactiver' : '✅ Activer'}</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderCartesActivation() {
+    if (!cartesActivationHost) return;
+    if (!cartesActivationHost.querySelector('[data-cartes-activation-box]')) {
+      const provinceOptions = '<option value="">Toutes les provinces</option>' + PROVINCES.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+      cartesActivationHost.innerHTML = `
+        <div data-cartes-activation-box style="border:1px solid #bfdbfe;background:#eff6ff;border-radius:12px;padding:12px 14px">
+          <strong style="display:block;color:#1e3a8a;font-size:14px;margin-bottom:4px">🪪 Option Pro — Activation des Cartes Scolaires CM2 par école</strong>
+          <p style="margin:0 0 10px;font-size:12.5px;color:#334155;line-height:1.45">Activez les cartes pour retirer immédiatement le filigrane « SPÉCIMEN » et débloquer l'impression et l'export PDF du Directeur et du Titulaire CM2 de l'école. Le Super Admin voit toujours les cartes nettes.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;background:#fff;border:1px solid #dbeafe;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+            <label style="flex:1 1 180px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">🗺️ Province
+              <select data-cartes-filter="province" style="padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13px;background:#fff;color:#0f172a">${provinceOptions}</select>
+            </label>
+            <label style="flex:1 1 220px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">🏛️ CEB
+              <select data-cartes-filter="ceb" style="padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13px;background:#fff;color:#0f172a"><option value="">Toutes les CEB</option></select>
+            </label>
+            <label style="flex:1.4 1 240px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">🔎 Recherche rapide (nom d'école ou Code École)
+              <input type="search" data-cartes-filter="search" value="${esc(cartesFilterQuery)}" placeholder="Ex. Bagré ou BAG-XXXX" autocomplete="off" style="padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13px;background:#fff;color:#0f172a">
+            </label>
+          </div>
+          <p data-cartes-filter-count style="margin:0 0 8px;font-size:12px;font-weight:700;color:#1e3a8a"></p>
+          <div data-cartes-list style="display:flex;flex-direction:column;gap:6px"></div>
+          <p data-cartes-activation-status role="status" aria-live="polite" style="margin:8px 0 0;font-size:12px;font-weight:700;color:#475569"></p>
+        </div>`;
+    }
+    renderCartesActivationFilterOptions();
+    renderCartesActivationList();
+  }
+
+  /** Met à jour instantanément le sélecteur d'école de l'onglet Cartes avec la liste filtrée. */
+  function syncCartesManagerToFilters() {
+    const mount = container.querySelector('#adminCartesManagerMount');
+    if (!mount || !adminCartesManager) return;
+    const visible = visibleCartesSchools();
+    adminCartesManager.setSchools(visible);
+    const current = String(adminCartesManager.getSchoolId?.() || carteSchoolId || '');
+    if (visible.some(s => String(s.id) === current)) {
+      if (current) carteSchoolId = current;
+      return;
+    }
+    carteSchoolId = visible.length ? String(visible[0].id) : '';
+    adminCartesManager.setSchool(carteSchoolId);
+  }
+
+  async function openCartesSchool(schoolId) {
+    const sid = String(schoolId || '');
+    if (!sid) return;
+    carteSchoolId = sid;
+    const mount = container.querySelector('#adminCartesManagerMount');
+    if (!adminCartesManager) {
+      await loadCartesPanel();
+      if (adminCartesManager) await adminCartesManager.setSchool(sid);
+    } else {
+      adminCartesManager.setSchools(visibleCartesSchools());
+      await adminCartesManager.setSchool(sid);
+    }
+    try { mount?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
+  }
+
+  cartesActivationHost?.addEventListener('change', (event) => {
+    const sel = event.target.closest('[data-cartes-filter]');
+    if (!sel) return;
+    const kind = sel.dataset.cartesFilter;
+    if (kind === 'province') {
+      cartesFilterProvince = PROVINCES.some(p => p.id === sel.value) ? sel.value : '';
+      cartesFilterCeb = '';
+      renderCartesActivationFilterOptions();
+    } else if (kind === 'ceb') {
+      cartesFilterCeb = sel.value || '';
+    } else return;
+    renderCartesActivationList();
+    syncCartesManagerToFilters();
+  });
+
+  cartesActivationHost?.addEventListener('input', (event) => {
+    const input = event.target.closest('[data-cartes-filter="search"]');
+    if (!input) return;
+    cartesFilterQuery = input.value || '';
+    renderCartesActivationList();
+    syncCartesManagerToFilters();
+  });
+
   container.addEventListener('click', async (event) => {
+    const openBtn = event.target.closest('[data-action="open-cartes-cm2"]');
+    if (openBtn && openBtn.isConnected) {
+      await openCartesSchool(openBtn.dataset.schoolId || '');
+      return;
+    }
     const btn = event.target.closest('[data-action="toggle-cartes-cm2"]');
     if (!btn || !btn.isConnected) return;
     const sid = btn.dataset.schoolId || '';
@@ -773,14 +945,14 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     try { invalidateTable('schools'); } catch (_) {}
     rawSchools = rawSchools.map(s => String(s.id) === String(sid) ? { ...s, cartes_cm2_active: next } : s);
     schools = schools.map(s => String(s.id) === String(sid) ? { ...s, cartes_cm2_active: next } : s);
-    renderCartesActivation();
+    renderCartesActivationList();
     const statusEl = cartesActivationHost?.querySelector('[data-cartes-activation-status]');
     if (statusEl) {
       statusEl.style.color = next ? '#15803d' : '#b45309';
       statusEl.textContent = next ? '✅ Cartes CM2 activées : filigrane retiré, impression et export PDF débloqués pour cette école.' : '🪪 Cartes CM2 désactivées : filigrane réactivé et impression/PDF verrouillés.';
     }
     if (adminCartesManager) {
-      adminCartesManager.setSchools(sortedCartesSchools());
+      adminCartesManager.setSchools(visibleCartesSchools());
       if (String(carteSchoolId) === String(sid)) await adminCartesManager.reload();
     }
   });
@@ -789,7 +961,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const mount = container.querySelector('#adminCartesManagerMount');
     if (!mount) return;
     renderCartesActivation();
-    const options = sortedCartesSchools();
+    const options = visibleCartesSchools();
     resolveInitialCartesSchoolId(options);
     if (!adminCartesManager) {
       const adminProfile = state.realProfile || state.profile || null;
@@ -807,7 +979,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       return;
     }
     adminCartesManager.setSchools(options);
-    if (carteSchoolId) await adminCartesManager.setSchool(carteSchoolId);
+    await adminCartesManager.setSchool(carteSchoolId);
   }
 
   container.querySelector('[data-action="admin-open-cartes-toolbar"]')?.addEventListener('click', () => {
@@ -843,7 +1015,8 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       fillSchoolFilters();
       fillCebFilter();
       fillSchoolFilter();
-      if (adminCartesManager) adminCartesManager.setSchools(sortedCartesSchools());
+      if (adminCartesManager) adminCartesManager.setSchools(visibleCartesSchools());
+      renderCartesActivation();
       updateKpis();
       renderAccounts();
       renderSchools();
@@ -919,7 +1092,8 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     fillSchoolFilters();
     fillCebFilter();
     fillSchoolFilter();
-    if (adminCartesManager) adminCartesManager.setSchools(sortedCartesSchools());
+    if (adminCartesManager) adminCartesManager.setSchools(visibleCartesSchools());
+    renderCartesActivation();
     await rebuildRecapData();
     updateKpis();
     renderAccounts();
