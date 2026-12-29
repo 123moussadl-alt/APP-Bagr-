@@ -170,10 +170,26 @@ export async function mountExamNoterWidget({
       const totalCell = container.querySelector(`[data-exam-total="${row.id}"]`);
       const moyenneCell = container.querySelector(`[data-exam-moyenne="${row.id}"]`);
       const rangCell = container.querySelector(`[data-exam-rang="${row.id}"]`);
+      const resultatCell = container.querySelector(`[data-exam-resultat="${row.id}"]`);
       const inactive = row.abandon || row.deces;
       if (totalCell) totalCell.textContent = inactive ? '—' : (row.total != null ? row.total : '—');
       if (moyenneCell) moyenneCell.textContent = inactive ? '—' : (row.moyenne != null ? row.moyenne.toFixed(2) : '—');
       if (rangCell) rangCell.textContent = inactive ? '—' : rangLabel(row);
+      if (resultatCell) {
+        if (inactive || row.moyenne == null) {
+          resultatCell.textContent = '—';
+          resultatCell.style.color = '#64748b';
+          resultatCell.style.fontWeight = '700';
+        } else if (row.moyenne >= 5) {
+          resultatCell.textContent = 'Admis';
+          resultatCell.style.color = '#16a34a';
+          resultatCell.style.fontWeight = '700';
+        } else {
+          resultatCell.textContent = 'Ajourné';
+          resultatCell.style.color = '#dc2626';
+          resultatCell.style.fontWeight = '700';
+        }
+      }
     });
     const syntheseHost = container.querySelector('[data-noter-synthese]');
     if (syntheseHost) syntheseHost.innerHTML = renderExamSyntheseHTML(contextForSheet(rows));

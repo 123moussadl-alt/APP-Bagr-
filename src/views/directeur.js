@@ -89,6 +89,7 @@ import { upsertInChunks } from '../utils/supabaseBatch.js';
 import { isSchoolYearLocked, nextSchoolYear, schoolYearChoices } from '../utils/school-year.js';
 import { rolloverStudents } from '../utils/rollover.js';
 import { isCM2Text, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager, selectStudentsWithSignature } from '../utils/carte-scolaire.js';
+import { buildZip, getPeriodOptions } from '../utils/dossier-zip.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, finAnneeNextClass,
   loadFinAnneeSignatureContext, loadPropositionRows,
@@ -140,6 +141,7 @@ export function renderDirecteur(state, render, supabase) {
           <button class="nav-item" data-view="bulletins">📄 Bulletins</button>
           <button class="nav-item" data-view="cartes-scolaires">🪪 Cartes scolaires (CM2)</button>
           <button class="nav-item" data-view="mutuelle">🤝 Mutuelle CEB</button>
+          <button class="nav-item" data-view="dossier-zip">📁 Dossier École (.ZIP)</button>
         </nav>
         <div class="role-footer">
           <button class="btn-logout" onclick="window.logout()">🚪 Quitter</button>
@@ -1925,6 +1927,7 @@ export function setupDirecteur(container, state, render, supabase) {
         case 'bulletins': return await renderBulletinsDir();
         case 'mutuelle': return await mountMutuelleView({ container: viewContainer, state, supabase, isActive: () => activeView === 'mutuelle' });
         case 'cartes-scolaires': return await renderDirCartesScolaires();
+        case 'dossier-zip': return await renderDirDossierZip();
         default: return await renderEcole();
       }
     } catch (err) {
@@ -4404,6 +4407,87 @@ const synScopeKey = 'dir';
         </div>
       </div>
     `;
+    });
+  }
+
+  async function renderDirDossierZip() {
+    const periods = getPeriodOptions();
+    const folders = [
+      'Cahiers de notes',
+      'Cahier classé',
+      'Fiches synthèses',
+      'Tableaux synoptiques par classe & de l\'école',
+      'Bulletins scolaires — 3 Trimestres',
+      'Bulletins scolaires — Annuel',
+      'Registre d\'appel (Arrêts mensuels & Arrêt annuel)',
+      'Propositions de fin d\'année',
+      'Bilans des examens blancs'
+    ];
+    viewContainer.innerHTML = `
+      <div class="card">
+        <h3>📁 Dossier École (.ZIP)</h3>
+        <div class="form-group" style="margin-bottom:12px">
+          <label>Période</label>
+          <select id="dirDossierPeriod">
+            ${periods.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="margin-bottom:12px">
+          <label style="font-weight:700">Dossiers à inclure :</label>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px" id="dirDossierCheckboxes">
+            ${folders.map(f => `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" value="${esc(f)}" checked> ${esc(f)}</label>`).join('')}
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <button class="btn secondary" data-action="dir-dossier-check-all">Tout cocher</button>
+          <button class="btn secondary" data-action="dir-dossier-uncheck-all">Tout décocher</button>
+        </div>
+        <button class="btn" data-action="dir-dossier-generate">📥 Générer le .ZIP</button>
+        <div id="dirDossierProgress" style="margin-top:12px;display:none">
+          <div style="width:100%;background:#e2e8f0;border-radius:8px;overflow:hidden;height:20px">
+            <div id="dirDossierProgressBar" style="width:0%;height:100%;background:#15803d;transition:width .2s"></div>
+          </div>
+          <div id="dirDossierProgressText" style="font-size:12px;margin-top:4px;color:#475569"></div>
+        </div>
+      </div>
+    `;
+    const checkAllBtn = viewContainer.querySelector('[data-action="dir-dossier-check-all"]');
+    const uncheckAllBtn = viewContainer.querySelector('[data-action="dir-dossier-uncheck-all"]');
+    const genBtn = viewContainer.querySelector('[data-action="dir-dossier-generate"]');
+    if (checkAllBtn) checkAllBtn.addEventListener('click', () => {
+      viewContainer.querySelectorAll('#dirDossierCheckboxes input[type="checkbox"]').forEach(cb => cb.checked = true);
+    });
+    if (uncheckAllBtn) uncheckAllBtn.addEventListener('click', () => {
+      viewContainer.querySelectorAll('#dirDossierCheckboxes input[type="checkbox"]').forEach(cb => cb.checked = false);
+    });
+    if (genBtn) genBtn.addEventListener('click', async () => {
+      const period = viewContainer.querySelector('#dirDossierPeriod')?.value || 'Année';
+      const selected = Array.from(viewContainer.querySelectorAll('#dirDossierCheckboxes input[type="checkbox"]:checked')).map(cb => cb.value);
+      const progressDiv = viewContainer.querySelector('#dirDossierProgress');
+      const progressBar = viewContainer.querySelector('#dirDossierProgressBar');
+      const progressText = viewContainer.querySelector('#dirDossierProgressText');
+      if (progressDiv) progressDiv.style.display = '';
+      try {
+        const blob = await buildZip({
+          selectedFolders: selected,
+          period,
+          onProgress: (pct, msg) => {
+            if (progressBar) progressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+            if (progressText) progressText.textContent = msg || '';
+          }
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `dossier_ecole_zip_${period.replace(/\s+/g, '_')}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        if (progressText) progressText.textContent = '✅ ZIP généré et téléchargé.';
+      } catch (err) {
+        if (progressText) progressText.textContent = `⚠️ ${err?.message || err}`;
+      }
     });
   }
 

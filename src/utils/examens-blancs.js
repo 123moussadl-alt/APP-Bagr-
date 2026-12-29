@@ -221,10 +221,17 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
         <th style="color:#1d4ed8;background-color:#eff6ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Total</th>
         <th style="color:#15803d;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Moyenne /10</th>
         <th style="color:#7e22ce;background-color:#faf5ff;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Rang</th>
+        <th style="color:#16a34a;background-color:#f0fdf4;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact">Résultat</th>
       </tr>
     </thead>`;
   const overviewBody = rows.map((row, index) => {
     const st = row.gender === 'F' ? EXAM_GIRL_STYLE : '';
+    const resultatLabel = (row.abandon || row.deces || row.moyenne == null)
+      ? '—'
+      : (row.moyenne >= 5 ? 'Admis' : 'Ajourné');
+    const resultatStyle = (row.abandon || row.deces || row.moyenne == null)
+      ? 'color:#64748b;font-weight:700;'
+      : (row.moyenne >= 5 ? 'color:#16a34a;font-weight:700;' : 'color:#dc2626;font-weight:700;');
     return `
       <tr data-exam-overview-row="${esc(row.id)}">
         <td style="${st}">${index + 1}</td>
@@ -234,8 +241,9 @@ export function renderExamEntryTable(rows, subjects, selectedSubject, options = 
         <td data-exam-total="${esc(row.id)}" style="${EXAM_TOTAL_STYLE}${st}">${row.total != null ? row.total : '—'}</td>
         <td data-exam-moyenne="${esc(row.id)}" style="${EXAM_MOYENNE_STYLE}${st}">${row.moyenne != null ? row.moyenne.toFixed(2) : '—'}</td>
         <td data-exam-rang="${esc(row.id)}" style="${EXAM_RANG_STYLE}${st}">${esc(rangLabel(row))}</td>
+        <td data-exam-resultat="${esc(row.id)}" style="${resultatStyle}${st}">${esc(resultatLabel)}</td>
       </tr>`;
-  }).join('') || `<tr><td colspan="${subjects.length + 6}">Aucun élève</td></tr>`;
+  }).join('') || `<tr><td colspan="${subjects.length + 7}">Aucun élève</td></tr>`;
 
   return { head, body, overviewHead, overviewBody };
 }
@@ -342,12 +350,38 @@ export function renderExamSyntheseHTML(context) {
         <strong>${esc(title)}</strong>
       </div>
 
-      <div class="synthese-compose">
-        <span><strong>Ayant composé :</strong></span>
-        <span>Garçons : <strong>${boysCompose}</strong></span>
-        <span style="color:#dc2626">Filles : <strong>${girlsCompose}</strong></span>
-        <span style="color:#15803d">Total : <strong>${totalCompose}</strong></span>
-      </div>
+      <table class="synthese-summary" style="margin-bottom:12px">
+        <thead>
+          <tr style="background:#f1f5f9">
+            <th style="border:1px solid #000;padding:5px;text-align:left">Récapitulatif général</th>
+            <th style="border:1px solid #000;padding:5px">Garçons</th>
+            <th style="border:1px solid #000;padding:5px">Filles</th>
+            <th style="border:1px solid #000;padding:5px">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="border:1px solid #000;padding:5px;text-align:left"><strong>Ayant composé</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center"><strong>${boysCompose}</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626"><strong>${girlsCompose}</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:800">${totalCompose}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #000;padding:5px;text-align:left"><strong>Admis (≥ 5/10)</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center"><strong>${boysPass}</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626"><strong>${girlsPass}</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:800">${totalPass}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #000;padding:5px;text-align:left"><strong>Pourcentage de réussite (%)</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center"><strong>${pct(boysPass, boysCompose)}</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626"><strong>${pct(girlsPass, girlsCompose)}</strong></td>
+            <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:800"><strong>${pct(totalPass, totalCompose)}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style="text-align:center;font-size:11pt;font-weight:700;margin:8px 0 6px">Résultats détaillés par matière</div>
 
       <table class="synthese-summary">
         <thead>
@@ -363,15 +397,6 @@ export function renderExamSyntheseHTML(context) {
         </thead>
         <tbody>
           ${subjectRows}
-          <tr style="background:#f0fdf4">
-            <td style="border:1px solid #000;padding:5px;text-align:left"><strong>Moyenne générale (≥ 5)</strong></td>
-            <td style="border:1px solid #000;padding:5px;text-align:center"><strong>${boysPass}</strong></td>
-            <td style="border:1px solid #000;padding:5px;text-align:center"><strong>${pct(boysPass, boysCompose)}</strong></td>
-            <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626"><strong>${girlsPass}</strong></td>
-            <td style="border:1px solid #000;padding:5px;text-align:center;color:#dc2626"><strong>${pct(girlsPass, girlsCompose)}</strong></td>
-            <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:800">${totalPass}</td>
-            <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:800"><strong>${pct(totalPass, totalCompose)}</strong></td>
-          </tr>
         </tbody>
       </table>
 
@@ -846,11 +871,12 @@ export function examSyntheseCSVRows(context) {
     [],
     [title],
     [],
-    ['Ayant composé'],
-    ['Garçons', boysCompose],
-    ['Filles', girlsCompose],
-    ['Total', totalCompose],
+    ['Récapitulatif général'],
+    ['Ayant composé', boysCompose, girlsCompose, totalCompose],
+    ['Admis (≥ 5/10)', boysPass, girlsPass, totalPass],
+    ['Pourcentage de réussite (%)', pct(boysPass, boysCompose), pct(girlsPass, girlsCompose), pct(totalPass, totalCompose)],
     [],
+    ['Résultats détaillés par matière'],
     ['Matière', 'Garçons', '% Garçons', 'Filles', '% Filles', 'Total', '% Total'],
     ...bySubject.map(item => [
       item.subject.name,
@@ -861,7 +887,6 @@ export function examSyntheseCSVRows(context) {
       item.t,
       pct(item.t, totalCompose)
     ]),
-    ['Moyenne générale (≥ 5)', boysPass, pct(boysPass, boysCompose), girlsPass, pct(girlsPass, girlsCompose), totalPass, pct(totalPass, totalCompose)],
     [],
     ['Difficultés rencontrées'],
     [],
