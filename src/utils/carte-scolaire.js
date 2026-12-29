@@ -598,42 +598,6 @@ function burkinaFlagSVG() {
   return `<svg viewBox="0 0 30 20" width="4.6mm" height="3.1mm" style="display:inline-block;vertical-align:middle;flex:0 0 auto;border:0.2mm solid #cbd5e1;border-radius:0.4mm" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="10" fill="#ef2b2d"/><rect y="10" width="30" height="10" fill="#009e49"/><polygon points="15,5.8 16.06,8.48 18.94,8.66 16.71,10.51 17.42,13.31 15,11.7 12.58,13.31 13.29,10.51 11.06,8.66 13.94,8.48" fill="#fcd116"/></svg>`;
 }
 
-/** Armoiries officielles du Burkina Faso (emblème) : écu rouge-vert à étoile jaune,
- *  deux étalons blancs cabrés, lances croisées, livre ouvert, listels haut/bas. */
-/** Emplacement de l'emblème à droite de l'en-tête : utilise /armoiries-bf.png dès
- *  qu'il existe dans public/, sinon le repli vectoriel intégré reste affiché. */
-function burkinaEmblemeHTML() {
-  return `<span style="display:inline-flex;align-items:center;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso"><img src="/armoire-bf.png" alt="Armoiries du Burkina Faso" class="carte-armoiries-img" style="height:32px;width:auto;object-fit:contain;display:block" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='inline-block'}"><span style="display:none">${burkinaEmblemeSVG()}</span></span>`;
-}
-
-function burkinaEmblemeSVG() {
-  return `<svg viewBox="0 0 80 60" width="5.6mm" height="4.2mm" style="display:inline-block;vertical-align:middle;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso" xmlns="http://www.w3.org/2000/svg">
-    <g stroke="#7c5a1e" stroke-width="1" stroke-linecap="round">
-      <line x1="20" y1="52" x2="61" y2="12"/>
-      <line x1="60" y1="52" x2="19" y2="12"/>
-    </g>
-    <polygon points="61,12 65,4.5 58,7.5" fill="#b91c1c"/>
-    <polygon points="19,12 15,4.5 22,7.5" fill="#b91c1c"/>
-    <g fill="#ffffff" stroke="#334155" stroke-width="0.55" stroke-linejoin="round">
-      <path d="M14 46 c-4 -3 -5 -9 -3 -13 c1 -3 3 -5 5 -4 c1 -3 4 -3 4 0 l1 -4 l2 3 l3 -1 c1 2 0 4 -1 5 c3 2 4 5 3 8 c-1 3 -4 4 -6 3 c-1 2 -1 4 -2 6 z"/>
-      <path d="M66 46 c4 -3 5 -9 3 -13 c-1 -3 -3 -5 -5 -4 c-1 -3 -4 -3 -4 0 l-1 -4 l-2 3 l-3 -1 c-1 2 0 4 1 5 c-3 2 -4 5 -3 8 c1 3 4 4 6 3 c1 2 1 4 2 6 z"/>
-    </g>
-    <g fill="#ffffff" stroke="#334155" stroke-width="0.5" stroke-linejoin="round">
-      <path d="M31 42 l9 3 l-1.6 4.4 l-9 -3 z"/>
-      <path d="M49 42 l-9 3 l1.6 4.4 l9 -3 z"/>
-      <line x1="40" y1="45" x2="40" y2="49.4"/>
-    </g>
-    <path d="M30 14 H50 V25 C50 33 45 38 40 40 C35 38 30 33 30 25 Z" fill="#009e49"/>
-    <path d="M30 14 H50 V25 H30 Z" fill="#ef2b2d"/>
-    <path d="M30 14 H50 V25 C50 33 45 38 40 40 C35 38 30 33 30 25 Z" fill="none" stroke="#b45309" stroke-width="0.8"/>
-    <polygon points="40,18.2 41.3,21.7 45,22.1 42.2,24.5 43.1,28 40,26.3 36.9,28 37.8,24.5 35,22.1 38.7,21.7" fill="#fcd116"/>
-    <path d="M20 2 h40 l3 -1.5 v6 l-3 -1.5 h-40 l-3 1.5 v-6 z" fill="#fde68a" stroke="#b45309" stroke-width="0.5"/>
-    <text x="40" y="4.4" text-anchor="middle" font-family="Arial, sans-serif" font-size="3.2" font-weight="800" fill="#7c2d12">BURKINA FASO</text>
-    <path d="M13 52 h54 l2.5 -2 v6.5 h-59 v-6.5 z" fill="#fde68a" stroke="#b45309" stroke-width="0.5"/>
-    <text x="40" y="55.4" text-anchor="middle" font-family="Arial, sans-serif" font-size="2.4" font-weight="700" fill="#7c2d12">LA PATRIE OU LA MORT, NOUS VAINCRONS</text>
-  </svg>`;
-}
-
 function formatCardDate(value) {
   const raw = String(value || '').trim();
   if (!raw) return '—';
@@ -898,13 +862,13 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
     <div class="carte-scolaire carte-faso-dan-fani" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border-radius:10px;border:1.5px solid ${config.trimColor};background:#fcfdfb;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
       ${fasoWatermarkSVG()}
       ${cornerRibbonSVG('tl', model)}${cornerRibbonSVG('tr', model)}${cornerRibbonSVG('bl', model)}${cornerRibbonSVG('br', model)}
-      <div style="position:relative;z-index:3;flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:space-between;gap:1.6mm;padding:0.2mm 2.4mm 0;box-sizing:border-box">
+      <div class="carte-top-republic" style="position:relative;z-index:3;flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:center;gap:10px;padding:0.2mm 2.4mm 0;box-sizing:border-box">
         ${burkinaFlagSVG()}
-        <div style="text-align:center;line-height:1.08;flex:1 1 auto;min-width:0">
+        <div style="text-align:center;line-height:1.08;flex:0 1 auto;min-width:0">
           <div style="font-size:6.4pt;font-weight:900;color:#000;letter-spacing:0.2pt;white-space:nowrap">BURKINA FASO</div>
           <div style="font-size:4.1pt;font-weight:700;font-style:italic;color:#000;white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
         </div>
-        ${burkinaEmblemeHTML()}
+        ${burkinaFlagSVG()}
       </div>
       <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 8.8mm;height:8.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.1;padding:0.2mm 1.5mm 0.3mm;overflow:hidden;margin:0 0.6mm">
         <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
@@ -989,14 +953,14 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
   const stampWrapper = directorStampBlockHTML(stampHTML, signatureUrl);
   return `
     <div class="carte-scolaire" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border:0.3mm solid ${config.trimColor};border-radius:1.8mm;background:${config.bgColor};display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
-      <div style="flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:space-between;gap:1.2mm;padding:0.4mm 1.4mm;background:${config.headerGradient};box-sizing:border-box;overflow:hidden">
+      <div class="carte-top-republic" style="flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:center;gap:10px;padding:0.4mm 1.4mm;background:${config.headerGradient};box-sizing:border-box;overflow:hidden">
         ${burkinaFlagSVG()}
-        <div style="flex:1 1 auto;min-width:0;text-align:center;line-height:1.12">
+        <div style="flex:0 1 auto;min-width:0;text-align:center;line-height:1.12">
           <div style="font-size:5.5pt;font-weight:800;letter-spacing:0.2pt;color:${config.headerTextColor};white-space:nowrap">BURKINA FASO</div>
           <div style="font-size:3.8pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
           <div style="font-size:3.7pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${String(cebNom || '').trim() ? `CEB DE ${esc(String(cebNom).trim().toUpperCase())}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         </div>
-        ${burkinaEmblemeHTML()}
+        ${burkinaFlagSVG()}
       </div>
       <div style="flex:0 0 7.8mm;height:7.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandColor};border-bottom:0.25mm solid ${config.trimColor};box-sizing:border-box;line-height:1.15;padding:0 1mm;overflow:hidden">
         <div style="font-size:7.4pt;font-weight:900;color:${config.bandTextColor};letter-spacing:0.2pt;white-space:nowrap">CARTE D'IDENTITÉ SCOLAIRE</div>
