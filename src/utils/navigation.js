@@ -210,7 +210,7 @@ function createDrawer(container) {
         <div class="app-drawer-brand">
           <img src="/logo.png" alt="Logo" style="width: 34px; height: 34px; border-radius: 9px; object-fit: cover; flex-shrink: 0;" />
           <div class="app-drawer-brand-text">
-            <strong>Educ'CEB Bagré</strong>
+            <strong>Éduc' Nakambé</strong>
             <span class="app-drawer-subtitle"></span>
           </div>
         </div>

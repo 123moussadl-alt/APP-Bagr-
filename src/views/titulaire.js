@@ -119,7 +119,7 @@ export function renderTitulaire(state, render, supabase) {
     <div class="role-layout titulaire-shell">
       <aside class="role-sidebar">
         <div class="role-brand">
-          <strong>Educ CEB</strong>
+          <strong>Éduc' Nakambé</strong>
           <span>Titulaire — ${esc(profile.full_name)}</span>
         </div>
         <nav class="role-nav">
@@ -150,7 +150,7 @@ export function renderTitulaire(state, render, supabase) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
-            <span class="role-topbar-brand">Educ'CEB Bagré</span>
+            <span class="role-topbar-brand">Éduc' Nakambé</span>
             <h1 id="pageTitle">Ma classe</h1>
             <p id="pageSubtitle">Gestion de votre classe</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">1er Trimestre</span></span>

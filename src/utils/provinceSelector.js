@@ -9,10 +9,28 @@ import {
 } from '../config/nakambeRegistry.js';
 import { getActiveProvinceId } from '../supabaseClient.js';
 
-/** Titre de marque : Éduc' [CEB]. */
+export const NAKAMBE_BRAND_TITLE = "Éduc' Nakambé";
+export const NAKAMBE_DOCUMENT_TITLE = "Éduc' Nakambé — Plateforme de Gestion Scolaire";
+const NAKAMBE_SLOGAN = "La rigueur pédagogique et l'innovation numérique au cœur de chaque classe du Nakambé";
+
+/** Titre de marque : Éduc' [CEB], ou Éduc' Nakambé sans CEB. */
 export function cebBrandTitle(cebLabel) {
   const label = String(cebLabel || '').trim();
-  return label ? `Éduc' ${label}` : "Éduc'";
+  return label ? `Éduc' ${label}` : NAKAMBE_BRAND_TITLE;
+}
+
+/** Niveau 1 : utilisateur non connecté, toujours Éduc' Nakambé (aucune CEB lue). */
+export function applyNakambeIdentity() {
+  if (typeof document === 'undefined') return;
+  document.title = NAKAMBE_DOCUMENT_TITLE;
+  document.querySelectorAll(
+    '[data-ceb-title], .role-topbar-brand, .role-header-brand strong, .topbar-brand strong, .app-drawer-brand-text strong, .landing-brand strong, .role-brand strong'
+  ).forEach(el => {
+    el.textContent = NAKAMBE_BRAND_TITLE;
+  });
+  document.querySelectorAll('[data-ceb-slogan]').forEach(el => {
+    el.textContent = NAKAMBE_SLOGAN;
+  });
 }
 
 /** Devise personnalisée selon la CEB active. */
@@ -91,9 +109,9 @@ export function getActiveCeb(provinceId = getActiveProvinceId()) {
 
 /**
  * Mémorise la CEB choisie (localStorage nakambe_active_ceb + URL ?ceb=...)
- * et met à jour le titre et la devise affichés.
+ * et met à jour le titre et la devise affichés (sauf si applyBrand === false).
  */
-export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId()) {
+export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId(), applyBrand = true) {
   const province = getProvince(provinceId);
   const cebs = province.cebs || [];
   const official = findOfficialCeb(province.id, cebLabel) || province?.defaultCeb || cebs[0] || '';
@@ -108,14 +126,15 @@ export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId()) {
       window.history.replaceState(window.history.state, '', url.toString());
     }
   } catch (_) {}
-  applyCebIdentity(official);
+  if (applyBrand) applyCebIdentity(official);
   return official;
 }
 
 /** Met à jour document.title, les titres et les devises à l'écran. */
 export function applyCebIdentity(cebLabel) {
-  const label = String(cebLabel || '').trim() || getProvince(getActiveProvinceId())?.defaultCeb || '';
-  if (!label || typeof document === 'undefined') return;
+  const label = String(cebLabel || '').trim();
+  if (!label) { applyNakambeIdentity(); return; }
+  if (typeof document === 'undefined') return;
   document.title = cebBrandTitle(label);
   document.querySelectorAll(
     '[data-ceb-title], .role-topbar-brand, .role-header-brand strong, .topbar-brand strong, .app-drawer-brand-text strong, .landing-brand strong, .role-brand strong'

@@ -121,7 +121,7 @@ export function renderDirecteur(state, render, supabase) {
     <div class="role-layout">
       <aside class="role-sidebar">
         <div class="role-brand">
-          <strong>Educ CEB</strong>
+          <strong>Éduc' Nakambé</strong>
           <span>Directeur — ${esc(profile.full_name)}</span>
         </div>
         <nav class="role-nav">
@@ -158,7 +158,7 @@ export function renderDirecteur(state, render, supabase) {
         </div>` : ''}
         <header class="role-topbar">
           <div>
-            <span class="role-topbar-brand">Educ'CEB Bagré</span>
+            <span class="role-topbar-brand">Éduc' Nakambé</span>
             <h1 id="pageTitle">Mon école</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
             <div id="directorSchoolCodeBadge" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0">

@@ -68,7 +68,7 @@ export function renderEncadreur(state, render, supabase) {
     <div class="role-layout">
       <aside class="role-sidebar">
         <div class="role-brand">
-          <strong>Educ CEB</strong>
+          <strong>Éduc' Nakambé</strong>
           <span>Encadreur — ${esc(profile.full_name)}</span>
         </div>
         <nav class="role-nav">
@@ -93,7 +93,7 @@ export function renderEncadreur(state, render, supabase) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
-            <span class="role-topbar-brand">Educ'CEB Bagré</span>
+            <span class="role-topbar-brand">Éduc' Nakambé</span>
             <h1 id="pageTitle">Mes écoles suivies</h1>
             <p id="pageSubtitle">Consultation lecture seule</p>
             <span class="year-term-badge term-1" id="yearTermBadge">Année : ${esc(state.activeSchoolYear || '—')} <span class="yt-sep">|</span> <span class="yt-term">T1</span></span>

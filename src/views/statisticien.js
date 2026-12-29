@@ -28,7 +28,7 @@ export function renderStatisticien(state) {
     <div class="role-layout">
       <aside class="role-sidebar">
         <div class="role-brand">
-          <strong>Educ CEB</strong>
+          <strong>Éduc' Nakambé</strong>
           <span>Statisticien — ${esc(profile.full_name)}</span>
         </div>
         <nav class="role-nav">
@@ -43,7 +43,7 @@ export function renderStatisticien(state) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
-            <span class="role-topbar-brand">Educ'CEB Bagré</span>
+            <span class="role-topbar-brand">Éduc' Nakambé</span>
             <h1 id="pageTitle">Statistiques de la CEB</h1>
             <p id="pageSubtitle">Élèves en Situation de Handicap (ESH) et Élèves Déplacés Forcés (EDF)</p>
           </div>

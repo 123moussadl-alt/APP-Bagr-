@@ -11,6 +11,7 @@ import {
   getActiveCeb,
   setActiveCeb,
   applyCebIdentity,
+  applyNakambeIdentity,
   cebBrandTitle,
   cebSlogan
 } from '../utils/provinceSelector.js';
@@ -222,6 +223,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   let activeProvince = null;
   let schools = [];
   let schoolChoicesReady = isDemoMode;
+  let cebChosenByUser = false;
 
   function provinceSchoolChoices(rows, provinceId) {
     const id = provinceId || (activeProvince && activeProvince.id) || DEFAULT_PROVINCE_ID;
@@ -254,7 +256,10 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     }
     const structureInput = container.querySelector('#districtStructure');
     if (structureInput) structureInput.value = getSelectedCeb() || (activeProvince && activeProvince.defaultCeb) || 'CEB de Bagré';
-    applyCebIdentity(getSelectedCeb());
+    if (!cebChosenByUser) return;
+    const isAutreEmpty = !!(cebSelect && cebSelect.value === '__autre__') && !(cebAutreInput && cebAutreInput.value.trim());
+    if (isAutreEmpty) applyNakambeIdentity();
+    else applyCebIdentity(getSelectedCeb());
   }
 
   function renderCebChoices() {
@@ -458,6 +463,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   if (lieuTravailSelect) lieuTravailSelect.addEventListener('change', () => { updateRoleOptions(); refreshRoleFields(); });
   if (cebSelect) {
     cebSelect.addEventListener('change', () => {
+      cebChosenByUser = true;
       if (cebSelect.value !== '__autre__' && cebSelect.value) {
         setActiveCeb(cebSelect.value, activeProvince.id);
       }
@@ -465,7 +471,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       if (cebSelect.value === '__autre__' && cebAutreInput) cebAutreInput.focus();
     });
   }
-  if (cebAutreInput) cebAutreInput.addEventListener('input', syncCebUI);
+  if (cebAutreInput) cebAutreInput.addEventListener('input', () => { cebChosenByUser = true; syncCebUI(); });
   if (toggleCreateSchoolBtn) {
     toggleCreateSchoolBtn.addEventListener('click', () => {
       creatingSchool = !creatingSchool;
@@ -711,7 +717,8 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       if (typeof onProvinceChange === 'function') {
         try { await onProvinceChange(next.id); } catch (error) { console.warn('Changement de province :', error); }
       }
-      setActiveCeb((next && next.defaultCeb) || 'CEB de Bagré', next.id);
+      cebChosenByUser = false;
+      setActiveCeb((next && next.defaultCeb) || 'CEB de Bagré', next.id, false);
       renderCebChoices();
       await loadSchoolsFromBase();
     });
@@ -719,6 +726,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
 
   if (cebSelect) {
     cebSelect.addEventListener('change', () => {
+      cebChosenByUser = true;
       if (!cebSelect.value || cebSelect.value === '__autre__') return;
       if (activeProvince) {
         setActiveCeb(cebSelect.value, activeProvince.id);

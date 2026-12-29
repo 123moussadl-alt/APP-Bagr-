@@ -4,7 +4,7 @@
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince } from './supabaseClient.js';
 import { resolveInitialCeb, isValidCeb, getProvince, getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';
-import { setActiveCeb, getActiveCeb, applyCebIdentity } from './utils/provinceSelector.js';
+import { setActiveCeb, getActiveCeb, applyCebIdentity, applyNakambeIdentity } from './utils/provinceSelector.js';
 import { setupOnlineSync, syncPendingChanges } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
@@ -254,9 +254,9 @@ function handleProvinceChange(provinceId) {
   try { clearCacheByPrefix(''); } catch (_) {}
   try {
     const ceb = resolveInitialCeb(province.id);
-    setActiveCeb(ceb, province.id);
+    setActiveCeb(ceb, province.id, false);
   } catch (_) {
-    try { applyCebIdentity(getActiveCeb(province.id)); } catch (__) {}
+    /* Pas de titre CEB avant connexion. */
   }
   return province;
 }
@@ -472,6 +472,7 @@ function warmCoreWorkspace() {
 
 function routeToDashboard() {
   if (!state.profile) return;
+  try { applyBrandingForProfile(); } catch (_) {}
   if (isAdminEntryRequested()) {
     state.view = isPrincipalAdmin() ? 'admin-principal' : 'admin-login';
     render();
@@ -812,8 +813,7 @@ function render() {
         if (setupFn) setupFn(appRoot, handlers);
       }
       try {
-        if (view === 'login' || view === 'register') setActiveCeb(getActiveCeb(), getActiveProvince().id);
-        else applyCebIdentity(getActiveCeb());
+        applyNakambeIdentity();
       } catch (_) {}
       return;
     }
@@ -1979,6 +1979,7 @@ function mountSettingsButton() {
           state.school?.ceb
         ].map(v => String(v || '').trim()).find(Boolean) || '';
         brandTitle.textContent = cebSource ? `Éduc' ${cebSource}` : "Éduc' Nakambé";
+        try { applyBrandingForProfile(profile); } catch (_) {}
         identity.textContent = `${profile.full_name || 'Utilisateur'}`;
         brand.append(brandTitle, identity);
         insertBeforeSafe(roleHeader, brand, headingContainer);
@@ -2078,11 +2079,7 @@ function mountProvinceBadge(actions, reference) {
   if (/^CEB\b/i.test(structure)) cebLabel = structure;
   else if (profile.ceb_nom) cebLabel = String(profile.ceb_nom).trim();
   else if (profile.ceb) cebLabel = String(profile.ceb).trim();
-  else if (province.id === 'boulgou' && !(profile.school_id || profile.ecole_id)) cebLabel = province?.defaultCeb || 'CEB de Bagré';
   paint(cebLabel);
-  if (!cebLabel) {
-    try { applyCebIdentity(getActiveCeb(province.id)); } catch (_) {}
-  }
   insertBeforeSafe(actions, badge, reference);
   const schoolId = profile.school_id || profile.ecole_id;
   if (!cebLabel && schoolId && !isDemoMode) {
@@ -2095,8 +2092,6 @@ function mountProvinceBadge(actions, reference) {
       const normalized = String(found || '').trim();
       if (normalized && normalized.toUpperCase() !== 'BAGRÉ' && normalized.toUpperCase() !== 'ARCHIVE') {
         paint(normalized);
-      } else if (province.id === 'boulgou') {
-        paint(province?.defaultCeb || 'CEB de Bagré');
       }
     };
     try { fillFromSchool().catch(() => {}); } catch (_) {}
@@ -2264,7 +2259,32 @@ function exitPreview() {
   }
 }
 
+/** CEB reelle du profil connecte (aucune valeur par defaut). */
+function resolveProfileCeb(profile) {
+  const p = profile || {};
+  const structure = String(p.structure || '').trim();
+  const candidates = [
+    p.ceb_nom,
+    p.ceb,
+    /^CEB\b/i.test(structure) ? structure : '',
+    state.school?.ceb_nom,
+    state.school?.ceb
+  ];
+  return String(candidates.map(v => String(v || '').trim()).find(Boolean) || '').trim();
+}
+
+/** Niveau 2 : titre connecte = Éduc' [CEB reelle], sinon Éduc' Nakambé. */
+function applyBrandingForProfile(profile) {
+  const p = profile || state.realProfile || state.profile || null;
+  if (!p) { applyNakambeIdentity(); return ''; }
+  const ceb = resolveProfileCeb(p);
+  if (ceb) applyCebIdentity(ceb);
+  else applyNakambeIdentity();
+  return ceb;
+}
+
 function renderLoginView() {
+  try { applyNakambeIdentity(); } catch (_) {}
   state.view = isAdminEntryRequested() ? 'admin-login' : 'landing';
   render();
 }
@@ -2325,12 +2345,13 @@ async function handleLogin({ identifiant, password } = {}) {
   // Charge le profil et la CEB exacte après connexion réussie
   try {
     await loadProfile();
-    if (state.profile && state.profile.structure && state.profile.structure !== 'CEB de Bagré') {
-      setActiveCeb(state.profile.structure, getActiveProvinceId());
-    } else if (state.profile && state.profile.ceb) {
-      setActiveCeb(state.profile.ceb, getActiveProvinceId());
+    const realCeb = resolveProfileCeb(state.profile);
+    if (realCeb) {
+      const province = getActiveProvince();
+      if (province && isValidCeb(province.id, realCeb)) setActiveCeb(realCeb, province.id);
+      else applyCebIdentity(realCeb);
     } else {
-      applyCebIdentity(getActiveCeb());
+      applyNakambeIdentity();
     }
   } catch (profileError) {
     console.warn('Chargement du profil post-connexion :', profileError);
@@ -2842,6 +2863,7 @@ window.logout = async () => {
   clearCacheByPrefix('');
   corePrefetchSignature = '';
   if (previewBarEl) { previewBarEl.remove(); previewBarEl = null; }
+  try { applyNakambeIdentity(); } catch (_) {}
   renderLoginView();
 };
 

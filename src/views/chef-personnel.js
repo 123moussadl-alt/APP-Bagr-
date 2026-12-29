@@ -27,7 +27,7 @@ export function renderChefPersonnel(state, render, supabase) {
     <div class="role-layout">
       <aside class="role-sidebar">
         <div class="role-brand">
-          <strong>Educ CEB</strong>
+          <strong>Éduc' Nakambé</strong>
           <span>Chef du Personnel — ${esc(profile.full_name)}</span>
         </div>
         <nav class="role-nav">
@@ -43,7 +43,7 @@ export function renderChefPersonnel(state, render, supabase) {
       <div class="role-content">
         <header class="role-topbar">
           <div>
-            <span class="role-topbar-brand">Educ'CEB Bagré</span>
+            <span class="role-topbar-brand">Éduc' Nakambé</span>
             <h1 id="pageTitle">Personnel de la CEB</h1>
             <p id="pageSubtitle">Annuaire du personnel (lecture seule)</p>
           </div>
