@@ -603,7 +603,7 @@ function burkinaFlagSVG() {
 /** Emplacement de l'emblème à droite de l'en-tête : utilise /armoiries-bf.png dès
  *  qu'il existe dans public/, sinon le repli vectoriel intégré reste affiché. */
 function burkinaEmblemeHTML() {
-  return `<span style="display:inline-flex;align-items:center;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso"><img src="/armoiries-bf.png" alt="Armoiries du Burkina Faso" style="height:4.2mm;width:auto;display:block" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='inline-block'}"><span style="display:none">${burkinaEmblemeHTML()}</span></span>`;
+  return `<span style="display:inline-flex;align-items:center;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso"><img src="/armoiries-bf.png" alt="Armoiries du Burkina Faso" style="height:4.2mm;width:auto;display:block" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='inline-block'}"><span style="display:none">${burkinaEmblemeSVG()}</span></span>`;
 }
 
 function burkinaEmblemeSVG() {
