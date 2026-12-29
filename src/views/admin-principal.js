@@ -824,19 +824,29 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     }
     listEl.innerHTML = list.map(s => {
       const active = s.cartes_cm2_active === true;
+      const ecoleActive = s.acces_ecole_active === true;
       const rawName = String(s.name || s.nom || '').trim();
       const name = resolveOfficialSchoolName(rawName) || rawName || s.id;
       const ceb = officialCebLabel(s);
       const code = String(s.code_ecole || '').trim() || '—';
-      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid ${active ? '#86efac' : '#e2e8f0'};border-radius:9px;padding:7px 10px">
+      const pill = (on, labelOn, labelOff) => `<span style="font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;background:${on ? '#dcfce7' : '#fee2e2'};color:${on ? '#166534' : '#991b1b'};white-space:nowrap">${on ? labelOn : labelOff}</span>`;
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid ${ecoleActive || active ? '#86efac' : '#e2e8f0'};border-radius:9px;padding:7px 10px">
         <div style="flex:1 1 240px;min-width:200px">
           <div style="font-size:13px;font-weight:700;color:#0f172a">${esc(name)}</div>
-          <div style="font-size:11.5px;color:#475569;margin-top:2px">🏛️ CEB : <strong>${esc(ceb)}</strong> · 🏷️ Code École : <strong>${esc(code)}</strong></div>
+          <div style="font-size:11.5px;color:#475569;margin-top:2px">🏛️ CEB : <strong>${esc(ceb)}</strong> · 🏷️ Code École : <strong>${esc(code)}</strong>${ecoleActive && s.annee_acces_ecole ? ` · 📅 Forfait : <strong>${esc(s.annee_acces_ecole)}</strong>` : ''}</div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span style="font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;background:${active ? '#dcfce7' : '#fee2e2'};color:${active ? '#166534' : '#991b1b'};white-space:nowrap">${active ? 'Activé ✅' : 'Désactivé 🔒'}</span>
-          <button type="button" data-action="open-cartes-cm2" data-school-id="${esc(s.id)}" title="Voir et imprimer les cartes CM2 de cette école" style="padding:7px 11px;border:1px solid #1d4ed8;border-radius:8px;background:#eff6ff;color:#1d4ed8;font-weight:800;font-size:12.5px;cursor:pointer">👁️ Voir / Imprimer</button>
-          <button type="button" data-action="toggle-cartes-cm2" data-school-id="${esc(s.id)}" data-next="${active ? '0' : '1'}" title="${active ? 'Désactiver les Cartes CM2 pour cette école' : 'Activer les Cartes CM2 pour cette école'}" style="padding:7px 12px;border:0;border-radius:8px;font-weight:800;font-size:12.5px;cursor:pointer;background:${active ? '#fee2e2' : '#16a34a'};color:${active ? '#991b1b' : '#fff'}">${active ? '🔒 Désactiver' : '✅ Activer'}</button>
+        <div style="display:flex;flex-direction:column;gap:6px;flex:1 1 340px;align-items:flex-end">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+            <span style="font-size:12px;font-weight:700;color:#334155;white-space:nowrap">🏫 Forfait École :</span>
+            ${pill(ecoleActive, 'Activé ✅', 'Désactivé 🔒')}
+            <button type="button" data-action="toggle-ecole-access" data-school-id="${esc(s.id)}" data-next="${ecoleActive ? '0' : '1'}" title="${ecoleActive ? 'Désactiver le Forfait École' : 'Activer le Forfait École (accès toute l’école)'}" style="padding:6px 11px;border:0;border-radius:8px;font-weight:800;font-size:12.5px;cursor:pointer;background:${ecoleActive ? '#fee2e2' : '#2563eb'};color:${ecoleActive ? '#991b1b' : '#fff'}">${ecoleActive ? '🔒 Désactiver' : '✅ Activer'}</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+            <span style="font-size:12px;font-weight:700;color:#334155;white-space:nowrap">🪪 Cartes CM2 :</span>
+            ${pill(active, 'Activé ✅', 'Désactivé 🔒')}
+            <button type="button" data-action="toggle-cartes-cm2" data-school-id="${esc(s.id)}" data-next="${active ? '0' : '1'}" title="${active ? 'Désactiver les Cartes CM2 pour cette école' : 'Activer les Cartes CM2 pour cette école'}" style="padding:6px 11px;border:0;border-radius:8px;font-weight:800;font-size:12.5px;cursor:pointer;background:${active ? '#fee2e2' : '#16a34a'};color:${active ? '#991b1b' : '#fff'}">${active ? '🔒 Désactiver' : '✅ Activer'}</button>
+            <button type="button" data-action="open-cartes-cm2" data-school-id="${esc(s.id)}" title="Voir et imprimer les cartes CM2 de cette école" style="padding:6px 10px;border:1px solid #1d4ed8;border-radius:8px;background:#eff6ff;color:#1d4ed8;font-weight:800;font-size:12.5px;cursor:pointer">👁️ Voir / Imprimer</button>
+          </div>
         </div>
       </div>`;
     }).join('');
@@ -923,7 +933,113 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     syncCartesManagerToFilters();
   });
 
+  /** Ferme la modale de choix du Forfait École si elle est ouverte. */
+  function closeEcoleAccessModal() {
+    document.querySelectorAll('[data-ecole-access-modal]').forEach(el => el.remove());
+  }
+
+  /** Applique le Forfait École : active/désactive l'école et (dés)active ses profils. */
+  async function applyEcoleAccess(schoolId, enable, withCartes = false) {
+    const sid = String(schoolId || '');
+    if (!sid) return;
+    const year = getCurrentSchoolYear();
+    const statusEl = cartesActivationHost?.querySelector('[data-cartes-activation-status]');
+    const school = (rawSchools || []).find(s => String(s.id) === sid) || {};
+    const sName = resolveOfficialSchoolName(String(school.name || school.nom || '').trim()) || school.name || 'cette école';
+    let payload;
+    if (enable) {
+      payload = { acces_ecole_active: true, annee_acces_ecole: year, cartes_cm2_active: withCartes ? true : false };
+    } else {
+      payload = { acces_ecole_active: false, annee_acces_ecole: null };
+    }
+    const { error } = await supabase.from('schools').update(payload).eq('id', sid);
+    if (error) {
+      if (statusEl) { statusEl.style.color = '#b91c1c'; statusEl.textContent = '⚠️ Échec de la mise à jour de l’école : ' + (error.message || error); }
+      return;
+    }
+    if (enable) {
+      // Active automatiquement tous les profils rattachés à cette école.
+      try {
+        const { error: profError } = await supabase
+          .from('profiles')
+          .update({ est_actif: true, is_active: true, statut: null, annee_scolaire_active: year })
+          .or(`school_id.eq.${sid},ecole_id.eq.${sid}`);
+        if (profError) console.warn('Activation des profils de l’école :', profError.message || profError);
+      } catch (profErr) {
+        console.warn('Activation des profils de l’école impossible :', profErr);
+      }
+      try { invalidateTable('profiles'); } catch (_) {}
+    }
+    try { invalidateTable('schools'); } catch (_) {}
+    rawSchools = rawSchools.map(s => String(s.id) === sid ? { ...s, ...payload } : s);
+    schools = schools.map(s => String(s.id) === sid ? { ...s, ...payload } : s);
+    renderCartesActivationList();
+    if (statusEl) {
+      if (enable) {
+        statusEl.style.color = '#15803d';
+        statusEl.textContent = withCartes
+          ? `✅ Pack complet activé pour ${sName} : école + Cartes CM2 (année ${year}) et profils activés automatiquement.`
+          : `🏫 Forfait École activé pour ${sName} (année ${year}) et profils activés automatiquement. Les Cartes CM2 restent non incluses : activez-les plus tard avec 🪪 Cartes CM2.`;
+      } else {
+        statusEl.style.color = '#b45309';
+        statusEl.textContent = `🏫 Forfait École désactivé pour ${sName}.`;
+      }
+    }
+    if (adminCartesManager) {
+      adminCartesManager.setSchools(visibleCartesSchools());
+      if (String(carteSchoolId) === String(sid)) await adminCartesManager.reload();
+    }
+  }
+
+  /** Modale de choix rapide : Pack complet ou École seule. */
+  function openEcoleAccessModal(school) {
+    closeEcoleAccessModal();
+    const sid = String(school?.id || '');
+    const rawName = String(school?.name || school?.nom || '').trim();
+    const name = resolveOfficialSchoolName(rawName) || rawName || sid;
+    const year = getCurrentSchoolYear();
+    const overlay = document.createElement('div');
+    overlay.setAttribute('data-ecole-access-modal', '1');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,0.55);display:flex;align-items:center;justify-content:center;padding:16px';
+    overlay.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Activer le Forfait École" style="background:#fff;border-radius:16px;max-width:480px;width:100%;padding:20px;box-shadow:0 24px 60px rgba(15,23,42,0.35);font-family:inherit">
+      <strong style="display:block;font-size:16px;color:#0f172a;margin-bottom:6px">🏫 Activer le Forfait École</strong>
+      <p style="margin:0 0 4px;font-size:13.5px;color:#334155;font-weight:700">${esc(name)}</p>
+      <p style="margin:0 0 14px;font-size:12.5px;color:#475569;line-height:1.45">Année scolaire ${esc(year)}. Choisissez comment activer cette école. Tous ses profils seront activés automatiquement.</p>
+      <button type="button" data-ecole-choice="pack" style="width:100%;margin-bottom:10px;padding:12px 14px;border:0;border-radius:10px;background:#16a34a;color:#fff;font-weight:800;font-size:14px;cursor:pointer;text-align:left">✅ Activer l'École + les Cartes CM2 (Pack complet)</button>
+      <button type="button" data-ecole-choice="ecole" style="width:100%;margin-bottom:10px;padding:12px 14px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-weight:800;font-size:14px;cursor:pointer;text-align:left">🏫 Activer uniquement l'École (Cartes CM2 non incluses)</button>
+      <button type="button" data-ecole-choice="cancel" style="width:100%;padding:10px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;color:#334155;font-weight:700;font-size:13px;cursor:pointer">Annuler</button>
+    </div>`;
+    overlay.addEventListener('click', async (event) => {
+      if (event.target === overlay) { closeEcoleAccessModal(); return; }
+      const choiceBtn = event.target.closest('[data-ecole-choice]');
+      if (!choiceBtn) return;
+      const choice = choiceBtn.dataset.ecoleChoice;
+      closeEcoleAccessModal();
+      if (choice === 'cancel') return;
+      await applyEcoleAccess(sid, true, choice === 'pack');
+    });
+    const onEsc = (e) => {
+      if (e.key === 'Escape') { closeEcoleAccessModal(); document.removeEventListener('keydown', onEsc); }
+    };
+    document.addEventListener('keydown', onEsc);
+    document.body.appendChild(overlay);
+  }
+
   container.addEventListener('click', async (event) => {
+    const ecoleBtn = event.target.closest('[data-action="toggle-ecole-access"]');
+    if (ecoleBtn && ecoleBtn.isConnected) {
+      const sid = ecoleBtn.dataset.schoolId || '';
+      if (!sid) return;
+      const next = ecoleBtn.dataset.next === '1';
+      if (next) {
+        const school = (rawSchools || []).find(s => String(s.id) === sid) || { id: sid };
+        openEcoleAccessModal(school);
+      } else {
+        ecoleBtn.disabled = true;
+        await applyEcoleAccess(sid, false, false);
+      }
+      return;
+    }
     const openBtn = event.target.closest('[data-action="open-cartes-cm2"]');
     if (openBtn && openBtn.isConnected) {
       await openCartesSchool(openBtn.dataset.schoolId || '');

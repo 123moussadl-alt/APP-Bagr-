@@ -620,7 +620,22 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
           identifiant: formData.get('identifiant'),
           password: formData.get('password')
         };
-        await onRegister(userData);
+        const registerResult = await onRegister(userData);
+        const autoActivated = !!(registerResult && registerResult.autoActivated);
+        if (autoActivated) {
+          // Forfait Accès École actif : compte activé immédiatement, sans file d'attente WhatsApp.
+          form.style.display = 'none';
+          const autoDiv = document.createElement('div');
+          autoDiv.style.textAlign = 'center';
+          autoDiv.style.marginTop = '20px';
+          autoDiv.innerHTML = `
+            <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:20px; max-width:340px; margin:0 auto">
+              <p style="font-size:1rem; color:#166534; margin:0; font-weight:700">✅ Compte activé automatiquement !</p>
+              <p style="font-size:0.9rem; color:#166534; margin:8px 0 0">Votre école est déjà couverte par le Forfait Accès École pour cette année scolaire. Vous pouvez utiliser la plateforme dès maintenant.</p>
+            </div>`;
+          form.parentNode.insertBefore(autoDiv, form);
+          return;
+        }
         // Ouvrir WhatsApp automatiquement a l'inscription
         const roleLabelText = ([...ECOLE_ROLE_OPTIONS, ...CEB_ROLE_OPTIONS].find(r => r.value === role) || {}).label || role;
         const provinceInfo = activeProvince || getProvince(getActiveProvinceId()) || { label: '' };

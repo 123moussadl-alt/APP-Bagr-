@@ -2642,7 +2642,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     demoSetSession(account.id);
     showToast('Compte créé avec succès !');
     applyDemoUser(account);
-    return;
+    return { autoActivated: false };
   }
 
   // --- Mode Supabase ---
@@ -2724,13 +2724,32 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     }
   }
 
+  // Forfait Accès École : si l'école est déjà active pour l'année en cours,
+  // le nouveau compte est activé immédiatement (pas de file d'attente WhatsApp).
+  let autoActivate = false;
+  const currentSchoolYear = getCurrentSchoolYear();
+  if (schoolId) {
+    try {
+      const { data: schoolAccess } = await supabase
+        .from('schools')
+        .select('acces_ecole_active, annee_acces_ecole')
+        .eq('id', schoolId)
+        .maybeSingle();
+      if (schoolAccess
+        && schoolAccess.acces_ecole_active === true
+        && String(schoolAccess.annee_acces_ecole || '').trim() === currentSchoolYear) {
+        autoActivate = true;
+      }
+    } catch (_) {}
+  }
+
   let createdClassId = classId || null;
   const division = (divisionClasse || '').trim().toUpperCase();
   const canonicalClassName = classLevel
     ? (division && division !== 'UNIQUE' ? `${classLevel} ${division}` : classLevel)
     : null;
 
-  const { error: profileError } = await supabase.from('profiles').insert({
+  const profilePayload = {
     id: data.user.id,
     identifiant: cleanId,
     full_name: fullName,
@@ -2756,8 +2775,14 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
     class_id: classId || null,
     lieu_travail: lieuTravailValue,
     division_classe: isSchoolRole && division && division !== 'UNIQUE' ? division : null,
-    est_actif: false
-  });
+    est_actif: autoActivate
+  };
+  if (autoActivate) {
+    profilePayload.is_active = true;
+    profilePayload.annee_scolaire_active = currentSchoolYear;
+  }
+
+  const { error: profileError } = await supabase.from('profiles').insert(profilePayload);
   if (profileError) {
     showToast(profileError.message);
     throw profileError;
@@ -2835,8 +2860,9 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
   };
   state.ecole = schoolId ? { id: schoolId, name: cleanSchoolName, code_ecole: createdSchoolCode } : null;
   state.classe = createdClassId ? { id: createdClassId, name: className || classLevel, level: classLevel, school_id: schoolId } : null;
-  showToast('Compte créé avec succès !');
+  showToast(autoActivate ? 'Compte créé et activé automatiquement !' : 'Compte créé avec succès !');
   routeToDashboard();
+  return { autoActivated: autoActivate };
 }
 
 window.navigateTo = (view) => {

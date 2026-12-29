@@ -413,6 +413,22 @@ comment on column public.schools.cartes_cm2_active is
   'Option Pro Cartes scolaires CM2 : true = filigrane retiré et impression/export PDF débloqués pour l''école';
 
 -- ============================================================================
+-- MIROIR DE 023_acces_global_ecole.sql
+-- ============================================================================
+-- Forfait Accès École : activation globale d'une école
+alter table public.schools
+  add column if not exists acces_ecole_active boolean not null default false;
+
+alter table public.schools
+  add column if not exists annee_acces_ecole text;
+
+comment on column public.schools.acces_ecole_active is
+  'Forfait Accès École : true = accès payé pour toute l''école (profils activés automatiquement)';
+
+comment on column public.schools.annee_acces_ecole is
+  'Année scolaire couverte par le Forfait Accès École (ex. 2026-2027)';
+
+-- ============================================================================
 -- MIROIR DE 016_code_ecole_et_creation_autonome.sql
 -- ============================================================================
 -- ============================================================================

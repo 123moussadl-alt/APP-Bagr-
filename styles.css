@@ -2476,7 +2476,8 @@ body.bg-mint {
 .landing-page {
   min-height: 100vh;
   min-height: 100dvh;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 45%, #f0fdf4 100%) !important;
+  background: linear-gradient(135deg, #d1fae5 0%, #dbeafe 35%, #fef3c7 70%, #ede9fe 100%) !important;
+  background-attachment: fixed !important;
   color: #0f172a;
   font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   position: relative;
@@ -4472,9 +4473,9 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
 }
 .landing-hero h1, .landing-hero p { color: #fff; }
 .landing-card {
-  background: linear-gradient(135deg, rgba(255,255,255,.95), rgba(248,250,252,.95));
+  background: #ffffff;
   border: 1px solid rgba(226,232,240,.8);
-  box-shadow: 0 8px 24px rgba(15,23,42,.08);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
 }
 .landing-card:hover {
   transform: translateY(-4px);
