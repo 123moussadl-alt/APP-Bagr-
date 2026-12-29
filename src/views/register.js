@@ -452,6 +452,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     }
   }
 
+  const lieuTravailSelect = container.querySelector('#lieuTravailSelect');
   if (roleSelect) roleSelect.addEventListener('change', refreshRoleFields);
   if (classLevelSelect) classLevelSelect.addEventListener('change', refreshRoleFields);
   if (lieuTravailSelect) lieuTravailSelect.addEventListener('change', () => { updateRoleOptions(); refreshRoleFields(); });
@@ -615,7 +616,9 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
         };
         await onRegister(userData);
         // Ouvrir WhatsApp automatiquement a l'inscription
-        const message = `Bonjour Administrateur Educ' Nakambe, je viens de creer mon compte : ${esc(nom)} ${esc(prenom)} | Fonction : ${esc(roleLabel(role) || role)} | Province : ${esc(province.label)} | CEB : ${esc(cebName)} | Ecole : ${esc(schoolName || '—')} | WhatsApp : ${esc((formData.get('whatsapp') || '').trim())}. Merci d'activer mon acces.`;
+        const roleLabelText = ([...ECOLE_ROLE_OPTIONS, ...CEB_ROLE_OPTIONS].find(r => r.value === role) || {}).label || role;
+        const provinceInfo = activeProvince || getProvince(getActiveProvinceId()) || { label: '' };
+        const message = `Bonjour Administrateur Educ' Nakambe, je viens de creer mon compte : ${esc(userData.nom)} ${esc(userData.prenom)} | Fonction : ${esc(roleLabelText)} | Province : ${esc(provinceInfo.label || '')} | CEB : ${esc(cebName)} | Ecole : ${esc(schoolName || '—')} | WhatsApp : ${esc((formData.get('whatsapp') || '').trim())}. Merci d'activer mon acces.`;
         const whatsappUrl = `https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(message)}`;
         const opened = window.open(whatsappUrl, '_blank');
         if (!opened) window.location.href = whatsappUrl;

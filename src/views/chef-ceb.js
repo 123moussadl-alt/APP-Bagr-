@@ -13,7 +13,8 @@ import { loadPaiRecord } from '../utils/pai.js';
 import { profileMatchesVisa, signatureUrlForProfile } from '../utils/signature.js';
 import {
   computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
-  renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill
+  renderEffectifsToolbarHTML, syncPaiToolbarRate, findPaiSubjectRow, wirePaiToolbarAutoFill,
+  wireEffectifsInputs
 } from '../utils/synthese.js';
 import {
   computeFinAnneeStats, exportPropositionXLSX, loadFinAnneeSignatureContext,

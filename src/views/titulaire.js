@@ -28,7 +28,7 @@ import {
   renderDisciplinesFilterBar, renderTableauSynoptiqueHTML, wireSynoptiqueInteractiveControls,
   computeEvaluatedDisciplines
 } from '../utils/tableau-synoptique.js';
-import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock } from '../utils/registre.js';
+import { sumHalfDays, computeMonthlyRegister, monthlyRegisterCSVRows, computeFicheArretMensuel, renderFicheArretMensuelHTML, renderMonthlyRegisterTable, monthlyClosureCSVRows, schoolMonths, ANNUAL_SYNTHESIS_TITLE, ratePair, formatRatePercent, renderDailyVisaBlock, formatVisaStampDate } from '../utils/registre.js';
 import { loadPaiRecord, normalizePaiDiscipline, savePaiRecord, writePaiBackup } from '../utils/pai.js';
 import { isSchoolYearLocked, loadSchoolYearLocks } from '../utils/school-year.js';
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
@@ -38,6 +38,9 @@ import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import { isCM2Class, setupStudentPhotoField, studentPhotoFieldHTML, mountCartesScolairesManager } from '../utils/carte-scolaire.js';
 import {
   EXAM_LEVELS,
+  EXAM_NUMBERS,
+  EXAM_SCOPE_OPTIONS,
+  examNumberFromExam,
   computeExamRows,
   examLevelLabel,
   examSessionLabel,
@@ -74,6 +77,7 @@ import { guideBannerHTML, installUIGuards, kpiCardsHTML, mountQuickActions, role
 import { mountMutuelleView } from './mutuelle.js';
 import { installNumberInputGuards } from '../utils/numberInput.js';
 import { runWithRetry, upsertInChunks } from '../utils/supabaseBatch.js';
+import { isDemoMode } from '../supabaseClient.js';
 import {
   GRADE_DRAFT_RESTORED_MESSAGE,
   NO_PENDING_GRADES_MESSAGE,
@@ -643,7 +647,7 @@ export function setupTitulaire(container, state, render, supabase) {
     if (classes && classes.length > 0) return classes[0];
     if (state.classe && (!pcid || String(state.classe.id) === String(pcid))) return state.classe;
     // Repli mode démo (classe créée localement dans la session) — uniquement en mode démo
-    if (isDemoMode) return localClass;
+    if (typeof isDemoMode !== 'undefined' && isDemoMode) return localClass;
     return null;
   }
 
@@ -957,8 +961,8 @@ export function setupTitulaire(container, state, render, supabase) {
     const list = sortStudents(students || []);
     currentStudents = list;
     const isExamClassLevel = isExamClass(cls);
-    const isCM2Class = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
-    const extraColumnCount = (isExamClassLevel ? 2 : 0) + (isCM2Class ? 2 : 0);
+    const isCM2ClassLevel = String(cls?.nom || cls?.niveau || cls?.name || cls?.level || state?.profile?.classe_nom || state?.profile?.classe_tenue || '').toUpperCase().includes('CM2');
+    const extraColumnCount = (isExamClassLevel ? 2 : 0) + (isCM2ClassLevel ? 2 : 0);
 
     viewContainer.innerHTML = `
       <div class="card">
@@ -974,7 +978,7 @@ export function setupTitulaire(container, state, render, supabase) {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Sexe</th><th>Statut</th><th>EDF</th><th>Handicap</th>${isExamClassLevel ? '<th>Âge</th><th>Date de naissance</th>' : ''}${isCM2Class ? '<th>Lieu de naissance</th><th>Option CEP</th>' : ''}<th>Actions</th></tr></thead>
+            <thead><tr><th>N°</th><th>Nom et prénoms</th><th>Sexe</th><th>Statut</th><th>EDF</th><th>Handicap</th>${isExamClassLevel ? '<th>Âge</th><th>Date de naissance</th>' : ''}${isCM2ClassLevel ? '<th>Lieu de naissance</th><th>Option CEP</th>' : ''}<th>Actions</th></tr></thead>
             <tbody id="elevesTableBody">
               ${list.map((s, i) => {
                 const search = esc(`${s.full_name || ''} ${s.nom || ''} ${s.prenom || ''}`);
@@ -987,7 +991,7 @@ export function setupTitulaire(container, state, render, supabase) {
                   <td>${s.edi ? 'Oui' : '—'}</td>
                   <td>${(() => { const t = String(s.type_handicap || '').trim().toUpperCase(); return ['DV','M','L','E'].includes(t) ? `<span style="display:inline-block;padding:1px 6px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-weight:700;font-size:11px">[${esc(t)}]</span>` : (s.is_handicap || String(s.handicap||'').trim() ? '<span style="color:#64748b">Oui</span>' : '—'); })()}</td>
                   ${isExamClassLevel ? `<td>${esc(s.age ?? '—')}</td><td>${esc(s.date_naissance || '—')}</td>` : ''}
-                  ${isCM2Class ? `<td>${esc(s.lieu_naissance || '—')}</td><td>${esc(s.option_cep || '—')}</td>` : ''}
+                  ${isCM2ClassLevel ? `<td>${esc(s.lieu_naissance || '—')}</td><td>${esc(s.option_cep || '—')}</td>` : ''}
                   <td>
                     <button class="btn small" data-action="edit-student" data-id="${esc(s.id)}">✏️</button>
                     <button class="btn small danger" data-action="delete-student" data-id="${esc(s.id)}">🗑</button>
@@ -6050,7 +6054,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           return;
         }
         if (existing) {
-          showToast('Cette matière existe déjà pour la classe.');
+          gradeToast('Cette matière existe déjà pour la classe.');
           return;
         }
         const { error } = await supabase.from('matieres').insert({
@@ -6065,7 +6069,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
           return;
         }
         try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
-        showToast('Matière ajoutée : ' + name + '.');
+        gradeToast('Matière ajoutée : ' + name + '.');
         await renderExamBlanc();
       });
     }
@@ -6082,7 +6086,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
         }
         try { invalidateTable('matieres'); } catch (e) { /* ignore */ }
         if (String(examSubjectId) === String(subjectId)) examSubjectId = null;
-        showToast('Matière supprimée.');
+        gradeToast('Matière supprimée.');
         await renderExamBlanc();
       });
     });
@@ -6867,7 +6871,7 @@ const computed = computeTableauSynoptique({ schools: [schoolData], classesData, 
       return;
     }
     const isExamLevel = isExamClass(cls);
-    const isCM2Level = String(cls.level || cls.niveau || cls.name || '').toUpperCase().includes('CM2');
+    const isCM2Level = String(cls?.nom || cls?.niveau || cls?.name || cls?.level || state?.profile?.classe_nom || state?.profile?.classe_tenue || '').toUpperCase().includes('CM2');
 
     const gender = query('#stuGender')?.value || 'M';
     const abandon = !!query('#stuAbandon')?.checked;

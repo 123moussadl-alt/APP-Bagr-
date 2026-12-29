@@ -782,7 +782,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       fillSchoolFilters();
       fillCebFilter();
       fillSchoolFilter();
-      fillCartesSchools();
+      if (adminCartesManager) adminCartesManager.setSchools(sortedCartesSchools());
       updateKpis();
       renderAccounts();
       renderSchools();
@@ -858,7 +858,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     fillSchoolFilters();
     fillCebFilter();
     fillSchoolFilter();
-    fillCartesSchools();
+    if (adminCartesManager) adminCartesManager.setSchools(sortedCartesSchools());
     await rebuildRecapData();
     updateKpis();
     renderAccounts();
@@ -1231,10 +1231,11 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
         const students = studentsByClass.get(classId) || 0;
         const notes = notesByClass.get(classId) || 0;
         const expected = students * (subjectsByClass.get(classId) || 0);
+        const clsLevel = String(cls?.level || cls?.niveau || cls?.name || '').toUpperCase().match(/\b(CP1|CP2|CE1|CE2|CM1|CM2)\b/)?.[1] || '';
         summaryMap.get(schoolKey).classes.push({
           id: classId,
-          name: String(cls.name || '').trim() || classLevelOf(cls) || 'Classe',
-          level: classLevelOf(cls),
+          name: String(cls.name || '').trim() || clsLevel || 'Classe',
+          level: clsLevel,
           students,
           notes,
           expected,
