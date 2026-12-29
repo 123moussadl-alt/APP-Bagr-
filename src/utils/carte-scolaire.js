@@ -390,7 +390,7 @@ function fallbackStampHTML(schoolName, stampConfig, directorSource, cebNom = '')
     schoolName,
     cebNom
   );
-  const merged = { ...(stampConfig || config), role: 'directeur', schoolName, ceb: cebNom, ceb_nom: cebNom, pxSize: 36 };
+  const merged = { ...(stampConfig || config), role: 'directeur', schoolName, ceb: cebNom, ceb_nom: cebNom, pxSize: 40 };
   return stampSVG(merged).replace('class="blue-circular-stamp"', 'class="carte-stamp"');
 }
 
@@ -401,7 +401,7 @@ function fallbackStampHTML(schoolName, stampConfig, directorSource, cebNom = '')
 export async function loadCartesScolairesData(supabase, { schoolId = '', year = '', profile = null, cebNom: cebNomOption = '' } = {}) {
   const empty = {
     classes: [], students: [], school: null, schoolName: '', year: String(year || ''),
-    director: null, directorTitle: 'Le Directeur', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-emeraude', cartesCm2Active: false
+    director: null, directorTitle: 'Le Directeur', directorName: '', signatureUrl: '', stampConfig: null, stampHTML: '', cebNom: '', carteModel: 'faso-emeraude', cartesCm2Active: false
   };
   if (!supabase || !schoolId) return empty;
 
@@ -483,6 +483,11 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
     year: targetYear || String(school?.year || school?.annee_scolaire || defaultSchoolYear()),
     director: directorSource,
     directorTitle: female ? 'La Directrice' : 'Le Directeur',
+    directorName: String(
+      directorSource?.full_name
+      || [directorSource?.prenom, directorSource?.nom].filter(Boolean).join(' ')
+      || school?.directeur_nom || school?.director_name || ''
+    ).trim(),
     signatureUrl,
     stampConfig,
     stampHTML,
@@ -498,6 +503,36 @@ export async function loadCartesScolairesData(supabase, { schoolId = '', year = 
 
 function burkinaFlagSVG() {
   return `<svg viewBox="0 0 30 20" width="4.6mm" height="3.1mm" style="display:inline-block;vertical-align:middle;flex:0 0 auto;border:0.2mm solid #cbd5e1;border-radius:0.4mm" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="10" fill="#ef2b2d"/><rect y="10" width="30" height="10" fill="#009e49"/><polygon points="15,5.8 16.06,8.48 18.94,8.66 16.71,10.51 17.42,13.31 15,11.7 12.58,13.31 13.29,10.51 11.06,8.66 13.94,8.48" fill="#fcd116"/></svg>`;
+}
+
+/** Armoiries officielles du Burkina Faso (emblème) : écu rouge-vert à étoile jaune,
+ *  deux étalons blancs cabrés, lances croisées, livre ouvert, listels haut/bas. */
+function burkinaEmblemeSVG() {
+  return `<svg viewBox="0 0 80 60" width="5.6mm" height="4.2mm" style="display:inline-block;vertical-align:middle;flex:0 0 auto" role="img" aria-label="Armoiries du Burkina Faso" xmlns="http://www.w3.org/2000/svg">
+    <g stroke="#7c5a1e" stroke-width="1" stroke-linecap="round">
+      <line x1="20" y1="52" x2="61" y2="12"/>
+      <line x1="60" y1="52" x2="19" y2="12"/>
+    </g>
+    <polygon points="61,12 65,4.5 58,7.5" fill="#b91c1c"/>
+    <polygon points="19,12 15,4.5 22,7.5" fill="#b91c1c"/>
+    <g fill="#ffffff" stroke="#334155" stroke-width="0.55" stroke-linejoin="round">
+      <path d="M14 46 c-4 -3 -5 -9 -3 -13 c1 -3 3 -5 5 -4 c1 -3 4 -3 4 0 l1 -4 l2 3 l3 -1 c1 2 0 4 -1 5 c3 2 4 5 3 8 c-1 3 -4 4 -6 3 c-1 2 -1 4 -2 6 z"/>
+      <path d="M66 46 c4 -3 5 -9 3 -13 c-1 -3 -3 -5 -5 -4 c-1 -3 -4 -3 -4 0 l-1 -4 l-2 3 l-3 -1 c-1 2 0 4 1 5 c-3 2 -4 5 -3 8 c1 3 4 4 6 3 c1 2 1 4 2 6 z"/>
+    </g>
+    <g fill="#ffffff" stroke="#334155" stroke-width="0.5" stroke-linejoin="round">
+      <path d="M31 42 l9 3 l-1.6 4.4 l-9 -3 z"/>
+      <path d="M49 42 l-9 3 l1.6 4.4 l9 -3 z"/>
+      <line x1="40" y1="45" x2="40" y2="49.4"/>
+    </g>
+    <path d="M30 14 H50 V25 C50 33 45 38 40 40 C35 38 30 33 30 25 Z" fill="#009e49"/>
+    <path d="M30 14 H50 V25 H30 Z" fill="#ef2b2d"/>
+    <path d="M30 14 H50 V25 C50 33 45 38 40 40 C35 38 30 33 30 25 Z" fill="none" stroke="#b45309" stroke-width="0.8"/>
+    <polygon points="40,18.2 41.3,21.7 45,22.1 42.2,24.5 43.1,28 40,26.3 36.9,28 37.8,24.5 35,22.1 38.7,21.7" fill="#fcd116"/>
+    <path d="M20 2 h40 l3 -1.5 v6 l-3 -1.5 h-40 l-3 1.5 v-6 z" fill="#fde68a" stroke="#b45309" stroke-width="0.5"/>
+    <text x="40" y="4.4" text-anchor="middle" font-family="Arial, sans-serif" font-size="3.2" font-weight="800" fill="#7c2d12">BURKINA FASO</text>
+    <path d="M13 52 h54 l2.5 -2 v6.5 h-59 v-6.5 z" fill="#fde68a" stroke="#b45309" stroke-width="0.5"/>
+    <text x="40" y="55.4" text-anchor="middle" font-family="Arial, sans-serif" font-size="2.4" font-weight="700" fill="#7c2d12">LA PATRIE OU LA MORT, NOUS VAINCRONS</text>
+  </svg>`;
 }
 
 function formatCardDate(value) {
@@ -607,7 +642,9 @@ export const CARTES_SHEET_CSS = `
 .cartes-sheet .cartes-grid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr);gap:4mm;height:282mm;box-sizing:border-box}
 .cartes-sheet .carte-cut{position:relative;width:88.6mm;height:57.6mm;margin:auto;box-sizing:border-box;display:flex;align-items:center;justify-content:center;break-inside:avoid;page-break-inside:avoid}
 .cartes-sheet .carte-scolaire{break-inside:avoid;page-break-inside:avoid;box-sizing:border-box}
-.cartes-sheet .carte-stamp{display:block !important;width:9.4mm !important;height:9.4mm !important;min-width:9.4mm !important;min-height:9.4mm !important;max-width:9.4mm !important;max-height:9.4mm !important}
+.cartes-sheet .carte-stamp{display:block !important;width:10.6mm !important;height:10.6mm !important;min-width:10.6mm !important;min-height:10.6mm !important;max-width:10.6mm !important;max-height:10.6mm !important}
+.cartes-sheet .carte-stamp-sign{position:relative;flex:0 0 40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center;line-height:0;overflow:visible}
+.cartes-sheet .carte-footer{padding-bottom:4px !important;overflow:visible}
 .cartes-sheet .carte-scolaire img{max-width:100%}
 .cartes-sheet.cartes-locked,.cartes-sheet.cartes-locked .carte-cut,.cartes-sheet.cartes-locked .carte-scolaire{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .carte-specimen-wm{position:absolute;left:-30%;top:-30%;width:160%;height:160%;display:flex;flex-direction:column;align-items:center;justify-content:center;transform:rotate(-28deg);pointer-events:none;z-index:30;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -720,7 +757,7 @@ function fasoWatermarkSVG() {
   return `<svg viewBox="0 0 320 200" preserveAspectRatio="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.07;pointer-events:none;z-index:0">${waves.join('')}</svg>`;
 }
 
-function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom, model = 'faso-emeraude' }) {
+function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, directorName = '', cebNom, model = 'faso-emeraude' }) {
   const parts = studentNameParts(student || {});
   const nom = cleanValue(student?.nom || parts.nom).toUpperCase();
   const prenom = cleanValue(student?.prenom ?? parts.prenom);
@@ -736,33 +773,34 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:18pt;background:#f1f5f9">👤</div>`;
   const cebClean = cleanCebName(cebNom);
   const config = getModelConfig(model);
+  const studentFullName = [nom, prenom].filter(Boolean).join(' ');
   const stampBlock = stampHTML
-    ? `<div style="flex:0 0 9.4mm;width:9.4mm;height:9.4mm;line-height:0;opacity:.95">${stampHTML}</div>`
-    : '';
+    ? `<div class="carte-stamp-sign" style="position:relative;flex:0 0 40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center;line-height:0;opacity:.95">${stampHTML}${signatureOverlayHTML(signatureUrl)}</div>`
+    : (signatureUrl ? `<div class="carte-stamp-sign" style="position:relative;flex:0 0 40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center">${signatureOverlayHTML(signatureUrl)}</div>` : '');
   const infoLine = (label, value) => `<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong style="font-weight:800">${label}</strong> ${value}</div>`;
   return `
     <div class="carte-scolaire carte-faso-dan-fani" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border-radius:10px;border:1.5px solid ${config.trimColor};background:#fcfdfb;display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
       ${fasoWatermarkSVG()}
       ${cornerRibbonSVG('tl', model)}${cornerRibbonSVG('tr', model)}${cornerRibbonSVG('bl', model)}${cornerRibbonSVG('br', model)}
-      <div style="position:relative;z-index:3;flex:0 0 6.4mm;height:6.4mm;display:flex;align-items:center;justify-content:center;gap:2mm;padding:0.6mm 3mm 0;box-sizing:border-box">
+      <div style="position:relative;z-index:3;flex:0 0 5.6mm;height:5.6mm;display:flex;align-items:center;justify-content:center;gap:1.6mm;padding:0.4mm 2.4mm 0;box-sizing:border-box">
         ${burkinaFlagSVG()}
-        <div style="text-align:center;line-height:1.1">
+        <div style="text-align:center;line-height:1.08">
           <div style="font-size:6.4pt;font-weight:900;color:#000;letter-spacing:0.2pt;white-space:nowrap">BURKINA FASO</div>
           <div style="font-size:4.1pt;font-weight:700;font-style:italic;color:#000;white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
         </div>
-        ${burkinaFlagSVG()}
+        ${burkinaEmblemeSVG()}
       </div>
-      <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 10.2mm;height:10.2mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.12;padding:0.3mm 1.5mm 0.5mm;overflow:hidden;margin:0 0.6mm">
+      <div class="carte-fdf-band" style="position:relative;z-index:3;flex:0 0 8.8mm;height:8.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandBackground}${config.bandExtra};border-bottom-left-radius:16px;border-bottom-right-radius:16px;box-sizing:border-box;line-height:1.1;padding:0.2mm 1.5mm 0.3mm;overflow:hidden;margin:0 0.6mm">
         <div style="font-size:4.6pt;font-weight:800;color:#ffffff;letter-spacing:0.1pt;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${cebClean ? `CIRCONSCRIPTION D'ÉDUCATION DE BASE DE ${esc(cebClean)}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         <div style="font-size:8.2pt;font-weight:900;color:#ffffff;letter-spacing:0.15pt;white-space:nowrap;line-height:1.12">CARTE D'IDENTITÉ SCOLAIRE</div>
         <div style="font-size:5.4pt;font-weight:800;color:${config.bandSubColor};white-space:nowrap;line-height:1.15">Année Scolaire : ${esc(cleanValue(schoolYear))}</div>
       </div>
-      <div style="position:relative;z-index:3;flex:1 1 auto;min-height:0;display:flex;gap:2.2mm;padding:1.2mm 2.4mm 0.6mm;box-sizing:border-box;overflow:hidden">
+      <div style="position:relative;z-index:3;flex:1 1 auto;min-height:0;display:flex;gap:2.2mm;padding:0.8mm 2.4mm 0.3mm;box-sizing:border-box;overflow:hidden">
         <div style="flex:0 0 30%;max-width:30%;display:flex;flex-direction:column;align-items:center">
-          <div style="width:100%;max-width:17.5mm;height:17.8mm;box-sizing:border-box;border-radius:8px;border:1px solid #94a3b8;overflow:hidden;background:#f1f5f9">${photoInner}</div>
-          <div style="margin-top:1mm;background:${config.badgeBackground}${config.badgeExtra};color:#fff;font-size:5.5pt;font-weight:800;text-align:center;border-radius:999px;padding:0.6mm 2.4mm;line-height:1.05;white-space:nowrap">Classe : CM2</div>
+          <div style="width:100%;max-width:17mm;height:15.6mm;box-sizing:border-box;border-radius:8px;border:1px solid #94a3b8;overflow:hidden;background:#f1f5f9">${photoInner}</div>
+          <div style="margin-top:0.6mm;background:${config.badgeBackground}${config.badgeExtra};color:#fff;font-size:5.5pt;font-weight:800;text-align:center;border-radius:999px;padding:0.5mm 2.4mm;line-height:1.05;white-space:nowrap">Classe : CM2</div>
         </div>
-        <div style="flex:1 1 70%;min-width:0;font-size:5.8pt;line-height:1.34;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;color:#000">
+        <div style="flex:1 1 70%;min-width:0;font-size:5.8pt;line-height:1.28;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;color:#000">
           ${infoLine('Nom :', `<span style="font-weight:800">${esc(nom)}</span>`)}
           ${infoLine('Prénom(s) :', `<span style="font-weight:700">${esc(prenom)}</span>`)}
           ${infoLine('Né(e) le :', esc(dob) + ' à ' + esc(lieu))}
@@ -774,32 +812,32 @@ function renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML
           </div>
         </div>
       </div>
-      <div style="position:relative;z-index:3;flex:0 0 11.2mm;height:11.2mm;display:flex;align-items:center;justify-content:space-between;gap:2mm;padding:0.6mm 2.4mm 1.5mm;box-sizing:border-box">
-        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:flex-start;min-width:0">
-          <div style="font-size:4.8pt;font-weight:800;color:#0f172a;line-height:1.1">Signature du titulaire</div>
-          <div style="height:4.6mm;width:24mm;max-width:100%;border-bottom:0.25mm solid #475569;margin-top:0.8mm"></div>
+      <div class="carte-footer" style="position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:flex-end;justify-content:space-between;gap:2mm;padding:0.2mm 2.4mm 4px;box-sizing:border-box">
+        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center">
+          <div style="font-size:4.6pt;font-weight:800;color:#0f172a;line-height:1.1;white-space:nowrap">Signature du titulaire</div>
+          <div style="height:4mm;width:100%;max-width:24mm;border-bottom:0.25mm solid #475569;margin-top:0.5mm"></div>
+          ${studentFullName ? `<div style="font-size:4.4pt;font-weight:800;color:#0f172a;line-height:1.15;margin-top:0.4mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${esc(studentFullName)}</div>` : ''}
         </div>
-        <div style="flex:1 1 50%;display:flex;align-items:center;justify-content:flex-end;gap:1mm;min-width:0">
+        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center">
+          <div style="font-size:4.8pt;font-weight:800;color:#0f172a;line-height:1.1;white-space:nowrap">${esc(directorTitle || 'Le Directeur')}</div>
           ${stampBlock}
-          <div style="display:flex;flex-direction:column;align-items:center;min-width:0">
-            <div style="font-size:5pt;font-weight:800;color:#0f172a;line-height:1.1;white-space:nowrap">${esc(directorTitle || 'Le Directeur')}</div>
-            ${signatureURLSafe(signatureUrl)}
-          </div>
+          ${directorName ? `<div style="font-size:4.6pt;font-weight:800;color:#0f172a;line-height:1.15;margin-top:0.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${esc(directorName)}</div>` : ''}
         </div>
       </div>
       <div style="position:absolute;left:0;right:0;bottom:0;height:1.1mm;background:${config.bottomBarColor};z-index:4"></div>
     </div>`;
 }
 
-function signatureURLSafe(url) {
+/** Signature manuscrite du Directeur, superposée au centre du cachet rond. */
+function signatureOverlayHTML(url) {
   if (!url) return '';
-  return `<img class="carte-signature" src="${esc(url)}" alt="Signature du directeur" style="max-height:4.4mm;max-width:17mm;width:auto;height:auto;object-fit:contain;display:block;margin-top:0.2mm;filter:contrast(1.45) brightness(.9) drop-shadow(0 0 0.3px #1e3a8a)">`;
+  return `<img class="carte-signature carte-signature-overlay" src="${esc(url)}" alt="Signature du directeur" style="position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);max-height:5.2mm;max-width:24mm;width:auto;height:auto;object-fit:contain;display:block;z-index:3;pointer-events:none;filter:contrast(1.45) brightness(.9) drop-shadow(0 0 0.3px #1e3a8a)">`;
 }
 
-function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model = 'faso-emeraude', cebNom = '' }) {
+function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, directorName = '', model = 'faso-emeraude', cebNom = '' }) {
   const resolvedModel = normalizeCarteModel(model);
   if (resolvedModel.startsWith('faso-')) {
-    return renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, cebNom, model: resolvedModel });
+    return renderCarteFasoDanFaniHTML({ student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, directorName, cebNom, model: resolvedModel });
   }
   const config = getModelConfig(resolvedModel);
   const parts = studentNameParts(student || {});
@@ -817,12 +855,11 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
   const photoInner = photo
     ? `<img src="${esc(photo)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block;border:0">`
     : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:20pt;background:#f1f5f9">👤</div>`;
-  const signatureHTML = signatureUrl
-    ? `<img class="carte-signature" src="${esc(signatureUrl)}" alt="Signature du directeur" style="position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);max-height:6.2mm;max-width:28mm;width:auto;height:auto;object-fit:contain;z-index:3;filter:contrast(1.45) brightness(.9) drop-shadow(0 0 0.3px #1e3a8a)">`
-    : '';
+  const signatureHTML = signatureOverlayHTML(signatureUrl);
+  const studentFullName = [nom, prenom].filter(Boolean).join(' ');
   const stampWrapper = stampHTML
-    ? `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:0;opacity:.9;z-index:2">${stampHTML}</div>`
-    : '';
+    ? `<div class="carte-stamp-sign" style="position:relative;flex:0 0 40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center;line-height:0;opacity:.9">${stampHTML}${signatureHTML}</div>`
+    : (signatureUrl ? `<div class="carte-stamp-sign" style="position:relative;flex:0 0 40px;width:40px;height:40px;display:flex;align-items:center;justify-content:center">${signatureHTML}</div>` : '');
   return `
     <div class="carte-scolaire" style="position:relative;width:85.6mm;height:54mm;box-sizing:border-box;overflow:hidden;border:0.3mm solid ${config.trimColor};border-radius:1.8mm;background:${config.bgColor};display:flex;flex-direction:column;font-family:Arial,Helvetica,sans-serif;color:#0f172a;break-inside:avoid;page-break-inside:avoid">
       <div style="flex:0 0 8.6mm;height:8.6mm;display:flex;align-items:center;justify-content:space-between;gap:1.2mm;padding:0.4mm 1.4mm;background:${config.headerGradient};box-sizing:border-box;overflow:hidden">
@@ -832,7 +869,7 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
           <div style="font-size:3.8pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap">La Patrie ou la Mort, Nous Vaincrons</div>
           <div style="font-size:3.7pt;font-weight:700;color:${config.headerSubColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${String(cebNom || '').trim() ? `CEB DE ${esc(String(cebNom).trim().toUpperCase())}` : "CIRCONSCRIPTION D'ÉDUCATION DE BASE"}</div>
         </div>
-        ${burkinaFlagSVG()}
+        ${burkinaEmblemeSVG()}
       </div>
       <div style="flex:0 0 7.8mm;height:7.8mm;display:flex;flex-direction:column;align-items:center;justify-content:center;background:${config.bandColor};border-bottom:0.25mm solid ${config.trimColor};box-sizing:border-box;line-height:1.15;padding:0 1mm;overflow:hidden">
         <div style="font-size:7.4pt;font-weight:900;color:${config.bandTextColor};letter-spacing:0.2pt;white-space:nowrap">CARTE D'IDENTITÉ SCOLAIRE</div>
@@ -852,17 +889,16 @@ function renderCarteCardHTML({ student, schoolName, schoolYear, stampHTML, signa
           <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><strong>À prévenir :</strong> ${esc(prevenirDisplay)}</div>
         </div>
       </div>
-      <div style="flex:0 0 12.4mm;height:12.4mm;display:flex;border-top:0.25mm solid ${config.trimColor};padding:0.5mm 2mm 0.4mm;box-sizing:border-box;background:${config.bgColor}">
-        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0">
-          <div style="font-size:4.8pt;font-weight:700;color:#334155;line-height:1.1;text-align:center">Signature du titulaire</div>
-          <div style="width:28mm;max-width:92%;height:5.5mm;border-bottom:0.3mm solid #475569;margin-top:1.4mm"></div>
+      <div class="carte-footer" style="flex:0 0 auto;display:flex;align-items:flex-end;border-top:0.25mm solid ${config.trimColor};padding:0.4mm 2mm 4px;box-sizing:border-box;background:${config.bgColor}">
+        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0;text-align:center">
+          <div style="font-size:4.8pt;font-weight:800;color:#334155;line-height:1.1;text-align:center">Signature du titulaire</div>
+          <div style="width:28mm;max-width:92%;height:4mm;border-bottom:0.3mm solid #475569;margin-top:0.6mm"></div>
+          ${studentFullName ? `<div style="font-size:4.4pt;font-weight:800;color:#0f172a;line-height:1.15;margin-top:0.4mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${esc(studentFullName)}</div>` : ''}
         </div>
-        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0">
-          <div style="font-size:5.2pt;font-weight:900;color:${config.accentText};line-height:1.1;text-align:center">${esc(directorTitle || 'Le Directeur')}</div>
-          <div style="position:relative;width:100%;height:9.4mm;margin-top:0.2mm">
-            ${stampWrapper}
-            ${signatureHTML}
-          </div>
+        <div style="flex:1 1 50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0;text-align:center">
+          <div style="font-size:5pt;font-weight:900;color:${config.accentText};line-height:1.1;text-align:center;white-space:nowrap">${esc(directorTitle || 'Le Directeur')}</div>
+          ${stampWrapper}
+          ${directorName ? `<div style="font-size:4.6pt;font-weight:800;color:#0f172a;line-height:1.15;margin-top:0.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${esc(directorName)}</div>` : ''}
         </div>
       </div>
     </div>`;
@@ -923,6 +959,7 @@ export function renderCartesScolairesHTML({
   stampHTML = '',
   signatureUrl = '',
   directorTitle = 'Le Directeur',
+  directorName = '',
   model = 'faso-emeraude',
   cebNom = '',
   locked = false
@@ -939,7 +976,7 @@ export function renderCartesScolairesHTML({
   const pagesHTML = pages.map((pageStudents, pageIndex) => {
     const isLast = pageIndex === pages.length - 1;
     const cards = pageStudents.map(student => renderCutCellHTML(renderCarteCardHTML({
-      student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, model, cebNom
+      student, schoolName, schoolYear, stampHTML, signatureUrl, directorTitle, directorName, model, cebNom
     }), locked)).join('');
     const breakStyle = isLast
       ? 'page-break-after:auto;break-after:auto;'
@@ -1266,6 +1303,7 @@ export function mountCartesScolairesManager(container, options = {}) {
       stampHTML: data.stampHTML || '',
       signatureUrl: data.signatureUrl || '',
       directorTitle: data.directorTitle || 'Le Directeur',
+      directorName: data.directorName || '',
       model,
       cebNom: data.cebNom || '',
       locked: cartesLocked()
@@ -1296,6 +1334,7 @@ export function mountCartesScolairesManager(container, options = {}) {
           stampHTML: data.stampHTML,
           signatureUrl: data.signatureUrl,
           directorTitle: data.directorTitle,
+          directorName: data.directorName || '',
           model,
           cebNom: data.cebNom
         })}${locked ? SPECIMEN_WATERMARK_HTML : ''}</div>

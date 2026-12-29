@@ -33,6 +33,14 @@ export function sumHalfDays(jours) {
   return (jours || []).reduce((a, ds) => a + halfDaysForDateStr(ds), 0);
 }
 
+/** Libellé du visa Directeur adapté au sexe du profil (La Directrice / Le Directeur). */
+function directorVisaLabel(profile, fallback = 'Le Directeur / La Directrice') {
+  const sexe = String(profile?.sexe || profile?.gender || '').trim().toUpperCase();
+  if (['F', 'FEMME', 'FILLE', 'FÉMININ', 'FEMININ'].includes(sexe) || sexe.startsWith('FEM')) return 'La Directrice';
+  if (['M', 'HOMME', 'MASCULIN', 'GARÇON', 'GARCON'].includes(sexe) || sexe.startsWith('MASC')) return 'Le Directeur';
+  return fallback;
+}
+
 export function formatVisaStampDate(date = new Date()) {
   const dd = String(date.getDate()).padStart(2, '0');
   const mm = String(date.getMonth() + 1).padStart(2, '0');
@@ -225,7 +233,7 @@ export function renderMonthlyRegisterTable(rows, options = {}) {
       ${group(r.ge3AbsG, r.ge3AbsF, (r.ge3AbsG || 0) + (r.ge3AbsF || 0))}
       ${group(formatRatePercent(r.pctPresG), formatRatePercent(r.pctPresF), formatRatePercent(r.pctPresT))}
       ${group(formatRatePercent(r.pctAbsG), formatRatePercent(r.pctAbsF), formatRatePercent(r.pctAbsT))}
-      ${stampCell(r.name, visaDirecteurByMonth, visaDirectorStamps, visaDirecteurProfile, 'Signature du Directeur', 'Le Directeur / La Directrice', visaActionDirecteur)}
+      ${stampCell(r.name, visaDirecteurByMonth, visaDirectorStamps, visaDirecteurProfile, 'Signature du Directeur', directorVisaLabel(visaDirecteurProfile), visaActionDirecteur)}
       ${stampCell(r.name, visaEncadreurByMonth, visaEncadreurStamps, visaEncadreurProfile, "Signature de l'Encadreur", "L'Encadreur", visaActionEncadreur)}
     </tr>
   `).join('');
@@ -368,7 +376,7 @@ export function renderFicheArretMensuelHTML({ schoolName, className, monthName, 
   const directorDate = (stamp && stamp.date) || '';
   const directorSignature = (stamp && stamp.signatureUrl) || signatureUrlForProfile(visaDirecteurSignatureProfile);
   const directorFooter = `<div style="border-top:1px solid #cbd5e1;padding-top:6px">
-    ${signatureStackHTML({ label: 'Le Directeur / La Directrice', name: directorName, signatureUrl: directorSignature, stamp: directorStampSVG, alt: 'Signature du Directeur', titleStyle: 'font-weight:800', nameStyle: 'font-weight:800' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
+    ${signatureStackHTML({ label: directorVisaLabel(visaDirecteurSignatureProfile), name: directorName, signatureUrl: directorSignature, stamp: directorStampSVG, alt: 'Signature du Directeur', titleStyle: 'font-weight:800', nameStyle: 'font-weight:800' }) || '<div style="font-style:italic;color:#64748b;font-size:11px;font-weight:400;text-align:center">Signature non configurée dans Mes paramètres</div>'}
     ${directorDate ? `<div style="margin-top:4px;text-align:center">Vu ce jour ${esc(directorDate)}</div>` : ''}
   </div>`;
   const cebBlock = cebStampSVG
