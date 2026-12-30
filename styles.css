@@ -4917,6 +4917,20 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   border-top: 1px solid rgba(30, 38, 64, 0.08);
   color: #5b6478;
 }
+.landing-footer-credit {
+  margin: 0 0 8px;
+  line-height: 1.5;
+}
+.landing-linkedin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #0A66C2;
+  font-weight: 600;
+  text-decoration: none;
+}
+.landing-linkedin:hover { text-decoration: underline; }
+.landing-linkedin-icon { display: block; flex: 0 0 auto; }
 
 /* Navigation accueil / connexion / inscription */
 .auth-top-nav {

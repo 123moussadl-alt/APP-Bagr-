@@ -273,7 +273,13 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
     ${testimonials}
     ${faq}
     ${help}
-    <footer class="landing-footer" style="text-align:center;padding:16px;color:#64748b;font-size:12px">© ${new Date().getFullYear()} Éduc' Nakambé <button type="button" class="btn-install" data-install-app style="margin-left:10px;font-size:12px;padding:4px 10px">📲 Installer l'application</button></footer>
+    <footer class="landing-footer" style="text-align:center;padding:16px;color:#64748b;font-size:12px">
+      <p class="landing-footer-credit">© 2026 Éduc' Nakambé — Conception : Diallo Moussa, Professeur des Écoles — Tous droits réservés.</p>
+      <a class="landing-linkedin" href="https://www.linkedin.com/in/moussa-d-b61808377" target="_blank" rel="noopener noreferrer" aria-label="Profil LinkedIn de Diallo Moussa">
+        <svg class="landing-linkedin-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><rect width="24" height="24" rx="4" fill="#0A66C2"/><path fill="#ffffff" d="M6.94 8.5H4.5V19h2.44V8.5zM5.72 7.4a1.42 1.42 0 1 0 0-2.84 1.42 1.42 0 0 0 0 2.84zM19.5 19h-2.44v-5.1c0-1.22-.02-2.78-1.7-2.78-1.7 0-1.96 1.32-1.96 2.69V19h-2.44V8.5h2.34v1.43h.03a2.57 2.57 0 0 1 2.31-1.27c2.47 0 2.93 1.63 2.93 3.74V19z"/></svg>
+        <span>LinkedIn</span>
+      </a>
+    </footer>
   </div>`;
 }
 
