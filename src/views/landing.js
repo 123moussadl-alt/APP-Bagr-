@@ -245,10 +245,6 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
         <dt class="faq-question" role="button" tabindex="0" aria-expanded="false">Mes données sont-elles sécurisées si je change de téléphone ?</dt>
         <dd class="faq-reponse">Oui. Vos données sont sauvegardées et protégées en ligne : dès que vous vous connectez avec votre identifiant et votre mot de passe sur un nouveau téléphone, vous retrouvez tous vos élèves, vos registres et vos notes.</dd>
       </dl>
-      <a href="https://wa.me/+22657537666" class="faq-whatsapp" target="_blank" rel="noopener">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.031 2c-5.516 0-9.969 4.453-9.969 9.969 0 1.758.458 3.475 1.328 4.988L2 22l5.188-1.361a9.927 9.927 0 0 0 4.843 1.261h.004c5.515 0 9.969-4.453 9.969-9.969 0-2.663-1.037-5.167-2.92-7.05A9.903 9.903 0 0 0 12.031 2zm5.82 14.273c-.246.691-1.434 1.322-1.992 1.406-.512.076-1.16.108-1.871-.118-.432-.137-.986-.32-1.695-.626-2.98-1.287-4.926-4.287-5.075-4.486-.149-.199-1.211-1.611-1.211-3.073 0-1.462.766-2.181 1.038-2.478.272-.297.594-.371.792-.371.198 0 .396.002.569.01.183.009.428-.069.669.511.246.594.841 2.053.915 2.202.074.149.124.322.025.52-.099.198-.149.322-.297.495-.149.173-.313.387-.446.52-.149.148-.304.309-.13.606.173.297.769 1.269 1.652 2.056 1.135 1.012 2.092 1.326 2.389 1.474.297.149.47.124.644-.074.173-.198.743-.867.941-1.164.198-.297.396-.248.669-.149.272.099 1.733.817 2.03.966.297.149.495.223.569.347.074.124.074.718-.172 1.409z"/></svg>
-        Contacter WhatsApp d'assistance
-      </a>
     </section>`;
 
   const help = `    <section class="landing-help" id="help" aria-label="Aide & Support">
