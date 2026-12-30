@@ -895,6 +895,11 @@ begin
       then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
     else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
   end;
+  -- Compte Super Admin : toujours rattaché à l'année en cours (jamais bloqué).
+  if lower(coalesce(new.role::text, '')) = 'super_admin' then
+    new.annee_scolaire_active := v_current;
+    return new;
+  end if;
   if (coalesce(new.est_actif, false) = true or coalesce(new.active, false) = true) then
     if (tg_op = 'INSERT') then
       if (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then

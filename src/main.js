@@ -407,9 +407,12 @@ async function loadProfile() {
     // Le rôle Super Admin peut être porté par le profil (et pas seulement par
     // app_metadata). Sans cela, un rechargement de page perdait l'accès admin.
     const masterEmail = String(state.user.email || '').trim().toLowerCase() === ADMIN_MASTER_EMAIL;
-    if (data.role === 'super_admin' || masterEmail) {
+    if (String(data.role || '').trim().toLowerCase() === 'super_admin' || masterEmail) {
       state.authenticatedAppRole = 'super_admin';
       state.authenticatedRole = 'super_admin';
+      // Le profil en mémoire porte aussi le rôle : le verrouillage annuel et
+      // la désactivation exemptent ainsi toujours le compte maître.
+      state.profile = { ...state.profile, role: 'super_admin', is_super_admin: true };
     }
     // Auto-resolve class from Paramètres (École + Classe tenue) after end-of-year reset
     const profile = data;
@@ -534,7 +537,7 @@ function showToast(msg, duration = 3000) {
  * province). Message exact, puis déconnexion : aucun accès au tableau de bord.
  */
 async function blockDeactivatedSession(profile) {
-  if (!profile || profile.role === 'super_admin') return false;
+  if (!profile || isSuperAdminProfile(profile)) return false;
   if (!isAccountDeactivated(profile)) return false;
   showToast(DEACTIVATION_MESSAGE, 10000);
   try {
@@ -559,9 +562,23 @@ async function blockDeactivatedSession(profile) {
  * Excepté le Super Admin, un compte dont `annee_scolaire_active` ne correspond
  * pas à l'année scolaire en cours est bloqué et invité à renouveler.
  */
+/**
+ * Compte maître (admin@ceb-bagre.bf) ou Super Admin : jamais bloqué par le
+ * renouvellement annuel ni par une désactivation, même si la ligne profiles
+ * n'a pas encore le rôle `super_admin`.
+ */
+function isSuperAdminProfile(profile, email) {
+  if (!profile && !email) return false;
+  const role = String((profile && profile.role) || '').trim().toLowerCase();
+  const knownEmail = String(email || (state.user && state.user.email) || '').trim().toLowerCase();
+  return role === 'super_admin'
+    || (profile && profile.is_super_admin === true)
+    || knownEmail === ADMIN_MASTER_EMAIL;
+}
+
 function isSubscriptionExpired(profile) {
   if (!profile) return false;
-  if (profile.role === 'super_admin' || profile.is_super_admin === true) return false;
+  if (isSuperAdminProfile(profile)) return false;
   const current = getCurrentSchoolYear();
   // Année scolaire 2026-2027 (et antérieures) : libre accès, aucun verrouillage.
   // Tout compte déjà activé (active === true) est autorisé, même si
