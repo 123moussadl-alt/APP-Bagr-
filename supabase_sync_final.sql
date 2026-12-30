@@ -69,6 +69,21 @@ where s.deces is not true
 
 create index if not exists idx_students_deces on public.students (deces);
 
+
+-- Garantir colunas para idempotence em bases existentes
+alter table public.profiles add column if not exists is_admin boolean not null default false;
+alter table public.profiles add column if not exists role text;
+alter table public.profiles add column if not exists active boolean not null default false;
+alter table public.profiles add column if not exists annee_scolaire_active text;
+alter table public.profiles add column if not exists ceb_nom text default 'CEB de Bagré';
+alter table public.profiles add column if not exists province text;
+alter table public.profiles add column if not exists school_id uuid;
+alter table public.profiles add column if not exists classe_id uuid;
+alter table public.profiles add column if not exists classe_nom text;
+alter table public.profiles add column if not exists sexe text;
+alter table public.profiles add column if not exists telephone text;
+alter table public.profiles add column if not exists signature_url text;
+
 create table if not exists public.notes_examens_blancs (
   id uuid primary key default gen_random_uuid(),
   exam_blanc_id uuid references public.exam_blancs(id) on delete cascade,
@@ -913,6 +928,20 @@ for each row execute function public.set_school_code_ecole();
 -- Intègre aussi toutes les colonnes/règles de 012_mutuelle.sql.
 
 -- ============================================================================
+-- Garantir colunas para idempotence em bases existentes (profiles - avant politiques/partie A)
+alter table public.profiles add column if not exists is_admin boolean not null default false;
+alter table public.profiles add column if not exists role text;
+alter table public.profiles add column if not exists active boolean not null default false;
+alter table public.profiles add column if not exists annee_scolaire_active text;
+alter table public.profiles add column if not exists ceb_nom text default 'CEB de Bagré';
+alter table public.profiles add column if not exists province text;
+alter table public.profiles add column if not exists school_id uuid;
+alter table public.profiles add column if not exists classe_id uuid;
+alter table public.profiles add column if not exists classe_nom text;
+alter table public.profiles add column if not exists sexe text;
+alter table public.profiles add column if not exists telephone text;
+alter table public.profiles add column if not exists signature_url text;
+
 -- PARTIE A — MIROIR DE 012_mutuelle.sql (rôles Mutuelle, cotisations, opérations)
 -- ============================================================================
 
