@@ -183,7 +183,7 @@ revoke all on function public.upsert_notes_examens_blancs_atomiques(jsonb) from 
 grant execute on function public.upsert_notes_examens_blancs_atomiques(jsonb) to authenticated;
 
 alter table public.exam_blancs enable row level security;
-drop policy if exists \"exam_blancs_read_scope\" on public.exam_blancs;
+drop policy if exists "exam_blancs_read_scope" on public.exam_blancs;
 drop policy if exists exam_blancs_school_select on public.exam_blancs;
 create policy exam_blancs_school_select on public.exam_blancs
   for select to authenticated using (true);
@@ -320,12 +320,12 @@ alter table public.mutuelle_operations enable row level security;
 grant select, insert, update, delete on public.mutuelle_cotisations to authenticated;
 grant select, insert, update, delete on public.mutuelle_operations to authenticated;
 
-drop policy if exists \"mutuelle_cotisations_read\" on public.mutuelle_cotisations;
-create policy \"mutuelle_cotisations_read\" on public.mutuelle_cotisations
+drop policy if exists "mutuelle_cotisations_read" on public.mutuelle_cotisations;
+create policy "mutuelle_cotisations_read" on public.mutuelle_cotisations
   for select using (auth.uid() is not null);
 
-drop policy if exists \"mutuelle_cotisations_write\" on public.mutuelle_cotisations;
-create policy \"mutuelle_cotisations_write\" on public.mutuelle_cotisations
+drop policy if exists "mutuelle_cotisations_write" on public.mutuelle_cotisations;
+create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
   for all
   using (
     exists (
@@ -346,12 +346,12 @@ create policy \"mutuelle_cotisations_write\" on public.mutuelle_cotisations
     )
   );
 
-drop policy if exists \"mutuelle_operations_read\" on public.mutuelle_operations;
-create policy \"mutuelle_operations_read\" on public.mutuelle_operations
+drop policy if exists "mutuelle_operations_read" on public.mutuelle_operations;
+create policy "mutuelle_operations_read" on public.mutuelle_operations
   for select using (auth.uid() is not null);
 
-drop policy if exists \"mutuelle_operations_write\" on public.mutuelle_operations;
-create policy \"mutuelle_operations_write\" on public.mutuelle_operations
+drop policy if exists "mutuelle_operations_write" on public.mutuelle_operations;
+create policy "mutuelle_operations_write" on public.mutuelle_operations
   for all
   using (
     exists (
@@ -1002,12 +1002,12 @@ alter table public.mutuelle_operations enable row level security;
 grant select, insert, update, delete on public.mutuelle_cotisations to authenticated;
 grant select, insert, update, delete on public.mutuelle_operations to authenticated;
 
-drop policy if exists \"mutuelle_cotisations_read\" on public.mutuelle_cotisations;
-create policy \"mutuelle_cotisations_read\" on public.mutuelle_cotisations
+drop policy if exists "mutuelle_cotisations_read" on public.mutuelle_cotisations;
+create policy "mutuelle_cotisations_read" on public.mutuelle_cotisations
   for select using (auth.uid() is not null);
 
-drop policy if exists \"mutuelle_cotisations_write\" on public.mutuelle_cotisations;
-create policy \"mutuelle_cotisations_write\" on public.mutuelle_cotisations
+drop policy if exists "mutuelle_cotisations_write" on public.mutuelle_cotisations;
+create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
   for all
   using (
     exists (
@@ -1028,12 +1028,12 @@ create policy \"mutuelle_cotisations_write\" on public.mutuelle_cotisations
     )
   );
 
-drop policy if exists \"mutuelle_operations_read\" on public.mutuelle_operations;
-create policy \"mutuelle_operations_read\" on public.mutuelle_operations
+drop policy if exists "mutuelle_operations_read" on public.mutuelle_operations;
+create policy "mutuelle_operations_read" on public.mutuelle_operations
   for select using (auth.uid() is not null);
 
-drop policy if exists \"mutuelle_operations_write\" on public.mutuelle_operations;
-create policy \"mutuelle_operations_write\" on public.mutuelle_operations
+drop policy if exists "mutuelle_operations_write" on public.mutuelle_operations;
+create policy "mutuelle_operations_write" on public.mutuelle_operations
   for all
   using (
     exists (
