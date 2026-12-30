@@ -1702,7 +1702,6 @@ export function mountCartesScolairesManager(container, options = {}) {
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
               <button type="button" data-csm-save="${esc(id)}" style="padding:8px 14px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">💾 Enregistrer la carte</button>
-              <button type="button" data-csm-save-next="${esc(id)}" style="padding:8px 14px;border:0;border-radius:8px;background:#0f5132;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">💾 Enregistrer &amp; Élève suivant →</button>
               <span data-csm-status style="font-size:12px;font-weight:700;color:#475569"></span>
             </div>
           </div>`;

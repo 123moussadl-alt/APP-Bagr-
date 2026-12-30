@@ -477,15 +477,23 @@ alter table public.mutuelle_operations enable row level security;
 -- 3.3 Fonctions utilitaires
 -- ----------------------------------------------------------------------------
 
--- Suffixe aléatoire de 4 caractères (sans 0, O, 1, I, L)
+-- Suffixe aléatoire de 4 caractères au format NKM-XXXX : chiffre, lettre, chiffre, lettre
+-- (sans 0, 1, I, O). Ex. 8F4K, 5R2M.
 create or replace function public.random_school_code_suffix()
 returns text language plpgsql immutable as $$
 declare
-  chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  digits constant text := '23456789';
+  letters constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   result text := '';
   i integer;
+  chars text;
 begin
   for i in 1..4 loop
+    if i % 2 = 1 then
+      chars := digits;
+    else
+      chars := letters;
+    end if;
     result := result || substring(chars, floor(random() * length(chars))::int + 1, 1);
   end loop;
   return result;
@@ -692,8 +700,6 @@ security definer
 set search_path = public
 as $$
 declare
-  base text;
-  n integer := 0;
   candidate text;
 begin
   if new.ceb_nom is null or btrim(new.ceb_nom) = '' then
@@ -701,10 +707,8 @@ begin
   end if;
 
   if new.code_ecole is null or btrim(new.code_ecole) = '' then
-    base := public.school_code_prefix(new.name);
     loop
-      n := n + 1;
-      candidate := base || '-' || lpad(n::text, 2, '0');
+      candidate := 'NKM-' || public.random_school_code_suffix();
       exit when not exists (
         select 1
         from public.schools s
@@ -1058,9 +1062,9 @@ create policy schools_insert_registration on public.schools
 -- BLOC 4 — DONNÉES : UPDATE / INSERT / SELECT / NOTIFY (tout en bas)
 -- ============================================================================
 
--- 4.1 Code école aléatoire pour les écoles existantes sans code (format XXX-XXXX)
+-- 4.1 Code école NKM-XXXX pour les écoles existantes sans code (format NKM-8F4K)
 update public.schools
-set code_ecole = upper(left(coalesce(name, 'ECOL'), 3)) || '-' || public.random_school_code_suffix()
+set code_ecole = 'NKM-' || public.random_school_code_suffix()
 where code_ecole is null;
 
 -- 4.2 Vérification des codes école
@@ -1082,11 +1086,10 @@ update public.schools
 set ceb_nom = 'CEB de Bagré'
 where ceb_nom is null or btrim(ceb_nom) = '';
 
--- 4.5 Attribution des codes BAG-01, BAG-02… aux écoles sans code_ecole
+-- 4.5 Attribution des codes NKM-XXXX aux écoles sans code_ecole (format NKM-8F4K)
 do $$
 declare
   rec record;
-  next_num integer := 0;
   candidate text;
 begin
   -- Normalise en majuscules les codes déjà saisis.
@@ -1107,15 +1110,6 @@ begin
   ) dup
   where s.id = dup.id and dup.rn > 1;
 
-  -- Point de départ : plus grand numéro BAG-nn déjà présent.
-  select coalesce(
-    max((regexp_match(upper(btrim(code_ecole)), '^BAG-([0-9]+)$'))[1]::integer),
-    0
-  )
-  into next_num
-  from public.schools
-  where upper(btrim(coalesce(code_ecole, ''))) ~ '^BAG-[0-9]+$';
-
   for rec in
     select id
     from public.schools
@@ -1123,8 +1117,7 @@ begin
     order by created_at nulls last, name, id
   loop
     loop
-      next_num := next_num + 1;
-      candidate := 'BAG-' || lpad(next_num::text, 2, '0');
+      candidate := 'NKM-' || public.random_school_code_suffix();
       exit when not exists (
         select 1
         from public.schools s

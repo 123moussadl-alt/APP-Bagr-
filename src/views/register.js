@@ -101,7 +101,7 @@ export function renderRegister({ onLogin, onRegister }) {
             <div id="schoolClassFields">
             <div class="form-group" id="schoolCodeGroup" style="display:none">
               <label for="schoolCodeInput" style="font-weight:700">🔑 Code École (fourni par votre directeur)</label>
-              <input type="text" id="schoolCodeInput" name="school_code" placeholder="Ex: BAG-01" autocomplete="off" style="text-transform:uppercase;font-weight:700;font-size:1.05rem;letter-spacing:1px">
+              <input type="text" id="schoolCodeInput" name="school_code" placeholder="Ex: NKM-8F4K" autocomplete="off" style="text-transform:uppercase;font-weight:700;font-size:1.05rem;letter-spacing:1px">
               <small id="schoolCodeHint">Saisissez le Code École pour rejoindre directement votre école.</small>
               <div id="schoolCodeBox" style="display:none;margin-top:8px;padding:10px 12px;background:#ecfdf5;border:1px solid #86efac;border-radius:8px;color:#166534;font-weight:600;font-size:0.9rem"></div>
             </div>

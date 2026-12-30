@@ -882,7 +882,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
               <select data-cartes-filter="ceb" style="padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13px;background:#fff;color:#0f172a"><option value="">Toutes les CEB</option></select>
             </label>
             <label style="flex:1.4 1 240px;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#334155">🔎 Recherche rapide (nom d'école ou Code École)
-              <input type="search" data-cartes-filter="search" value="${esc(cartesFilterQuery)}" placeholder="Ex. Bagré ou BAG-XXXX" autocomplete="off" style="padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13px;background:#fff;color:#0f172a">
+              <input type="search" data-cartes-filter="search" value="${esc(cartesFilterQuery)}" placeholder="Ex. Bagré ou NKM-XXXX" autocomplete="off" style="padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:13px;background:#fff;color:#0f172a">
             </label>
           </div>
           <p data-cartes-filter-count style="margin:0 0 8px;font-size:12px;font-weight:700;color:#1e3a8a"></p>
