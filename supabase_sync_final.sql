@@ -79,6 +79,13 @@ create table if not exists public.notes_examens_blancs (
   updated_at timestamptz default now()
 );
 alter table public.notes_examens_blancs add column if not exists updated_at timestamptz default now();
+-- Garantir colunas para idempotence em bases existentes
+alter table public.notes_examens_blancs add column if not exists id uuid default gen_random_uuid();
+alter table public.notes_examens_blancs add column if not exists exam_blanc_id uuid references public.exam_blancs(id) on delete cascade;
+alter table public.notes_examens_blancs add column if not exists eleve_id uuid references public.students(id) on delete cascade;
+alter table public.notes_examens_blancs add column if not exists matiere_id uuid references public.matieres(id) on delete cascade;
+alter table public.notes_examens_blancs add column if not exists note numeric;
+alter table public.notes_examens_blancs add column if not exists created_at timestamptz default now();
 
 do $$
 begin
@@ -257,6 +264,17 @@ create table if not exists public.mutuelle_cotisations (
   created_at timestamptz not null default now(),
   unique (profile_id, annee_scolaire)
 );
+-- Garantir colunas para idempotence em bases existentes
+alter table public.mutuelle_cotisations add column if not exists id uuid default gen_random_uuid();
+alter table public.mutuelle_cotisations add column if not exists profile_id uuid;
+alter table public.mutuelle_cotisations add column if not exists agent_name text;
+alter table public.mutuelle_cotisations add column if not exists school_id text;
+alter table public.mutuelle_cotisations add column if not exists school_name text;
+alter table public.mutuelle_cotisations add column if not exists montant numeric(12, 2) default 3000;
+alter table public.mutuelle_cotisations add column if not exists date_paiement date default current_date;
+alter table public.mutuelle_cotisations add column if not exists annee_scolaire text default '';
+alter table public.mutuelle_cotisations add column if not exists recorded_by uuid;
+alter table public.mutuelle_cotisations add column if not exists created_at timestamptz default now();
 
 create index if not exists mutuelle_cotisations_annee_idx
   on public.mutuelle_cotisations (annee_scolaire);
@@ -277,6 +295,19 @@ create table if not exists public.mutuelle_operations (
   recorded_by uuid,
   created_at timestamptz not null default now()
 );
+-- Garantir colunas para idempotence em bases existentes
+alter table public.mutuelle_operations add column if not exists id uuid default gen_random_uuid();
+alter table public.mutuelle_operations add column if not exists type_operation text;
+alter table public.mutuelle_operations add column if not exists categorie text;
+alter table public.mutuelle_operations add column if not exists school_id text;
+alter table public.mutuelle_operations add column if not exists school_name text;
+alter table public.mutuelle_operations add column if not exists member_name text;
+alter table public.mutuelle_operations add column if not exists montant numeric(12, 2) default 0;
+alter table public.mutuelle_operations add column if not exists date_operation date default current_date;
+alter table public.mutuelle_operations add column if not exists note text;
+alter table public.mutuelle_operations add column if not exists annee_scolaire text default '';
+alter table public.mutuelle_operations add column if not exists recorded_by uuid;
+alter table public.mutuelle_operations add column if not exists created_at timestamptz default now();
 
 create index if not exists mutuelle_operations_date_idx
   on public.mutuelle_operations (date_operation);
@@ -915,6 +946,17 @@ create table if not exists public.mutuelle_cotisations (
   created_at timestamptz not null default now(),
   unique (profile_id, annee_scolaire)
 );
+-- Garantir colunas para idempotence em bases existentes
+alter table public.mutuelle_cotisations add column if not exists id uuid default gen_random_uuid();
+alter table public.mutuelle_cotisations add column if not exists profile_id uuid;
+alter table public.mutuelle_cotisations add column if not exists agent_name text;
+alter table public.mutuelle_cotisations add column if not exists school_id text;
+alter table public.mutuelle_cotisations add column if not exists school_name text;
+alter table public.mutuelle_cotisations add column if not exists montant numeric(12, 2) default 3000;
+alter table public.mutuelle_cotisations add column if not exists date_paiement date default current_date;
+alter table public.mutuelle_cotisations add column if not exists annee_scolaire text default '';
+alter table public.mutuelle_cotisations add column if not exists recorded_by uuid;
+alter table public.mutuelle_cotisations add column if not exists created_at timestamptz default now();
 
 create index if not exists mutuelle_cotisations_annee_idx
   on public.mutuelle_cotisations (annee_scolaire);
@@ -935,6 +977,19 @@ create table if not exists public.mutuelle_operations (
   recorded_by uuid,
   created_at timestamptz not null default now()
 );
+-- Garantir colunas para idempotence em bases existentes
+alter table public.mutuelle_operations add column if not exists id uuid default gen_random_uuid();
+alter table public.mutuelle_operations add column if not exists type_operation text;
+alter table public.mutuelle_operations add column if not exists categorie text;
+alter table public.mutuelle_operations add column if not exists school_id text;
+alter table public.mutuelle_operations add column if not exists school_name text;
+alter table public.mutuelle_operations add column if not exists member_name text;
+alter table public.mutuelle_operations add column if not exists montant numeric(12, 2) default 0;
+alter table public.mutuelle_operations add column if not exists date_operation date default current_date;
+alter table public.mutuelle_operations add column if not exists note text;
+alter table public.mutuelle_operations add column if not exists annee_scolaire text default '';
+alter table public.mutuelle_operations add column if not exists recorded_by uuid;
+alter table public.mutuelle_operations add column if not exists created_at timestamptz default now();
 
 create index if not exists mutuelle_operations_date_idx
   on public.mutuelle_operations (date_operation);
