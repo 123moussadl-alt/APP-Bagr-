@@ -2319,15 +2319,16 @@ async function handleLogin({ identifiant, password } = {}) {
 
   const email = toInternalEmail(cleanId);
 
-  // Essai connexion par province, avec bascule automatique vers Koulpélogo/Kourittenga si nécessaire
-  const provinces = ['boulgou', 'koulpelogo', 'kourittenga'];
+  // Isolation stricte par province : la connexion utilise uniquement la base
+  // de la province active. Aucune bascule vers la base du Boulgou.
+  const provinces = [getActiveProvinceId()];
   let lastError = null;
   let loginSucceeded = false;
   for (const pid of provinces) {
     const province = getProvince(pid);
     if (pid !== 'boulgou' && !province.usesOwnDatabase) {
-      // Province sans base dédiée, on essaie avec la base par défaut (déjà testée auparavant)
-      continue;
+      showToast(`La base Supabase de la province ${province.name} n'est pas configurée. Contactez l'administrateur.`);
+      throw new Error('province_database_not_configured');
     }
     handleProvinceChange(pid);
     const { error } = await supabase.auth.signInWithPassword({ email, password: cleanPassword });

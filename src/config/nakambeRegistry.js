@@ -32,6 +32,7 @@ export const PROVINCES = [
     anonKey: DEFAULT_KEY,
     usesOwnDatabase: true,
     cebs: [
+      'CEB de Bagré',
       'CEB de Tenkodogo 1',
       'CEB de Tenkodogo 2',
       'CEB de Tenkodogo 3',
@@ -56,8 +57,9 @@ export const PROVINCES = [
     name: 'Koulpélogo',
     label: 'Province du Koulpélogo',
     defaultCeb: 'CEB de Ouargaye 1',
-    url: cleanEnv(env.VITE_SUPABASE_KOULPELOGO_URL) || DEFAULT_URL,
-    anonKey: cleanEnv(env.VITE_SUPABASE_KOULPELOGO_ANON_KEY) || DEFAULT_KEY,
+    // Isolation stricte : aucune retombée sur la base du Boulgou.
+    url: cleanEnv(env.VITE_SUPABASE_KOULPELOGO_URL),
+    anonKey: cleanEnv(env.VITE_SUPABASE_KOULPELOGO_ANON_KEY),
     usesOwnDatabase: !!(cleanEnv(env.VITE_SUPABASE_KOULPELOGO_URL) && cleanEnv(env.VITE_SUPABASE_KOULPELOGO_ANON_KEY)),
     cebs: [
       'CEB de Ouargaye 1',
@@ -76,8 +78,9 @@ export const PROVINCES = [
     name: 'Kourittenga',
     label: 'Province du Kourittenga',
     defaultCeb: 'CEB de Koupéla 1',
-    url: cleanEnv(env.VITE_SUPABASE_KOURITTENGA_URL) || DEFAULT_URL,
-    anonKey: cleanEnv(env.VITE_SUPABASE_KOURITTENGA_ANON_KEY) || DEFAULT_KEY,
+    // Isolation stricte : aucune retombée sur la base du Boulgou.
+    url: cleanEnv(env.VITE_SUPABASE_KOURITTENGA_URL),
+    anonKey: cleanEnv(env.VITE_SUPABASE_KOURITTENGA_ANON_KEY),
     usesOwnDatabase: !!(cleanEnv(env.VITE_SUPABASE_KOURITTENGA_URL) && cleanEnv(env.VITE_SUPABASE_KOURITTENGA_ANON_KEY)),
     cebs: [
       'CEB de Koupéla 1',

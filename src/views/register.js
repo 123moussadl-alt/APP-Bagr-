@@ -4,7 +4,7 @@
  */
 
 import { isDemoMode, supabase, getActiveProvince, getActiveProvinceId } from '../supabaseClient.js';
-import { getProvince, DEFAULT_PROVINCE_ID, isValidCeb, ADMIN_WHATSAPP } from '../config/nakambeRegistry.js';
+import { getProvince, DEFAULT_PROVINCE_ID, isValidCeb, normalizeCebKey, ADMIN_WHATSAPP } from '../config/nakambeRegistry.js';
 import {
   renderProvinceSelect,
   renderCebOptions,
@@ -111,9 +111,9 @@ export function renderRegister({ onLogin, onRegister }) {
             <div class="form-group" id="createSchoolGroup" style="display:none">
               <button type="button" class="btn secondary" id="toggleCreateSchoolBtn" style="width:100%">➕ Créer mon école</button>
               <div id="createSchoolFields" style="display:none;margin-top:8px">
-                <label for="newSchoolNameInput">Nom officiel de la nouvelle école</label>
+                <label for="newSchoolNameInput" id="newSchoolNameLabel">Nom officiel de la nouvelle école</label>
                 <input type="text" id="newSchoolNameInput" name="new_school_name" placeholder="Ex: École Primaire de Kankou">
-                <small>Son Code École unique sera généré automatiquement à la validation.</small>
+                <small id="newSchoolNameHint">Son Code École unique sera généré automatiquement à la validation.</small>
               </div>
             </div>
             <div id="titulaireClassGroup" style="display:none;margin-top:10px">
@@ -220,16 +220,68 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
   const classNameLabel = container.querySelector('#classNameLabel');
   const classNameInput = container.querySelector('#classNameInput');
   const provinceSelect = container.querySelector('#provinceSelect');
+  const BAGRE_CEB = 'CEB de Bagré';
   let activeProvince = null;
   let schools = [];
+  let schoolRows = [];
   let schoolChoicesReady = isDemoMode;
   let cebChosenByUser = false;
 
-  function provinceSchoolChoices(rows, provinceId) {
-    const id = provinceId || (activeProvince && activeProvince.id) || DEFAULT_PROVINCE_ID;
-    const source = mergeSchoolChoices(rows || []);
-    if (id === DEFAULT_PROVINCE_ID) return source;
-    return source.filter(school => !school.isFallback && school && school.name);
+  function currentProvinceId() {
+    return (activeProvince && activeProvince.id) || DEFAULT_PROVINCE_ID;
+  }
+
+  /** Vrai uniquement pour Province = Boulgou ET CEB = Bagré. */
+  function isBagreCeb() {
+    return currentProvinceId() === DEFAULT_PROVINCE_ID
+      && normalizeCebKey(getSelectedCeb()) === normalizeCebKey(BAGRE_CEB);
+  }
+
+  function rowCebKey(row) {
+    return normalizeCebKey((row && (row.ceb_nom || row.ceb)) || '');
+  }
+
+  /**
+   * Filtre strict des écoles selon la province et la CEB sélectionnée :
+   * - Boulgou + CEB de Bagré : écoles de la CEB de Bagré (liste officielle + base).
+   * - Toute autre CEB (Boulgou, Koulpélogo, Kourittenga) : uniquement les écoles
+   *   de la base dont la CEB est exactement la CEB sélectionnée.
+   */
+  function computeSchoolChoices() {
+    if (isBagreCeb()) {
+      if (isDemoMode) return mergeSchoolChoices([]);
+      const bagreKey = normalizeCebKey(BAGRE_CEB);
+      const bagreRows = (schoolRows || []).filter(row => {
+        const key = rowCebKey(row);
+        return !key || key === bagreKey;
+      });
+      return mergeSchoolChoices(bagreRows);
+    }
+    if (isDemoMode) return [];
+    const cebKey = normalizeCebKey(getSelectedCeb());
+    if (!cebKey) return [];
+    const seen = new Set();
+    const result = [];
+    (schoolRows || []).forEach(row => {
+      if (!row || !row.name) return;
+      if (rowCebKey(row) !== cebKey) return;
+      const key = normalizeCebKey(row.name);
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push({ ...row, isFallback: false, isLegacy: false });
+    });
+    return result;
+  }
+
+  function isCebWorkplaceSelected() {
+    const lieuTravailSelect = container.querySelector('#lieuTravailSelect');
+    return !!lieuTravailSelect && lieuTravailSelect.value === 'CEB';
+  }
+
+  /** Directeur hors CEB de Bagré : saisie libre du nom de son école. */
+  function directorMustTypeSchool() {
+    const role = roleSelect ? roleSelect.value : '';
+    return role === 'directeur' && !isCebWorkplaceSelected() && !isBagreCeb();
   }
 
   function escapeHtml(value) {
@@ -337,8 +389,8 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     }
   }
 
-  function renderSchoolChoices() {
-    if (cebSelect) renderCebChoices();
+  function refreshSchoolOptions() {
+    schools = computeSchoolChoices();
     if (schoolSelect) {
       const current = schoolSelect.value;
       schoolSelect.innerHTML = '<option value="">-- Choisir une école --</option>' +
@@ -352,6 +404,11 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
           <span>${escapeHtml(school.name)}</span>
         </label>`).join('');
     }
+  }
+
+  function renderSchoolChoices() {
+    if (cebSelect) renderCebChoices();
+    refreshSchoolOptions();
   }
 
   const ECOLE_ROLE_OPTIONS = [
@@ -423,19 +480,35 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
         ? 'Masquer la liste des écoles'
         : 'Ou choisir dans la liste des écoles existantes :';
     }
+    const freeSchoolEntry = directorMustTypeSchool();
     if (createSchoolGroup) createSchoolGroup.style.display = (isDirector && !isCEBWorkplace) ? 'block' : 'none';
+    if (toggleCreateSchoolBtn) toggleCreateSchoolBtn.style.display = freeSchoolEntry ? 'none' : '';
+    const newSchoolNameLabel = container.querySelector('#newSchoolNameLabel');
+    const newSchoolNameHint = container.querySelector('#newSchoolNameHint');
+    if (newSchoolNameLabel) {
+      newSchoolNameLabel.textContent = freeSchoolEntry ? 'Nom de votre école' : 'Nom officiel de la nouvelle école';
+    }
+    if (newSchoolNameHint) {
+      newSchoolNameHint.textContent = freeSchoolEntry
+        ? 'Saisissez directement le nom de votre école dans cette CEB. Son Code École unique sera généré à la validation.'
+        : 'Son Code École unique sera généré automatiquement à la validation.';
+    }
+    if (newSchoolNameInput) newSchoolNameInput.required = freeSchoolEntry;
+    if (createSchoolFields) createSchoolFields.style.display = (freeSchoolEntry || creatingSchool) ? 'block' : 'none';
     if (encadreurSchoolsGroup) encadreurSchoolsGroup.style.display = isEncadreur ? 'block' : 'none';
     if (districtStructureGroup) districtStructureGroup.style.display = isDistrictRole ? 'block' : 'none';
     if (schoolSelectGroup) {
       let showSelect = false;
       if (isCEBWorkplace) showSelect = false;
       else if (isTeacher) showSelect = showSchoolList;
-      else if (isDirector) showSelect = !creatingSchool;
+      else if (isDirector) showSelect = role === 'directeur' ? (isBagreCeb() && !creatingSchool) : !creatingSchool;
       else if (needsSchool) showSelect = true;
       schoolSelectGroup.style.display = showSelect ? 'block' : 'none';
     }
     if (schoolLabel) {
-      schoolLabel.textContent = isDirector ? 'Sélectionner mon école existante' : 'École';
+      schoolLabel.textContent = isDirector
+        ? (role === 'directeur' && !isBagreCeb() ? 'École' : 'Sélectionner mon école existante')
+        : 'École';
     }
     if (schoolSelect) {
       const hideExisting = isDirector && creatingSchool;
@@ -465,13 +538,20 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     cebSelect.addEventListener('change', () => {
       cebChosenByUser = true;
       if (cebSelect.value !== '__autre__' && cebSelect.value) {
-        setActiveCeb(cebSelect.value, activeProvince.id);
+        setActiveCeb(cebSelect.value, currentProvinceId());
       }
       syncCebUI();
+      refreshSchoolOptions();
+      refreshRoleFields();
       if (cebSelect.value === '__autre__' && cebAutreInput) cebAutreInput.focus();
     });
   }
-  if (cebAutreInput) cebAutreInput.addEventListener('input', () => { cebChosenByUser = true; syncCebUI(); });
+  if (cebAutreInput) cebAutreInput.addEventListener('input', () => {
+    cebChosenByUser = true;
+    syncCebUI();
+    refreshSchoolOptions();
+    refreshRoleFields();
+  });
   if (toggleCreateSchoolBtn) {
     toggleCreateSchoolBtn.addEventListener('click', () => {
       creatingSchool = !creatingSchool;
@@ -545,7 +625,14 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       }
 
       if (role === 'directeur' || role === 'chef_ceb') {
-        if (creatingSchool) {
+        if (directorMustTypeSchool()) {
+          newSchoolName = (newSchoolNameInput ? newSchoolNameInput.value : '').trim();
+          if (!newSchoolName) {
+            alert('Saisissez le nom de votre école.');
+            return;
+          }
+          schoolName = newSchoolName;
+        } else if (creatingSchool) {
           newSchoolName = (newSchoolNameInput ? newSchoolNameInput.value : '').trim();
           if (!newSchoolName) {
             alert('Saisissez le nom officiel de votre nouvelle école.');
@@ -667,7 +754,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
 
   async function loadSchoolsFromBase() {
     if (isDemoMode) {
-      schools = provinceSchoolChoices([], activeProvince.id);
+      schoolRows = [];
       schoolChoicesReady = true;
       renderSchoolChoices();
       return;
@@ -684,7 +771,8 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
       }
       const { data, error } = result;
       if (error) {
-        schools = provinceSchoolChoices([], activeProvince.id);
+        schoolRows = [];
+        schoolChoicesReady = true;
         renderSchoolChoices();
         if (schoolLoadStatus) {
           schoolLoadStatus.textContent = 'Impossible de charger les écoles : ' + error.message;
@@ -692,17 +780,20 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
         }
         return;
       }
-      schools = provinceSchoolChoices(data || [], activeProvince.id);
+      schoolRows = data || [];
       schoolChoicesReady = true;
       renderSchoolChoices();
       if (!schools.length && schoolLoadStatus) {
-        schoolLoadStatus.textContent = 'Aucune école n’est enregistrée dans cette province.';
+        schoolLoadStatus.textContent = isBagreCeb()
+          ? 'Aucune école n’est enregistrée dans la CEB de Bagré.'
+          : 'Aucune école enregistrée dans ' + (getSelectedCeb() || 'cette CEB') + '. Le Directeur peut saisir directement le nom de son école.';
         schoolLoadStatus.style.color = '#b45309';
       } else if (schoolLoadStatus) {
         schoolLoadStatus.textContent = '';
       }
     } catch (error) {
-      schools = provinceSchoolChoices([], activeProvince.id);
+      schoolRows = [];
+      schoolChoicesReady = true;
       renderSchoolChoices();
       if (schoolLoadStatus) {
         schoolLoadStatus.textContent = 'Impossible de charger les écoles : ' + (error.message || error);

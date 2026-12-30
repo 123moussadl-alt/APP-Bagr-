@@ -70,8 +70,44 @@ function createMockClient() {
 const demoClient = isDemoMode ? createMockClient() : null;
 const clientsByProvince = new Map();
 
+/**
+ * Client « base non configurée » : la province (Koulpélogo, Kourittenga) n'a
+ * pas de base dédiée. Toute requête renvoie une erreur claire ; on ne bascule
+ * JAMAIS sur la base du Boulgou.
+ */
+function createUnavailableClient(province) {
+  const message = `Base Supabase non configurée pour la province ${province.name}. Contactez l'administrateur.`;
+  const error = { message };
+  const createFailedQuery = (single) => new Proxy(function () {}, {
+    get(_target, prop) {
+      if (prop === 'then') {
+        return (onFulfilled, onRejected) => Promise.resolve(single ? { data: null, error } : { data: null, error }).then(onFulfilled, onRejected);
+      }
+      if (prop === 'catch') {
+        return (onRejected) => Promise.resolve({ data: null, error }).catch(onRejected);
+      }
+      if (prop === 'single' || prop === 'maybeSingle') {
+        return () => createFailedQuery(true);
+      }
+      return () => createFailedQuery(single);
+    }
+  });
+  return {
+    auth: {
+      getSession: async () => ({ data: { session: null }, error: null }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } }, error: null }),
+      signInWithPassword: async () => ({ data: null, error }),
+      signUp: async () => ({ data: null, error }),
+      signOut: async () => ({ error: null })
+    },
+    from: () => createFailedQuery(false),
+    rpc: async () => ({ data: null, error })
+  };
+}
+
 function buildClient(province) {
   if (isDemoMode) return demoClient;
+  if (!province.url || !province.anonKey) return createUnavailableClient(province);
   const options = {
     autoRefreshToken: true,
     persistSession: true,
