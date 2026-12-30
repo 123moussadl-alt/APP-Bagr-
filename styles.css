@@ -4917,3 +4917,48 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   border-top: 1px solid rgba(30, 38, 64, 0.08);
   color: #5b6478;
 }
+
+/* Navigation accueil / connexion / inscription */
+.auth-top-nav {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto 10px;
+  display: flex;
+  justify-content: flex-start;
+}
+.auth-back-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: #0f3d23;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.auth-back-home:hover {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+.auth-switch {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #14532d;
+  font-size: 13.5px;
+  text-align: center;
+}
+.auth-switch .auth-link {
+  font-weight: 800;
+  text-decoration: underline;
+  background: none;
+  border: none;
+  color: #15803d;
+  cursor: pointer;
+}

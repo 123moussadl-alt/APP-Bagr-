@@ -799,6 +799,7 @@ function render() {
           },
           onGoLogin: () => { state.view = 'login'; render(); },
           onGoRegister: () => { state.view = 'register'; render(); },
+          onGoHome: () => { state.view = 'landing'; render(); },
           onProvinceChange: handleProvinceChange
         };
         appRoot.innerHTML = renderFn(handlers);
@@ -807,6 +808,7 @@ function render() {
         const handlers = {
           onLogin: () => { state.view = 'login'; render(); },
           onRegister: handleRegister,
+          onGoHome: () => { state.view = 'landing'; render(); },
           onProvinceChange: handleProvinceChange
         };
         appRoot.innerHTML = renderFn(handlers);

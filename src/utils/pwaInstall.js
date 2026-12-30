@@ -1,5 +1,6 @@
 /**
- * Installation PWA — fenêtre modale qui s'affiche à chaque ouverture.
+ * Installation PWA — fenêtre modale ouverte uniquement au clic sur le bouton
+ * « Installer l'application ». Aucun message automatique au chargement.
  */
 
 let deferredPrompt = null;
@@ -112,12 +113,6 @@ export function initPwaInstall() {
     deferredPrompt = null;
     dismissedInThisSession = false;
   });
-
-  setTimeout(() => {
-    if (isStandalone() || dismissedInThisSession) return;
-    try { if (localStorage.getItem('educ_nakambe_pwa_dismissed') === '1') return; } catch (_) {}
-    openModal();
-  }, 1200);
 
   document.addEventListener('click', (event) => {
     const button = event.target.closest('[data-install-app]');

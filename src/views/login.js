@@ -24,6 +24,9 @@ export function renderLogin({ adminAccess = false } = {}) {
   return `
     <div class="auth-container" style="display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-height: 100dvh; padding: 16px; box-sizing: border-box;">
       <div class="auth-card" style="width: 100%; max-width: 440px; margin: 0 auto; box-sizing: border-box;">
+        <div class="auth-top-nav">
+          <button type="button" class="auth-back-home" data-action="go-home">← Retour à l'accueil</button>
+        </div>
         <div class="auth-header">
           <div class="auth-welcome-badge">🌿 Plateforme éducative de la Région du Nakambé</div>
           <img src="/logo.png" alt="Logo" style="width: 72px; height: 72px; border-radius: 16px; object-fit: cover; margin: 0 auto 12px; display: block;" />
@@ -127,7 +130,7 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister }) {
+export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onGoHome }) {
   const form = container.querySelector('#loginForm, #adminLoginForm');
   if (form) {
     form.addEventListener('submit', async (e) => {
@@ -165,6 +168,9 @@ export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin
   if (goLogin && onGoLogin) goLogin.addEventListener('click', () => onGoLogin());
   const goRegister = container.querySelector('[data-action="go-register"]');
   if (goRegister && onGoRegister) goRegister.addEventListener('click', () => onGoRegister());
+  container.querySelectorAll('[data-action="go-home"]').forEach(btn => {
+    if (onGoHome) btn.addEventListener('click', () => onGoHome());
+  });
 }
 
 export function renderForgotPassword({ prefillIdentifiant = '' } = {}) {

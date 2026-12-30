@@ -24,6 +24,9 @@ export function renderRegister({ onLogin, onRegister }) {
   const slogan = "";
   return `
     <div class="auth-container">
+      <div class="auth-top-nav" style="width:100%;max-width:440px;margin:0 auto">
+        <button type="button" class="auth-back-home" data-action="go-home">← Retour à l'accueil</button>
+      </div>
       <div class="auth-card">
         <div class="auth-header">
           <div class="auth-welcome-badge">🌿 Rejoignez la communauté éducative de Éduc' Nakambé</div>
@@ -32,6 +35,10 @@ export function renderRegister({ onLogin, onRegister }) {
           <p class="auth-welcome-sub">Créez votre compte : inscription simple et sécurisée.</p>
           <p class="auth-welcome-quote" data-ceb-slogan></p>
         </div>
+
+        <p class="auth-switch">
+          Déjà un compte ? <button type="button" class="auth-link" data-action="go-login">Se connecter</button>
+        </p>
 
         <form id="registerForm" class="auth-form">
           ${renderProvinceSelect(undefined, 'provinceSelect', { includeAutre: true, emptyProvinceLabel: '-- Choisir une province --', emptyCebLabel: '-- Choisir une CEB --' })}
@@ -176,7 +183,7 @@ export function renderRegister({ onLogin, onRegister }) {
         </form>
 
         <p class="auth-footer">
-          Déjà un compte ? <button type="button" class="auth-link" id="goLoginBtn">Se connecter</button>
+          Déjà un compte ? <button type="button" class="auth-link" id="goLoginBtn" data-action="go-login">Se connecter</button>
         </p>
       </div>
       <p class="ceb-devise" data-ceb-slogan style="text-align:center;font-size:12px;color:#64748b;margin:14px 0 0;font-style:italic">${esc(slogan)}</p>
@@ -184,7 +191,7 @@ export function renderRegister({ onLogin, onRegister }) {
   `;
 }
 
-export function setupRegister(container, { onLogin, onRegister, onProvinceChange }) {
+export function setupRegister(container, { onLogin, onRegister, onProvinceChange, onGoHome }) {
   const form = container.querySelector('#registerForm');
   const roleSelect = container.querySelector('#roleSelect');
   const employmentSelect = container.querySelector('#employmentSelect');
@@ -597,8 +604,24 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
     });
   }
 
-  const goLoginBtn = container.querySelector('#goLoginBtn');
-  if (goLoginBtn && onLogin) goLoginBtn.addEventListener('click', () => onLogin());
+  // Bascule vers la connexion : vide la saisie d'inscription en cours.
+  const resetAndGoLogin = () => {
+    try { if (form) form.reset(); } catch (_) {}
+    try {
+      container.querySelectorAll('input, select, textarea').forEach(field => {
+        if (field.type === 'checkbox' || field.type === 'radio') field.checked = false;
+        else if (field.tagName === 'SELECT') field.selectedIndex = 0;
+        else field.value = '';
+      });
+    } catch (_) {}
+    if (typeof onLogin === 'function') onLogin();
+  };
+  container.querySelectorAll('#goLoginBtn, [data-action="go-login"]').forEach(btn => {
+    btn.addEventListener('click', resetAndGoLogin);
+  });
+  container.querySelectorAll('[data-action="go-home"]').forEach(btn => {
+    if (typeof onGoHome === 'function') btn.addEventListener('click', () => onGoHome());
+  });
 
   if (form) {
     form.addEventListener('submit', async (e) => {
