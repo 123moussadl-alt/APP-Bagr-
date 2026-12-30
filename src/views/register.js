@@ -489,7 +489,7 @@ export function setupRegister(container, { onLogin, onRegister, onProvinceChange
         : 'Ou choisir dans la liste des écoles existantes :';
     }
     const freeSchoolEntry = directorMustTypeSchool();
-    if (createSchoolGroup) createSchoolGroup.style.display = (isDirector && !isCEBWorkplace) ? 'block' : 'none';
+    if (createSchoolGroup) createSchoolGroup.style.display = (isDirector || role === 'titulaire') && !isCEBWorkplace ? 'block' : 'none';
     if (toggleCreateSchoolBtn) toggleCreateSchoolBtn.style.display = freeSchoolEntry ? 'none' : '';
     const newSchoolNameLabel = container.querySelector('#newSchoolNameLabel');
     const newSchoolNameHint = container.querySelector('#newSchoolNameHint');

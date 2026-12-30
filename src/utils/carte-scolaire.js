@@ -506,7 +506,7 @@ function setupStudentSignaturePad(root, { studentId, existingUrl = '', onDrawn =
     event.preventDefault();
     const p = point(event);
     ctx.strokeStyle = '#1e3a8a';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.8;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -1628,7 +1628,6 @@ export function mountCartesScolairesManager(container, options = {}) {
         <strong style="font-size:14px;color:#0f172a">👥 Élèves inscrits en CM2 — photos &amp; informations des cartes</strong>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <span style="font-size:12px;color:#475569">Les photos choisies sont enregistrées automatiquement.</span>
-          <button type="button" data-csm-save-all style="padding:8px 12px;border:0;border-radius:8px;background:#0f5132;color:#fff;font-weight:700;cursor:pointer;transition:box-shadow .2s ease,transform .2s ease">💾 Tout enregistrer</button>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px">
@@ -1660,8 +1659,8 @@ export function mountCartesScolairesManager(container, options = {}) {
             </div>
             <div style="display:flex;flex-direction:column;gap:4px">
               <div style="font-size:11.5px;font-weight:700;color:#334155">✍️ Signature de l'élève (titulaire de la carte)</div>
-              <div style="position:relative;height:74px;border:1px dashed #94a3b8;border-radius:8px;background:#fff;overflow:hidden">
-                <canvas data-csm-sigpad="${esc(id)}" width="300" height="74" aria-label="Signature tactile de l'élève" style="display:block;width:100%;height:74px;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none"></canvas>
+              <div style="position:relative;height:80px;max-width:220px;border:1px dashed #94a3b8;border-radius:8px;background:#fff;overflow:hidden">
+                <canvas data-csm-sigpad="${esc(id)}" width="220" height="80" aria-label="Signature tactile de l'élève" style="display:block;width:100%;max-width:220px;height:80px;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none"></canvas>
               </div>
               <input type="hidden" data-csm-signature="${esc(id)}" value="${esc(signatureValue)}">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -1670,7 +1669,8 @@ export function mountCartesScolairesManager(container, options = {}) {
               </div>
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
-              <button type="button" data-csm-save="${esc(id)}" style="padding:8px 12px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">💾 Enregistrer</button>
+              <button type="button" data-csm-save="${esc(id)}" style="padding:8px 14px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">💾 Enregistrer la carte</button>
+              <button type="button" data-csm-save-next="${esc(id)}" style="padding:8px 14px;border:0;border-radius:8px;background:#0f5132;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer">💾 Enregistrer &amp; Élève suivant →</button>
               <span data-csm-status style="font-size:12px;font-weight:700;color:#475569"></span>
             </div>
           </div>`;
@@ -1795,8 +1795,10 @@ export function mountCartesScolairesManager(container, options = {}) {
     if (!student || !cardEl) return false;
     const statusEl = cardEl.querySelector('[data-csm-status]');
     const btn = cardEl.querySelector('[data-csm-save]');
-    if (statusEl) { statusEl.style.color = '#1d4ed8'; statusEl.textContent = 'Enregistrement…'; }
+    const btnNext = cardEl.querySelector('[data-csm-save-next]');
+    if (statusEl) { statusEl.style.color = '#1d4ed8'; statusEl.textContent = '⏳ Enregistrement en cours...'; }
     if (btn) btn.disabled = true;
+    if (btnNext) btnNext.disabled = true;
     const flashStatus = (text, color, ms = 3000) => {
       if (!statusEl) return;
       statusEl.style.color = color;
@@ -1840,7 +1842,7 @@ export function mountCartesScolairesManager(container, options = {}) {
         console.warn('Sauvegarde signature_eleve impossible :', signatureSyncError);
         flashStatus('⚠️ Signature conservée en local (sauvegarde SQL impossible)', '#b45309', 5000);
       } else {
-        flashStatus('✅ Enregistré', '#15803d');
+        flashStatus('✅ Carte enregistrée avec succès !', '#15803d');
       }
       const titleEl = cardEl.querySelector('[data-csm-card-title]');
       if (titleEl) titleEl.textContent = [student.nom, student.prenom].filter(Boolean).join(' ');
@@ -1853,6 +1855,7 @@ export function mountCartesScolairesManager(container, options = {}) {
       return false;
     } finally {
       if (btn) btn.disabled = false;
+      if (btnNext) btnNext.disabled = false;
     }
   }
 
@@ -2004,6 +2007,24 @@ export function mountCartesScolairesManager(container, options = {}) {
 
     const saveBtn = e.target.closest('[data-csm-save]');
     if (saveBtn) { await saveStudentById(saveBtn.dataset.csmSave); return; }
+
+    const saveNextBtn = e.target.closest('[data-csm-save-next]');
+    if (saveNextBtn) {
+      const id = saveNextBtn.dataset.csmSaveNext;
+      const ok = await saveStudentById(id);
+      if (ok) {
+        // Navigation vers l'élève suivant : scroll / focus sur la carte suivante
+        const cards = Array.from(container.querySelectorAll('[data-csm-student]'));
+        const idx = cards.findIndex(c => String(c.dataset.csmStudent) === String(id));
+        const next = cards[idx + 1];
+        if (next) {
+          next.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const nextBtn = next.querySelector('[data-csm-save]');
+          if (nextBtn) nextBtn.focus();
+        }
+      }
+      return;
+    }
 
     if (e.target.closest('[data-csm-save-all]')) {
       const allBtn = e.target.closest('[data-csm-save-all]');

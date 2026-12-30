@@ -10,7 +10,7 @@ import { resolveSafeView } from './utils/viewGuard.js';
 import { toInternalEmail } from './supabaseClient.js';
 import { defaultSubjects, esc, formatClassName } from './utils/format.js';
 import { getAgentFunction, getEmploymentOptions, getRoleFunction, normalizeEmployment } from './utils/agents.js';
-import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey, resolveSchoolLabel, isSchoolUuidLike } from './utils/schools.js';
+import { DEFAULT_SCHOOL_NAMES, mergeSchoolChoices, resolveOfficialSchoolName, schoolNameKey, resolveSchoolLabel, isSchoolUuidLike, generateUniqueSchoolCode } from './utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, fetchActiveSchoolYear, getCurrentSchoolYear, previousSchoolYear } from './utils/school-year.js';
 import { rolloverStudents } from './utils/rollover.js';
 import { compressSignatureCanvas, isSignatureDataUrl, OFFICIAL_BLUE, signatureImageHTML, signatureStorageKey, signatureUrlForProfile } from './utils/signature.js';
@@ -1446,7 +1446,7 @@ async function openSettings() {
     canvas.width = Math.round(rect.width * canvasRatio);
     canvas.height = Math.round(rect.height * canvasRatio);
     context.scale(canvasRatio, canvasRatio);
-    context.lineWidth = 2.4;
+    context.lineWidth = 2.8;
     context.lineCap = 'round';
     context.lineJoin = 'round';
     context.strokeStyle = OFFICIAL_BLUE;
@@ -2539,10 +2539,14 @@ async function ensureSchoolId(schoolName) {
     return match.id;
   }
 
+  let code_ecole = null;
+  try {
+    code_ecole = await generateUniqueSchoolCode(supabase);
+  } catch (_) { code_ecole = null; }
   const { data: created, error: createError } = await supabase
     .from('schools')
-    .insert({ name, ceb: '' })
-    .select('id')
+    .insert({ name, ceb: '', code_ecole })
+    .select('id,code_ecole')
     .single();
   if (createError) throw createError;
   return created.id;

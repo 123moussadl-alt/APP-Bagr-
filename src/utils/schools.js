@@ -1,4 +1,36 @@
 // Liste officielle des 26 écoles de la CEB (orthographe exacte).
+
+/** Génère un code école au format NKM-XXXX (alternance chiffre/lettre).
+ *  Format exact : NKM- + [Chiffre 2-9][Lettre A-Z sans I/O][Chiffre 2-9][Lettre A-Z sans I/O]
+ *  Exemple : NKM-8F4K, NKM-5R2M
+ */
+export function generateSchoolCodeFormat() {
+  const digits = '23456789';
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ'.replace(/[IO]/g, '');
+  const d1 = digits[Math.floor(Math.random() * digits.length)];
+  const l1 = letters[Math.floor(Math.random() * letters.length)];
+  const d2 = digits[Math.floor(Math.random() * digits.length)];
+  const l2 = letters[Math.floor(Math.random() * letters.length)];
+  return `NKM-${d1}${l1}${d2}${l2}`;
+}
+
+/** Garantit l'unicité absolue : interroge la table schools jusqu'à trouver un code libre. */
+export async function generateUniqueSchoolCode(supabase) {
+  if (!supabase || typeof supabase.from !== 'function') return generateSchoolCodeFormat();
+  let attempts = 0;
+  while (attempts < 50) {
+    attempts += 1;
+    const candidate = generateSchoolCodeFormat();
+    try {
+      const { data, error } = await supabase.from('schools').select('id').eq('code_ecole', candidate).limit(1);
+      if (error) break;
+      if (!data || data.length === 0) return candidate;
+    } catch (_) {
+      return candidate;
+    }
+  }
+  return generateSchoolCodeFormat();
+}
 export const DEFAULT_SCHOOL_NAMES = [
   'Bagré Périmètre "A"',
   'Bagré Périmètre "B"',

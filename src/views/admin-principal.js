@@ -1040,17 +1040,21 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   }
 
   container.addEventListener('click', async (event) => {
-    const ecoleBtn = event.target.closest('[data-action="toggle-ecole-access"]');
-    if (ecoleBtn && ecoleBtn.isConnected) {
-      const sid = ecoleBtn.dataset.schoolId || '';
+    const editSchoolBtn = event.target.closest('[data-action="edit-school"]');
+    if (editSchoolBtn && editSchoolBtn.isConnected) {
+      const sid = editSchoolBtn.dataset.schoolId || '';
       if (!sid) return;
-      const next = ecoleBtn.dataset.next === '1';
-      if (next) {
-        const school = (rawSchools || []).find(s => String(s.id) === sid) || { id: sid };
-        openEcoleAccessModal(school);
-      } else {
-        ecoleBtn.disabled = true;
-        await applyEcoleAccess(sid, false, false);
+      const newName = prompt('Nouveau nom de l\'école :', String(rawSchools?.find(s => String(s.id) === sid)?.name || ''));
+      if (!newName || newName.trim() === '') return;
+      try {
+        await supabase.from('schools').update({ name: String(newName).trim() }).eq('id', sid);
+        invalidateTable('schools');
+        renderSchools();
+        if (adminCartesManager) adminCartesManager.setSchools(visibleCartesSchools());
+        showToast('Nom de l\'école mis à jour', 3000);
+      } catch (err) {
+        console.warn('Impossible de mettre à jour le nom de l\'école :', err);
+        showToast('Erreur mise à jour : ' + (err?.message || err), 5000);
       }
       return;
     }
