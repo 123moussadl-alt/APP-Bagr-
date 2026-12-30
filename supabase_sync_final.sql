@@ -1160,7 +1160,7 @@ alter table public.profiles
 update public.profiles
 set annee_scolaire_active = '2026-2027'
 where coalesce(est_actif, true) = true
-  and coalesce(is_active, true) = true
+  and coalesce(active, true) = true
   and lower(coalesce(statut, '')) not in ('inactif', 'désactivé', 'desactivate', 'deactivated');
 
 create index if not exists profiles_annee_scolaire_active_idx
@@ -1179,13 +1179,13 @@ begin
       then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
     else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
   end;
-  if (coalesce(new.est_actif, false) = true or coalesce(new.is_active, false) = true) then
+  if (coalesce(new.est_actif, false) = true or coalesce(new.active, false) = true) then
     if (tg_op = 'INSERT') then
       if (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
         new.annee_scolaire_active := v_current;
       end if;
     else
-      if (coalesce(old.est_actif, false) = false and coalesce(old.is_active, false) = false)
+      if (coalesce(old.est_actif, false) = false and coalesce(old.active, false) = false)
          or (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
         new.annee_scolaire_active := v_current;
       end if;
