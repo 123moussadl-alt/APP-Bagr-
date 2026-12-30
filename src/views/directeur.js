@@ -23,6 +23,7 @@ import { BILAN_FIXED_SHEET_CSS, centerBilanClassHeading, openBilanTrimestrielPri
 import { profileMatchesVisa, signatureBlockHTML, signatureUrlForProfile } from '../utils/signature.js';
 import { fetchClassTeacherNames, fetchClassTeacherProfiles, fetchSchoolConseilByClass } from '../utils/teachers.js';
 import { fetchBilanAttendanceRate } from '../utils/attendance.js';
+import { generateUniqueSchoolCode } from '../utils/schools.js';
 import { directorStampContext, stampHTMLForProfile } from '../utils/stamp.js';
 import {
   computeSubjectRows, renderBilanTrimestrielHTML, computeBilanNumbers,
@@ -237,8 +238,17 @@ export function setupDirecteur(container, state, render, supabase) {
         }
         row = (result.data && result.data[0]) || null;
       }
-      if (!row || !row.code_ecole) return;
-      const code = String(row.code_ecole).trim();
+      if (!row) return;
+      const SCHOOL_CODE_RE = /^NKM-[2-9][A-HJ-NP-Z][2-9][A-HJ-NP-Z]$/;
+      let code = String(row.code_ecole || '').trim().toUpperCase();
+      if (!code || !SCHOOL_CODE_RE.test(code)) {
+        try {
+          const newCode = await generateUniqueSchoolCode(supabase);
+          const { error } = await supabase.from('schools').update({ code_ecole: newCode }).eq('id', row.id);
+          if (!error) { code = newCode; row.code_ecole = newCode; }
+        } catch (_) {}
+      }
+      if (!code) return;
       valueEl.textContent = code;
       badge.style.display = 'flex';
       const copyBtn = container.querySelector('#copySchoolCodeBtn');

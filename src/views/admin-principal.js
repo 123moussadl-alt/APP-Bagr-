@@ -1,6 +1,6 @@
 import { getEmploymentOptions } from '../utils/agents.js';
 import { esc } from '../utils/format.js';
-import { mergeSchoolChoices, normalizeLegacySchools, resolveOfficialSchoolName, isOfficialSchoolName, resolveSchoolLabel } from '../utils/schools.js';
+import { mergeSchoolChoices, normalizeLegacySchools, resolveOfficialSchoolName, isOfficialSchoolName, resolveSchoolLabel, generateUniqueSchoolCode } from '../utils/schools.js';
 import { DEFAULT_ACTIVE_SCHOOL_YEAR, getCurrentSchoolYear, loadSchoolYearLocks, nextSchoolYear, schoolYearChoices, setSchoolYearLock } from '../utils/school-year.js';
 import { clearCacheByPrefix, invalidateTable } from '../utils/fastCache.js';
 import { deactivateAccount, isAccountDeactivated, reactivateAccount, setProfileAccountActive } from '../utils/account-status.js';
@@ -386,6 +386,21 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     const ceb = cebFilter?.value || '';
     const school = schoolFilter?.value || '';
     return { provinceId, ceb, school, hasFilter: !!(ceb || school) };
+  }
+
+  const SCHOOL_CODE_RE = /^NKM-[2-9][A-HJ-NP-Z][2-9][A-HJ-NP-Z]$/;
+  async function migrateLegacySchoolCodes(supabaseClient, schoolsData) {
+    if (!supabaseClient || !Array.isArray(schoolsData)) return schoolsData;
+    for (const school of schoolsData) {
+      const code = String(school?.code_ecole || '').trim().toUpperCase();
+      if (!code || SCHOOL_CODE_RE.test(code)) continue;
+      try {
+        const newCode = await generateUniqueSchoolCode(supabaseClient);
+        const { error } = await supabaseClient.from('schools').update({ code_ecole: newCode }).eq('id', school.id);
+        if (!error) school.code_ecole = newCode;
+      } catch (_) {}
+    }
+    return schoolsData;
   }
 
   function selectedSchoolSet() {
@@ -1198,6 +1213,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
       } catch (_) {}
     }
 
+    try { await migrateLegacySchoolCodes(supabase, schoolsData); } catch (migErr) { console.warn('Migration codes écoles indisponible :', migErr); }
     profiles = profilesData;
     rawSchools = schoolsData;
     schools = mergeSchoolChoices(schoolsData).filter(school => !school.isFallback);
