@@ -20,9 +20,7 @@ function normalizeCebKey(str) {
   s = s.trim().replace(/\s+/g, ' ');
   return s.trim();
 }
-import { switchProvince, getActiveProvinceId, supabase as liveSupabase, supabase as currentSupabase } from '../supabaseClient.js';
-
-const currentSupabaseRef = { current: supabase };
+import { switchProvince, getActiveProvinceId, supabase as currentSupabase } from '../supabaseClient.js';
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
 // son rôle authentifié. Cette vérification unique évite les écrans vides quand
@@ -285,9 +283,8 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
             const nextId = normalizeProvinceId(val);
             if (nextId === activeProvinceId) return;
             activeProvinceId = nextId;
-            supabase = currentSupabaseRef.current;
-            currentSupabaseRef.current = supabase;
             try { await switchProvince(nextId); } catch (error) { console.warn('Changement de province admin :', error); }
+            supabase = currentSupabase;
             refreshAdminFilterView();
           });
   }
