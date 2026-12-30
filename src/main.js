@@ -192,23 +192,8 @@ async function handleAuthStateChange(event, session) {
     state.user = session.user;
     try {
       await loadProfile();
-      if (await blockDeactivatedSession(state.profile)) return;
-      if (isSubscriptionExpired(state.profile)) {
-        state.renewalRequired = true;
-        renderSubscriptionLock(state.profile);
-        return;
-      }
-      state.renewalRequired = false;
-      setupOnlineSync(() => {
-        showToast('Connexion rétablie — enregistrement à nouveau possible.');
-      });
-      if (state.user) {
-        window.addEventListener('online', () => { if (state.user) syncPendingChanges(state.user).catch(() => {}); });
-        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) syncPendingChanges(state.user).catch(() => {}); });
-      }
-      routeToDashboard();
-    } catch (error) {
-      console.error('Impossible de charger le compte authentifié :', error);
+    } catch (profileError) {
+      console.error('Impossible de charger le compte authentifié :', profileError);
       const userEmail = String(state.user?.email || '').trim().toLowerCase();
       const isSuperAdmin = userEmail === ADMIN_MASTER_EMAIL || state.user?.app_metadata?.role === 'super_admin' || state.authenticatedAppRole === 'super_admin';
       if (isSuperAdmin) {
@@ -224,11 +209,42 @@ async function handleAuthStateChange(event, session) {
         state.authenticatedAppRole = 'super_admin';
         state.authenticatedRole = 'super_admin';
         state.activeSchoolYear = getCurrentSchoolYear();
-        routeToDashboard();
+        try { routeToDashboard(); } catch (_) {}
         return;
       }
-      showToast('Impossible de charger votre compte. Vérifiez votre connexion ou contactez l’administrateur.');
+      const techMsg = (profileError && profileError.message) ? ` (${profileError.message})` : '';
+      showToast('Impossible de charger votre compte. Vérifiez votre connexion ou contactez l’administrateur.' + techMsg);
       renderLoginView();
+      return;
+    }
+    try {
+      if (await blockDeactivatedSession(state.profile)) return;
+    } catch (deactError) {
+      console.warn('Vérification de désactivation impossible :', deactError);
+    }
+    try {
+      if (isSubscriptionExpired(state.profile)) {
+        state.renewalRequired = true;
+        renderSubscriptionLock(state.profile);
+        return;
+      }
+    } catch (subError) {
+      console.warn('Vérification d’abonnement impossible :', subError);
+    }
+    state.renewalRequired = false;
+    try {
+      setupOnlineSync(() => {
+        showToast('Connexion rétablie — enregistrement à nouveau possible.');
+      });
+    } catch (syncError) {
+      console.warn('Synchronisation en ligne impossible :', syncError);
+    }
+    if (state.user) {
+      try { window.addEventListener('online', () => { if (state.user) syncPendingChanges(state.user).catch(() => {}); }); } catch (_) {}
+      try { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) syncPendingChanges(state.user).catch(() => {}); }); } catch (_) {}
+    }
+    try { routeToDashboard(); } catch (routeError) {
+      console.error('Routage impossible :', routeError);
     }
   } else {
     state.user = null;
@@ -312,22 +328,62 @@ async function init() {
     const { data: { session } } = await supabase.auth.getSession();
     if (session) {
       state.user = session.user;
-      await loadProfile();
-      if (await blockDeactivatedSession(state.profile)) return;
-      if (isSubscriptionExpired(state.profile)) {
-        state.renewalRequired = true;
-        renderSubscriptionLock(state.profile);
+      try {
+        await loadProfile();
+      } catch (profileError) {
+        console.error('Erreur d\'initialisation :', profileError);
+        const userEmail = String(state.user?.email || '').trim().toLowerCase();
+        const isSuperAdmin = userEmail === ADMIN_MASTER_EMAIL || state.user?.app_metadata?.role === 'super_admin' || state.authenticatedAppRole === 'super_admin';
+        if (isSuperAdmin) {
+          state.profile = {
+            id: state.user?.id || '',
+            email: state.user?.email || ADMIN_MASTER_EMAIL,
+            role: 'super_admin',
+            is_super_admin: true,
+            active: true,
+            est_actif: true,
+            full_name: 'Diallo Moussa',
+          };
+          state.authenticatedAppRole = 'super_admin';
+          state.authenticatedRole = 'super_admin';
+          state.activeSchoolYear = getCurrentSchoolYear();
+          try { routeToDashboard(); } catch (_) { try { render(); } catch (__) {} }
+          return;
+        }
+        const techMsg = (profileError && profileError.message) ? ` (${profileError.message})` : '';
+        showToast('Erreur d’initialisation. Vérifiez la connexion et la configuration de la base.' + techMsg);
+        try { renderLoginView(); } catch (e) { console.error('Erreur rendu login :', e); }
         return;
       }
-      state.renewalRequired = false;
-      setupOnlineSync(() => {
-        showToast('Connexion rétablie — enregistrement à nouveau possible.');
-      });
-      if (state.user) {
-        window.addEventListener('online', () => { if (state.user) syncPendingChanges(state.user).catch(() => {}); });
-        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) syncPendingChanges(state.user).catch(() => {}); });
+      try {
+        if (await blockDeactivatedSession(state.profile)) return;
+      } catch (deactError) {
+        console.warn('Vérification de désactivation impossible :', deactError);
       }
-      routeToDashboard();
+      try {
+        if (isSubscriptionExpired(state.profile)) {
+          state.renewalRequired = true;
+          renderSubscriptionLock(state.profile);
+          return;
+        }
+      } catch (subError) {
+        console.warn('Vérification d’abonnement impossible :', subError);
+      }
+      state.renewalRequired = false;
+      try {
+        setupOnlineSync(() => {
+          showToast('Connexion rétablie — enregistrement à nouveau possible.');
+        });
+      } catch (syncError) {
+        console.warn('Synchronisation en ligne impossible :', syncError);
+      }
+      if (state.user) {
+        try { window.addEventListener('online', () => { if (state.user) syncPendingChanges(state.user).catch(() => {}); }); } catch (_) {}
+        try { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user) syncPendingChanges(state.user).catch(() => {}); }); } catch (_) {}
+      }
+      try { routeToDashboard(); } catch (routeError) {
+        console.error('Routage impossible :', routeError);
+      }
     } else {
       renderLoginView();
     }
@@ -352,9 +408,10 @@ async function init() {
       try { routeToDashboard(); } catch (_) { try { render(); } catch (__) {} }
       return;
     }
-    showToast('Erreur d’initialisation. Vérifiez la connexion et la configuration de la base.');
+    const outerTechMsg = (err && err.message) ? ` (${err.message})` : '';
+    showToast('Erreur d’initialisation. Vérifiez la connexion et la configuration de la base.' + outerTechMsg);
     try {
-      renderLoginView();
+      renderLoginView();
     } catch (e) {
       console.error('Erreur rendu login :', e);
       appRoot.innerHTML = '<div style="padding:2rem;color:#dc2626">Erreur de chargement de l\'application. Vérifiez la console.</div>';
@@ -445,8 +502,8 @@ async function loadProfile() {
       .from('profiles')
       .select('*')
       .eq('id', state.user.id)
-      .single();
-    profileData = data;
+      .limit(1);
+    profileData = Array.isArray(data) ? data[0] || null : data;
     profileError = error;
   } catch (e) {
     profileError = e;
@@ -2461,6 +2518,10 @@ async function handleLogin({ identifiant, password, province } = {}) {
   // Charge le profil et la CEB exacte après connexion réussie
   try {
     await loadProfile();
+  } catch (profileError) {
+    console.warn('Chargement du profil post-connexion :', profileError);
+  }
+  try {
     const realCeb = resolveProfileCeb(state.profile);
     if (realCeb) {
       const province = getActiveProvince();
@@ -2469,30 +2530,40 @@ async function handleLogin({ identifiant, password, province } = {}) {
     } else {
       applyNakambeIdentity();
     }
-  } catch (profileError) {
-    console.warn('Chargement du profil post-connexion :', profileError);
+  } catch (cebError) {
+    console.warn('Application de la CEB impossible :', cebError);
   }
   // L'écouteur d'authentification se charge du routage (routeToDashboard).
   if (state.profile) {
-    if (isSubscriptionExpired(state.profile)) {
-      state.renewalRequired = true;
-      renderSubscriptionLock(state.profile);
-      return;
+    try {
+      if (isSubscriptionExpired(state.profile)) {
+        state.renewalRequired = true;
+        renderSubscriptionLock(state.profile);
+        return;
+      }
+    } catch (subError) {
+      console.warn('Vérification d’abonnement impossible :', subError);
     }
     state.renewalRequired = false;
-    routeToDashboard();
+    try { routeToDashboard(); } catch (routeError) {
+      console.warn('Routage impossible :', routeError);
+    }
   }
 
   if (isAdminLogin) {
-    const isSuperAdmin = await verifyPrincipalAdminAccess();
-    if (isSuperAdmin) {
-      state.view = 'admin-principal';
-      render();
-      showToast('Accès Administrateur Principal vérifié.');
+    try {
+      const isSuperAdmin = await verifyPrincipalAdminAccess();
+      if (isSuperAdmin) {
+        state.view = 'admin-principal';
+        render();
+        showToast('Accès Administrateur Principal vérifié.');
+        return;
+      }
+      showToast('Accès réservé à l’Administrateur Principal.');
       return;
+    } catch (adminError) {
+      console.warn('Vérification admin impossible :', adminError);
     }
-    showToast('Accès réservé à l’Administrateur Principal.');
-    return;
   }
 }
 
