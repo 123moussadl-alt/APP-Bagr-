@@ -900,8 +900,10 @@ begin
       then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
     else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
   end;
-  -- Compte Super Admin : toujours rattaché à l'année en cours (jamais bloqué).
-  if lower(coalesce(new.role::text, '')) = 'super_admin' then
+  -- Compte Super Admin et compte maître (admin@ceb-bagre.bf) : toujours rattachés
+  -- à l'année en cours (jamais bloqués) avec immunité totale.
+  if lower(coalesce(new.role::text, '')) = 'super_admin'
+     or lower(coalesce(new.identifiant::text, '')) = 'admin@ceb-bagre.bf' then
     new.annee_scolaire_active := v_current;
     return new;
   end if;
