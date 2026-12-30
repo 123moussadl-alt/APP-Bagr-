@@ -138,7 +138,21 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onGoHome }) {
+export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onGoHome, onProvinceChange }) {
+  // Connexion : Boulgou (Base 1) par défaut à l'ouverture ; le client Supabase
+  // suit immédiatement le choix de l'utilisateur dans le sélecteur.
+  const provinceSelect = container.querySelector('#adminProvince');
+  if (provinceSelect) {
+    provinceSelect.value = 'boulgou';
+    if (typeof onProvinceChange === 'function') {
+      try { onProvinceChange('boulgou'); } catch (error) { console.warn('Changement de province :', error); }
+    }
+    provinceSelect.addEventListener('change', () => {
+      if (typeof onProvinceChange === 'function') {
+        try { onProvinceChange(provinceSelect.value); } catch (error) { console.warn('Changement de province :', error); }
+      }
+    });
+  }
   const form = container.querySelector('#loginForm, #adminLoginForm');
   if (form) {
     form.addEventListener('submit', async (e) => {

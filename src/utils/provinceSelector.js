@@ -118,14 +118,6 @@ export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId(), apply
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(NAKAMBE_CEB_STORAGE_KEY, official);
   } catch (_) {}
-  try {
-    if (typeof window !== 'undefined' && window.location && window.history && window.history.replaceState) {
-      const url = new URL(window.location.href);
-      url.searchParams.set('province', province.id);
-      url.searchParams.set('ceb', official);
-      window.history.replaceState(window.history.state, '', url.toString());
-    }
-  } catch (_) {}
   if (applyBrand) applyCebIdentity(official);
   return official;
 }

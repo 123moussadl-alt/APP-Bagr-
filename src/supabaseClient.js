@@ -174,13 +174,6 @@ export function switchProvince(provinceId) {
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(NAKAMBE_STORAGE_KEY, province.id);
   } catch (_) {}
-  try {
-    if (typeof window !== 'undefined' && window.location && window.history && window.history.replaceState) {
-      const url = new URL(window.location.href);
-      url.searchParams.set('province', province.id);
-      window.history.replaceState(window.history.state, '', url.toString());
-    }
-  } catch (_) {}
   supabase = getClientForProvince(province.id);
   return getActiveProvince();
 }

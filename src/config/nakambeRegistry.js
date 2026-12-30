@@ -149,16 +149,6 @@ export function isValidProvinceId(value) {
  */
 export function resolveInitialProvinceId() {
   try {
-    if (typeof window !== 'undefined' && window.location) {
-      const fromUrl = new URLSearchParams(window.location.search).get('province');
-      if (isValidProvinceId(fromUrl)) {
-        const id = normalizeProvinceId(fromUrl);
-        try { localStorage.setItem(NAKAMBE_STORAGE_KEY, id); } catch (_) {}
-        return id;
-      }
-    }
-  } catch (_) {}
-  try {
     if (typeof localStorage !== 'undefined') {
       const stored = localStorage.getItem(NAKAMBE_STORAGE_KEY);
       if (isValidProvinceId(stored)) return normalizeProvinceId(stored);
@@ -222,16 +212,6 @@ export function getActiveProvince() {
  */
 export function resolveInitialCeb(provinceId) {
   const province = getProvince(provinceId);
-  try {
-    if (typeof window !== 'undefined' && window.location) {
-      const fromUrl = new URLSearchParams(window.location.search).get('ceb');
-      const officialFromUrl = findOfficialCeb(province.id, fromUrl);
-      if (officialFromUrl) {
-        try { localStorage.setItem(NAKAMBE_CEB_STORAGE_KEY, officialFromUrl); } catch (_) {}
-        return officialFromUrl;
-      }
-    }
-  } catch (_) {}
   try {
     if (typeof localStorage !== 'undefined') {
       const stored = localStorage.getItem(NAKAMBE_CEB_STORAGE_KEY);
