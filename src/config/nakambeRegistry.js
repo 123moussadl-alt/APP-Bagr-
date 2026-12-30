@@ -60,9 +60,9 @@ export const PROVINCES = [
     // Configuration active par défaut pour Koulpélogo.
     // URL publique fixe ; la clé publique embarquée côté client.
     // Toute variable VITE_SUPABASE_KOULPELOGO_URL ne commençant pas par https:// est ignorée.
-    url: cleanEnv(env.VITE_SUPABASE_KOULPELOGO_URL)?.startsWith('https://')
+    url: cleanEnv(env.VITE_SUPABASE_KOULPELOGO_URL)?.startsWith('https://hlqrvhtvtadvbmshusnq.supabase.co')
       ? cleanEnv(env.VITE_SUPABASE_KOULPELOGO_URL)
-      : 'https://supabase.co',
+      : 'https://hlqrvhtvtadvbmshusnq.supabase.co',
     anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhscXJ2aHR2dGFkdmJtc2h1c25xIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1ODUxMTUsImV4cCI6MjExNDE2MTExNX0.Mk61TzQKqc4AC9yNDn3_mg7PPUkqtN7xraPMKUr1NUA',
     usesOwnDatabase: true,
     cebs: [
@@ -85,9 +85,9 @@ export const PROVINCES = [
     // Configuration active par défaut pour Kourittenga.
     // URL publique fixe ; la clé publique embarquée côté client.
     // Toute variable VITE_SUPABASE_KOURITTENGA_URL ne commençant pas par https:// est ignorée.
-    url: cleanEnv(env.VITE_SUPABASE_KOURITTENGA_URL)?.startsWith('https://')
+    url: cleanEnv(env.VITE_SUPABASE_KOURITTENGA_URL)?.startsWith('https://hlqrvhtvtadvbmshusnq.supabase.co')
       ? cleanEnv(env.VITE_SUPABASE_KOURITTENGA_URL)
-      : 'https://supabase.co',
+      : 'https://hlqrvhtvtadvbmshusnq.supabase.co',
     anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhscXJ2aHR2dGFkdmJtc2h1c25xIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1ODUxMTUsImV4cCI6MjExNDE2MTExNX0.Mk61TzQKqc4AC9yNDn3_mg7PPUkqtN7xraPMKUr1NUA',
     usesOwnDatabase: true,
     cebs: [
