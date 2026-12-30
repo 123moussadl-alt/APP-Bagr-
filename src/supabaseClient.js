@@ -105,9 +105,24 @@ function createUnavailableClient(province) {
   };
 }
 
+/** Vrai si l'URL et la clé de la province forment une configuration valide. */
+function isValidSupabaseConfig(province) {
+  const url = String(province && province.url || '').trim();
+  const key = String(province && province.anonKey || '').trim();
+  if (!url || !key) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch (_) {
+    return false;
+  }
+}
+
 function buildClient(province) {
   if (isDemoMode) return demoClient;
-  if (!province.url || !province.anonKey) return createUnavailableClient(province);
+  // Jamais d'appel createClient avec une URL vide ou invalide : l'application
+  // doit toujours démarrer, même si une variable d'environnement est absente.
+  if (!isValidSupabaseConfig(province)) return createUnavailableClient(province);
   const options = {
     autoRefreshToken: true,
     persistSession: true,
@@ -118,7 +133,12 @@ function buildClient(province) {
   if (province.id !== DEFAULT_PROVINCE_ID) {
     options.storageKey = `sb-nakambe-${province.id}-auth-token`;
   }
-  return createClient(province.url, province.anonKey, options);
+  try {
+    return createClient(String(province.url).trim(), String(province.anonKey).trim(), options);
+  } catch (error) {
+    console.warn('Client Supabase indisponible pour la province ' + province.name + ' :', error);
+    return createUnavailableClient(province);
+  }
 }
 
 function getClientForProvince(provinceId) {
@@ -129,7 +149,16 @@ function getClientForProvince(provinceId) {
   return clientsByProvince.get(province.id);
 }
 
-export let supabase = getClientForProvince(getActiveProvinceId());
+function safeInitialClient() {
+  try {
+    return getClientForProvince(getActiveProvinceId());
+  } catch (error) {
+    console.warn('Client Supabase initial indisponible :', error);
+    return createMockClient();
+  }
+}
+
+export let supabase = safeInitialClient();
 
 // Ré-export pour compatibilité avec les imports existants (source : nakambeRegistry).
 export { getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';

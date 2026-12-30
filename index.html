@@ -37,13 +37,57 @@
   </div>
   <script>
     (function () {
+      var RECOVERY_KEY = 'educceb_boot_recovery_at';
+      var recovering = false;
       function showBootError() {
         var loader = document.getElementById('bootLoader');
         if (!loader) return;
-        loader.innerHTML = '<p style="color:#dc2626;max-width:520px">Impossible de charger l\'application. Vérifiez votre connexion puis rechargez la page.</p>';
+        loader.innerHTML = '<p style="color:#dc2626;max-width:520px;margin:0 0 14px">Impossible de charger l\'application. Vérifiez votre connexion puis rechargez la page.</p>'
+          + '<button type="button" onclick="window.location.reload()" style="padding:10px 18px;border:0;border-radius:8px;background:#fff;color:#0f3d23;font-weight:700;cursor:pointer">Recharger la page</button>';
       }
-      window.addEventListener('error', showBootError);
-      window.addEventListener('unhandledrejection', showBootError);
+      // Un ancien service worker ou un cache périmé peut pointer vers des
+      // fichiers supprimés après un déploiement : on vide les caches, on
+      // retire le service worker et on recharge une seule fois.
+      function recoverFromStaleCache() {
+        if (recovering) return;
+        recovering = true;
+        try {
+          var last = Number(sessionStorage.getItem(RECOVERY_KEY) || 0);
+          if (last && (Date.now() - last) < 60000) { showBootError(); return; }
+          sessionStorage.setItem(RECOVERY_KEY, String(Date.now()));
+        } catch (e) { showBootError(); return; }
+        var done = false;
+        var finish = function () {
+          if (done) return;
+          done = true;
+          window.location.reload();
+        };
+        var tasks = [];
+        try {
+          if (window.caches && caches.keys) {
+            tasks.push(caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+            }).catch(function () {}));
+          }
+        } catch (e) {}
+        try {
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            tasks.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (reg) { return reg.unregister(); }));
+            }).catch(function () {}));
+          }
+        } catch (e) {}
+        Promise.all(tasks).then(finish, finish);
+        setTimeout(finish, 1500);
+      }
+      function onBootFailure() {
+        if (!document.getElementById('bootLoader')) return;
+        recoverFromStaleCache();
+      }
+      window.addEventListener('error', onBootFailure);
+      window.addEventListener('unhandledrejection', onBootFailure);
+      // Si rien ne s'affiche après 20 secondes, on tente la même récupération.
+      setTimeout(onBootFailure, 20000);
     })();
   </script>
   <script type="module" src="/src/main.js"></script>

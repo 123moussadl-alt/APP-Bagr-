@@ -2933,5 +2933,10 @@ if (typeof window !== 'undefined') {
     if (state.profile) routeToDashboard();
     else renderLoginView();
   });
-  window.addEventListener('DOMContentLoaded', init);
+  // Démarre même si le module est évalué après DOMContentLoaded.
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
 }
