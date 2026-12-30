@@ -1155,6 +1155,8 @@ grant execute on function public.set_mutuelle_role(uuid, text) to authenticated;
 
 alter table public.profiles
   add column if not exists annee_scolaire_active text;
+alter table public.profiles add column if not exists statut text default 'actif';
+alter table public.profiles add column if not exists est_actif boolean not null default true;
 
 -- Tous les comptes déjà activés reçoivent l'année scolaire 2026-2027 (aucun blocage).
 update public.profiles
