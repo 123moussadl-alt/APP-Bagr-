@@ -249,9 +249,9 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
     </section>`;
 
   const help = `    <section class="landing-help" id="help" aria-label="Aide & Support">
-      <h2>Aide & Support</h2>
-      <p>Pour toute question, écrivez sur WhatsApp : <strong>+226 57 53 76 66</strong></p>
-      <a href="https://wa.me/+22657537666" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
+      <h2>Aide &amp; Support</h2>
+      <p>Pour toute question, écrivez sur WhatsApp : <strong>+226 52 38 78 68</strong></p>
+      <a href="https://wa.me/+22652387868" target="_blank" rel="noopener" class="help-whatsapp">Envoyer un message WhatsApp</a>
     </section>`;
 
   return `  <div class="landing-page" style="background: linear-gradient(135deg, #bae6fd 0%, #bbf7d0 35%, #fde68a 70%, #ddd6fe 100%); background-attachment: fixed;">
@@ -273,12 +273,19 @@ export function renderLanding({ onGoLogin, onGoRegister }) {
     ${testimonials}
     ${faq}
     ${help}
-    <footer class="landing-footer" style="text-align:center;padding:16px;color:#64748b;font-size:12px">
-      <p class="landing-footer-credit">© 2026 Éduc' Nakambé — Conception : Diallo Moussa, Professeur des Écoles — Tous droits réservés.</p>
-      <a class="landing-linkedin" href="https://www.linkedin.com/in/moussa-d-b61808377" target="_blank" rel="noopener noreferrer" aria-label="Profil LinkedIn de Diallo Moussa">
-        <svg class="landing-linkedin-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><rect width="24" height="24" rx="4" fill="#0A66C2"/><path fill="#ffffff" d="M6.94 8.5H4.5V19h2.44V8.5zM5.72 7.4a1.42 1.42 0 1 0 0-2.84 1.42 1.42 0 0 0 0 2.84zM19.5 19h-2.44v-5.1c0-1.22-.02-2.78-1.7-2.78-1.7 0-1.96 1.32-1.96 2.69V19h-2.44V8.5h2.34v1.43h.03a2.57 2.57 0 0 1 2.31-1.27c2.47 0 2.93 1.63 2.93 3.74V19z"/></svg>
-        <span>LinkedIn</span>
-      </a>
+    <footer class="landing-footer">
+      <p class="landing-footer-line1">© 2026 Éduc' Nakambé — Tous droits réservés.</p>
+      <p class="landing-footer-line2">Conception : <strong class="landing-footer-designer">Diallo Moussa</strong>, Professeur des Écoles</p>
+      <div class="landing-footer-badges">
+        <a class="landing-badge landing-badge-linkedin" href="https://www.linkedin.com/in/moussa-d-b61808377" target="_blank" rel="noopener noreferrer" aria-label="Profil LinkedIn de Diallo Moussa">
+          <svg class="landing-badge-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect width="24" height="24" rx="4" fill="#ffffff" opacity="0.25"/><path fill="#ffffff" d="M6.94 8.5H4.5V19h2.44V8.5zM5.72 7.4a1.42 1.42 0 1 0 0-2.84 1.42 1.42 0 0 0 0 2.84zM19.5 19h-2.44v-5.1c0-1.22-.02-2.78-1.7-2.78-1.7 0-1.96 1.32-1.96 2.69V19h-2.44V8.5h2.34v1.43h.03a2.57 2.57 0 0 1 2.31-1.27c2.47 0 2.93 1.63 2.93 3.74V19z"/></svg>
+          <span>LinkedIn</span>
+        </a>
+        <a class="landing-badge landing-badge-whatsapp" href="https://wa.me/22652387868" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp de Diallo Moussa">
+          <svg class="landing-badge-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect width="24" height="24" rx="4" fill="#ffffff" opacity="0.25"/><path fill="#ffffff" d="M20.5 4.24a15.4 15.4 0 0 0-9.17-9.17A8.88 8.88 0 0 0 20.5 4.24zM20.5 4.24a15.4 15.4 0 0 0-9.17-9.17A8.88 8.88 0 0 0 20.5 4.24zm-2.56 4.24a8.88 8.88 0 0 0-9.17-9.17l1.93 1.93a15.4 15.4 0 0 0 12.88 12.88l2.02-1.93C20.37 9.38 20.44 7.33 20.5 4.24z"/></svg>
+          <span>WhatsApp</span>
+        </a>
+      </div>
     </footer>
   </div>`;
 }

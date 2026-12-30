@@ -2852,8 +2852,10 @@ body.bg-mint {
 .faq-whatsapp, .help-whatsapp { display: inline-block; margin-top: 12px; padding: 8px 16px; background: #059669; color: #fff; border-radius: 20px; font-weight: 700; font-size: 13px; text-decoration: none; box-shadow: 0 4px 0 #065f46, 0 8px 16px rgba(5, 150, 105, 0.2); }
 
 /* Aide */
-.landing-help { max-width: 980px; margin: 0 auto 24px; padding: 24px 20px; text-align: center; background: linear-gradient(135deg, #d1fae5, #a7f3d0); border-radius: 20px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06); border: 1.5px solid #10b981; }
+.landing-help { max-width: 980px; margin: 0 auto 24px; padding: 24px 20px; text-align: center; background: linear-gradient(135deg, #e0f2fe 0%, #d1fae5 100%) !important; border-radius: 18px !important; box-shadow: 0 8px 20px rgba(16, 185, 129, 0.12) !important; border: 2px solid #10b981 !important; }
+.landing-help h2 { color: #0f172a; }
 .landing-help p { color: #1e293b; }
+.help-whatsapp, .faq-whatsapp { background: linear-gradient(135deg, #059669, #10b981) !important; color: #ffffff !important; font-weight: 700 !important; }
 
 .landing-footer {
   text-align: center;
@@ -4913,24 +4915,33 @@ select.term-theme-t3 { color: #b45309; background: #fffbeb; border: 1px solid #f
   box-shadow: 0 4px 0 #0b8a63, 0 8px 16px rgba(16, 185, 129, 0.22);
 }
 .landing-footer {
-  background: #FFFFFF;
-  border-top: 1px solid rgba(30, 38, 64, 0.08);
-  color: #5b6478;
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%) !important;
+  color: #f8fafc !important;
+  padding: 32px 20px !important;
+  border-radius: 20px 20px 0 0 !important;
+  margin-top: 36px !important;
+  text-align: center !important;
 }
-.landing-footer-credit {
+.landing-footer-line1 {
   margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
   line-height: 1.5;
 }
-.landing-linkedin {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: #0A66C2;
-  font-weight: 600;
-  text-decoration: none;
+.landing-footer-line2 {
+  margin: 8px 0 16px;
+  font-size: 14.5px;
+  color: #e2e8f0;
+  line-height: 1.5;
 }
-.landing-linkedin:hover { text-decoration: underline; }
-.landing-linkedin-icon { display: block; flex: 0 0 auto; }
+.landing-footer-designer { color: #ffffff; }
+.landing-footer-badges { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; margin-top: 12px; }
+.landing-badge { display: inline-flex; align-items: center; gap: 8px; padding: 8px 18px; border-radius: 999px; font-weight: 600; text-decoration: none; box-shadow: 0 4px 12px rgba(0,0,0,0.1); transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.landing-badge:hover { transform: translateY(-1px); }
+.landing-badge-linkedin { background: #0A66C2; color: #ffffff; box-shadow: 0 4px 12px rgba(10, 102, 194, 0.35); }
+.landing-badge-whatsapp { background: #25D366; color: #ffffff; box-shadow: 0 4px 12px rgba(37, 211, 102, 0.35); }
+.landing-badge-icon { width: 16px; height: 16px; flex: 0 0 auto; }
 
 /* Navigation accueil / connexion / inscription */
 .auth-top-nav {
