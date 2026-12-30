@@ -2370,9 +2370,11 @@ async function handleLogin({ identifiant, password, province } = {}) {
     const failureMessage = isAdminLogin
       ? `Code administrateur incorrect pour la province ${getProvince(provinces[0]).name}.`
       : 'Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).';
-    showToast(failureMessage);
+    const technicalMessage = lastError && lastError.message ? ` (${lastError.message})` : '';
+    const displayMessage = failureMessage + technicalMessage;
+    showToast(displayMessage);
     const loginError = lastError || new Error('invalid_credentials');
-    if (isAdminLogin) loginError.adminMessage = failureMessage;
+    if (isAdminLogin) loginError.adminMessage = displayMessage;
     throw loginError;
   }
 
@@ -2714,7 +2716,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
       render();
       throw new Error('duplicate_account');
     }
-    showToast(friendlyError(error, 'Erreur d\'inscription'));
+    showToast(friendlyError(error, 'Erreur d\'inscription') + (error.message ? ` (${error.message})` : ''));
     throw error;
   }
 
@@ -2818,7 +2820,7 @@ async function handleRegister({ identifiant, password, matricule, nom, prenom, s
 
   const { error: profileError } = await supabase.from('profiles').insert(profilePayload);
   if (profileError) {
-    showToast(profileError.message);
+    showToast('Erreur de création du profil : ' + profileError.message);
     throw profileError;
   }
 

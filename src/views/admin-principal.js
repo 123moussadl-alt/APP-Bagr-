@@ -8,7 +8,7 @@ import { loadFinAnneeState, getStudentDecision, nextClassLevel, buildNextClassNa
 import { rolloverStudents } from '../utils/rollover.js';
 import { mountCartesScolairesManager } from '../utils/carte-scolaire.js';
 import { downloadXLSX, exportPDF } from '../utils/export.js';
-import { PROVINCES, getProvince } from '../config/nakambeRegistry.js';
+import { PROVINCES, getProvince, normalizeProvinceId } from '../config/nakambeRegistry.js';
 
 /** Normalise un nom de CEB : minuscules, sans accents, sans préfixe "ceb de/du/d'/...", espaces réduits. */
 function normalizeCebKey(str) {
@@ -21,6 +21,8 @@ function normalizeCebKey(str) {
   return s.trim();
 }
 import { switchProvince, getActiveProvinceId, supabase as liveSupabase, supabase as currentSupabase } from '../supabaseClient.js';
+
+const currentSupabaseRef = { current: supabase };
 
 // Un Super Admin peut être identifié par app_metadata, par son profil ou par
 // son rôle authentifié. Cette vérification unique évite les écrans vides quand
@@ -237,6 +239,9 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   if (!isAdminPrincipal(state)) return;
   let supabase = initialSupabase;
   let activeProvinceId = getActiveProvinceId();
+  let provinceFilter = container.querySelector('#adminProvinceFilter');
+  let cebFilter = container.querySelector('#adminCebFilter');
+  let schoolFilter = container.querySelector('#adminSchoolFilter');
      const defaultCeb = () => (getProvince(activeProvinceId)?.defaultCeb) || '';
 
   const accountBody = container.querySelector('#adminAccounts');
@@ -268,13 +273,25 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
   let cartesFilterProvince = '';
   let cartesFilterCeb = '';
   let cartesFilterQuery = '';
-  let provinceFilter = container.querySelector('#adminProvinceFilter');
-  let cebFilter = container.querySelector('#adminCebFilter');
-  let schoolFilter = container.querySelector('#adminSchoolFilter');
   let adminFilterStatus = container.querySelector('#adminFilterStatus');
   let adminProvinceBanner = container.querySelector('#adminProvinceBanner');
   let adminPendingBanner = container.querySelector('#adminPendingBanner');
   function isProvinceConnected(id) { return !!getProvince(id).usesOwnDatabase; }
+
+  if (provinceFilter) {
+    provinceFilter.addEventListener('change', async () => {
+            const val = provinceFilter.value;
+            if (!val) return;
+            const nextId = normalizeProvinceId(val);
+            if (nextId === activeProvinceId) return;
+            activeProvinceId = nextId;
+            supabase = currentSupabaseRef.current;
+            currentSupabaseRef.current = supabase;
+            try { await switchProvince(nextId); } catch (error) { console.warn('Changement de province admin :', error); }
+            refreshAdminFilterView();
+          });
+  }
+
   let recapCebBody = container.querySelector('#recapCebBody');
   let recapSchoolsBody = container.querySelector('#recapSchoolsBody');
   let recapStatus = container.querySelector('#recapStatus');
