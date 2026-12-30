@@ -1,76 +1,321 @@
--- supabase_sync_final.sql : Mise à jour trigger et attribution codes école aléatoires
--- Exécution après la migration 018
-
 -- ============================================================================
--- FONCTIONS UTILITAIRES (définies en premier pour idempotence sur base vierge)
+-- supabase_sync_final.sql — Fichier maître idempotent (base vierge OU existante)
 -- ============================================================================
-
--- 1. Fonction pour générer un suffixe aléatoire de 4 caractères
-create or replace function public.random_school_code_suffix()
-returns text language plpgsql immutable as $$
-declare
-  chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  result text := '';
-  i integer;
-begin
-  for i in 1..4 loop
-    result := result || substring(chars, floor(random() * length(chars))::int + 1, 1);
-  end loop;
-  return result;
-end;
-$$;
-
--- 4. Fonction trigger pour définir le code école au moment de l'insertion
-create or replace function public.set_school_code_ecole()
-returns trigger language plpgsql stable as $$
-begin
-  -- Si code_ecole non défini, générer un code aléatoire avec préfixe basé sur le nom de l'école
-  if new.code_ecole is null then
-    -- Utiliser les 3 premières lettres du nom de l'école (majuscules) + tiret + suffixe aléatoire de 4 chars
-    new.code_ecole := upper(left(coalesce(new.name, 'ECOL'), 3)) || '-' || public.random_school_code_suffix();
-  end if;
-  return new;
-end;
-$$;
-
--- supabase_sync_final.sql : Mise à jour trigger et attribution codes école aléatoires
--- Exécution après la migration 018
-
--- 1. Mise à jour existante des codes école pour toutes les écoles existantes
-update public.schools
-set code_ecole = upper(left(coalesce(name, 'ECOL'), 3)) || '-' || public.random_school_code_suffix()
-where code_ecole is null;
-
--- 2. Rendre la colonne code_ecole non nulle (optionnel, selon besoin)
--- alter table public.schools alter column code_ecole set not null;
-
--- 3. Vérification : afficher tous les codes générés
-select id, name, code_ecole from public.schools order by name;
-
--- ============================================================================
--- MIROIR DE supabase/migrations/019_statut_deces_et_notes_atomiques.sql
--- STATUT DÉCÈS & NOTES ATOMIQUES MULTI-AGENTS (idempotent)
+-- ORDRE D'EXÉCUTION STRICT :
+--   BLOC 1 — CREATE EXTENSION + CREATE TABLE IF NOT EXISTS (tout en haut)
+--   BLOC 2 — ALTER TABLE ... ADD COLUMN IF NOT EXISTS
+--   BLOC 3 — Contraintes, index, fonctions, triggers, RLS et politiques
+--   BLOC 4 — UPDATE / INSERT / SELECT / NOTIFY (tout en bas)
 -- ============================================================================
 
+-- ============================================================================
+-- BLOC 1 — EXTENSIONS ET TABLES (base vierge ou existante)
+-- ============================================================================
+
+create extension if not exists pgcrypto;
+
+-- Écoles
+create table if not exists public.schools (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  ceb text not null default 'BAGRÉ',
+  ceb_nom text default 'CEB de Bagré',
+  code_ecole text,
+  director_name text,
+  address text,
+  carte_model text default 'faso-dan-fani',
+  cartes_cm2_active boolean not null default false,
+  acces_ecole_active boolean not null default false,
+  annee_acces_ecole text,
+  created_at timestamptz default now()
+);
+
+-- Classes
+create table if not exists public.classes (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  level text,
+  school_id uuid references public.schools(id) on delete cascade,
+  titulaire_id uuid references auth.users(id),
+  titulaire_nom text,
+  co_titulaires uuid[] not null default '{}',
+  year text not null default '2026-2027',
+  subjects jsonb default '[]',
+  created_at timestamptz default now()
+);
+
+-- Profils (agents)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  identifiant text unique not null,
+  full_name text not null,
+  whatsapp_phone text,
+  whatsapp text,
+  telephone text,
+  matricule text,
+  role text,
+  is_admin boolean not null default false,
+  active boolean not null default false,
+  est_actif boolean not null default true,
+  statut text default 'actif',
+  role_mutuelle text,
+  school_id uuid references public.schools(id),
+  ecole_id uuid references public.schools(id),
+  ecole_nom text,
+  class_id uuid references public.classes(id),
+  classe_id uuid references public.classes(id),
+  classe_nom text,
+  classe_niveau text,
+  classe_tenue text,
+  followed_schools uuid[] default '{}',
+  ecoles_encadrees jsonb not null default '[]'::jsonb,
+  emploi text,
+  fonction text,
+  structure text default 'CEB de Bagré',
+  sexe text,
+  province text,
+  ceb_nom text default 'CEB de Bagré',
+  annee_scolaire_active text,
+  signature_url text,
+  created_at timestamptz default now()
+);
+
+-- Élèves
+create table if not exists public.students (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid references public.classes(id) on delete cascade,
+  school_id uuid references public.schools(id) on delete cascade,
+  full_name text not null,
+  gender text,
+  status text default 'Nouveau',
+  age integer,
+  handicap text default '',
+  edi boolean default false,
+  created_at timestamptz default now(),
+  created_by uuid references auth.users(id)
+);
+
+-- Matières
+create table if not exists public.matieres (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid references public.classes(id) on delete cascade,
+  ecole_id uuid references public.schools(id),
+  nom text,
+  bareme numeric,
+  coefficient numeric,
+  created_at timestamptz default now()
+);
+
+-- Examens blancs
+create table if not exists public.exam_blancs (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  class_id uuid references public.classes(id) on delete cascade,
+  school_id uuid references public.schools(id),
+  term integer,
+  year text,
+  niveau text,
+  session_label text,
+  evaluator_id uuid references auth.users(id),
+  status text default 'brouillon',
+  created_at timestamptz default now()
+);
+
+create table if not exists public.exam_blanc_students (
+  id uuid primary key default gen_random_uuid(),
+  exam_blanc_id uuid references public.exam_blancs(id) on delete cascade,
+  student_id uuid references public.students(id) on delete cascade,
+  composed boolean default true,
+  unique(exam_blanc_id, student_id)
+);
+
+-- Notes (élèves)
+create table if not exists public.notes (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid references public.students(id) on delete cascade,
+  eleve_id uuid references public.students(id) on delete cascade,
+  class_id uuid references public.classes(id) on delete cascade,
+  classe_id uuid references public.classes(id) on delete cascade,
+  subject_id text,
+  matiere_id uuid,
+  term integer,
+  trimestre integer,
+  value numeric,
+  note numeric,
+  bareme numeric,
+  absent boolean default false,
+  recorded_by uuid,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+-- Notes des examens blancs
+create table if not exists public.notes_examens_blancs (
+  id uuid primary key default gen_random_uuid(),
+  exam_blanc_id uuid references public.exam_blancs(id) on delete cascade,
+  eleve_id uuid references public.students(id) on delete cascade,
+  matiere_id uuid references public.matieres(id) on delete cascade,
+  note numeric,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.notes_sport_examens_blancs (
+  id uuid primary key default gen_random_uuid(),
+  exam_blanc_id uuid references public.exam_blancs(id) on delete cascade,
+  eleve_id uuid references public.students(id) on delete cascade,
+  vitesse numeric,
+  saut numeric,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  unique(exam_blanc_id, eleve_id)
+);
+
+-- Mutuelle de la CEB
+create table if not exists public.mutuelle_cotisations (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid not null,
+  agent_name text,
+  school_id text,
+  school_name text,
+  montant numeric(12, 2) not null default 3000,
+  date_paiement date not null default current_date,
+  annee_scolaire text not null default '',
+  recorded_by uuid,
+  created_at timestamptz not null default now(),
+  unique (profile_id, annee_scolaire)
+);
+
+create table if not exists public.mutuelle_operations (
+  id uuid primary key default gen_random_uuid(),
+  type_operation text not null check (type_operation in ('don', 'depense')),
+  categorie text,
+  school_id text,
+  school_name text,
+  member_name text,
+  montant numeric(12, 2) not null default 0,
+  date_operation date not null default current_date,
+  note text,
+  annee_scolaire text not null default '',
+  recorded_by uuid,
+  created_at timestamptz not null default now()
+);
+
+-- Années scolaires
+create table if not exists public.annees_scolaires (
+  id uuid primary key default gen_random_uuid(),
+  year text not null unique,
+  is_active boolean default false,
+  is_locked boolean default false,
+  created_at timestamptz default now()
+);
+
+-- Affectations enseignants / classes
+create table if not exists public.class_teachers (
+  class_id uuid not null references public.classes(id) on delete cascade,
+  teacher_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (class_id, teacher_id)
+);
+
+-- Présences des agents
+create table if not exists public.presences_agents (
+  id uuid primary key default gen_random_uuid(),
+  ecole_id uuid references public.schools(id) on delete cascade,
+  ecole_nom text not null,
+  agent_id uuid not null references public.profiles(id) on delete cascade,
+  date_jour date not null,
+  mois text not null,
+  present boolean not null default true,
+  observation text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.bilans_agents_mensuels (
+  id uuid primary key default gen_random_uuid(),
+  ecole_id uuid not null references public.schools(id) on delete cascade,
+  ecole_nom text not null,
+  mois text not null,
+  annee_scolaire text not null,
+  jours_ouvrables integer not null default 0 check (jours_ouvrables >= 0),
+  statut_depot text not null default 'Depose' check (statut_depot = 'Depose'),
+  directeur_nom text not null,
+  date_depot timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+-- Paramètres de l'application
+create table if not exists public.app_settings (
+  setting_key text primary key,
+  setting_value text not null,
+  updated_at timestamptz not null default now()
+);
+
+-- Tables historiques du schéma initial (001)
+create table if not exists public.grades (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid references public.students(id) on delete cascade,
+  subject_id text not null,
+  term integer not null check (term in (1,2,3)),
+  value numeric,
+  absent boolean default false,
+  evaluator_id uuid references auth.users(id),
+  exam_blanc_id uuid references public.exam_blancs(id),
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.evaluator_codes (
+  id uuid primary key default gen_random_uuid(),
+  code text unique not null,
+  school_id uuid references public.schools(id),
+  created_by uuid references auth.users(id),
+  expires_at timestamptz,
+  max_uses integer default 1,
+  used_count integer default 0,
+  active boolean default true
+);
+
+create table if not exists public.convocations (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  meeting_date timestamptz not null,
+  location text not null,
+  target_roles text[] default '{}',
+  target_levels text[] default '{}',
+  message text not null,
+  created_by uuid references auth.users(id),
+  created_at timestamptz default now()
+);
+
+create table if not exists public.sync_queue (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id),
+  table_name text not null,
+  action text not null check (action in ('insert','update','delete')),
+  payload jsonb not null,
+  created_at timestamptz default now(),
+  processed boolean default false
+);
+
+-- ============================================================================
+-- BLOC 2 — COLONNES AJOUTÉES (ALTER TABLE ... ADD COLUMN IF NOT EXISTS)
+-- ============================================================================
+
+-- Élèves : statut décès, parents, matricule, carte scolaire CM2
 alter table public.students add column if not exists deces boolean not null default false;
 alter table public.students add column if not exists pere text;
 alter table public.students add column if not exists mere text;
 alter table public.students add column if not exists matricule text;
+alter table public.students add column if not exists photo_url text;
+alter table public.students add column if not exists numero_pv text;
+alter table public.students add column if not exists contact_urgence text;
+alter table public.students add column if not exists lieu_naissance text;
+alter table public.students add column if not exists personne_prevenir_nom text;
+alter table public.students add column if not exists personne_prevenir_tel text;
+alter table public.students add column if not exists signature_eleve text;
 
-update public.students s
-set deces = true
-where s.deces is not true
-  and (
-    lower(coalesce(to_jsonb(s) ->> 'statut', '')) like '%décéd%'
-    or lower(coalesce(to_jsonb(s) ->> 'statut', '')) like '%deced%'
-    or lower(coalesce(to_jsonb(s) ->> 'status', '')) like '%décéd%'
-    or lower(coalesce(to_jsonb(s) ->> 'status', '')) like '%deced%'
-  );
-
-create index if not exists idx_students_deces on public.students (deces);
-
-
--- Garantir colunas para idempotence em bases existentes
+-- Profils : colonnes critiques (RLS, mutuelle, renouvellement)
 alter table public.profiles add column if not exists is_admin boolean not null default false;
 alter table public.profiles add column if not exists role text;
 alter table public.profiles add column if not exists active boolean not null default false;
@@ -83,18 +328,29 @@ alter table public.profiles add column if not exists classe_nom text;
 alter table public.profiles add column if not exists sexe text;
 alter table public.profiles add column if not exists telephone text;
 alter table public.profiles add column if not exists signature_url text;
+alter table public.profiles add column if not exists role_mutuelle text;
+alter table public.profiles add column if not exists statut text default 'actif';
+alter table public.profiles add column if not exists est_actif boolean not null default true;
 
-create table if not exists public.notes_examens_blancs (
-  id uuid primary key default gen_random_uuid(),
-  exam_blanc_id uuid references public.exam_blancs(id) on delete cascade,
-  eleve_id uuid references public.students(id) on delete cascade,
-  matiere_id uuid references public.matieres(id) on delete cascade,
-  note numeric,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
-);
+-- Écoles : code école, modèle de carte, options Pro
+alter table public.schools add column if not exists code_ecole text;
+alter table public.schools add column if not exists ceb_nom text default 'CEB de Bagré';
+alter table public.schools add column if not exists carte_model text default 'faso-dan-fani';
+alter table public.schools add column if not exists cartes_cm2_active boolean not null default false;
+alter table public.schools add column if not exists acces_ecole_active boolean not null default false;
+alter table public.schools add column if not exists annee_acces_ecole text;
+
+comment on column public.schools.cartes_cm2_active is
+  'Option Pro Cartes scolaires CM2 : true = filigrane retiré et impression/export PDF débloqués pour l''école';
+comment on column public.schools.acces_ecole_active is
+  'Forfait Accès École : true = accès payé pour toute l''école (profils activés automatiquement)';
+comment on column public.schools.annee_acces_ecole is
+  'Année scolaire couverte par le Forfait Accès École (ex. 2026-2027)';
+comment on column public.students.signature_eleve is
+  'Signature tactile de l''élève (data URL PNG) pour la Carte d''Identité Scolaire CM2';
+
+-- Notes des examens blancs
 alter table public.notes_examens_blancs add column if not exists updated_at timestamptz default now();
--- Garantir colunas para idempotence em bases existentes
 alter table public.notes_examens_blancs add column if not exists id uuid default gen_random_uuid();
 alter table public.notes_examens_blancs add column if not exists exam_blanc_id uuid references public.exam_blancs(id) on delete cascade;
 alter table public.notes_examens_blancs add column if not exists eleve_id uuid references public.students(id) on delete cascade;
@@ -102,6 +358,41 @@ alter table public.notes_examens_blancs add column if not exists matiere_id uuid
 alter table public.notes_examens_blancs add column if not exists note numeric;
 alter table public.notes_examens_blancs add column if not exists created_at timestamptz default now();
 
+-- Mutuelle : cotisations
+alter table public.mutuelle_cotisations add column if not exists id uuid default gen_random_uuid();
+alter table public.mutuelle_cotisations add column if not exists profile_id uuid;
+alter table public.mutuelle_cotisations add column if not exists agent_name text;
+alter table public.mutuelle_cotisations add column if not exists school_id text;
+alter table public.mutuelle_cotisations add column if not exists school_name text;
+alter table public.mutuelle_cotisations add column if not exists montant numeric(12, 2) default 3000;
+alter table public.mutuelle_cotisations add column if not exists date_paiement date default current_date;
+alter table public.mutuelle_cotisations add column if not exists annee_scolaire text default '';
+alter table public.mutuelle_cotisations add column if not exists recorded_by uuid;
+alter table public.mutuelle_cotisations add column if not exists created_at timestamptz default now();
+
+-- Mutuelle : opérations
+alter table public.mutuelle_operations add column if not exists id uuid default gen_random_uuid();
+alter table public.mutuelle_operations add column if not exists type_operation text;
+alter table public.mutuelle_operations add column if not exists categorie text;
+alter table public.mutuelle_operations add column if not exists school_id text;
+alter table public.mutuelle_operations add column if not exists school_name text;
+alter table public.mutuelle_operations add column if not exists member_name text;
+alter table public.mutuelle_operations add column if not exists montant numeric(12, 2) default 0;
+alter table public.mutuelle_operations add column if not exists date_operation date default current_date;
+alter table public.mutuelle_operations add column if not exists note text;
+alter table public.mutuelle_operations add column if not exists annee_scolaire text default '';
+alter table public.mutuelle_operations add column if not exists recorded_by uuid;
+alter table public.mutuelle_operations add column if not exists created_at timestamptz default now();
+
+-- ============================================================================
+-- BLOC 3 — CONTRAINTES, INDEX, FONCTIONS, TRIGGERS, RLS ET POLITIQUES
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 3.1 Contraintes et index
+-- ----------------------------------------------------------------------------
+
+-- Dédoublonnage notes_examens_blancs (avant contrainte unique)
 do $$
 begin
   delete from public.notes_examens_blancs a
@@ -140,6 +431,81 @@ end $$;
 create unique index if not exists notes_examens_blancs_cell_unique
   on public.notes_examens_blancs (exam_blanc_id, eleve_id, matiere_id);
 
+create index if not exists idx_students_deces on public.students (deces);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'profiles_role_mutuelle_check'
+      and conrelid = 'public.profiles'::regclass
+  ) then
+    alter table public.profiles
+      add constraint profiles_role_mutuelle_check
+      check (role_mutuelle is null or role_mutuelle in ('president', 'tresorier'));
+  end if;
+end;
+$$;
+
+create index if not exists mutuelle_cotisations_annee_idx
+  on public.mutuelle_cotisations (annee_scolaire);
+create index if not exists mutuelle_cotisations_date_idx
+  on public.mutuelle_cotisations (date_paiement);
+create index if not exists mutuelle_operations_date_idx
+  on public.mutuelle_operations (date_operation);
+create index if not exists mutuelle_operations_type_idx
+  on public.mutuelle_operations (type_operation);
+
+create unique index if not exists schools_code_ecole_uniq
+  on public.schools (upper(code_ecole))
+  where code_ecole is not null;
+
+create index if not exists profiles_annee_scolaire_active_idx
+  on public.profiles (annee_scolaire_active);
+
+-- ----------------------------------------------------------------------------
+-- 3.2 RLS (activation)
+-- ----------------------------------------------------------------------------
+alter table public.schools enable row level security;
+alter table public.students enable row level security;
+alter table public.exam_blancs enable row level security;
+alter table public.notes_examens_blancs enable row level security;
+alter table public.mutuelle_cotisations enable row level security;
+alter table public.mutuelle_operations enable row level security;
+
+-- ----------------------------------------------------------------------------
+-- 3.3 Fonctions utilitaires
+-- ----------------------------------------------------------------------------
+
+-- Suffixe aléatoire de 4 caractères (sans 0, O, 1, I, L)
+create or replace function public.random_school_code_suffix()
+returns text language plpgsql immutable as $$
+declare
+  chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  result text := '';
+  i integer;
+begin
+  for i in 1..4 loop
+    result := result || substring(chars, floor(random() * length(chars))::int + 1, 1);
+  end loop;
+  return result;
+end;
+$$;
+
+create or replace function public.is_principal_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select coalesce(auth.jwt() -> 'app_metadata' ->> 'role', '') = 'super_admin'
+$$;
+
+revoke all on function public.is_principal_admin() from public, anon;
+grant execute on function public.is_principal_admin() to authenticated;
+
+-- Enregistrement atomique des notes d'examen blanc (multi-agents)
 create or replace function public.upsert_notes_examens_blancs_atomiques(p_rows jsonb)
 returns jsonb
 language plpgsql
@@ -197,199 +563,7 @@ $$;
 revoke all on function public.upsert_notes_examens_blancs_atomiques(jsonb) from public;
 grant execute on function public.upsert_notes_examens_blancs_atomiques(jsonb) to authenticated;
 
-alter table public.exam_blancs enable row level security;
-drop policy if exists "exam_blancs_read_scope" on public.exam_blancs;
-drop policy if exists exam_blancs_school_select on public.exam_blancs;
-create policy exam_blancs_school_select on public.exam_blancs
-  for select to authenticated using (true);
-drop policy if exists exam_blancs_school_insert on public.exam_blancs;
-create policy exam_blancs_school_insert on public.exam_blancs
-  for insert to authenticated with check (true);
-drop policy if exists exam_blancs_school_update on public.exam_blancs;
-create policy exam_blancs_school_update on public.exam_blancs
-  for update to authenticated using (true) with check (true);
-
-alter table public.notes_examens_blancs enable row level security;
-drop policy if exists notes_examens_blancs_school_select on public.notes_examens_blancs;
-create policy notes_examens_blancs_school_select on public.notes_examens_blancs
-  for select to authenticated using (true);
-drop policy if exists notes_examens_blancs_school_insert on public.notes_examens_blancs;
-create policy notes_examens_blancs_school_insert on public.notes_examens_blancs
-  for insert to authenticated with check (true);
-drop policy if exists notes_examens_blancs_school_update on public.notes_examens_blancs;
-create policy notes_examens_blancs_school_update on public.notes_examens_blancs
-  for update to authenticated using (true) with check (true);
-
-do $$
-begin
-  if to_regclass('public.notes') is not null then
-    execute 'alter table public.notes enable row level security';
-    execute 'drop policy if exists notes_co_titulaires_select on public.notes';
-    execute 'create policy notes_co_titulaires_select on public.notes for select to authenticated using (true)';
-    execute 'drop policy if exists notes_co_titulaires_insert on public.notes';
-    execute 'create policy notes_co_titulaires_insert on public.notes for insert to authenticated with check (true)';
-    execute 'drop policy if exists notes_co_titulaires_update on public.notes';
-    execute 'create policy notes_co_titulaires_update on public.notes for update to authenticated using (true) with check (true)';
-  end if;
-exception when others then
-  raise notice 'Politiques RLS notes : %', SQLERRM;
-end $$;
-
-alter table public.students enable row level security;
-drop policy if exists students_school_staff_select on public.students;
-create policy students_school_staff_select on public.students
-  for select to authenticated using (true);
-drop policy if exists students_school_staff_insert on public.students;
-create policy students_school_staff_insert on public.students
-  for insert to authenticated with check (true);
-drop policy if exists students_school_staff_update on public.students;
-create policy students_school_staff_update on public.students
-  for update to authenticated using (true) with check (true);
-
--- 012 — Mutuelle de la CEB : rôles du bureau, cotisations 3 000 FCFA / an,
--- dons et événements salués. Idempotente. Ne supprime aucune donnée existante.
-
-alter table public.profiles
-  add column if not exists role_mutuelle text;
-
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint
-    where conname = 'profiles_role_mutuelle_check'
-      and conrelid = 'public.profiles'::regclass
-  ) then
-    alter table public.profiles
-      add constraint profiles_role_mutuelle_check
-      check (role_mutuelle is null or role_mutuelle in ('president', 'tresorier'));
-  end if;
-end;
-$$;
-
-create table if not exists public.mutuelle_cotisations (
-  id uuid primary key default gen_random_uuid(),
-  profile_id uuid not null,
-  agent_name text,
-  school_id text,
-  school_name text,
-  montant numeric(12, 2) not null default 3000,
-  date_paiement date not null default current_date,
-  annee_scolaire text not null default '',
-  recorded_by uuid,
-  created_at timestamptz not null default now(),
-  unique (profile_id, annee_scolaire)
-);
--- Garantir colunas para idempotence em bases existentes
-alter table public.mutuelle_cotisations add column if not exists id uuid default gen_random_uuid();
-alter table public.mutuelle_cotisations add column if not exists profile_id uuid;
-alter table public.mutuelle_cotisations add column if not exists agent_name text;
-alter table public.mutuelle_cotisations add column if not exists school_id text;
-alter table public.mutuelle_cotisations add column if not exists school_name text;
-alter table public.mutuelle_cotisations add column if not exists montant numeric(12, 2) default 3000;
-alter table public.mutuelle_cotisations add column if not exists date_paiement date default current_date;
-alter table public.mutuelle_cotisations add column if not exists annee_scolaire text default '';
-alter table public.mutuelle_cotisations add column if not exists recorded_by uuid;
-alter table public.mutuelle_cotisations add column if not exists created_at timestamptz default now();
-
-create index if not exists mutuelle_cotisations_annee_idx
-  on public.mutuelle_cotisations (annee_scolaire);
-create index if not exists mutuelle_cotisations_date_idx
-  on public.mutuelle_cotisations (date_paiement);
-
-create table if not exists public.mutuelle_operations (
-  id uuid primary key default gen_random_uuid(),
-  type_operation text not null check (type_operation in ('don', 'depense')),
-  categorie text,
-  school_id text,
-  school_name text,
-  member_name text,
-  montant numeric(12, 2) not null default 0,
-  date_operation date not null default current_date,
-  note text,
-  annee_scolaire text not null default '',
-  recorded_by uuid,
-  created_at timestamptz not null default now()
-);
--- Garantir colunas para idempotence em bases existentes
-alter table public.mutuelle_operations add column if not exists id uuid default gen_random_uuid();
-alter table public.mutuelle_operations add column if not exists type_operation text;
-alter table public.mutuelle_operations add column if not exists categorie text;
-alter table public.mutuelle_operations add column if not exists school_id text;
-alter table public.mutuelle_operations add column if not exists school_name text;
-alter table public.mutuelle_operations add column if not exists member_name text;
-alter table public.mutuelle_operations add column if not exists montant numeric(12, 2) default 0;
-alter table public.mutuelle_operations add column if not exists date_operation date default current_date;
-alter table public.mutuelle_operations add column if not exists note text;
-alter table public.mutuelle_operations add column if not exists annee_scolaire text default '';
-alter table public.mutuelle_operations add column if not exists recorded_by uuid;
-alter table public.mutuelle_operations add column if not exists created_at timestamptz default now();
-
-create index if not exists mutuelle_operations_date_idx
-  on public.mutuelle_operations (date_operation);
-create index if not exists mutuelle_operations_type_idx
-  on public.mutuelle_operations (type_operation);
-
-alter table public.mutuelle_cotisations enable row level security;
-alter table public.mutuelle_operations enable row level security;
-
-grant select, insert, update, delete on public.mutuelle_cotisations to authenticated;
-grant select, insert, update, delete on public.mutuelle_operations to authenticated;
-
-drop policy if exists "mutuelle_cotisations_read" on public.mutuelle_cotisations;
-create policy "mutuelle_cotisations_read" on public.mutuelle_cotisations
-  for select using (auth.uid() is not null);
-
-drop policy if exists "mutuelle_cotisations_write" on public.mutuelle_cotisations;
-create policy "mutuelle_cotisations_write" on public.mutuelle_cotisations
-  for all
-  using (
-    exists (
-      select 1 from public.profiles p
-      where p.id = auth.uid()
-        and p.role_mutuelle in ('president', 'tresorier')
-        and coalesce(p.role::text, '') not in ('admin', 'super_admin')
-        and coalesce(p.is_admin, false) = false
-    )
-  )
-  with check (
-    exists (
-      select 1 from public.profiles p
-      where p.id = auth.uid()
-        and p.role_mutuelle in ('president', 'tresorier')
-        and coalesce(p.role::text, '') not in ('admin', 'super_admin')
-        and coalesce(p.is_admin, false) = false
-    )
-  );
-
-drop policy if exists "mutuelle_operations_read" on public.mutuelle_operations;
-create policy "mutuelle_operations_read" on public.mutuelle_operations
-  for select using (auth.uid() is not null);
-
-drop policy if exists "mutuelle_operations_write" on public.mutuelle_operations;
-create policy "mutuelle_operations_write" on public.mutuelle_operations
-  for all
-  using (
-    exists (
-      select 1 from public.profiles p
-      where p.id = auth.uid()
-        and p.role_mutuelle in ('president', 'tresorier')
-        and coalesce(p.role::text, '') not in ('admin', 'super_admin')
-        and coalesce(p.is_admin, false) = false
-    )
-  )
-  with check (
-    exists (
-      select 1 from public.profiles p
-      where p.id = auth.uid()
-        and p.role_mutuelle in ('president', 'tresorier')
-        and coalesce(p.role::text, '') not in ('admin', 'super_admin')
-        and coalesce(p.is_admin, false) = false
-    )
-  );
-
--- Désignation du Président(e) ou du Trésorier(ère) par le Chef de la CEB
--- (ou l'Administrateur principal). L'Administrateur principal est exclu.
-
+-- Désignation du Président(e) ou du Trésorier(ère) de la Mutuelle par le Chef de la CEB
 create or replace function public.set_mutuelle_role(p_profile_id uuid, p_role text)
 returns boolean
 language plpgsql
@@ -456,163 +630,7 @@ $$;
 revoke all on function public.set_mutuelle_role(uuid, text) from public, anon;
 grant execute on function public.set_mutuelle_role(uuid, text) to authenticated;
 
-
--- ============================================================================
--- MIROIR DE 013_carte_scolaire.sql
--- ============================================================================
--- CARTE D'IDENTITÉ SCOLAIRE (CM2) — colonnes élèves optionnelles
--- photo_url : photo portrait 150x180 JPEG compressée (< 15 Ko, data URL)
--- numero_pv : numéro du procès-verbal / liste d'examen
--- contact_urgence : personne à prévenir (« Nom — Téléphone »)
--- ============================================================================
-alter table public.students add column if not exists photo_url text;
-alter table public.students add column if not exists numero_pv text;
-alter table public.students add column if not exists contact_urgence text;
-alter table public.students add column if not exists lieu_naissance text;
-
--- ============================================================================
--- MIROIR DE 021_cartes_scolaires_pv_contact.sql
--- ============================================================================
--- Cartes scolaires CM2 : PV, Contact & Choix de modèle
-alter table public.students add column if not exists numero_pv text;
-alter table public.students add column if not exists contact_urgence text;
-alter table public.students add column if not exists photo_url text;
-alter table public.students add column if not exists lieu_naissance text;
-alter table public.students add column if not exists personne_prevenir_nom text;
-alter table public.students add column if not exists personne_prevenir_tel text;
-
--- Choix de modèle de carte par école (Directeur/Super Admin)
--- Valeurs possibles : 'classique-bleu', 'faso-dan-fani' (par défaut), 'prestige-dore'
-alter table public.schools add column if not exists carte_model text default 'faso-dan-fani';
-
--- ============================================================================
--- MIROIR DE 022_option_cartes_cm2.sql
--- ============================================================================
--- Option Pro Cartes scolaires CM2 : activation par école
-alter table public.schools
-  add column if not exists cartes_cm2_active boolean not null default false;
-
-comment on column public.schools.cartes_cm2_active is
-  'Option Pro Cartes scolaires CM2 : true = filigrane retiré et impression/export PDF débloqués pour l''école';
-
--- ============================================================================
--- MIROIR DE 023_acces_global_ecole.sql
--- ============================================================================
--- Forfait Accès École : activation globale d'une école
-alter table public.schools
-  add column if not exists acces_ecole_active boolean not null default false;
-
-alter table public.schools
-  add column if not exists annee_acces_ecole text;
-
-comment on column public.schools.acces_ecole_active is
-  'Forfait Accès École : true = accès payé pour toute l''école (profils activés automatiquement)';
-
-comment on column public.schools.annee_acces_ecole is
-  'Année scolaire couverte par le Forfait Accès École (ex. 2026-2027)';
-
--- ============================================================================
--- MIROIR DE 024_signature_eleve.sql
--- ============================================================================
--- Signature tactile de l'élève (titulaire de la carte scolaire CM2)
-alter table public.students add column if not exists signature_eleve text;
-
-comment on column public.students.signature_eleve is
-  'Signature tactile de l''élève (data URL PNG) pour la Carte d''Identité Scolaire CM2';
-
--- ============================================================================
--- MIROIR DE 016_code_ecole_et_creation_autonome.sql
--- ============================================================================
--- ============================================================================
--- 016 — Code École & création autonome d'École / CEB
--- ============================================================================
--- Script idempotent et NON DESTRUCTIF :
---   * aucun DROP / TRUNCATE / DELETE sur les tables existantes ;
---   * les comptes, écoles, classes, élèves et notes restent intacts ;
---   * chaque école existante reçoit automatiquement un code_ecole unique
---     (BAG-01, BAG-02, ...) sans aucune manipulation du personnel ;
---   * un Directeur ou un Chef CEB peut créer une nouvelle école lors de son
---     inscription (code unique généré de type XXX-01) ;
---   * un enseignant peut rejoindre son école par la liste ou par son Code École.
--- ============================================================================
-
--- ----------------------------------------------------------------------------
--- 1. Colonnes sur la table des écoles
--- ----------------------------------------------------------------------------
-alter table public.schools
-  add column if not exists code_ecole text,
-  add column if not exists ceb_nom text default 'CEB de Bagré';
-
-update public.schools
-set ceb_nom = 'CEB de Bagré'
-where ceb_nom is null or btrim(ceb_nom) = '';
-
--- ----------------------------------------------------------------------------
--- 2. Attribution automatique des codes aux écoles existantes (BAG-01, BAG-02…)
---    Uniquement là où code_ecole est vide : aucune valeur existante n'est
---    écrasée.
--- ----------------------------------------------------------------------------
-do $$
-declare
-  rec record;
-  next_num integer := 0;
-  candidate text;
-begin
-  -- Normalise en majuscules les codes déjà saisis.
-  update public.schools
-  set code_ecole = upper(btrim(code_ecole))
-  where code_ecole is not null
-    and code_ecole <> upper(btrim(code_ecole));
-
-  -- Si un code apparaît en double (saisie manuelle), on vide les doublons
-  -- pour qu'ils reçoivent un nouveau code unique ci-dessous (aucune suppression).
-  update public.schools s
-  set code_ecole = null
-  from (
-    select id,
-           row_number() over (partition by upper(btrim(code_ecole)) order by created_at nulls last, id) as rn
-    from public.schools
-    where code_ecole is not null and btrim(code_ecole) <> ''
-  ) dup
-  where s.id = dup.id and dup.rn > 1;
-
-  -- Point de départ : plus grand numéro BAG-nn déjà présent.
-  select coalesce(
-    max((regexp_match(upper(btrim(code_ecole)), '^BAG-([0-9]+)$'))[1]::integer),
-    0
-  )
-  into next_num
-  from public.schools
-  where upper(btrim(coalesce(code_ecole, ''))) ~ '^BAG-[0-9]+$';
-
-  for rec in
-    select id
-    from public.schools
-    where code_ecole is null or btrim(code_ecole) = ''
-    order by created_at nulls last, name, id
-  loop
-    loop
-      next_num := next_num + 1;
-      candidate := 'BAG-' || lpad(next_num::text, 2, '0');
-      exit when not exists (
-        select 1
-        from public.schools s
-        where upper(btrim(coalesce(s.code_ecole, ''))) = candidate
-      );
-    end loop;
-    update public.schools
-    set code_ecole = candidate
-    where id = rec.id;
-  end loop;
-end $$;
-
-create unique index if not exists schools_code_ecole_uniq
-  on public.schools (upper(code_ecole))
-  where code_ecole is not null;
-
--- ----------------------------------------------------------------------------
--- 3. Génération du préfixe d'une nouvelle école (3 lettres, ex. BAG, ECO, GPS)
--- ----------------------------------------------------------------------------
+-- Préfixe de code école (3 lettres, ex. BAG, ECO, GPS)
 create or replace function public.school_code_prefix(p_name text)
 returns text
 language plpgsql
@@ -644,7 +662,7 @@ begin
     return 'ECO';
   end if;
 
-  words := regexp_split_to_array(cleaned, '\\s+');
+  words := regexp_split_to_array(cleaned, '\s+');
   foreach word in array words loop
     if word = '' or word = any(stop_words) then
       continue;
@@ -666,9 +684,7 @@ begin
 end;
 $$;
 
--- ----------------------------------------------------------------------------
--- 4. Attribution automatique d'un code à chaque nouvelle école (XXX-01…)
--- ----------------------------------------------------------------------------
+-- Code école automatique à la création (XXX-01…)
 create or replace function public.set_school_code_ecole()
 returns trigger
 language plpgsql
@@ -704,15 +720,7 @@ begin
 end;
 $$;
 
-drop trigger if exists trg_schools_code_ecole on public.schools;
-create trigger trg_schools_code_ecole
-  before insert or update of code_ecole, ceb_nom on public.schools
-  for each row execute function public.set_school_code_ecole();
-
--- ----------------------------------------------------------------------------
--- 5. RPC : création autonome d'une école (inscription Directeur / Chef CEB)
---    Retourne l'école existante (même nom) ou la nouvelle école avec son code.
--- ----------------------------------------------------------------------------
+-- RPC : création autonome d'une école (inscription Directeur / Chef CEB)
 create or replace function public.create_autonomous_school(
   p_name text,
   p_ceb_nom text default 'CEB de Bagré'
@@ -759,30 +767,7 @@ $$;
 revoke all on function public.create_autonomous_school(text, text) from public, anon;
 grant execute on function public.create_autonomous_school(text, text) to authenticated;
 
--- ----------------------------------------------------------------------------
--- 6. Règles d'accès (RLS) : lecture pour l'inscription, insertion autorisée
---    aux utilisateurs authentifiés (création autonome d'école).
--- ----------------------------------------------------------------------------
-drop policy if exists schools_read_registration on public.schools;
-create policy schools_read_registration on public.schools
-  for select to anon, authenticated using (true);
-
-drop policy if exists schools_insert_registration on public.schools;
-create policy schools_insert_registration on public.schools
-  for insert to authenticated with check (true);
-
--- Rafraîchissement du cache de l'API Supabase.
-notify pgrst, 'reload schema';
-
--- ============================================================================
--- MIROIR DE 017_grades_aasu_aisu.sql
--- ============================================================================
--- ----------------------------------------------------------------------------
--- 017 — Grades administratifs AASU / AISU (bureau CEB) & fonction agent bureau CEB
--- Aucune donnée existante n'est supprimée ni modifiée : seule la RPC
--- admin_update_profile() est remplacée pour accepter les nouveaux grades.
--- ----------------------------------------------------------------------------
-
+-- Mise à jour d'un profil (grades AASU / AISU)
 drop function if exists public.admin_update_profile(uuid, text, text, uuid, uuid[]);
 
 create or replace function public.admin_update_profile(
@@ -897,137 +882,108 @@ $$;
 
 grant execute on function public.admin_update_profile(uuid, text, text, uuid, uuid[]) to authenticated;
 
-notify pgrst, 'reload schema';
+-- Année scolaire automatique à l'activation d'un compte
+create or replace function public.trg_set_annee_scolaire_active()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_current text;
+begin
+  v_current := case
+    when extract(month from current_date) >= 10
+      then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
+    else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
+  end;
+  if (coalesce(new.est_actif, false) = true or coalesce(new.active, false) = true) then
+    if (tg_op = 'INSERT') then
+      if (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
+        new.annee_scolaire_active := v_current;
+      end if;
+    else
+      if (coalesce(old.est_actif, false) = false and coalesce(old.active, false) = false)
+         or (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
+        new.annee_scolaire_active := v_current;
+      end if;
+    end if;
+  end if;
+  return new;
+end;
+$$;
 
--- ============================================================================
--- MIROIR DE 018_codes_ecoles_aleatoires.sql
--- ============================================================================
--- Migration 018 : Codes école aléatoires (format XXX-XXXX)
--- Charset : ABCDEFGHJKLMNPQRSTUVWXYZ23456789 (sans 0, O, 1, I, L)
--- Format : XXX-XXXX (ex. BAG-7K4M)
+-- ----------------------------------------------------------------------------
+-- 3.4 Triggers
+-- ----------------------------------------------------------------------------
+drop trigger if exists trg_schools_code_ecole on public.schools;
+create trigger trg_schools_code_ecole
+  before insert or update of code_ecole, ceb_nom on public.schools
+  for each row execute function public.set_school_code_ecole();
 
--- 1. Fonction pour générer un suffixe aléatoire de 4 caractères
--- dûpliqué ci-dessus dans la section fonctions utilitaires
-
--- 2. Mise à jour de la table schools : ajout de la colonne code_ecole si inexistante
-alter table public.schools add column if not exists code_ecole text;
-
--- 3. Mise à jour du trigger set_school_code_ecole pour attribuer un code aléatoire
 create or replace trigger set_school_code_ecole
 before insert on public.schools
 for each row execute function public.set_school_code_ecole();
 
--- 4. Fonction trigger pour définir le code école au moment de l'insertion
--- dûpliqué ci-dessus dans la section fonctions utilitaires
+drop trigger if exists profiles_set_annee_scolaire_active on public.profiles;
+create trigger profiles_set_annee_scolaire_active
+  before insert or update on public.profiles
+  for each row
+  execute function public.trg_set_annee_scolaire_active();
 
--- ============================================================================
--- MIROIR DE 020_annee_scolaire_et_renouvellement.sql
--- ============================================================================
--- 020 — Année scolaire automatique & renouvellement d'abonnement.
--- Idempotent. Ne supprime aucune donnée existante.
--- Intègre aussi toutes les colonnes/règles de 012_mutuelle.sql.
+-- ----------------------------------------------------------------------------
+-- 3.5 Politiques RLS
+-- ----------------------------------------------------------------------------
 
--- ============================================================================
--- Garantir colunas para idempotence em bases existentes (profiles - avant politiques/partie A)
-alter table public.profiles add column if not exists is_admin boolean not null default false;
-alter table public.profiles add column if not exists role text;
-alter table public.profiles add column if not exists active boolean not null default false;
-alter table public.profiles add column if not exists annee_scolaire_active text;
-alter table public.profiles add column if not exists ceb_nom text default 'CEB de Bagré';
-alter table public.profiles add column if not exists province text;
-alter table public.profiles add column if not exists school_id uuid;
-alter table public.profiles add column if not exists classe_id uuid;
-alter table public.profiles add column if not exists classe_nom text;
-alter table public.profiles add column if not exists sexe text;
-alter table public.profiles add column if not exists telephone text;
-alter table public.profiles add column if not exists signature_url text;
+-- Examens blancs
+drop policy if exists "exam_blancs_read_scope" on public.exam_blancs;
+drop policy if exists exam_blancs_school_select on public.exam_blancs;
+create policy exam_blancs_school_select on public.exam_blancs
+  for select to authenticated using (true);
+drop policy if exists exam_blancs_school_insert on public.exam_blancs;
+create policy exam_blancs_school_insert on public.exam_blancs
+  for insert to authenticated with check (true);
+drop policy if exists exam_blancs_school_update on public.exam_blancs;
+create policy exam_blancs_school_update on public.exam_blancs
+  for update to authenticated using (true) with check (true);
 
--- PARTIE A — MIROIR DE 012_mutuelle.sql (rôles Mutuelle, cotisations, opérations)
--- ============================================================================
+-- Notes des examens blancs
+drop policy if exists notes_examens_blancs_school_select on public.notes_examens_blancs;
+create policy notes_examens_blancs_school_select on public.notes_examens_blancs
+  for select to authenticated using (true);
+drop policy if exists notes_examens_blancs_school_insert on public.notes_examens_blancs;
+create policy notes_examens_blancs_school_insert on public.notes_examens_blancs
+  for insert to authenticated with check (true);
+drop policy if exists notes_examens_blancs_school_update on public.notes_examens_blancs;
+create policy notes_examens_blancs_school_update on public.notes_examens_blancs
+  for update to authenticated using (true) with check (true);
 
-alter table public.profiles
-  add column if not exists role_mutuelle text;
-
+-- Notes (élèves)
 do $$
 begin
-  if not exists (
-    select 1 from pg_constraint
-    where conname = 'profiles_role_mutuelle_check'
-      and conrelid = 'public.profiles'::regclass
-  ) then
-    alter table public.profiles
-      add constraint profiles_role_mutuelle_check
-      check (role_mutuelle is null or role_mutuelle in ('president', 'tresorier'));
+  if to_regclass('public.notes') is not null then
+    execute 'alter table public.notes enable row level security';
+    execute 'drop policy if exists notes_co_titulaires_select on public.notes';
+    execute 'create policy notes_co_titulaires_select on public.notes for select to authenticated using (true)';
+    execute 'drop policy if exists notes_co_titulaires_insert on public.notes';
+    execute 'create policy notes_co_titulaires_insert on public.notes for insert to authenticated with check (true)';
+    execute 'drop policy if exists notes_co_titulaires_update on public.notes';
+    execute 'create policy notes_co_titulaires_update on public.notes for update to authenticated using (true) with check (true)';
   end if;
-end;
-$$;
+exception when others then
+  raise notice 'Politiques RLS notes : %', SQLERRM;
+end $$;
 
-create table if not exists public.mutuelle_cotisations (
-  id uuid primary key default gen_random_uuid(),
-  profile_id uuid not null,
-  agent_name text,
-  school_id text,
-  school_name text,
-  montant numeric(12, 2) not null default 3000,
-  date_paiement date not null default current_date,
-  annee_scolaire text not null default '',
-  recorded_by uuid,
-  created_at timestamptz not null default now(),
-  unique (profile_id, annee_scolaire)
-);
--- Garantir colunas para idempotence em bases existentes
-alter table public.mutuelle_cotisations add column if not exists id uuid default gen_random_uuid();
-alter table public.mutuelle_cotisations add column if not exists profile_id uuid;
-alter table public.mutuelle_cotisations add column if not exists agent_name text;
-alter table public.mutuelle_cotisations add column if not exists school_id text;
-alter table public.mutuelle_cotisations add column if not exists school_name text;
-alter table public.mutuelle_cotisations add column if not exists montant numeric(12, 2) default 3000;
-alter table public.mutuelle_cotisations add column if not exists date_paiement date default current_date;
-alter table public.mutuelle_cotisations add column if not exists annee_scolaire text default '';
-alter table public.mutuelle_cotisations add column if not exists recorded_by uuid;
-alter table public.mutuelle_cotisations add column if not exists created_at timestamptz default now();
+-- Élèves
+drop policy if exists students_school_staff_select on public.students;
+create policy students_school_staff_select on public.students
+  for select to authenticated using (true);
+drop policy if exists students_school_staff_insert on public.students;
+create policy students_school_staff_insert on public.students
+  for insert to authenticated with check (true);
+drop policy if exists students_school_staff_update on public.students;
+create policy students_school_staff_update on public.students
+  for update to authenticated using (true) with check (true);
 
-create index if not exists mutuelle_cotisations_annee_idx
-  on public.mutuelle_cotisations (annee_scolaire);
-create index if not exists mutuelle_cotisations_date_idx
-  on public.mutuelle_cotisations (date_paiement);
-
-create table if not exists public.mutuelle_operations (
-  id uuid primary key default gen_random_uuid(),
-  type_operation text not null check (type_operation in ('don', 'depense')),
-  categorie text,
-  school_id text,
-  school_name text,
-  member_name text,
-  montant numeric(12, 2) not null default 0,
-  date_operation date not null default current_date,
-  note text,
-  annee_scolaire text not null default '',
-  recorded_by uuid,
-  created_at timestamptz not null default now()
-);
--- Garantir colunas para idempotence em bases existentes
-alter table public.mutuelle_operations add column if not exists id uuid default gen_random_uuid();
-alter table public.mutuelle_operations add column if not exists type_operation text;
-alter table public.mutuelle_operations add column if not exists categorie text;
-alter table public.mutuelle_operations add column if not exists school_id text;
-alter table public.mutuelle_operations add column if not exists school_name text;
-alter table public.mutuelle_operations add column if not exists member_name text;
-alter table public.mutuelle_operations add column if not exists montant numeric(12, 2) default 0;
-alter table public.mutuelle_operations add column if not exists date_operation date default current_date;
-alter table public.mutuelle_operations add column if not exists note text;
-alter table public.mutuelle_operations add column if not exists annee_scolaire text default '';
-alter table public.mutuelle_operations add column if not exists recorded_by uuid;
-alter table public.mutuelle_operations add column if not exists created_at timestamptz default now();
-
-create index if not exists mutuelle_operations_date_idx
-  on public.mutuelle_operations (date_operation);
-create index if not exists mutuelle_operations_type_idx
-  on public.mutuelle_operations (type_operation);
-
-alter table public.mutuelle_cotisations enable row level security;
-alter table public.mutuelle_operations enable row level security;
-
+-- Mutuelle
 grant select, insert, update, delete on public.mutuelle_cotisations to authenticated;
 grant select, insert, update, delete on public.mutuelle_operations to authenticated;
 
@@ -1083,122 +1039,109 @@ create policy "mutuelle_operations_write" on public.mutuelle_operations
     )
   );
 
-create or replace function public.set_mutuelle_role(p_profile_id uuid, p_role text)
-returns boolean
-language plpgsql
-security definer
-set search_path = public
-as $$
+-- Écoles (inscription autonome)
+drop policy if exists schools_read_registration on public.schools;
+create policy schools_read_registration on public.schools
+  for select to anon, authenticated using (true);
+
+drop policy if exists schools_insert_registration on public.schools;
+create policy schools_insert_registration on public.schools
+  for insert to authenticated with check (true);
+
+-- ============================================================================
+-- BLOC 4 — DONNÉES : UPDATE / INSERT / SELECT / NOTIFY (tout en bas)
+-- ============================================================================
+
+-- 4.1 Code école aléatoire pour les écoles existantes sans code (format XXX-XXXX)
+update public.schools
+set code_ecole = upper(left(coalesce(name, 'ECOL'), 3)) || '-' || public.random_school_code_suffix()
+where code_ecole is null;
+
+-- 4.2 Vérification des codes école
+select id, name, code_ecole from public.schools order by name;
+
+-- 4.3 Statut décès des élèves (migration depuis un ancien champ texte)
+update public.students s
+set deces = true
+where s.deces is not true
+  and (
+    lower(coalesce(to_jsonb(s) ->> 'statut', '')) like '%décéd%'
+    or lower(coalesce(to_jsonb(s) ->> 'statut', '')) like '%deced%'
+    or lower(coalesce(to_jsonb(s) ->> 'status', '')) like '%décéd%'
+    or lower(coalesce(to_jsonb(s) ->> 'status', '')) like '%deced%'
+  );
+
+-- 4.4 Valeur par défaut de ceb_nom sur les écoles
+update public.schools
+set ceb_nom = 'CEB de Bagré'
+where ceb_nom is null or btrim(ceb_nom) = '';
+
+-- 4.5 Attribution des codes BAG-01, BAG-02… aux écoles sans code_ecole
+do $$
 declare
-  v_caller uuid := auth.uid();
-  v_caller_role text;
-  v_caller_admin boolean;
-  v_target_exists boolean;
-  v_target_is_admin boolean;
-  v_normalized_role text := nullif(trim(coalesce(p_role, '')), '');
+  rec record;
+  next_num integer := 0;
+  candidate text;
 begin
-  if v_caller is null then
-    raise exception 'Authentification requise' using errcode = '42501';
-  end if;
+  -- Normalise en majuscules les codes déjà saisis.
+  update public.schools
+  set code_ecole = upper(btrim(code_ecole))
+  where code_ecole is not null
+    and code_ecole <> upper(btrim(code_ecole));
 
-  select p.role::text, (coalesce(p.is_admin, false) or lower(coalesce(p.role::text, '')) in ('admin', 'super_admin'))
-    into v_caller_role, v_caller_admin
-  from public.profiles p
-  where p.id = v_caller;
+  -- Si un code apparaît en double (saisie manuelle), on vide les doublons
+  -- pour qu'ils reçoivent un nouveau code unique ci-dessous (aucune suppression).
+  update public.schools s
+  set code_ecole = null
+  from (
+    select id,
+           row_number() over (partition by upper(btrim(code_ecole)) order by created_at nulls last, id) as rn
+    from public.schools
+    where code_ecole is not null and btrim(code_ecole) <> ''
+  ) dup
+  where s.id = dup.id and dup.rn > 1;
 
-  if not coalesce(v_caller_admin, false)
-     and lower(coalesce(v_caller_role, '')) not in ('chef_ceb', 'chef-ceb') then
-    raise exception 'Action réservée au Chef de la CEB' using errcode = '42501';
-  end if;
+  -- Point de départ : plus grand numéro BAG-nn déjà présent.
+  select coalesce(
+    max((regexp_match(upper(btrim(code_ecole)), '^BAG-([0-9]+)$'))[1]::integer),
+    0
+  )
+  into next_num
+  from public.schools
+  where upper(btrim(coalesce(code_ecole, ''))) ~ '^BAG-[0-9]+$';
 
-  if v_normalized_role is not null and v_normalized_role not in ('president', 'tresorier') then
-    raise exception 'Rôle de Mutuelle invalide' using errcode = '22023';
-  end if;
+  for rec in
+    select id
+    from public.schools
+    where code_ecole is null or btrim(code_ecole) = ''
+    order by created_at nulls last, name, id
+  loop
+    loop
+      next_num := next_num + 1;
+      candidate := 'BAG-' || lpad(next_num::text, 2, '0');
+      exit when not exists (
+        select 1
+        from public.schools s
+        where upper(btrim(coalesce(s.code_ecole, ''))) = candidate
+      );
+    end loop;
+    update public.schools
+    set code_ecole = candidate
+    where id = rec.id;
+  end loop;
+end $$;
 
-  select true, (coalesce(p.is_admin, false) or lower(coalesce(p.role::text, '')) in ('admin', 'super_admin'))
-    into v_target_exists, v_target_is_admin
-  from public.profiles p
-  where p.id = p_profile_id;
-
-  if not coalesce(v_target_exists, false) then
-    raise exception 'Agent introuvable' using errcode = 'P0002';
-  end if;
-
-  if coalesce(v_target_is_admin, false) then
-    raise exception 'L''Administrateur principal est exclu de la Mutuelle' using errcode = '42501';
-  end if;
-
-  if v_normalized_role is null then
-    update public.profiles set role_mutuelle = null where id = p_profile_id;
-    return true;
-  end if;
-
-  update public.profiles
-  set role_mutuelle = null
-  where role_mutuelle = v_normalized_role
-    and id <> p_profile_id;
-
-  update public.profiles
-  set role_mutuelle = v_normalized_role
-  where id = p_profile_id;
-
-  return true;
-end;
-$$;
-
-revoke all on function public.set_mutuelle_role(uuid, text) from public, anon;
-grant execute on function public.set_mutuelle_role(uuid, text) to authenticated;
-
--- ============================================================================
--- PARTIE B — Colonne annee_scolaire_active sur profiles (renouvellement abonnement)
--- ============================================================================
-
-alter table public.profiles
-  add column if not exists annee_scolaire_active text;
-alter table public.profiles add column if not exists statut text default 'actif';
-alter table public.profiles add column if not exists est_actif boolean not null default true;
-
--- Tous les comptes déjà activés reçoivent l'année scolaire 2026-2027 (aucun blocage).
+-- 4.6 Année scolaire active pour les comptes déjà activés
 update public.profiles
 set annee_scolaire_active = '2026-2027'
 where coalesce(est_actif, true) = true
   and coalesce(active, true) = true
   and lower(coalesce(statut, '')) not in ('inactif', 'désactivé', 'desactivate', 'deactivated');
 
-create index if not exists profiles_annee_scolaire_active_idx
-  on public.profiles (annee_scolaire_active);
+-- 4.7 Année scolaire active par défaut de l'application
+insert into public.app_settings (setting_key, setting_value)
+values ('active_school_year', '2026-2027')
+on conflict (setting_key) do nothing;
 
--- Activation manuelle : tout compte activé reçoit automatiquement l'année scolaire en cours.
-create or replace function public.trg_set_annee_scolaire_active()
-returns trigger
-language plpgsql
-as $$
-declare
-  v_current text;
-begin
-  v_current := case
-    when extract(month from current_date) >= 10
-      then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
-    else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
-  end;
-  if (coalesce(new.est_actif, false) = true or coalesce(new.active, false) = true) then
-    if (tg_op = 'INSERT') then
-      if (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
-        new.annee_scolaire_active := v_current;
-      end if;
-    else
-      if (coalesce(old.est_actif, false) = false and coalesce(old.active, false) = false)
-         or (new.annee_scolaire_active is null or btrim(new.annee_scolaire_active) = '') then
-        new.annee_scolaire_active := v_current;
-      end if;
-    end if;
-  end if;
-  return new;
-end;
-$$;
-
-drop trigger if exists profiles_set_annee_scolaire_active on public.profiles;
-create trigger profiles_set_annee_scolaire_active
-  before insert or update on public.profiles
-  for each row
-  execute function public.trg_set_annee_scolaire_active();
+-- Rafraîchissement du cache de l'API Supabase.
+notify pgrst, 'reload schema';
