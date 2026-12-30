@@ -1,5 +1,5 @@
 import { ADMIN_MASTER_EMAIL, getActiveProvince, getActiveProvinceId } from '../supabaseClient.js';
-import { PROVINCES, DEFAULT_PROVINCE_ID } from '../config/nakambeRegistry.js';
+import { DEFAULT_PROVINCE_ID } from '../config/nakambeRegistry.js';
 import {
   renderProvinceSelect,
   renderCebOptions,
@@ -42,7 +42,7 @@ export function renderLogin({ adminAccess = false } = {}) {
               <div class="form-group">
                 <label for="adminProvince">Province</label>
                 <select id="adminProvince" name="adminProvince" aria-label="Province de la Région du Nakambé" required>
-                  ${PROVINCES.map(p => `<option value="${escapeCebHtml(p.id)}"${p.id === DEFAULT_PROVINCE_ID ? ' selected' : ''}>${escapeCebHtml(p.label)}</option>`).join('')}
+                  <option value="boulgou" selected>Boulgou (Base 1)</option>\n                  <option value="koulpelogo">Koulpélogo & Kourittenga (Base 2)</option>
                 </select>
               </div>
               <div class="form-group">
