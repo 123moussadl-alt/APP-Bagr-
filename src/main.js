@@ -209,6 +209,24 @@ async function handleAuthStateChange(event, session) {
       routeToDashboard();
     } catch (error) {
       console.error('Impossible de charger le compte authentifié :', error);
+      const userEmail = String(state.user?.email || '').trim().toLowerCase();
+      const isSuperAdmin = userEmail === ADMIN_MASTER_EMAIL || state.user?.app_metadata?.role === 'super_admin' || state.authenticatedAppRole === 'super_admin';
+      if (isSuperAdmin) {
+        state.profile = {
+          id: state.user?.id || '',
+          email: state.user?.email || ADMIN_MASTER_EMAIL,
+          role: 'super_admin',
+          is_super_admin: true,
+          active: true,
+          est_actif: true,
+          full_name: 'Diallo Moussa',
+        };
+        state.authenticatedAppRole = 'super_admin';
+        state.authenticatedRole = 'super_admin';
+        state.activeSchoolYear = getCurrentSchoolYear();
+        routeToDashboard();
+        return;
+      }
       showToast('Impossible de charger votre compte. Vérifiez votre connexion ou contactez l’administrateur.');
       renderLoginView();
     }
@@ -315,6 +333,25 @@ async function init() {
     }
   } catch (err) {
     console.error('Erreur d\'initialisation :', err);
+    const userEmail = String(state.user?.email || '').trim().toLowerCase();
+    const isSuperAdmin = userEmail === ADMIN_MASTER_EMAIL || state.user?.app_metadata?.role === 'super_admin' || state.authenticatedAppRole === 'super_admin';
+    if (isSuperAdmin) {
+      // Super Admin : construire le profil en mémoire et afficher /admin sans erreur
+      state.profile = {
+        id: state.user?.id || '',
+        email: state.user?.email || ADMIN_MASTER_EMAIL,
+        role: 'super_admin',
+        is_super_admin: true,
+        active: true,
+        est_actif: true,
+        full_name: 'Diallo Moussa',
+      };
+      state.authenticatedAppRole = 'super_admin';
+      state.authenticatedRole = 'super_admin';
+      state.activeSchoolYear = getCurrentSchoolYear();
+      try { routeToDashboard(); } catch (_) { try { render(); } catch (__) {} }
+      return;
+    }
     showToast('Erreur d’initialisation. Vérifiez la connexion et la configuration de la base.');
     try {
       renderLoginView();
@@ -380,67 +417,112 @@ function stopPresenceTracking() {
 
 async function loadProfile() {
   if (!state.user) return;
-  const { data: authData, error: authError } = await supabase.auth.getUser();
-  if (authError || !authData.user) throw authError || new Error('Authenticated user not found.');
-  state.user = authData.user;
-  state.authenticatedAppRole = authData.user.app_metadata?.role || null;
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', state.user.id)
-    .single();
-  if (error) throw error;
-  if (data) {
-    state.profile = data;
-    // Affiche toujours le nom officiel de l'école (même si la ligne en base est ancienne).
-    if (state.profile.ecole_nom) {
-      const canonicalSchoolName = resolveOfficialSchoolName(state.profile.ecole_nom);
-      if (canonicalSchoolName && canonicalSchoolName !== state.profile.ecole_nom) {
-        state.profile.ecole_nom = canonicalSchoolName;
-        supabase.from('profiles').update({ ecole_nom: canonicalSchoolName }).eq('id', state.user.id).then(() => {}, () => {});
+
+  const userEmail = String(state.user?.email || '').trim().toLowerCase();
+  const isMasterAdmin = userEmail === ADMIN_MASTER_EMAIL;
+  const appRole = state.user?.app_metadata?.role || state.authenticatedAppRole;
+  const isSuperAdmin = isMasterAdmin || appRole === 'super_admin';
+
+  // Récupérer la session user sans lever d'erreur pour le super_admin
+  let authData = { user: state.user };
+  try {
+    const { data, error: authError } = await supabase.auth.getUser();
+    if (!authError && data?.user) {
+      authData = data;
+      state.user = data.user;
+    }
+  } catch (_) {
+    /* getUser a planté, on garde la session existante */
+  }
+
+  state.authenticatedAppRole = authData.user?.app_metadata?.role || state.authenticatedAppRole || (isSuperAdmin ? 'super_admin' : null);
+
+  let profileData = null;
+  let profileError = null;
+
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', state.user.id)
+      .single();
+    profileData = data;
+    profileError = error;
+  } catch (e) {
+    profileError = e;
+  }
+
+  if (isSuperAdmin && (profileError || !profileData || !profileData.role)) {
+    // Profil introuvable au démarrage pour super_admin : construire en mémoire    state.profile = {
+      id: state.user.id,
+      email: state.user.email,
+      role: 'super_admin',
+      is_super_admin: true,
+      active: true,
+      est_actif: true,
+      full_name: 'Diallo Moussa',
+    };
+    state.authenticatedAppRole = 'super_admin';
+    state.authenticatedRole = 'super_admin';
+    state.activeSchoolYear = getCurrentSchoolYear();
+    startPresenceTracking();
+    return;
+  }
+
+  if (profileError || !profileData) {
+    throw profileError || new Error('Profil introuvable.');
+  }
+
+  state.profile = profileData;
+
+  // Affiche toujours le nom officiel de l'école (même si la ligne en base est ancienne).
+  if (state.profile.ecole_nom) {
+    const canonicalSchoolName = resolveOfficialSchoolName(state.profile.ecole_nom);
+    if (canonicalSchoolName && canonicalSchoolName !== state.profile.ecole_nom) {
+      state.profile.ecole_nom = canonicalSchoolName;
+      supabase.from('profiles').update({ ecole_nom: canonicalSchoolName }).eq('id', state.user.id).then(() => {}, () => {});
+    }
+  }
+  if (state.profile.structure && state.profile.structure !== '') {
+    state.profile.structure = resolveOfficialSchoolName(state.profile.structure);
+  }
+  state.authenticatedRole = profileData.role;
+
+  // Le rôle Super Admin peut être porté par le profil (et pas seulement par app_metadata).
+  const masterEmail = String(state.user.email || '').trim().toLowerCase() === ADMIN_MASTER_EMAIL;
+  if (String(profileData.role || '').trim().toLowerCase() === 'super_admin' || masterEmail) {
+    state.authenticatedAppRole = 'super_admin';
+    state.authenticatedRole = 'super_admin';
+    // Le profil en mémoire porte aussi le rôle : le verrouillage annuel et la désactivation exemptent ainsi toujours le compte maître.
+    state.profile = { ...state.profile, role: 'super_admin', is_super_admin: true };
+  }
+
+  // Auto-resolve class from Paramètres (École + Classe tenue) after end-of-year reset
+  const profile = profileData;
+  const schoolId = profile.school_id || profile.ecole_id;
+  const classTenue = profile.classe_tenue || profile.classe_niveau;
+  if (!isAccountDeactivated(profile) &&
+    (profile.role === 'titulaire' || profile.role === 'directeur') &&
+    schoolId && classTenue && !(profile.class_id || profile.classe_id)) {
+    try {
+      const { data: existing } = await supabase.from('classes').select('*').eq('school_id', schoolId).limit(200);
+      let cls = (existing || []).find(c =>
+        String(c.name || '').trim().toLowerCase() === String(classTenue).trim().toLowerCase() ||
+        String(c.level || '').trim().toLowerCase() === String(classTenue).trim().toLowerCase()
+      );
+      if (!cls) {
+        const { data: created } = await supabase.from('classes').insert({
+          name: classTenue, level: classTenue, school_id: schoolId, titulaire_id: profile.id,
+          year: state.activeSchoolYear || '2026-2027', subjects: []
+        }).select().single();
+        cls = created || null;
       }
-    }
-    if (state.profile.structure && state.profile.structure !== '') {
-      state.profile.structure = resolveOfficialSchoolName(state.profile.structure);
-    }
-    state.authenticatedRole = data.role;
-    // Le rôle Super Admin peut être porté par le profil (et pas seulement par
-    // app_metadata). Sans cela, un rechargement de page perdait l'accès admin.
-    const masterEmail = String(state.user.email || '').trim().toLowerCase() === ADMIN_MASTER_EMAIL;
-    if (String(data.role || '').trim().toLowerCase() === 'super_admin' || masterEmail) {
-      state.authenticatedAppRole = 'super_admin';
-      state.authenticatedRole = 'super_admin';
-      // Le profil en mémoire porte aussi le rôle : le verrouillage annuel et
-      // la désactivation exemptent ainsi toujours le compte maître.
-      state.profile = { ...state.profile, role: 'super_admin', is_super_admin: true };
-    }
-    // Auto-resolve class from Paramètres (École + Classe tenue) after end-of-year reset
-    const profile = data;
-    const schoolId = profile.school_id || profile.ecole_id;
-    const classTenue = profile.classe_tenue || profile.classe_niveau;
-    if (!isAccountDeactivated(profile) &&
-      (profile.role === 'titulaire' || profile.role === 'directeur') &&
-      schoolId && classTenue && !(profile.class_id || profile.classe_id)) {
-      try {
-        const { data: existing } = await supabase.from('classes').select('*').eq('school_id', schoolId).limit(200);
-        let cls = (existing || []).find(c =>
-          String(c.name || '').trim().toLowerCase() === String(classTenue).trim().toLowerCase() ||
-          String(c.level || '').trim().toLowerCase() === String(classTenue).trim().toLowerCase()
-        );
-        if (!cls) {
-          const { data: created } = await supabase.from('classes').insert({
-            name: classTenue, level: classTenue, school_id: schoolId, titulaire_id: profile.id,
-            year: state.activeSchoolYear || '2026-2027', subjects: []
-          }).select().single();
-          cls = created || null;
-        }
-        if (cls && cls.id) {
-          await supabase.from('class_teachers').upsert({ class_id: cls.id, teacher_id: profile.id }, { onConflict: 'class_id,teacher_id', ignoreDuplicates: true });
-          await supabase.from('profiles').update({ class_id: cls.id, classe_id: cls.id }).eq('id', profile.id);
-          state.profile = { ...state.profile, class_id: cls.id, classe_id: cls.id };
-        }
-      } catch (e) { console.warn('Auto-resolve class failed:', e); }
-    }
+      if (cls && cls.id) {
+        await supabase.from('class_teachers').upsert({ class_id: cls.id, teacher_id: profile.id }, { onConflict: 'class_id,teacher_id', ignoreDuplicates: true });
+        await supabase.from('profiles').update({ class_id: cls.id, classe_id: cls.id }).eq('id', profile.id);
+        state.profile = { ...state.profile, class_id: cls.id, classe_id: cls.id };
+      }
+    } catch (e) { console.warn('Auto-resolve class failed:', e); }
   }
   state.activeSchoolYear = getCurrentSchoolYear();
   // Bascule automatique des élèves N -> N+1 au 1er octobre (idempotent, une fois par année).
