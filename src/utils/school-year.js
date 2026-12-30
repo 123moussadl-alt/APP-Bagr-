@@ -1,11 +1,12 @@
 export const DEFAULT_ACTIVE_SCHOOL_YEAR = '2026-2027';
 
-/** Année scolaire automatique selon le calendrier Burkina Faso (1er oct. → 30 sept.). */
+/** Année scolaire automatique selon le calendrier Burkina Faso (15 sept. → 14 sept.). */
 export function getCurrentSchoolYear(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
   const year = d.getFullYear();
   const month = d.getMonth() + 1;
-  if (month >= 10) return `${year}-${year + 1}`;
+  const day = d.getDate();
+  if (month > 9 || (month === 9 && day >= 15)) return `${year}-${year + 1}`;
   return `${year - 1}-${year}`;
 }
 

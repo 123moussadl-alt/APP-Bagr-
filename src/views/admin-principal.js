@@ -140,7 +140,7 @@ export function renderAdminPrincipal(state) {
           <section class="admin-panel active" id="panel-year">
             <div class="admin-card">
               <h2>📅 Année scolaire automatique</h2>
-              <p class="admin-muted">Calendrier scolaire du Burkina Faso : 1er octobre → 30 septembre. Aucun réglage manuel : la bascule est automatique.</p>
+              <p class="admin-muted">Calendrier scolaire du Burkina Faso : 15 septembre → 14 septembre. Aucun réglage manuel : la bascule est automatique.</p>
               <p style="font-size:1.6rem;font-weight:900;color:#14532d;margin:8px 0" id="autoSchoolYearDisplay">—</p>
               <p id="schoolYearStatus" role="status" aria-live="polite" class="admin-muted" style="margin-top:10px"></p>
             </div>
@@ -1221,7 +1221,7 @@ export function setupAdminPrincipal(container, state, render, initialSupabase) {
     state.activeSchoolYear = activeYear;
     const display = container.querySelector('#autoSchoolYearDisplay');
     if (display) display.textContent = activeYear;
-    if (schoolYearStatus) { schoolYearStatus.textContent = `Année scolaire en cours : ${activeYear} (1er octobre → 30 septembre).`; schoolYearStatus.style.color = '#15803d'; }
+    if (schoolYearStatus) { schoolYearStatus.textContent = `Année scolaire en cours : ${activeYear} (15 septembre → 14 septembre).`; schoolYearStatus.style.color = '#15803d'; }
 
     if (provinceFilter) provinceFilter.value = activeProvinceId;
     fillSchoolFilters();

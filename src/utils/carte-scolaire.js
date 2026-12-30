@@ -400,12 +400,23 @@ export function studentPhotoFieldHTML({
   const preview = value
     ? `<img src="${esc(value)}" alt="Photo de l'élève" style="width:100%;height:100%;object-fit:cover;display:block">`
     : '👤';
+  const cameraInputId = buttonId + 'Camera';
+  const galleryInputId = buttonId + 'Gallery';
   return `
     <div style="grid-column:${gridColumn};display:flex;gap:12px;align-items:center;padding:8px;border:1px dashed #86efac;border-radius:10px;background:#f0fdf4">
       <div id="${esc(previewId)}" style="width:60px;height:72px;border-radius:6px;border:1px solid #86efac;background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;flex:0 0 60px;color:#94a3b8;font-size:22px">${preview}</div>
       <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
         <input type="hidden" id="${esc(inputId)}" value="${esc(value)}">
-        <button type="button" class="btn small" id="${esc(buttonId)}" style="align-self:flex-start">📷 Prendre / Choisir la photo</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <label class="btn small" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+            📷 Prendre une photo
+            <input id="${esc(cameraInputId)}" type="file" accept="image/*" capture="environment" style="display:none">
+          </label>
+          <label class="btn secondary small" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+            🖼️ Importer une photo
+            <input id="${esc(galleryInputId)}" type="file" accept="image/*" style="display:none">
+          </label>
+        </div>
         <span style="font-size:11px;color:#475569">Portrait 3:4 — compressée automatiquement en 150×180 px (&lt; 15 Ko).</span>
       </div>
     </div>`;
@@ -419,8 +430,11 @@ export function setupStudentPhotoField(root, {
 } = {}) {
   if (!root) return null;
   const input = root.querySelector('#' + inputId);
-  const button = root.querySelector('#' + buttonId);
   const preview = root.querySelector('#' + previewId);
+  const cameraInputId = buttonId + 'Camera';
+  const galleryInputId = buttonId + 'Gallery';
+  const cameraInput = root.querySelector('#' + cameraInputId);
+  const galleryInput = root.querySelector('#' + galleryInputId);
   const update = value => {
     const next = String(value || '').trim();
     if (input) input.value = next;
@@ -431,15 +445,29 @@ export function setupStudentPhotoField(root, {
     }
   };
   if (input) input.setAttribute('value', input.value || '');
-  button?.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      const result = await openStudentPhotoCropModal({ currentPhoto: input?.value || '' });
-      if (result) update(result);
-    } finally {
-      if (button.isConnected) button.disabled = false;
+  const handleFile = async (fileInput) => {
+    const file = fileInput?.files && fileInput.files[0];
+    if (!file) return;
+    if (file.type && !/^image\//i.test(file.type)) {
+      alert('Veuillez choisir une image.');
+      fileInput.value = '';
+      return;
     }
-  });
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      fileInput.value = '';
+      if (!dataUrl) return;
+      try {
+        const result = await openStudentPhotoCropModal({ currentPhoto: dataUrl });
+        if (result) update(result);
+      } catch (_) {}
+    };
+    reader.onerror = () => { alert('Impossible de lire cette image.'); fileInput.value = ''; };
+    reader.readAsDataURL(file);
+  };
+  cameraInput?.addEventListener('change', () => handleFile(cameraInput));
+  galleryInput?.addEventListener('change', () => handleFile(galleryInput));
   return {
     getValue: () => (input ? String(input.value || '') : ''),
     setValue: update,
@@ -749,7 +777,10 @@ function studentSexeLabel(student) {
 export function defaultSchoolYear() {
   const now = new Date();
   const y = now.getFullYear();
-  return now.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+  if (month > 9 || (month === 9 && day >= 15)) return `${y}-${y + 1}`;
+  return `${y - 1}-${y}`;
 }
 
 export const CARTE_MODEL_OPTIONS = [
@@ -1663,9 +1694,10 @@ export function mountCartesScolairesManager(container, options = {}) {
                 <canvas data-csm-sigpad="${esc(id)}" width="220" height="80" aria-label="Signature tactile de l'élève" style="display:block;width:100%;max-width:220px;height:80px;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none"></canvas>
               </div>
               <input type="hidden" data-csm-signature="${esc(id)}" value="${esc(signatureValue)}">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <span style="font-size:11px;color:#64748b">Signez avec le doigt ou la souris, puis enregistrez.</span>
-                <button type="button" data-csm-sigclear="${esc(id)}" style="padding:6px 10px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;color:#0f172a;font-weight:700;font-size:11.5px;cursor:pointer">🧹 Effacer</button>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px">
+                <button type="button" data-csm-sigclear="${esc(id)}" style="padding:6px 10px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;color:#0f172a;font-weight:700;font-size:11.5px;cursor:pointer">🗑️ Effacer</button>
+                <button type="button" data-csm-sigsave="${esc(id)}" style="padding:6px 10px;border:0;border-radius:7px;background:#1d4ed8;color:#fff;font-weight:700;font-size:11.5px;cursor:pointer">✍️ Enregistrer la signature</button>
+                <span style="font-size:11px;color:#64748b">Signez, puis enregistrez la signature.</span>
               </div>
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
@@ -1946,12 +1978,12 @@ export function mountCartesScolairesManager(container, options = {}) {
         </div>
       </div>
 
+      <div data-csm-editors style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px"></div>
+
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px;overflow-x:auto">
         <div style="font-size:12.5px;font-weight:700;color:#475569;margin-bottom:10px">Feuilles A4 (8 cartes par page : 2 colonnes × 4 lignes)</div>
         <div data-csm-sheets></div>
       </div>
-
-      <div data-csm-editors style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:14px"></div>
     </div>`;
 
   container.addEventListener('click', async (e) => {
@@ -2007,6 +2039,34 @@ export function mountCartesScolairesManager(container, options = {}) {
 
     const saveBtn = e.target.closest('[data-csm-save]');
     if (saveBtn) { await saveStudentById(saveBtn.dataset.csmSave); return; }
+
+    const sigSaveBtn = e.target.closest('[data-csm-sigsave]');
+    if (sigSaveBtn) {
+      const id = sigSaveBtn.dataset.csmSigsave;
+      const pad = signaturePads.get(String(id));
+      const cardEl = container.querySelector(`[data-csm-student="${id}"]`);
+      const statusEl = cardEl?.querySelector('[data-csm-status]');
+      const captured = pad?.capture() || '';
+      const student = (data?.students || []).find(s => String(s.id) === String(id));
+      if (captured) {
+        if (student) syncStudentSignatureCache(student, captured, state);
+        const hidden = cardEl?.querySelector('[data-csm-signature]');
+        if (hidden) hidden.value = captured;
+        if (statusEl) {
+          statusEl.style.color = '#15803d';
+          statusEl.textContent = '✅ Signature enregistrée';
+          setTimeout(() => { if (statusEl.isConnected && statusEl.textContent === '✅ Signature enregistrée') statusEl.textContent = ''; }, 3000);
+        }
+        scheduleLiveRefresh();
+      } else {
+        if (statusEl) {
+          statusEl.style.color = '#b45309';
+          statusEl.textContent = '⚠️ Aucune signature détectée';
+          setTimeout(() => { if (statusEl.isConnected && statusEl.textContent === '⚠️ Aucune signature détectée') statusEl.textContent = ''; }, 3000);
+        }
+      }
+      return;
+    }
 
     const saveNextBtn = e.target.closest('[data-csm-save-next]');
     if (saveNextBtn) {

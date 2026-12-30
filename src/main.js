@@ -525,7 +525,7 @@ async function loadProfile() {
     } catch (e) { console.warn('Auto-resolve class failed:', e); }
   }
   state.activeSchoolYear = getCurrentSchoolYear();
-  // Bascule automatique des élèves N -> N+1 au 1er octobre (idempotent, une fois par année).
+  // Bascule automatique des élèves N -> N+1 au 15 septembre (idempotent, une fois par année).
   if (state.profile && state.profile.role === 'super_admin' && !isDemoMode && supabase) {
     try {
       const markerKey = 'educ_ceb_rollover_done_for_year';

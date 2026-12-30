@@ -891,7 +891,8 @@ declare
   v_current text;
 begin
   v_current := case
-    when extract(month from current_date) >= 10
+    when extract(month from current_date) > 9
+      or (extract(month from current_date) = 9 and extract(day from current_date) >= 15)
       then extract(year from current_date)::text || '-' || (extract(year from current_date) + 1)::text
     else (extract(year from current_date) - 1)::text || '-' || extract(year from current_date)::text
   end;
