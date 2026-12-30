@@ -144,15 +144,14 @@ export function isValidProvinceId(value) {
 }
 
 /**
- * Province active : paramètre d'URL ?province=... prioritaire, puis
- * localStorage (nakambe_active_province), puis Boulgou par défaut.
+ * Province active au démarrage : toujours Base 1 (Boulgou).
+ * Aucune persistance automatique de Koulpélogo / Kourittenga dans localStorage :
+ * la plateforme ne bascule vers une autre province que si l'utilisateur la
+ * choisit volontairement dans le sélecteur de la vue de connexion.
  */
 export function resolveInitialProvinceId() {
   try {
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem(NAKAMBE_STORAGE_KEY);
-      if (isValidProvinceId(stored)) return normalizeProvinceId(stored);
-    }
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(NAKAMBE_STORAGE_KEY);
   } catch (_) {}
   return DEFAULT_PROVINCE_ID;
 }
@@ -183,8 +182,8 @@ export function findOfficialCeb(provinceId, ceb) {
 }
 
 /**
- * CEB active : paramètre d'URL ?ceb=... prioritaire, puis localStorage
- * (nakambe_active_ceb), puis CEB par défaut de la province.
+ * CEB active : localStorage (nakambe_active_ceb), puis CEB par défaut de la
+ * province (aucun paramètre d'URL).
  */
 /**
  * Province active (source unique) : état mutable partagé par tous les
@@ -207,8 +206,8 @@ export function getActiveProvince() {
 }
 
 /**
- * CEB active : paramètre d'URL ?ceb=... prioritaire, puis localStorage
- * (nakambe_active_ceb), puis CEB par défaut de la province.
+ * CEB active : localStorage (nakambe_active_ceb), puis CEB par défaut de la
+ * province (aucun paramètre d'URL).
  */
 export function resolveInitialCeb(provinceId) {
   const province = getProvince(provinceId);

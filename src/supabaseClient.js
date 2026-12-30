@@ -1,7 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import {
   DEFAULT_PROVINCE_ID,
-  NAKAMBE_STORAGE_KEY,
   PROVINCES,
   getProvince,
   normalizeProvinceId,
@@ -165,15 +164,14 @@ export { getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry
 
 /**
  * Bascule dynamique de la province : le client `supabase` exporté change
- * (les imports existants restent inchangés), la session est isolée par
- * province (storageKey) et le choix est mémorisé (localStorage + URL).
+ * (les imports existants restent inchangés) et la session est isolée par
+ * province (storageKey). Aucune persistance automatique dans localStorage
+ * ni modification d'URL : au prochain démarrage, la Base 1 (Boulgou) reste
+ * la province par défaut.
  */
 export function switchProvince(provinceId) {
   const province = getProvince(normalizeProvinceId(provinceId));
   setActiveProvinceId(province.id);
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(NAKAMBE_STORAGE_KEY, province.id);
-  } catch (_) {}
   supabase = getClientForProvince(province.id);
   return getActiveProvince();
 }

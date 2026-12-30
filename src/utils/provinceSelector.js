@@ -108,7 +108,7 @@ export function getActiveCeb(provinceId = getActiveProvinceId()) {
 }
 
 /**
- * Mémorise la CEB choisie (localStorage nakambe_active_ceb + URL ?ceb=...)
+ * Mémorise la CEB choisie (localStorage nakambe_active_ceb, sans modifier l'URL)
  * et met à jour le titre et la devise affichés (sauf si applyBrand === false).
  */
 export function setActiveCeb(cebLabel, provinceId = getActiveProvinceId(), applyBrand = true) {

@@ -3,7 +3,7 @@
  */
 
 import { supabase, isDemoMode, ADMIN_MASTER_EMAIL, switchProvince } from './supabaseClient.js';
-import { resolveInitialCeb, isValidCeb, getProvince, getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';
+import { DEFAULT_PROVINCE_ID, resolveInitialCeb, isValidCeb, getProvince, getActiveProvince, getActiveProvinceId } from './config/nakambeRegistry.js';
 import { setActiveCeb, getActiveCeb, applyCebIdentity, applyNakambeIdentity } from './utils/provinceSelector.js';
 import { setupOnlineSync, syncPendingChanges } from './db.js';
 import { resolveSafeView } from './utils/viewGuard.js';
@@ -2399,12 +2399,10 @@ async function handleLogin({ identifiant, password, province } = {}) {
   const cleanId = (identifiant || '').trim();
   const cleanPassword = (password || '').trim();
   const isAdminLogin = cleanId.toLowerCase() === ADMIN_MASTER_EMAIL;
-  // Connexion /admin : la province choisie dans la fenêtre détermine le client
-  // Supabase (Base 1 Boulgou, Base 2 Koulpélogo / Kourittenga) AVANT la
-  // vérification du code administrateur.
-  const adminProvinceId = isAdminLogin && province
-    ? getProvince(province).id
-    : null;
+  // Synchronisation obligatoire avant signInWithPassword : le client Supabase
+  // pointe sur la province réellement affichée (Base 1 Boulgou par défaut).
+  const targetProvinceId = (province ? getProvince(province).id : getActiveProvinceId()) || DEFAULT_PROVINCE_ID;
+  handleProvinceChange(targetProvinceId);
 
   if (isDemoMode && !isAdminLogin) {
     const account = demoGetAccounts().find(
@@ -2427,8 +2425,8 @@ async function handleLogin({ identifiant, password, province } = {}) {
   const email = toInternalEmail(cleanId);
 
   // Isolation stricte par province : la connexion utilise uniquement la base
-  // de la province active. Aucune bascule vers la base du Boulgou.
-  const provinces = [adminProvinceId || getActiveProvinceId()];
+  // de la province synchronisée ci-dessus (Base 1 Boulgou par défaut).
+  const provinces = [getActiveProvinceId()];
   let lastError = null;
   let loginSucceeded = false;
   for (const pid of provinces) {

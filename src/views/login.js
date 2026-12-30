@@ -139,24 +139,29 @@ function esc(value) {
 }
 
 export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin, onGoRegister, onGoHome, onProvinceChange }) {
-  // Connexion : Boulgou (Base 1) par défaut à l'ouverture ; le client Supabase
-  // suit immédiatement le choix de l'utilisateur dans le sélecteur.
+  // Connexion : le client Supabase suit toujours la province réellement affichée
+  // par le sélecteur (Boulgou / Base 1 par défaut si aucune province n'est choisie).
   const provinceSelect = container.querySelector('#adminProvince');
-  if (provinceSelect) {
-    provinceSelect.value = 'boulgou';
+  const syncProvince = () => {
+    const displayed = provinceSelect ? String(provinceSelect.value || '').trim() : '';
+    const provinceId = displayed || DEFAULT_PROVINCE_ID;
+    if (provinceSelect && !displayed) provinceSelect.value = provinceId;
     if (typeof onProvinceChange === 'function') {
-      try { onProvinceChange('boulgou'); } catch (error) { console.warn('Changement de province :', error); }
+      try { onProvinceChange(provinceId); } catch (error) { console.warn('Changement de province :', error); }
     }
-    provinceSelect.addEventListener('change', () => {
-      if (typeof onProvinceChange === 'function') {
-        try { onProvinceChange(provinceSelect.value); } catch (error) { console.warn('Changement de province :', error); }
-      }
-    });
+    return provinceId;
+  };
+  if (provinceSelect) {
+    if (!String(provinceSelect.value || '').trim()) provinceSelect.value = DEFAULT_PROVINCE_ID;
+    syncProvince();
+    provinceSelect.addEventListener('change', syncProvince);
   }
   const form = container.querySelector('#loginForm, #adminLoginForm');
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      // Synchronisation immédiate avant handleLogin / signInWithPassword.
+      const displayedProvinceId = provinceSelect ? syncProvince() : null;
       const formData = new FormData(form);
       const adminStatus = container.querySelector('#adminLoginStatus');
       if (adminStatus) { adminStatus.style.display = 'none'; adminStatus.textContent = ''; }
@@ -167,11 +172,12 @@ export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin
           ? {
             identifiant: ADMIN_MASTER_EMAIL,
             password: masterCodeInput,
-            province: (formData.get('adminProvince') || DEFAULT_PROVINCE_ID).toString()
+            province: displayedProvinceId || DEFAULT_PROVINCE_ID
           }
           : {
             identifiant: formData.get('identifiant'),
-            password: formData.get('password')
+            password: formData.get('password'),
+            province: displayedProvinceId || undefined
           };
         await onLogin(credentials);
       } catch (err) {
