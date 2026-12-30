@@ -1,4 +1,5 @@
 import { ADMIN_MASTER_EMAIL, getActiveProvince, getActiveProvinceId } from '../supabaseClient.js';
+import { PROVINCES, DEFAULT_PROVINCE_ID } from '../config/nakambeRegistry.js';
 import {
   renderProvinceSelect,
   renderCebOptions,
@@ -39,9 +40,16 @@ export function renderLogin({ adminAccess = false } = {}) {
           ${adminAccess
             ? `
               <div class="form-group">
+                <label for="adminProvince">Province</label>
+                <select id="adminProvince" name="adminProvince" aria-label="Province de la Région du Nakambé" required>
+                  ${PROVINCES.map(p => `<option value="${escapeCebHtml(p.id)}"${p.id === DEFAULT_PROVINCE_ID ? ' selected' : ''}>${escapeCebHtml(p.label)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="form-group">
                 <label for="adminCode">Code Maître Administrateur</label>
                 <input id="adminCode" type="password" name="adminCode" autocomplete="current-password" required>
               </div>
+              <p id="adminLoginStatus" role="alert" aria-live="assertive" style="display:none;margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;font-weight:700"></p>
             `
             : `
               <div class="form-group">
@@ -136,17 +144,29 @@ export function setupLogin(container, { onRegister, onLogin, onForgot, onGoLogin
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const formData = new FormData(form);
+      const adminStatus = container.querySelector('#adminLoginStatus');
+      if (adminStatus) { adminStatus.style.display = 'none'; adminStatus.textContent = ''; }
       try {
         const masterCodeInput = (formData.get('adminCode') || '').toString().trim();
-        const credentials = form.id === 'adminLoginForm'
-          ? { identifiant: ADMIN_MASTER_EMAIL, password: masterCodeInput }
+        const isAdminForm = form.id === 'adminLoginForm';
+        const credentials = isAdminForm
+          ? {
+            identifiant: ADMIN_MASTER_EMAIL,
+            password: masterCodeInput,
+            province: (formData.get('adminProvince') || DEFAULT_PROVINCE_ID).toString()
+          }
           : {
             identifiant: formData.get('identifiant'),
             password: formData.get('password')
           };
         await onLogin(credentials);
       } catch (err) {
-        // Erreur affichée par onLogin via showToast
+        // Message clair uniquement si le code administrateur est réellement faux
+        // (ou si la base de la province choisie n'est pas configurée).
+        if (adminStatus && err && err.adminMessage) {
+          adminStatus.textContent = err.adminMessage;
+          adminStatus.style.display = 'block';
+        }
       }
     });
   }

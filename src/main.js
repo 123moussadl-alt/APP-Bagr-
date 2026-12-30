@@ -2296,10 +2296,16 @@ function isAdminEntryRequested() {
     window.location.hash.toLowerCase() === '#admin';
 }
 
-async function handleLogin({ identifiant, password } = {}) {
+async function handleLogin({ identifiant, password, province } = {}) {
   const cleanId = (identifiant || '').trim();
   const cleanPassword = (password || '').trim();
   const isAdminLogin = cleanId.toLowerCase() === ADMIN_MASTER_EMAIL;
+  // Connexion /admin : la province choisie dans la fenêtre détermine le client
+  // Supabase (Base 1 Boulgou, Base 2 Koulpélogo / Kourittenga) AVANT la
+  // vérification du code administrateur.
+  const adminProvinceId = isAdminLogin && province
+    ? getProvince(province).id
+    : null;
 
   if (isDemoMode && !isAdminLogin) {
     const account = demoGetAccounts().find(
@@ -2323,14 +2329,17 @@ async function handleLogin({ identifiant, password } = {}) {
 
   // Isolation stricte par province : la connexion utilise uniquement la base
   // de la province active. Aucune bascule vers la base du Boulgou.
-  const provinces = [getActiveProvinceId()];
+  const provinces = [adminProvinceId || getActiveProvinceId()];
   let lastError = null;
   let loginSucceeded = false;
   for (const pid of provinces) {
     const province = getProvince(pid);
     if (pid !== 'boulgou' && !province.usesOwnDatabase) {
-      showToast(`La base Supabase de la province ${province.name} n'est pas configurée. Contactez l'administrateur.`);
-      throw new Error('province_database_not_configured');
+      const notConfiguredMessage = `La base Supabase de la province ${province.name} n'est pas configurée. Contactez l'administrateur.`;
+      showToast(notConfiguredMessage);
+      const notConfiguredError = new Error('province_database_not_configured');
+      if (isAdminLogin) notConfiguredError.adminMessage = notConfiguredMessage;
+      throw notConfiguredError;
     }
     handleProvinceChange(pid);
     const { error } = await supabase.auth.signInWithPassword({ email, password: cleanPassword });
@@ -2341,8 +2350,13 @@ async function handleLogin({ identifiant, password } = {}) {
     lastError = error;
   }
   if (!loginSucceeded) {
-    showToast('Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).');
-    throw lastError || new Error('invalid_credentials');
+    const failureMessage = isAdminLogin
+      ? `Code administrateur incorrect pour la province ${getProvince(provinces[0]).name}.`
+      : 'Identifiant ou mot de passe incorrect (ou vérifiez que vous avez bien choisi votre province ci-dessus).';
+    showToast(failureMessage);
+    const loginError = lastError || new Error('invalid_credentials');
+    if (isAdminLogin) loginError.adminMessage = failureMessage;
+    throw loginError;
   }
 
   // Charge le profil et la CEB exacte après connexion réussie
