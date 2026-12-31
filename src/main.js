@@ -25,6 +25,7 @@ import {
 import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
+import { initAgentWidget } from './agent/ui.js';
 import { initPwaInstall } from './utils/pwaInstall.js';
 import { mountWelcomeHero } from './utils/welcome.js';
 import { mountHolidayBanner } from './utils/holidayBanner.js';
@@ -863,8 +864,24 @@ function renderViewFallback(view, error) {
   }
 }
 
+// Monte ou réaffiche le bouton de l'agent dès que l'utilisateur est connecté.
+function syncAgentWidget() {
+  if (state.user) {
+    try {
+      initAgentWidget(state, render, () => supabase);
+      const agentRoot = document.getElementById('educ-agent-root');
+      if (agentRoot) agentRoot.style.display = 'block';
+    } catch (agentError) {
+      console.warn('Agent IA non initialisé :', agentError);
+    }
+  } else if (window.__educAgentWidget && window.__educAgentWidget.root) {
+    window.__educAgentWidget.root.style.display = 'none';
+  }
+}
+
 function render() {
   if (!appRoot) return;
+  syncAgentWidget();
   if (state.renewalRequired && state.profile) {
     renderSubscriptionLock(state.profile);
     return;
@@ -1019,6 +1036,8 @@ function render() {
     if (reloadOnceForStaleAssets(err)) return;
     renderViewFallback(view, err);
   });
+  // Appel de fin de render() : garantit la présence du bouton à chaque rafraîchissement.
+  syncAgentWidget();
 }
 
 // ---------------------------------------------------------------------------
