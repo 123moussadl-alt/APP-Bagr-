@@ -25,7 +25,6 @@ import {
 import { instrumentSupabaseCache, clearCacheByPrefix } from './utils/fastCache.js';
 import { prefetchCoreWorkspace } from './utils/prefetch.js';
 import { initAppNavigation, enhanceRoleShell } from './utils/navigation.js';
-import { initAgentWidget } from './agent/ui.js';
 import { initPwaInstall } from './utils/pwaInstall.js';
 import { mountWelcomeHero } from './utils/welcome.js';
 import { mountHolidayBanner } from './utils/holidayBanner.js';
@@ -412,7 +411,7 @@ async function init() {
     const outerTechMsg = (err && err.message) ? ` (${err.message})` : '';
     showToast('Erreur d’initialisation. Vérifiez la connexion et la configuration de la base.' + outerTechMsg);
     try {
-      renderLoginView();
+      renderLoginView();
     } catch (e) {
       console.error('Erreur rendu login :', e);
       appRoot.innerHTML = '<div style="padding:2rem;color:#dc2626">Erreur de chargement de l\'application. Vérifiez la console.</div>';
@@ -864,24 +863,8 @@ function renderViewFallback(view, error) {
   }
 }
 
-// Monte ou réaffiche le bouton de l'agent dès que l'utilisateur est connecté.
-function syncAgentWidget() {
-  if (state.user) {
-    try {
-      initAgentWidget(state, render, () => supabase);
-      const agentRoot = document.getElementById('educ-agent-root');
-      if (agentRoot) agentRoot.style.display = 'block';
-    } catch (agentError) {
-      console.warn('Agent IA non initialisé :', agentError);
-    }
-  } else if (window.__educAgentWidget && window.__educAgentWidget.root) {
-    window.__educAgentWidget.root.style.display = 'none';
-  }
-}
-
 function render() {
   if (!appRoot) return;
-  syncAgentWidget();
   if (state.renewalRequired && state.profile) {
     renderSubscriptionLock(state.profile);
     return;
@@ -1036,8 +1019,6 @@ function render() {
     if (reloadOnceForStaleAssets(err)) return;
     renderViewFallback(view, err);
   });
-  // Appel de fin de render() : garantit la présence du bouton à chaque rafraîchissement.
-  syncAgentWidget();
 }
 
 // ---------------------------------------------------------------------------
