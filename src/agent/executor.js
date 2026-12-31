@@ -4,10 +4,12 @@
  * et n'utilise que le client Supabase actif transmis par src/main.js.
  */
 
+import Fuse from 'fuse.js';
 import { canWrite } from '../utils/permissions.js';
 import { invalidateTable } from '../utils/fastCache.js';
 import { pickValue, normalizeTerm, formatDecimal2, esc } from '../utils/format.js';
-import { studentFullName, isActiveStudent, isStudentDeces } from '../utils/students.js';
+import { studentFullName, isActiveStudent, isStudentDeces, sortStudents } from '../utils/students.js';
+import { getStudentAnnual } from '../utils/stats.js';
 import { persistSubjectOrder, sortSubjectsByOrder } from '../utils/matieres.js';
 import { FIN_ANNEE_DECISIONS, loadCouncilDecisions, saveCouncilDecisions } from '../utils/fin-annee.js';
 import { loadPaiRecord, savePaiRecord } from '../utils/pai.js';
@@ -22,6 +24,7 @@ import {
   tokenize, normalizeText, tokenSimilarity, extractNumbers, phoneticKey
 } from './phoneticNormalizer.js';
 import { buildOperationCard, buildCotisationCard } from './mutuelleAgent.js';
+import { waitForSelector } from './domObserver.js';
 
 const STOP_WORDS = new Set([
   'le', 'la', 'les', 'de', 'du', 'des', 'un', 'une', 'et', 'en', 'au', 'aux', 'pour', 'par', 'sur', 'avec',
@@ -200,33 +203,134 @@ export function createExecutor(ctx) {
       .filter(Boolean).join(' ') || c?.name || c?.id || '—';
   }
 
-  function findStudentInText(text, data, classId = '') {
-    const tokens = tokenize(text).filter(t => t.length > 1 && !STOP_WORDS.has(t) && !/^\d+$/.test(t));
-    if (!tokens.length) return null;
-    const pool = Array.isArray(data?.students) ? data.students : [];
-    let best = null; let bestScore = 0; let bestCount = 0;
+  /** Élèves actifs triés comme l'interface officielle (numéros d'ordre 1..N). */
+  function studentOrderList(data, classId = '') {
+    const pool = (Array.isArray(data?.students) ? data.students : []).filter(s => {
+      if (!s || !isActiveStudent(s)) return false;
+      const cid = studentClassId(s);
+      return !classId || !cid || cid === String(classId);
+    });
+    return sortStudents(pool.slice());
+  }
+
+  /** Numéros d'ordre cités (« numéro 5 », « n° 12 », « numéros 3, 7 et 14 », « élève 8 »). */
+  function parseOrderNumbers(text, data, classId = '') {
+    const normalized = normalizeText(text || '');
+    if (!normalized) return [];
+    const cleaned = normalized
+      .replace(/\b[123]\s*(?:er|e|eme)\s*trimestre\b/g, ' ')
+      .replace(/\btrimestre\s*[123]\b/g, ' ')
+      .replace(/\bt[123]\b/g, ' ');
+    const max = studentOrderList(data, classId).length || (data?.students || []).length;
+    if (!max) return [];
+    const found = [];
+    const markerRe = /\b(?:numeros?|numero|num|no|n|eleves?|eleve)\b/g;
+    let m;
+    while ((m = markerRe.exec(cleaned)) !== null) {
+      const segment = cleaned.slice(m.index + m[0].length, m.index + m[0].length + 45);
+      // On garde les nombres avant une éventuelle nouvelle consigne
+      const cut = segment.split(/\b(?:en|au|a|pour|avec|absent|absente|present|redoubler|redoublement|matin|soir)\b/)[0];
+      extractNumbers(cut).forEach(v => {
+        const num = Number(v);
+        if (Number.isInteger(num) && num >= 1 && num <= max && !found.includes(num)) found.push(num);
+      });
+    }
+    return found;
+  }
+
+  /**
+   * Résout un ou plusieurs élèves cités par numéro d'ordre, prénom seul,
+   * nom complet (fautes/phonétique via Fuse.js + similarité).
+   * Retourne { students, ambiguous, orders, pool, classId }.
+   */
+  function resolveStudentsInText(text, data, options = {}) {
+    const classId = options.classId != null ? String(options.classId || '') : String(classOf(data)?.id || '');
+    let pool = studentOrderList(data, classId);
+    if (!pool.length) pool = studentOrderList(data, '');
+    const orders = parseOrderNumbers(text, data, classId);
+    if (orders.length) {
+      const byOrder = [];
+      const seen = new Set();
+      orders.forEach(num => {
+        const s = pool[num - 1];
+        if (s && !seen.has(studentIdOf(s))) { seen.add(studentIdOf(s)); byOrder.push(s); }
+      });
+      return { students: byOrder, ambiguous: [], orders, pool, classId };
+    }
+    const qTokens = tokenize(text).filter(t => t.length > 1 && !STOP_WORDS.has(t) && !/^\d+$/.test(t));
+    if (!qTokens.length || !pool.length) return { students: [], ambiguous: [], orders: [], pool, classId };
+    const candidates = [];
     pool.forEach(s => {
       const name = studentNameOf(s);
       const nameTokens = tokenize(name).filter(t => t.length > 1);
       if (!nameTokens.length) return;
-      if (nameTokens.every(t => STOP_WORDS.has(t))) return;
-      let hits = 0;
-      nameTokens.forEach(nt => {
-        if (tokens.some(q => q === nt || (q.length >= 3 && nt.length >= 3 && tokenSimilarity(q, nt) >= 0.86))) hits += 1;
+      const hitTokens = [];
+      const matchedQ = [];
+      qTokens.forEach(q => {
+        const hit = nameTokens.find(nt => q === nt || (q.length >= 3 && nt.length >= 3 && tokenSimilarity(q, nt) >= 0.84));
+        if (hit) {
+          if (!hitTokens.includes(hit)) hitTokens.push(hit);
+          matchedQ.push(q);
+        }
       });
-      if (!hits) return;
-      let score = hits / nameTokens.length;
-      if (classId && studentClassId(s) === String(classId)) score += 0.08;
-      // bonus si tous les tokens du nom sont retrouvés dans la requête
-      if (score > bestScore || (Math.abs(score - bestScore) < 0.001 && hits > bestCount)) {
-        bestScore = score; best = s; bestCount = hits;
-      }
+      if (!hitTokens.length) return;
+      candidates.push({ s, hits: hitTokens.length, matchedQ, total: nameTokens.length, fullMatch: hitTokens.length === nameTokens.length });
     });
-    if (!best) return null;
-    const nameTokens = tokenize(studentNameOf(best)).filter(t => t.length > 1);
-    // Prénom seul ou nom seul accepté (ex. « Ali », « Moussa ») ; nom complet exigé pour les noms courts.
-    const threshold = nameTokens.length <= 1 ? 0.85 : 0.5;
-    return bestScore >= threshold ? best : null;
+    if (!candidates.length) {
+      // Repli Fuse.js (fautes de frappe, noms collés)
+      try {
+        const fuse = new Fuse(pool.map(s => ({ s, name: studentNameOf(s) })), {
+          keys: ['name'], threshold: 0.34, includeScore: true, ignoreLocation: true
+        });
+        const hits = fuse.search(qTokens.join(' '));
+        if (hits.length && (hits[0].score ?? 1) <= 0.3) {
+          const bestScore = hits[0].score ?? 1;
+          const near = hits.filter(h => (h.score ?? 1) <= bestScore + 0.05).map(h => h.item.s);
+          if (near.length > 1) return { students: [], ambiguous: near, orders: [], pool, classId };
+          return { students: [hits[0].item.s], ambiguous: [], orders: [], pool, classId };
+        }
+      } catch (_) {}
+      return { students: [], ambiguous: [], orders: [], pool, classId };
+    }
+    const full = candidates.filter(c => c.fullMatch);
+    let bestGroup;
+    if (full.length) bestGroup = full;
+    else {
+      const maxHits = Math.max(...candidates.map(c => c.hits));
+      bestGroup = candidates.filter(c => c.hits === maxHits);
+    }
+    // Favorise la classe active en cas d'égalité hors classe
+    if (bestGroup.length > 1 && classId) {
+      const inClass = bestGroup.filter(c => !studentClassId(c.s) || studentClassId(c.s) === String(classId));
+      if (inClass.length) bestGroup = inClass;
+    }
+    if (bestGroup.length > 1) {
+      if (full.length > 1) {
+        // Homonymes complets : choisir en un clic
+        return { students: [], ambiguous: bestGroup.map(c => c.s), orders: [], pool, classId };
+      }
+      // Plusieurs élèves distincts cités (ex. « Ali et Moussa ») : chaque nom couvre un mot différent.
+      // Si un même mot correspond à plusieurs homonymes, on demande de préciser.
+      const groups = new Map();
+      bestGroup.forEach(c => {
+        const sig = c.matchedQ.slice().sort().join('|');
+        if (!groups.has(sig)) groups.set(sig, []);
+        groups.get(sig).push(c);
+      });
+      const hasHomonym = Array.from(groups.values()).some(g => g.length > 1);
+      if (groups.size > 1 && !hasHomonym) {
+        return { students: bestGroup.map(c => c.s), ambiguous: [], orders: [], pool, classId };
+      }
+      return { students: [], ambiguous: bestGroup.map(c => c.s), orders: [], pool, classId };
+    }
+    return { students: [bestGroup[0].s], ambiguous: [], orders: [], pool, classId };
+  }
+
+  function findStudentInText(text, data, classId = '') {
+    const res = resolveStudentsInText(text, data, { classId });
+    if (res.students.length === 1) return res.students[0];
+    if (res.students.length > 1) return res.students[0];
+    return null;
   }
 
   function findSubjectInText(text, data, classId = '') {
@@ -1261,12 +1365,570 @@ export function createExecutor(ctx) {
     return { html: `✅ Action déclenchée : <strong>${escapeHtml(item.label || item.action || '')}</strong>.` };
   }
 
+  /* --------------------------- Trimestre / Cahier classé --------------------------- */
+
+  const MONTHS_FR = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+
+  function isoLocalDate(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function workdayISO(value) {
+    const base = /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? new Date(`${value}T00:00:00`) : new Date();
+    if (Number.isNaN(base.getTime())) return todayISO();
+    const wd = base.getDay();
+    if (wd === 6) base.setDate(base.getDate() - 1);
+    else if (wd === 0) base.setDate(base.getDate() - 2);
+    return isoLocalDate(base);
+  }
+
+  /** Sélectionne un trimestre partout : localStorage, boutons .term-btn et listes déroulantes. */
+  async function applyTerm(term) {
+    const t = Number(term);
+    if (![1, 2, 3].includes(t)) return false;
+    try { localStorage.setItem('bagre_active_trimestre', String(t)); } catch (_) {}
+    const terms = Array.from(document.querySelectorAll('.term-btn[data-term]'))
+      .filter(el => !el.closest('#educ-agent-root') && String(el.dataset.term) === String(t) && isVisible(el));
+    if (terms.length) {
+      terms[0].click();
+      await wait(650);
+    }
+    const selects = Array.from(document.querySelectorAll('select')).filter(sel => {
+      if (sel.closest('#educ-agent-root')) return false;
+      if (sel.id === 'termSelect' || /(term|trimestre)/i.test(sel.id || '') || /trimestre/i.test(sel.getAttribute('aria-label') || '')) return true;
+      return Array.from(sel.options || []).some(o => /^(?:[123](?:er|e|eme)?\s+)?trimestre\s*[123]$|^[123](?:er|e)\s+trimestre$/i.test(String(o.textContent || '').trim()));
+    });
+    let changed = false;
+    selects.forEach(sel => {
+      if (!isVisible(sel)) return;
+      if (!Array.from(sel.options || []).some(o => String(o.value) === String(t))) return;
+      if (String(sel.value) !== String(t)) {
+        sel.value = String(t);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        changed = true;
+      }
+    });
+    if (changed) await wait(500);
+    return true;
+  }
+
+  /** Ouvre le cahier de notes, sélectionne le trimestre et déclenche le cahier classé. */
+  async function openRankedNotes(term) {
+    const ok = await navigateTo('notes');
+    await wait(550);
+    if (!ok) return { ok: false, clicked: false };
+    if (term) await applyTerm(term);
+    await wait(300);
+    const item = await waitForAction(a => a.action === 'preview-notes-ranked', 2000)
+      || { action: 'preview-notes-ranked', label: 'Cahier classé' };
+    const clicked = clickItem(item);
+    if (clicked) await wait(700);
+    return { ok: true, clicked };
+  }
+
+  /** Ouvre la proposition de fin d'année (et l'aperçu si demandé). */
+  async function openProposition(withPreview = false) {
+    const ok = await navigateTo('proposition');
+    await wait(650);
+    if (!ok) return { ok: false, preview: false };
+    let preview = false;
+    if (withPreview) {
+      const titBtn = await waitForAction(a => a.action === 'preview-prop', 1200);
+      if (titBtn) {
+        preview = clickItem(titBtn);
+      } else {
+        const dirBtn = document.querySelector('#dirPropPreviewBtn');
+        if (dirBtn) { dirBtn.click(); preview = true; }
+      }
+      if (preview) await wait(450);
+    }
+    return { ok: true, preview };
+  }
+
+  /** Mode redoublement : pré-coche les élèves puis carte de confirmation pour valider. */
+  async function buildRedoublerFlow(targets, data, parsed = {}) {
+    const list = Array.isArray(targets) ? targets.filter(Boolean) : [];
+    if (!list.length) return { html: '🔁 Précisez le ou les élèves à faire redoubler (numéro, prénom ou nom complet).' };
+    const cls = classOf(data);
+    const navOk = await navigateTo('proposition');
+    await wait(700);
+    if (!navOk) return { html: '⛔ Impossible d’ouvrir la proposition de fin d’année.' };
+    const toggle = await waitForAction(a => a.action === 'toggle-redoubler', 1400);
+    if (toggle) {
+      clickItem(toggle);
+      await wait(550);
+    }
+    const checks = Array.from(document.querySelectorAll('.prop-redoubler-check'));
+    if (!checks.length) {
+      return { html: '⛔ Le mode redoublement n’est pas disponible sur cet écran. Seul le titulaire (ou un directeur basculé en mode classe) peut modifier la décision du conseil.' };
+    }
+    const targetIds = new Set(list.map(studentIdOf));
+    let found = 0;
+    checks.forEach(box => {
+      const id = String(box.dataset.redoublerId || '');
+      if (targetIds.has(id)) { box.checked = true; found += 1; }
+    });
+    const ordered = studentOrderList(data, cls?.id || '');
+    const orderMap = new Map(ordered.map((s, i) => [studentIdOf(s), i + 1]));
+    const missing = list.filter(s => !document.querySelector(`.prop-redoubler-check[data-redoubler-id="${studentIdOf(s)}"]`));
+    return {
+      cards: [{
+        id: `redoubler-${Date.now()}`,
+        tone: 'warn',
+        title: '🔁 Redoublement — décision du conseil',
+        context: contextCardLine(state),
+        html: `<p style="margin:0 0 4px">Pré-cocher comme <strong>redoublant</strong> :</p>`
+          + `<ul style="margin:6px 0 6px 18px;padding:0">${list.map(s => `<li><strong>${escapeHtml(studentNameOf(s))}</strong>${orderMap.get(studentIdOf(s)) ? ` — n° ${orderMap.get(studentIdOf(s))}` : ''}</li>`).join('')}</ul>`
+          + (missing.length ? `<p style="margin:0 0 4px;color:#b91c1c;font-size:12px">${missing.length} élève(s) introuvable(s) dans la liste de la proposition (vérifiez la classe).</p>` : '')
+          + `<p style="margin:0;color:#475569;font-size:12px">La validation déclenche le bouton <strong>Valider la décision du conseil</strong> de l’écran.</p>`,
+        fields: [],
+        confirmLabel: '✅ Valider la décision du conseil',
+        cancelLabel: '❌ Annuler',
+        onConfirm: async () => {
+          const blocked = guardWrite();
+          if (blocked) throw new Error(blocked);
+          const validate = scanDomActions(document).find(a => a.action === 'validate-redoubler')
+            || (document.querySelector('[data-action="validate-redoubler"]') ? { action: 'validate-redoubler', label: 'Valider la décision du conseil' } : null);
+          if (!validate) throw new Error('Bouton « Valider la décision du conseil » introuvable. Ouvrez la proposition de fin d’année puis réessayez.');
+          clickItem(validate);
+          await wait(1200);
+          refresh('fin_annee_decisions');
+          const status = document.querySelector('#conseilDecisionStatus');
+          return { html: `✅ Décision du conseil envoyée : <strong>${found || list.length}</strong> redoublant(s) validé(s)${status?.textContent ? ` — ${escapeHtml(status.textContent)}` : ''}.` };
+        }
+      }]
+    };
+  }
+
+  /* --------------------------- Absences multi-élèves --------------------------- */
+
+  function buildAttendanceGroupCard(data, parsed = {}) {
+    const cls = classOf(data);
+    const targets = Array.isArray(parsed.students) ? parsed.students.filter(Boolean) : [];
+    const n = normalizeText(parsed.text || '');
+    const day = workdayISO(parsed.date || dateFromText(n));
+    let periods = parsed.periods;
+    if (!periods) {
+      if (/\bsoir\b/.test(n) && !/matin/.test(n)) periods = ['S'];
+      else if (/\b(journee|toute la journee|toute|matin et soir|jour)\b/.test(n)) periods = ['M', 'S'];
+      else periods = ['M'];
+    }
+    const absent = parsed.absent !== false;
+    const ordered = studentOrderList(data, cls?.id || '');
+    const orderMap = new Map(ordered.map((s, i) => [studentIdOf(s), i + 1]));
+    const periodLabel = p => (p.includes('M') && p.includes('S')) ? 'Journée (matin et soir)' : (p.includes('S') ? 'Soir' : 'Matin');
+    return {
+      id: `attgroup-${Date.now()}`,
+      tone: absent ? 'warn' : 'info',
+      title: `📅 ${absent ? 'Absences groupées' : 'Présences groupées'} — ${targets.length} élève(s)`,
+      context: contextCardLine(state),
+      html: `<p style="margin:0 0 4px"><strong>${escapeHtml(cls ? classLabel(cls) : 'Classe')}</strong> — ${escapeHtml(periodLabel(periods))} · ${targets.length} élève(s).</p>`
+        + `<ul style="margin:6px 0 6px 18px;padding:0">${targets.map(s => `<li><strong>${escapeHtml(studentNameOf(s))}</strong>${orderMap.get(studentIdOf(s)) ? ` — n° ${orderMap.get(studentIdOf(s))}` : ''}</li>`).join('')}</ul>`
+        + `<p style="margin:0;color:#64748b;font-size:12px">Le registre s’ouvre sur le jour ouvrable, les cases ${absent ? 'A' : 'P'} sont cochées puis l’appel est validé.</p>`,
+      fields: [
+        { name: 'date', label: 'Date (jour ouvrable)', type: 'date', value: day },
+        { name: 'period', label: 'Période', type: 'select', value: periods.includes('M') && periods.includes('S') ? 'J' : (periods.includes('S') ? 'S' : 'M'), options: [{ value: 'M', label: 'Matin' }, { value: 'S', label: 'Soir' }, { value: 'J', label: 'Journée (matin et soir)' }] }
+      ],
+      confirmLabel: '✅ Confirmer et valider l’appel',
+      cancelLabel: '❌ Annuler',
+      onConfirm: async (values) => {
+        const blocked = guardWrite();
+        if (blocked) throw new Error(blocked);
+        const targetDay = workdayISO(values.date || day);
+        const valueP = String(values.period || 'M');
+        const demis = valueP === 'J' ? ['M', 'S'] : [valueP];
+        const ok = await navigateTo('registre');
+        await wait(750);
+        if (!ok) throw new Error('Impossible d’ouvrir le registre d’appel.');
+        const dObj = new Date(`${targetDay}T00:00:00`);
+        const monthSelect = document.querySelector('#regMonth');
+        if (monthSelect) {
+          const wantedYear = String(dObj.getFullYear());
+          const wantedMonth = MONTHS_FR[dObj.getMonth()];
+          const opt = Array.from(monthSelect.options || []).find(o => {
+            const txt = normKey(o.textContent || '');
+            return txt.includes(wantedYear) && txt.startsWith(wantedMonth);
+          });
+          if (opt && monthSelect.value !== opt.value) {
+            monthSelect.value = opt.value;
+            monthSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            await wait(750);
+          }
+        }
+        let dayBtn = document.querySelector(`[data-action="select-day"][data-date="${targetDay}"]`);
+        if (!dayBtn) {
+          dayBtn = Array.from(document.querySelectorAll('[data-action="select-day"][data-date]'))
+            .filter(el => !el.closest('#educ-agent-root') && isVisible(el))[0] || null;
+        }
+        if (!dayBtn) throw new Error(`Jour ${targetDay} introuvable dans le registre. Vérifiez que le mois est ouvert.`);
+        const actualDay = String(dayBtn.dataset.date || targetDay);
+        dayBtn.click();
+        await wait(800);
+        const isWednesday = new Date(`${actualDay}T00:00:00`).getDay() === 3;
+        const effectiveDemis = demis.filter(dm => !(dm === 'S' && isWednesday));
+        const value = absent ? 'A' : 'P';
+        let toggled = 0; let missing = 0;
+        targets.forEach(s => {
+          const eid = studentIdOf(s);
+          effectiveDemis.forEach(dm => {
+            const btn = document.querySelector(`.pa-toggle[data-action="pa-toggle"][data-eleve="${eid}"][data-date="${actualDay}"][data-demi="${dm}"][data-value="${value}"]`);
+            if (!btn) { missing += 1; return; }
+            const selected = value === 'A' ? btn.classList.contains('selected-a') : btn.classList.contains('selected-p');
+            if (!selected) btn.click();
+            toggled += 1;
+          });
+        });
+        await wait(300);
+        const validate = document.querySelector('[data-action="validate-day"]');
+        if (!validate) throw new Error('Bouton « Valider l’appel du jour » introuvable.');
+        validate.click();
+        await wait(1000);
+        refresh('presences');
+        return { html: `✅ Appel mis à jour pour <strong>${targets.length}</strong> élève(s) — ${escapeHtml(actualDay)} (${escapeHtml(periodLabel(effectiveDemis))}) : <strong>${absent ? 'absent(s)' : 'présent(s)'}</strong>, validation jour déclenchée${missing ? ` (${missing} case(s) non trouvée(s))` : ''}.` };
+      }
+    };
+  }
+
+  /* --------------------------- Moyenne annuelle élève / PAI --------------------------- */
+
+  async function studentAnnualReport(student, data, term = null) {
+    const cid = studentClassId(student) || classOf(data)?.id || '';
+    const cls = (data.classes || []).find(c => String(c.id) === String(cid)) || classOf(data);
+    if (!cls) throw new Error('Classe de l’élève introuvable.');
+    const roster = studentOrderList(data, cid);
+    let rows = [];
+    try { rows = await getStudentAnnual(supabase(), cls, roster.slice()); } catch (_) { rows = []; }
+    const sid = studentIdOf(student);
+    const row = rows.find(r => studentIdOf(r.s || {}) === sid || String(r.s?.id) === sid) || null;
+    const subjects = (data.matieres || []).filter(m => !String(m.class_id || m.classe_id || '') || String(m.class_id || m.classe_id || '') === String(cid));
+    const notes = (data.notes || []).filter(n => noteStudentId(n) === sid && nVal(n) != null);
+    const perSubject = [];
+    const seen = new Set();
+    subjects.forEach(sub => {
+      const list = notes.filter(note => noteMatchesSubject(note, { id: sub.id, nom: sub.nom || sub.name, name: sub.name }));
+      if (!list.length) return;
+      seen.add(String(sub.id));
+      const relevant = term ? list.filter(note => noteTerm(note) == null || noteTerm(note) === Number(term)) : list;
+      if (!relevant.length) return;
+      const bareme = Number(sub.bareme) > 0 ? Number(sub.bareme) : 10;
+      const vals = relevant.map(note => nVal(note) / bareme * 10);
+      const termNotes = term ? relevant : list;
+      perSubject.push({
+        nom: sub.nom || sub.name || 'Matière',
+        bareme,
+        avg10: vals.reduce((a, b) => a + b, 0) / vals.length,
+        count: term ? relevant.length : list.length,
+        termNotes
+      });
+    });
+    // Notes dont la matière est un texte libre (hors table matieres)
+    notes.forEach(note => {
+      const nid = noteSubjectId(note);
+      if (seen.has(String(nid))) return;
+      const known = subjects.some(m => String(m.id) === String(nid) || noteMatchesSubject(note, { id: m.id, nom: m.nom || m.name, name: m.name }));
+      if (known) return;
+      const label = pickValue(note.matiere, note.matiere_nom, note.subject_name, nid) || 'Autre matière';
+      const relevant = term ? [note].filter(n => noteTerm(n) == null || noteTerm(n) === Number(term)) : [note];
+      if (!relevant.length) return;
+      const bareme = Number(note.bareme) > 0 ? Number(note.bareme) : 10;
+      const vals = relevant.map(n => nVal(n) / bareme * 10);
+      perSubject.push({ nom: String(label), bareme, avg10: vals.reduce((a, b) => a + b, 0) / vals.length, count: relevant.length, termNotes: relevant });
+      seen.add(String(nid));
+    });
+    const order = roster.findIndex(s => studentIdOf(s) === sid) + 1;
+    return { cls, row, order: order > 0 ? order : null, perSubject, term };
+  }
+
+  async function readPai(data, termVal) {
+    const cls = classOf(data);
+    if (!cls) return null;
+    const term = Number(termVal) || 1;
+    const inData = (data.pai || []).find(r => String(pickValue(r.classe_id, r.class_id, '') || '') === String(cls.id)
+      && Number(pickValue(r.trimestre, r.term, r.trimester, term)) === term);
+    if (inData) return inData;
+    try {
+      const rec = await loadPaiRecord(supabase(), cls.id, term, {
+        schoolId: cls.school_id || state.profile?.school_id || state.profile?.ecole_id || '',
+        schoolYear: state.activeSchoolYear || ''
+      });
+      return rec || null;
+    } catch (_) { return null; }
+  }
+
+  /* --------------------------- Mois / Évaluer / Aperçus / Notes rapides --------------------------- */
+
+  const MONTH_SLUGS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+
+  function gradeMaxOf(subject) {
+    const raw = Number(pickValue(subject?.bareme, subject?.max, 10));
+    return Number.isFinite(raw) && raw > 0 ? raw : 10;
+  }
+
+  /** Sélectionne un mois dans le registre (#regMonth). */
+  async function selectMonth(rawText) {
+    const n = normalizeText(rawText || '');
+    let idx = -1;
+    MONTH_SLUGS.forEach((m, i) => { if (new RegExp(`\\b${m}\\b`).test(n)) idx = i; });
+    if (idx < 0) return { ok: false, reason: 'mois non reconnu' };
+    const sel = document.querySelector('#regMonth');
+    if (!sel) return { ok: false, reason: 'liste des mois introuvable' };
+    const opts = Array.from(sel.options || []);
+    const target = opts.find(o => normKey(o.textContent || '').startsWith(MONTH_SLUGS[idx]))
+      || opts.find(o => new RegExp(MONTH_SLUGS[idx], 'i').test(o.textContent || ''));
+    if (!target) return { ok: false, reason: 'mois absent du registre' };
+    if (sel.value !== target.value) {
+      sel.value = target.value;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(700);
+    }
+    return { ok: true, label: target.textContent };
+  }
+
+  /** Sélectionne une classe/niveau dans l'écran « Évaluer une classe ». */
+  async function selectEvaluerClass(raw, data) {
+    const sel = await waitForSelector('#evalClassSelect, select[id*="eval" i], select[id*="class" i]', { timeout: 1800 });
+    if (!sel) return { ok: false, reason: 'liste des classes introuvable' };
+    const classes = Array.isArray(data?.classes) ? data.classes : [];
+    const n = normalizeText(raw || '');
+    const tokens = n.split(' ').filter(Boolean);
+    const match = classes.find(c => {
+      const level = normKey(c.level || '').replace(/\s+/g, '');
+      const name = normKey(c.name || '');
+      if (level && (tokens.includes(level) || n.includes(level))) return true;
+      const nameTokens = name.split(' ').filter(t => t.length > 1);
+      return nameTokens.length > 0 && nameTokens.every(t => tokens.includes(t));
+    });
+    if (!match) return { ok: false, reason: 'classe non reconnue' };
+    const opt = Array.from(sel.options || []).find(o => String(o.value) === String(match.id));
+    if (!opt) return { ok: false, reason: 'classe absente de la liste' };
+    sel.value = opt.value;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(750);
+    return { ok: true, label: classLabel(match) };
+  }
+
+  /** Cartes scolaires CM2 : aperçu / PDF / impression. */
+  async function triggerCartes(mode = 'apercu') {
+    const ok = await navigateTo('cartes-scolaires');
+    await wait(1300);
+    if (!ok) return { ok: false };
+    const selector = mode === 'pdf' ? '[data-csm-pdf]' : (mode === 'imprimer' ? '[data-csm-print]' : '[data-csm-preview]');
+    const btn = await waitForSelector(selector, { timeout: 2200 });
+    if (!btn) return { ok: true, clicked: false };
+    btn.click();
+    await wait(600);
+    return { ok: true, clicked: true, label: mode };
+  }
+
+  /** Ouvre un document puis déclenche son aperçu ou son export. */
+  async function triggerDocumentAction(viewId, mode = 'apercu', selectors = []) {
+    const ok = await navigateTo(viewId);
+    await wait(650);
+    if (!ok) return { ok: false, clicked: false };
+    let btn = null;
+    for (const sel of selectors) {
+      btn = await waitForSelector(sel, { timeout: 1600 });
+      if (btn) break;
+    }
+    if (!btn) return { ok: true, clicked: false };
+    if (btn.disabled) return { ok: true, clicked: false };
+    btn.click();
+    await wait(650);
+    return { ok: true, clicked: true };
+  }
+
+  /* ---- Cahier de notes : données & enregistrement en lot ---- */
+
+  function notesContext(data, options = {}) {
+    const cls = classOf(data);
+    const classId = options.classId || cls?.id || '';
+    const students = studentOrderList(data, classId).map((s, i) => ({
+      id: studentIdOf(s), order: i + 1, name: studentNameOf(s), isGirl: studentGenderOf(s) === 'F'
+    }));
+    const subjects = [];
+    (data?.matieres || []).forEach(m => {
+      const cid = String(m.class_id || m.classe_id || '');
+      if (classId && cid && cid !== String(classId)) return;
+      subjects.push({ id: String(m.id), nom: m.nom || m.name || 'Matière', bareme: gradeMaxOf(m) });
+    });
+    if (!subjects.length) {
+      (cls?.subjects || []).forEach(s => subjects.push({
+        id: String(s.id), nom: s.name || s.nom || 'Matière',
+        bareme: Number(s.max) > 0 ? Number(s.max) : 10
+      }));
+    }
+    let activeTerm = 1;
+    try { activeTerm = Number(localStorage.getItem('bagre_active_trimestre')) || 1; } catch (_) {}
+    const term = [1, 2, 3].includes(Number(options.term)) ? Number(options.term) : activeTerm;
+    const existingMap = {};
+    (data?.notes || []).forEach(note => {
+      const val = nVal(note);
+      if (val == null) return;
+      const sid = noteStudentId(note);
+      const t = noteTerm(note) == null ? term : noteTerm(note);
+      const subject = subjects.find(sub => String(sub.id) === String(noteSubjectId(note))
+        || noteMatchesSubject(note, { id: sub.id, nom: sub.nom, name: sub.nom }));
+      if (!subject) return;
+      existingMap[`${sid}|${subject.id}|${t}`] = val;
+    });
+    return { cls, clsLabel: cls ? classLabel(cls) : '', classId, students, subjects, term, existingMap };
+  }
+
+  async function saveNotesBatch(data, payloadList, term) {
+    const blocked = guardWrite();
+    if (blocked) throw new Error(blocked);
+    const client = supabase();
+    const cols = await detectColumns(client, 'notes');
+    const shape = detectNoteShape(Array.isArray(cols) && cols.length ? [Object.fromEntries(cols.map(k => [k, null]))] : data?.notes);
+    let saved = 0;
+    const errors = [];
+    for (const entry of (payloadList || [])) {
+      const student = (data.students || []).find(s => studentIdOf(s) === String(entry.studentId));
+      const subject = (data.matieres || []).find(m => String(m.id) === String(entry.subjectId));
+      if (!student || !subject) { errors.push('Élève ou matière introuvable'); continue; }
+      const bareme = gradeMaxOf(subject);
+      const noteNum = Number(entry.note);
+      if (!Number.isFinite(noteNum) || noteNum < 0 || noteNum > bareme) { errors.push(`${studentNameOf(student)} — note invalide (0 à ${bareme})`); continue; }
+      const termVal = Number(entry.term) || Number(term) || 1;
+      const existingNow = (data.notes || []).find(n => noteStudentId(n) === studentIdOf(student)
+        && noteMatchesSubject(n, subject) && (noteTerm(n) == null || noteTerm(n) === termVal));
+      const classIdVal = studentClassId(student) || classOf(data)?.id || null;
+      const nowISO = new Date().toISOString();
+      const base = {
+        [shape.eleveCol]: studentIdOf(student),
+        [shape.matiereCol]: subject.id,
+        [shape.noteCol]: noteNum,
+        [shape.termCol]: termVal,
+        recorded_by: state.user?.id || state.profile?.id || null
+      };
+      const extras = {};
+      if (shape.has('eleve_id')) extras.eleve_id = studentIdOf(student);
+      if (shape.has('student_id')) extras.student_id = studentIdOf(student);
+      if (shape.has('matiere_id')) extras.matiere_id = subject.id;
+      if (shape.has('subject_id')) extras.subject_id = subject.id;
+      if (shape.has('note')) extras.note = noteNum;
+      if (shape.has('valeur')) extras.valeur = noteNum;
+      if (shape.has('score')) extras.score = noteNum;
+      if (shape.has('trimestre')) extras.trimestre = termVal;
+      if (shape.has('term')) extras.term = termVal;
+      if (shape.has('trimester')) extras.trimester = termVal;
+      if (shape.has('class_id') && classIdVal) extras.class_id = classIdVal;
+      if (shape.has('classe_id') && classIdVal) extras.classe_id = classIdVal;
+      if (shape.has('bareme')) extras.bareme = bareme;
+      if (shape.has('updated_at')) extras.updated_at = nowISO;
+      try {
+        if (existingNow && existingNow.id) {
+          const updatePayload = filterPayload(cols, { ...base, ...extras });
+          const slim = {};
+          ['note', 'valeur', 'score', 'updated_at', 'trimestre', 'term', 'trimester'].forEach(k => {
+            if (Object.prototype.hasOwnProperty.call(updatePayload, k)) slim[k] = updatePayload[k];
+          });
+          if (!Object.keys(slim).length) slim[shape.noteCol] = noteNum;
+          const { error } = await client.from('notes').update(slim).eq('id', existingNow.id);
+          if (error) throw error;
+        } else {
+          const payload = filterPayload(cols, { ...base, ...extras });
+          let res = await client.from('notes').insert(payload);
+          if (res.error) {
+            const fallback = filterPayload(cols, {
+              eleve_id: studentIdOf(student), student_id: studentIdOf(student),
+              matiere_id: subject.id, subject_id: subject.id,
+              note: noteNum, valeur: noteNum, score: noteNum,
+              trimestre: termVal, term: termVal, class_id: classIdVal, classe_id: classIdVal,
+              bareme, recorded_by: base.recorded_by
+            });
+            res = await client.from('notes').insert(fallback);
+          }
+          if (res.error) throw res.error;
+        }
+        saved += 1;
+      } catch (error) {
+        errors.push(`${studentNameOf(student)} — ${error?.message || String(error)}`);
+      }
+    }
+    refresh('notes');
+    return { saved, errors };
+  }
+
+  /** Tableau de prévisualisation éditable + [✅ Confirmer] avant écriture des notes. */
+  function buildNotesConfirmCard(data, entries, term, meta = {}) {
+    const ctxNotes = notesContext(data, { term });
+    const rows = (entries || []).map(entry => {
+      const student = (data.students || []).find(s => studentIdOf(s) === String(entry.studentId));
+      const subject = ctxNotes.subjects.find(sub => String(sub.id) === String(entry.subjectId))
+        || (data.matieres || []).map(m => ({ id: String(m.id), nom: m.nom || m.name || 'Matière', bareme: gradeMaxOf(m) })).find(sub => String(sub.id) === String(entry.subjectId));
+      const bareme = subject ? subject.bareme : 10;
+      const note = entry.note == null || entry.note === '' ? null : Number(entry.note);
+      const order = student ? ctxNotes.students.findIndex(s => s.id === studentIdOf(student)) + 1 : 0;
+      const oldVal = student && subject ? ctxNotes.existingMap[`${studentIdOf(student)}|${subject.id}|${ctxNotes.term}`] : undefined;
+      const suspect = !student || !subject || note == null || !Number.isFinite(note) || note < 0 || note > bareme;
+      return { student, subject, bareme, note, order, oldVal, suspect };
+    });
+    const validRows = rows.filter(r => r.student && r.subject);
+    const tableHtml = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">`
+      + `<thead><tr><th style="text-align:left;padding:4px">N°</th><th style="text-align:left;padding:4px">Élève</th><th style="text-align:left;padding:4px">Matière</th><th style="padding:4px">Ancienne</th><th style="padding:4px">Nouvelle</th><th style="text-align:left;padding:4px">État</th></tr></thead><tbody>`
+      + rows.map((r, i) => {
+        const bg = r.suspect ? 'background:#fff7ed;' : '';
+        const flag = r.suspect ? '<span style="color:#b45309;font-weight:700">⚠️ à vérifier</span>' : '<span style="color:#16a34a">OK</span>';
+        return `<tr style="${bg}border-bottom:1px solid #e5e7eb">`
+          + `<td style="padding:4px">${r.order || '—'}</td>`
+          + `<td style="padding:4px">${escapeHtml(r.student ? studentNameOf(r.student) : 'Élève non reconnu')}</td>`
+          + `<td style="padding:4px">${escapeHtml(r.subject ? r.subject.nom : 'Matière ?')}${r.subject ? ` /${r.bareme}` : ''}</td>`
+          + `<td style="padding:4px;text-align:center">${r.oldVal != null ? escapeHtml(formatDecimal2(r.oldVal)) : '—'}</td>`
+          + `<td style="padding:4px;text-align:center">${r.note != null ? escapeHtml(formatDecimal2(r.note)) : '—'}</td>`
+          + `<td style="padding:4px">${flag}</td></tr>`;
+      }).join('')
+      + `</tbody></table></div>`;
+    const fields = validRows.map((r, i) => ({
+      name: `note_${i}`,
+      label: `${r.order ? `N°${r.order} ` : ''}${studentNameOf(r.student)} — ${r.subject.nom} (/${r.bareme})${r.oldVal != null ? ` · ancienne : ${formatDecimal2(r.oldVal)}` : ''}`,
+      type: 'number', value: r.note != null && Number.isFinite(r.note) ? r.note : '', min: 0, max: r.bareme, step: 0.01, required: true
+    }));
+    const suspectCount = rows.filter(r => r.suspect).length;
+    return {
+      id: `notes-batch-${Date.now()}`,
+      tone: suspectCount ? 'warn' : 'info',
+      title: `✍️ ${meta.title || 'Saisie rapide des notes'} — Trimestre ${ctxNotes.term}`,
+      context: contextCardLine(state),
+      html: `<p style="margin:0 0 4px">${escapeHtml(ctxNotes.clsLabel || 'Classe')} — <strong>${validRows.length}</strong> note(s) à enregistrer${suspectCount ? ` · <span style="color:#b45309;font-weight:700">${suspectCount} ligne(s) en orange à vérifier</span>` : ''}.</p>`
+        + tableHtml
+        + `<p style="margin:4px 0 0;color:#64748b;font-size:12px">Corrigez les valeurs ci-dessous si besoin, puis confirmez. Les lignes sans élève reconnu ne seront pas enregistrées.</p>`,
+      fields,
+      confirmLabel: '✅ Confirmer',
+      cancelLabel: '❌ Annuler',
+      onConfirm: async (values) => {
+        const blocked = guardWrite();
+        if (blocked) throw new Error(blocked);
+        const payload = [];
+        for (let i = 0; i < validRows.length; i += 1) {
+          const r = validRows[i];
+          const raw = values[`note_${i}`];
+          const num = Number(String(raw ?? '').replace(',', '.'));
+          if (!Number.isFinite(num) || num < 0 || num > r.bareme) {
+            throw new Error(`Note invalide pour ${studentNameOf(r.student)} en ${r.subject.nom} : 0 à ${r.bareme}.`);
+          }
+          payload.push({ studentId: studentIdOf(r.student), subjectId: r.subject.id, note: num, term: ctxNotes.term });
+        }
+        if (!payload.length) throw new Error('Aucune note valide à enregistrer.');
+        const result = await saveNotesBatch(data, payload, ctxNotes.term);
+        if (result.errors.length && !result.saved) throw new Error(result.errors[0]);
+        return { html: `✅ <strong>${result.saved}</strong> note(s) enregistrée(s)${result.errors.length ? ` — ${result.errors.length} erreur(s) : ${escapeHtml(result.errors[0])}` : ''}.` };
+      }
+    };
+  }
+
   return {
     // navigation & DOM
     navigateTo, clickItem, clickNavSelector, waitForAction, scanDomActions,
     actionCardFor, performDomAction, triggerExport, openModal, dateFromText,
     // élèves
     buildAddStudentCard, buildEditStudentCard, buildDeleteStudentCard, findStudentInText,
+    resolveStudentsInText, studentOrderList,
+    // trimestre / cahier classé / proposition / redoublement / absences groupées
+    applyTerm, openRankedNotes, openProposition, buildRedoublerFlow, buildAttendanceGroupCard,
+    studentAnnualReport, readPai, workdayISO,
+    selectMonth, selectEvaluerClass, triggerCartes, triggerDocumentAction,
+    notesContext, buildNotesConfirmCard, saveNotesBatch,
     // matières
     buildSubjectCard, buildReorderSubjectCard, findSubjectInText,
     // notes

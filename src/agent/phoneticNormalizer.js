@@ -14,7 +14,8 @@ export function stripAccents(value) {
 /** Abréviations SMS / oral -> français courant (token par token). */
 const SMS_MAP = {
   ki: 'qui', koi: 'quoi', kel: 'quel', kelle: 'quelle', kels: 'quels', kelles: 'quelles',
-  ya: 'il y a', y: 'il y a', na: 'n a', pa: 'pas', t1: 'toi', t2: 'tu', t3: 'tes', an: 'en',
+  ya: 'il y a', y: 'il y a', na: 'n a', pa: 'pas', an: 'en',
+  // t1 / t2 / t3 restent intacts : ils désignent les trimestres scolaires.
   pk: 'pourquoi', pq: 'pourquoi', stp: 's il te plait', svp: 's il vous plait',
   bjr: 'bonjour', slt: 'salut', bsr: 'bonsoir', mn: 'mon', ma: 'ma', ta: 'ta',
   ajd: 'aujourd hui', ajdhui: 'aujourd hui', tjrs: 'toujours', tjr: 'toujours',

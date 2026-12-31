@@ -5,13 +5,24 @@
  */
 
 import { createEngine } from './semanticBrain.js';
-import { contextBadge, escapeHtml } from './contextLoader.js';
+import { contextBadge, escapeHtml, isAgentAllowedRole } from './contextLoader.js';
+
+function storedAgentName() {
+  try { return String(localStorage.getItem('educ_agent_name') || '').trim() || "Éduc'IA"; } catch (_) { return "Éduc'IA"; }
+}
 
 const STYLE_ID = 'educ-agent-styles';
 const POS_KEY = 'educ_agent_fab_pos';
 
 const CSS = `
 #educ-agent-root, #educ-agent-root * { box-sizing: border-box; }
+#educ-agent-root.edu-agent-denied { display: none !important; }
+.edu-agent-erase {
+  height: 34px; padding: 0 10px; border-radius: 999px; border: 0; cursor: pointer; flex: 0 0 auto;
+  background: #fef2f2; color: #b91c1c; font: 700 11.5px/1 inherit; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; transition: background .15s ease;
+}
+.edu-agent-erase:hover { background: #fee2e2; }
 #educ-agent-fab {
   position: fixed; top: 12px; right: 64px; bottom: auto; left: auto; z-index: 99999;
   display: inline-flex; align-items: center; gap: 7px;
@@ -235,7 +246,7 @@ export function initAgentWidget(state, render, getSupabase) {
   if (window.__educAgentWidget) {
     window.__educAgentWidget.updateRefs(state, render, getSupabase);
     const existingRoot = document.getElementById('educ-agent-root');
-    if (existingRoot) {
+    if (existingRoot && isAgentAllowedRole(state || {})) {
       existingRoot.style.display = 'block';
       const existingFab = existingRoot.querySelector('#educ-agent-fab');
       if (existingFab && !existingRoot.querySelector('#educ-agent-panel.open')) existingFab.hidden = false;
@@ -265,9 +276,10 @@ export function initAgentWidget(state, render, getSupabase) {
       <header class="edu-agent-head">
         <button class="edu-agent-reset" type="button" title="Réinitialiser la discussion" aria-label="Réinitialiser la discussion">${ICON_RESET}</button>
         <div class="edu-agent-headtext">
-          <div class="edu-agent-title">Assistant Éduc' Nakambé</div>
+          <div class="edu-agent-title" id="educ-agent-title">Éduc'IA</div>
           <span class="edu-agent-badge" id="educ-agent-badge"></span>
         </div>
+        <button class="edu-agent-erase" type="button" title="Effacer la conversation" aria-label="Effacer la conversation">🗑️ Effacer</button>
         <button class="edu-agent-close" type="button" aria-label="Fermer l'assistant">✕</button>
       </header>
       <div class="edu-agent-messages" id="educ-agent-messages" aria-live="polite"></div>
@@ -289,8 +301,10 @@ export function initAgentWidget(state, render, getSupabase) {
   const sendBtn = root.querySelector('.edu-agent-send');
   const micBtn = root.querySelector('.edu-agent-mic');
   const resetBtn = root.querySelector('.edu-agent-reset');
+  const eraseBtn = root.querySelector('.edu-agent-erase');
   const closeBtn = root.querySelector('.edu-agent-close');
   const badge = $('#educ-agent-badge');
+  const titleEl = $('#educ-agent-title');
 
   let refs = { state, render, getSupabase };
   let engine = createEngine({ state, render, getSupabase });
@@ -300,9 +314,31 @@ export function initAgentWidget(state, render, getSupabase) {
   let recognizing = false;
   let recognition = null;
 
+  function applyAccess() {
+    const ok = isAgentAllowedRole(refs.state || {});
+    root.classList.toggle('edu-agent-denied', !ok);
+    if (!ok) {
+      opened = false;
+      panel.classList.remove('open');
+      fab.hidden = true;
+      try { stopRecognition(); } catch (_) {}
+      return false;
+    }
+    return true;
+  }
+
+  function refreshTitle() {
+    const name = storedAgentName();
+    if (titleEl) titleEl.textContent = name;
+    fab.setAttribute('aria-label', `Ouvrir ${name}`);
+    panel.setAttribute('aria-label', `Assistant ${name}`);
+  }
+
   function updateRefs(nextState, nextRender, nextGetSupabase) {
     refs = { state: nextState, render: nextRender, getSupabase: nextGetSupabase };
     engine.updateRefs?.({ state: nextState, render: nextRender, getSupabase: nextGetSupabase });
+    refreshTitle();
+    if (!applyAccess()) return;
     // Toujours réafficher le conteneur et le bouton s'il n'est pas en cours d'ouverture.
     root.style.display = 'block';
     if (!opened) fab.hidden = false;
@@ -534,6 +570,7 @@ export function initAgentWidget(state, render, getSupabase) {
     } finally {
       pending = false;
       sendBtn.disabled = false;
+      refreshTitle();
       renderSuggestions();
       refreshBadge();
       scrollBottom();
@@ -544,8 +581,10 @@ export function initAgentWidget(state, render, getSupabase) {
     if (welcomed && !force) return;
     welcomed = true;
     if (force) messages.innerHTML = '';
+    refreshTitle();
     refreshBadge();
-    pushBot(`👋 <strong>Bonjour !</strong> Je suis l’assistant d’Éduc' Nakambé.<br>Demandez-moi d’ouvrir un écran, de déclencher un bouton, de consulter une statistique ou d’enregistrer une action. Toute écriture passe par une carte de confirmation.<br><span style="color:#64748b;font-size:12px">Parlez librement : familier, courant, soutenu, avec fautes ou SMS.</span>`);
+    const name = storedAgentName();
+    pushBot(`👋 <strong>Bonjour !</strong> Je suis <strong>${esc(name)}</strong>, votre assistant pour l’espace Titulaire et Directeur.<br>Demandez-moi d’ouvrir un écran, de consulter un élève par son numéro ou son prénom, le cahier classé, le PAI, les propositions de fin d’année, les absences groupées ou d’enregistrer une action. Toute écriture passe par une carte de confirmation.<br><span style="color:#64748b;font-size:12px">Parlez librement : familier, courant, soutenu, avec fautes ou SMS. Vous pouvez aussi me renommer : « Tu t’appelles [Nom] ».</span>`);
     renderSuggestions();
   }
 
@@ -553,6 +592,7 @@ export function initAgentWidget(state, render, getSupabase) {
 
   function openPanel() {
     if (!refs.state?.user || !refs.state?.profile) return;
+    if (!applyAccess()) return;
     opened = true;
     panel.classList.add('open');
     fab.hidden = true;
@@ -576,6 +616,16 @@ export function initAgentWidget(state, render, getSupabase) {
     engine.reset?.();
     showWelcome(true);
     refreshBadge();
+    try { input.focus({ preventScroll: true }); } catch (_) {}
+  });
+  eraseBtn.addEventListener('click', () => {
+    engine.reset?.();
+    messages.innerHTML = '';
+    welcomed = false;
+    stopRecognition();
+    showWelcome(true);
+    refreshBadge();
+    renderSuggestions();
     try { input.focus({ preventScroll: true }); } catch (_) {}
   });
   sendBtn.addEventListener('click', () => sendMessage(input.value));
@@ -771,6 +821,12 @@ export function initAgentWidget(state, render, getSupabase) {
     refresh: () => { refreshBadge(); renderSuggestions(); }
   };
   window.__educAgentWidget = widget;
+  refreshTitle();
+  if (!applyAccess()) {
+    root.style.display = 'none';
+    refreshBadge();
+    return widget;
+  }
   refreshBadge();
   return widget;
 }

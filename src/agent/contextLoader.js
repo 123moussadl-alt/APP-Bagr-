@@ -7,6 +7,31 @@
 import { getActiveProvince } from '../config/nakambeRegistry.js';
 import { getActiveCeb } from '../utils/provinceSelector.js';
 import { normalizeSchoolYear } from '../utils/school-year.js';
+import { sortStudents, isActiveStudent } from '../utils/students.js';
+
+/**
+ * L'assistant est réservé aux espaces Titulaire et Directeur
+ * (y compris un directeur basculé en mode classe / isDualDirector).
+ */
+export function isAgentAllowedRole(state = {}) {
+  const profile = state.profile || {};
+  const real = state.realProfile || {};
+  const role = String(profile.role || '').trim().toLowerCase();
+  const realRole = String(real.role || '').trim().toLowerCase();
+  if (role === 'titulaire' || role === 'directeur') return true;
+  if (state.isDualDirector && (role === 'titulaire' || realRole === 'directeur')) return true;
+  return false;
+}
+
+/** Liste active triée comme l'interface officielle (numéros d'ordre 1..N). */
+export function orderedActiveStudents(data = {}, classId = '') {
+  const pool = (Array.isArray(data.students) ? data.students : []).filter(s => {
+    if (!s || !isActiveStudent(s)) return false;
+    const cid = String(s.class_id || s.classe_id || '');
+    return !classId || !cid || cid === String(classId);
+  });
+  return sortStudents(pool.slice());
+}
 
 /* ------------------------------------------------------------------ */
 /* Catalogue statique des vues et onglets (complété par le DOM vivant) */
@@ -360,6 +385,15 @@ function scopeOf(state = {}) {
  * Renvoie toujours un objet complet, même partiel.
  */
 export async function loadWorkspaceData(getSupabase, state = {}, options = {}) {
+  if (!isAgentAllowedRole(state)) {
+    // Rôle non autorisé : aucune requête Supabase, aucune donnée chargée.
+    return {
+      loadedAt: Date.now(), scope: scopeOf(state), errors: ['Accès assistant réservé aux titulaires et directeurs'],
+      schools: [], classes: [], students: [], matieres: [], notes: [], presences: [],
+      profiles: [], cotisations: [], operations: [], registreConfigs: [],
+      presencesAgents: [], finAnneeDecisions: [], pai: [], exams: []
+    };
+  }
   const sc = scopeOf(state);
   let provinceId = '';
   try { provinceId = getActiveProvince()?.id || ''; } catch (_) {}

@@ -11,9 +11,25 @@ import {
 } from './phoneticNormalizer.js';
 import {
   loadWorkspaceData, scanDomActions, VIEW_CATALOG, ROLE_VIEWS,
-  contextBadge, contextCardLine, escapeHtml, invalidateContext
+  contextBadge, contextCardLine, escapeHtml, invalidateContext, isAgentAllowedRole
 } from './contextLoader.js';
 import { createExecutor, noteMatchesSubject } from './executor.js';
+import { askOpenAI } from './openChatFallback.js';
+
+const AGENT_NAME_KEY = 'educ_agent_name';
+function agentName() {
+  try {
+    const saved = String(localStorage.getItem(AGENT_NAME_KEY) || '').trim();
+    return saved || "Éduc'IA";
+  } catch (_) { return "Éduc'IA"; }
+}
+function saveAgentName(name) {
+  const clean = String(name || '').trim().replace(/^[\s'"«»]+|[\s'"«».!?,;:]+$/g, '');
+  if (!clean) return '';
+  const pretty = clean.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  try { localStorage.setItem(AGENT_NAME_KEY, pretty); } catch (_) {}
+  return pretty;
+}
 import {
   answerMutuelleQuery, buildOperationCard, buildCotisationCard, mutuelleMembers,
   findMember, findSchool, resolveCotisYear, isMutuelleWriter
@@ -204,9 +220,15 @@ export function createEngine({ state, render, getSupabase }) {
     return `${escapeHtml(sName(s))}${cls ? ` <span style="color:#64748b">(${escapeHtml(cls)})</span>` : ''}`;
   }
 
+  let lastStudentId = null;
   function findStudent(n, data) {
     // Utilise le texte brut de la requête (noms propres conservés)
-    return executor.findStudentInText(n, data, executor.classOf(data)?.id || '');
+    const found = executor.findStudentInText(n, data, executor.classOf(data)?.id || '');
+    if (found) { lastStudentId = sId(found); return found; }
+    if (/\b(sa|son|ses|cet eleve|cette eleve|lui|elle)\b/.test(n) && lastStudentId) {
+      return (data?.students || []).find(s => sId(s) === lastStudentId) || null;
+    }
+    return null;
   }
 
   function subjectsForScope(data, classIds) {
@@ -397,19 +419,50 @@ export function createEngine({ state, render, getSupabase }) {
     };
   }
 
-  function answerMoyennes(n, data) {
+  async function answerMoyennes(n, data) {
     const classIds = targetClasses(n, data).map(c => String(c.id));
     const term = /(trimestre|\bt[123]\b)/.test(n) ? executor.parseTerm(n, null) : null;
+    const wantAnnual = /\b(annuel|annuelle|annee|fin d annee|moyenne generale)\b/.test(n);
     const subject = subjectForQuery(n, data, classIds);
     const student = findStudent(n, data);
     const termLabel = term ? ` — Trimestre ${term}` : ' — tous trimestres';
+    const styleM = 'color:#334155;font-weight:800';
+    const styleF = 'color:#dc2626;font-weight:800';
+    const styleT = 'color:#16a34a;font-weight:800';
     if (student) {
+      // Moyenne, rang et notes par matière via getStudentAnnual() (src/utils/stats.js)
+      try {
+        const report = await executor.studentAnnualReport(student, data, term);
+        const row = report?.row;
+        let html = `<strong>📊 Moyenne de ${escapeHtml(sName(student))}</strong>${report?.order ? ` — n° ${report.order}` : ''}`
+          + `${report?.cls ? ` <span style="color:#64748b;font-size:12px">(${escapeHtml(executor.classLabel(report.cls))})</span>` : ''}${term ? ` — Trimestre ${term}` : ''}<br>`;
+        if (row) {
+          if (term) {
+            const termAvg = row[`t${term}`];
+            html += `<p style="margin:6px 0;font-size:15px">Moyenne T${term} : <strong style="${styleT}">${termAvg != null ? escapeHtml(fmt10(termAvg)) : '—'}</strong>${termAvg != null ? ` (soit ${escapeHtml(fmt20(termAvg))})` : ''}</p>`;
+          }
+          const rankTxt = row.rankInfo ? `${row.rankInfo.rank}${row.rankInfo.rank === 1 ? (row.isGirl ? 'ère' : 'er') : 'e'}${row.rankInfo.tie ? ' ex' : ''}` : '—';
+          html += `<p style="margin:6px 0;font-size:15px">Moyenne annuelle : <strong style="${styleT}">${row.annual != null ? escapeHtml(fmt10(row.annual)) : '—'}</strong>${row.annual != null ? ` (soit ${escapeHtml(fmt20(row.annual))})` : ''} · Rang : <strong>${escapeHtml(rankTxt)}</strong></p>`;
+          html += `<p style="margin:4px 0;color:#475569;font-size:13px">T1 : <strong>${row.t1 != null ? escapeHtml(formatDecimal2(row.t1)) : '—'}</strong> · T2 : <strong>${row.t2 != null ? escapeHtml(formatDecimal2(row.t2)) : '—'}</strong> · T3 : <strong>${row.t3 != null ? escapeHtml(formatDecimal2(row.t3)) : '—'}</strong> (sur 10)</p>`;
+        } else {
+          html += `<p style="margin:6px 0;color:#64748b">Aucune moyenne annuelle calculable pour cet élève.</p>`;
+        }
+        const subjectRows = report?.perSubject || [];
+        if (subjectRows.length) {
+          html += `<p style="margin:8px 0 2px"><strong>Notes par matière</strong>${term ? ` (T${term})` : ''}</p>`
+            + ul(subjectRows.map(sub => {
+              const detail = (sub.termNotes || []).map(note => `${escapeHtml(formatDecimal2(nVal(note)))}/${escapeHtml(String(sub.bareme))}${nTerm(note) ? ` (T${nTerm(note)})` : ''}`).join(' · ');
+              return `<strong>${escapeHtml(sub.nom)}</strong> : <strong style="${styleT}">${escapeHtml(fmt10(sub.avg10))}</strong>${detail ? ` — ${detail}` : ''}`;
+            }), 'Aucune note par matière.');
+        }
+        return { html };
+      } catch (_) { /* repli calcul local */ }
       const { results } = computeAverages(data, { classIds: [], term, subject, studentId: sId(student) });
       const r = results[0];
       if (!r) return { html: `📊 Aucune note trouvée pour <strong>${escapeHtml(sName(student))}</strong>${subject ? ` en ${escapeHtml(subject.nom || '')}` : ''}${escapeHtml(termLabel)}.` };
       return {
         html: `<strong>📊 Moyenne de ${escapeHtml(sName(student))}</strong>${subject ? ` en ${escapeHtml(subject.nom || '')}` : ''}${escapeHtml(termLabel)}<br>`
-          + `<p style="margin:6px 0;font-size:15px">Moyenne : <strong style="color:#16a34a">${escapeHtml(fmt10(r.avg10))}</strong> (soit ${escapeHtml(fmt20(r.avg10))}) — ${r.count} note(s).</p>`
+          + `<p style="margin:6px 0;font-size:15px">Moyenne : <strong style="${styleT}">${escapeHtml(fmt10(r.avg10))}</strong> (soit ${escapeHtml(fmt20(r.avg10))}) — ${r.count} note(s).</p>`
       };
     }
     if (subject) {
@@ -420,17 +473,23 @@ export function createEngine({ state, render, getSupabase }) {
       const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
       return {
         html: `<strong>📊 Moyenne en ${escapeHtml(subject.nom || '')}${escapeHtml(dataScopeNote(data))}${escapeHtml(termLabel)}</strong><br>`
-          + `<p style="margin:6px 0;font-size:15px">Moyenne : <strong style="color:#16a34a">${escapeHtml(fmt10(avg))}</strong> (soit ${escapeHtml(fmt20(avg))}) — ${notes.length} note(s), ${vals.length} élève(s).</p>`
+          + `<p style="margin:6px 0;font-size:15px">Moyenne : <strong style="${styleT}">${escapeHtml(fmt10(avg))}</strong> (soit ${escapeHtml(fmt20(avg))}) — ${notes.length} note(s), ${vals.length} élève(s).</p>`
       };
     }
     const { results } = computeAverages(data, { classIds, term });
     if (!results.length) return { html: `📊 Aucune note trouvée${escapeHtml(dataScopeNote(data))}${escapeHtml(termLabel)} pour calculer une moyenne.` };
-    const classAvg = results.reduce((sum, r) => sum + r.avg10, 0) / results.length;
+    const avgOf = list => (list.length ? list.reduce((sum, r) => sum + r.avg10, 0) / list.length : null);
+    const classAvg = avgOf(results);
     const sorted = results.slice().sort((a, b) => b.avg10 - a.avg10);
+    const high = sorted[0];
+    const low = sorted[sorted.length - 1];
+    const avgM = avgOf(results.filter(r => sGender(r.student) === 'M'));
+    const avgF = avgOf(results.filter(r => sGender(r.student) === 'F'));
     return {
       html: `<strong>📊 Moyenne de la classe${escapeHtml(dataScopeNote(data))}${escapeHtml(termLabel)}</strong><br>`
-        + `<p style="margin:6px 0;font-size:15px">Moyenne générale : <strong style="color:#16a34a">${escapeHtml(fmt10(classAvg))}</strong> (soit ${escapeHtml(fmt20(classAvg))}) sur ${results.length} élève(s) noté(s).</p>`
-        + `<p style="margin:4px 0;color:#475569;font-size:13px">Meilleure moyenne : <strong>${escapeHtml(sName(sorted[0].student))}</strong> (${escapeHtml(fmt10(sorted[0].avg10))}) · Plus faible : <strong>${escapeHtml(sName(sorted[sorted.length - 1].student))}</strong> (${escapeHtml(fmt10(sorted[sorted.length - 1].avg10))}).</p>`
+        + `<p style="margin:6px 0;font-size:15px">Moyenne de classe : <strong style="${styleT}">${classAvg != null ? escapeHtml(fmt10(classAvg)) : '—'}</strong>${classAvg != null ? ` (soit ${escapeHtml(fmt20(classAvg))})` : ''} sur ${results.length} élève(s) noté(s).</p>`
+        + `<p style="margin:4px 0;color:#475569;font-size:13px">Garçons : <span style="${styleM}">${avgM != null ? escapeHtml(fmt10(avgM)) : '—'}</span> · Filles : <span style="${styleF}">${avgF != null ? escapeHtml(fmt10(avgF)) : '—'}</span></p>`
+        + `<p style="margin:4px 0;color:#475569;font-size:13px">Forte moyenne : <strong>${escapeHtml(sName(high.student))}</strong> (${escapeHtml(fmt10(high.avg10))}) · Faible moyenne : <strong>${escapeHtml(sName(low.student))}</strong> (${escapeHtml(fmt10(low.avg10))}).</p>`
     };
   }
 
@@ -443,13 +502,155 @@ export function createEngine({ state, render, getSupabase }) {
       const x = nums[0];
       seuil10 = x > 10 ? x / 2 : x;
     }
+    const styleM = 'color:#334155;font-weight:800';
+    const styleF = 'color:#dc2626;font-weight:800';
+    const styleT = 'color:#16a34a;font-weight:800';
+    const rateOf = list => {
+      if (!list.length) return null;
+      const passed = list.filter(r => r.avg10 >= seuil10).length;
+      return Math.round((passed / list.length) * 10000) / 100;
+    };
+    const blockOf = list => ({
+      g: rateOf(list.filter(r => sGender(r.student) === 'M')),
+      f: rateOf(list.filter(r => sGender(r.student) === 'F')),
+      t: rateOf(list)
+    });
+    const rateTxt = v => (v == null ? '—' : `${v}%`);
+    const lineOf = (label, blk) => `<li><strong>${escapeHtml(label)}</strong> — Garçons : <span style="${styleM}">${rateTxt(blk.g)}</span> · Filles : <span style="${styleF}">${rateTxt(blk.f)}</span> · Total : <span style="${styleT}">${rateTxt(blk.t)}</span></li>`;
     const { results } = computeAverages(data, { classIds, term });
     if (!results.length) return { html: `📊 Aucune note trouvée${escapeHtml(dataScopeNote(data))} pour calculer le taux de réussite.` };
-    const passed = results.filter(r => r.avg10 >= seuil10);
-    const pct = Math.round((passed.length / results.length) * 10000) / 100;
+    const globalBlock = blockOf(results);
+    const subjects = subjectsForScope(data, classIds);
+    const subjectLines = [];
+    subjects.forEach(sub => {
+      const info = { id: sub.id, nom: sub.nom || sub.name || 'Matière', name: sub.name || sub.nom, bareme: sub.bareme };
+      const { results: subResults } = computeAverages(data, { classIds, term, subject: info });
+      if (!subResults.length) return;
+      subjectLines.push(lineOf(sub.nom || sub.name || 'Matière', blockOf(subResults)));
+    });
+    const avgOf = list => (list.length ? list.reduce((a, r) => a + r.avg10, 0) / list.length : null);
+    const sorted = results.slice().sort((a, b) => b.avg10 - a.avg10);
+    const classAvg = avgOf(results);
+    const avgM = avgOf(results.filter(r => sGender(r.student) === 'M'));
+    const avgF = avgOf(results.filter(r => sGender(r.student) === 'F'));
+    const high = sorted[0];
+    const low = sorted[sorted.length - 1];
     return {
-      html: `<strong>📊 Taux de réussite${escapeHtml(dataScopeNote(data))}${term ? ` — Trimestre ${term}` : ''}</strong><br>`
-        + `<p style="margin:6px 0;font-size:15px">Seuil ${escapeHtml(formatDecimal2(seuil10))}/10 (${escapeHtml(formatDecimal2(seuil10 * 2))}/20) : <strong style="color:#16a34a">${escapeHtml(String(pct))}%</strong> — ${passed.length} élève(s) réussi(s) sur ${results.length} noté(s).</p>`
+      html: `<strong>📊 Taux de réussite${escapeHtml(dataScopeNote(data))}${term ? ` — Trimestre ${term}` : ''}</strong>`
+        + `<p style="margin:6px 0;font-size:13px">Seuil : <strong>${escapeHtml(formatDecimal2(seuil10))}/10</strong> (${escapeHtml(formatDecimal2(seuil10 * 2))}/20)</p>`
+        + `<ul style="margin:6px 0 6px 18px;padding:0">${lineOf('Global', globalBlock)}${subjectLines.join('')}</ul>`
+        + `<p style="margin:8px 0 2px"><strong>Moyennes</strong></p>`
+        + `<ul style="margin:6px 0 6px 18px;padding:0">`
+        + `<li>Moyenne de classe : <span style="${styleT}">${classAvg != null ? escapeHtml(fmt10(classAvg)) : '—'}</span> · Garçons : <span style="${styleM}">${avgM != null ? escapeHtml(fmt10(avgM)) : '—'}</span> · Filles : <span style="${styleF}">${avgF != null ? escapeHtml(fmt10(avgF)) : '—'}</span></li>`
+        + `<li>Forte moyenne : <strong>${escapeHtml(sName(high.student))}</strong> (${escapeHtml(fmt10(high.avg10))})</li>`
+        + `<li>Faible moyenne : <strong>${escapeHtml(sName(low.student))}</strong> (${escapeHtml(fmt10(low.avg10))})</li>`
+        + `</ul>`
+        + `<p style="margin:4px 0;color:#64748b;font-size:12px">Garçons : <span style="${styleM}">neutre</span> · Filles : <span style="${styleF}">rouge</span> · Total : <span style="${styleT}">vert</span>.</p>`
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Aides : homonymes, PAI (lecture seule), cahier classé, proposition   */
+  /* ------------------------------------------------------------------ */
+
+  function homonymReply(ambiguous, raw) {
+    const buttons = ambiguous.map(s => {
+      const cid = sClassId(s);
+      const ordered = executor.studentOrderList(dataRef || {}, cid);
+      const idx = ordered.findIndex(x => sId(x) === sId(s));
+      const order = idx >= 0 ? idx + 1 : null;
+      const label = `👤 ${sName(s)}${order ? ` — n° ${order}` : ''}`;
+      return { label, kind: 'send', text: `${raw} numéro ${order != null ? order : sName(s)}` };
+    });
+    return {
+      html: `👥 Plusieurs élèves correspondent à ce nom. Choisissez l'élève :`,
+      buttons
+    };
+  }
+
+  function resolveTargets(raw, data) {
+    const res = executor.resolveStudentsInText(raw, data, { classId: executor.classOf(data)?.id || '' });
+    if (res.students.length) {
+      if (res.students.length === 1) lastStudentId = sId(res.students[0]);
+      return { students: res.students, reply: null };
+    }
+    if (res.ambiguous && res.ambiguous.length) {
+      return { students: [], reply: homonymReply(res.ambiguous, raw) };
+    }
+    return { students: [], reply: null };
+  }
+
+  function activeTermFromStorage() {
+    try {
+      const saved = Number(localStorage.getItem('bagre_active_trimestre'));
+      return [1, 2, 3].includes(saved) ? saved : 1;
+    } catch (_) { return 1; }
+  }
+
+  async function answerPaiQuery(n, data) {
+    const term = /(trimestre|\bt[123]\b)/.test(n) ? executor.parseTerm(n, null) : activeTermFromStorage();
+    const cls = executor.classOf(data);
+    const rec = await executor.readPai(data, term);
+    const label = cls ? executor.classLabel(cls) : 'Classe';
+    if (!rec) {
+      return {
+        html: `<strong>📋 PAI — Trimestre ${term}</strong> <span style="color:#64748b;font-size:12px">(${escapeHtml(label)})</span><br>`
+          + `<p style="margin:6px 0;color:#64748b">Aucun PAI enregistré pour ce trimestre. Aucun formulaire n'a été ouvert.</p>`,
+        buttons: [{ label: '✍️ Saisir un PAI', kind: 'send', text: `Enregistrer le PAI du trimestre ${term}` }]
+      };
+    }
+    const num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+    const tauxDepart = num(pickValue(rec.taux_depart, rec.taux_debut, rec.taux_depart_annee));
+    const tauxTrim = num(pickValue(rec.taux_trimestre, rec.taux_fin, rec.taux));
+    const ecartRaw = num(rec.ecart);
+    const ecart = ecartRaw != null ? ecartRaw : ((tauxDepart != null && tauxTrim != null) ? Math.round((tauxTrim - tauxDepart) * 100) / 100 : null);
+    const styleT = 'color:#16a34a;font-weight:800';
+    const pct = v => (v == null ? '—' : `${String(Math.round(v * 100) / 100).replace('.', ',')} %`);
+    return {
+      html: `<strong>📋 PAI — Trimestre ${term}</strong> <span style="color:#64748b;font-size:12px">(${escapeHtml(label)})</span><br>`
+        + ul([
+          `Discipline visée : <strong>${escapeHtml(pickValue(rec.discipline, rec.matiere, '—') || '—')}</strong>`,
+          `Taux de début d'année : <strong>${pct(tauxDepart)}</strong>`,
+          `Taux du trimestre : <strong style="${styleT}">${pct(tauxTrim)}</strong>`,
+          `Écart : <strong>${ecart != null ? `${ecart > 0 ? '+' : ''}${String(Math.round(ecart * 100) / 100).replace('.', ',')} point(s)` : '—'}</strong>`,
+          `Décision : <strong>${escapeHtml(pickValue(rec.decision, '—') || '—')}</strong>`
+        ])
+        + (rec.difficultes ? `<p style="margin:4px 0"><strong>Difficultés :</strong> ${escapeHtml(rec.difficultes)}</p>` : '')
+        + (rec.suggestions ? `<p style="margin:4px 0"><strong>Suggestions :</strong> ${escapeHtml(rec.suggestions)}</p>` : '')
+        + `<p style="margin:4px 0;color:#64748b;font-size:12px">Lecture seule : aucun formulaire PAI n'a été ouvert.</p>`
+    };
+  }
+
+  async function answerRanked(n, data) {
+    const classIds = targetClasses(n, data).map(c => String(c.id));
+    const term = /(trimestre|\bt[123]\b)/.test(n) ? executor.parseTerm(n, null) : activeTermFromStorage();
+    const subject = subjectForQuery(n, data, classIds);
+    const opened = await executor.openRankedNotes(term);
+    const { results } = computeAverages(data, { classIds, term, subject });
+    const cls = executor.classOf(data);
+    const ordered = executor.studentOrderList(data, cls?.id || '');
+    const orderMap = new Map(ordered.map((s, i) => [sId(s), i + 1]));
+    const sorted = results.slice().sort((a, b) => b.avg10 - a.avg10);
+    const rankingHtml = sorted.length
+      ? `<ol style="margin:6px 0 6px 20px;padding:0">${sorted.slice(0, 100).map(r => `<li><strong>${escapeHtml(sName(r.student))}</strong>${orderMap.get(sId(r.student)) ? ` <span style="color:#64748b">(n° ${orderMap.get(sId(r.student))})</span>` : ''} — <strong style="color:#16a34a">${escapeHtml(fmt10(r.avg10))}</strong></li>`).join('')}</ol>`
+      : `<p style="margin:6px 0;color:#64748b">Aucune note pour établir le classement${term ? ` au trimestre ${term}` : ''}.</p>`;
+    const previewNote = opened?.ok
+      ? (opened.clicked ? `<p style="margin:4px 0;color:#166534;font-size:12px">✅ Cahier classé déclenché (aperçu imprimable ouvert).</p>` : `<p style="margin:4px 0;color:#b45309;font-size:12px">Onglet notes ouvert, mais bouton d'aperçu introuvable.</p>`)
+      : `<p style="margin:4px 0;color:#b91c1c;font-size:12px">Impossible d'ouvrir le cahier de notes (classe indisponible).</p>`;
+    return {
+      html: `<strong>🏆 Cahier classé du 1er au dernier${escapeHtml(dataScopeNote(data))}${term ? ` — Trimestre ${term}` : ''}</strong>${subject ? ` — ${escapeHtml(subject.nom || '')}` : ''}`
+        + previewNote + rankingHtml,
+      buttons: [{ label: '📂 Ouvrir le cahier de notes', kind: 'navigate', view: 'notes' }]
+    };
+  }
+
+  async function answerProposition(n) {
+    const withPreview = /\b(apercu|previsual|preview|imprim|imprimer)\b/.test(n);
+    const res = await executor.openProposition(withPreview);
+    if (!res.ok) return { html: `⛔ Impossible d’ouvrir la proposition de fin d’année.` };
+    return {
+      html: `🎓 Onglet <strong>Proposition de fin d’année</strong> ouvert${res.preview ? ' — aperçu déclenché' : ''}.`,
+      buttons: [{ label: '👁 Aperçu fin d’année', kind: 'send', text: 'aperçu fin d’année' }]
     };
   }
 
@@ -873,10 +1074,13 @@ export function createEngine({ state, render, getSupabase }) {
       return ['Bilan de la mutuelle', 'Qui n’a pas payé ?', 'Saluer un baptême de 5000', 'Arrêt mensuel de mars', 'Enregistrer un don'];
     }
     if (/registre|registres/.test(activeView)) {
-      return ['Absents du jour', 'Mets Ali absent ce matin', 'Valider l’appel du jour', 'Clôturer le mois'];
+      return ['Absents du jour', 'Les numéros 3, 7 et 14 absents ce matin', 'Valider l’appel du jour', 'Clôturer le mois'];
+    }
+    if (/proposition/.test(activeView)) {
+      return ['Affiche les propositions de fin d’année', 'Aperçu fin d’année', 'Fais redoubler le numéro 6'];
     }
     if (/notes|evaluer|examblanc|bulletins|annuel|synthese|stats/.test(activeView)) {
-      return ['Élèves sans note en mathématiques', 'Notes inférieures à 5', 'Moyenne de la classe', 'Mettre 8 en maths à un élève'];
+      return ['Cahier classé du 1er au dernier', 'Moyenne du numéro 5 au 1er trimestre', 'Élèves sans note en mathématiques', 'Taux de réussite garçons filles'];
     }
     if (/eleves|maclasse|ecole|ecoles|effectifs|classes|agents|personnel/.test(activeView)) {
       return ['Effectifs garçons filles', 'Élèves ESH EDF', 'Absents du jour', 'Ajouter un élève'];
@@ -884,7 +1088,7 @@ export function createEngine({ state, render, getSupabase }) {
     if (/^admin:/.test(activeView)) {
       return ['Suivi des notes saisies', 'Comptes & Utilisateurs', 'Ouvrir la mutuelle'];
     }
-    return ['Bilan de la mutuelle', 'Effectifs garçons filles', 'Absents du jour', 'Élèves sans note en mathématiques', 'Ouvrir le cahier de notes'];
+    return ['Bilan de la mutuelle', 'Effectifs garçons filles', 'Absents du jour', 'Cahier classé du 1er au dernier', 'Affiche les propositions de fin d’année'];
   }
 
   /* ------------------------------------------------------------------ */
@@ -894,19 +1098,51 @@ export function createEngine({ state, render, getSupabase }) {
   async function send(text) {
     const raw = String(text || '').trim();
     if (!raw) return { html: '' };
+    if (!isAgentAllowedRole(state)) {
+      return { html: "⛔ L'assistant est réservé aux espaces <strong>Titulaire</strong> et <strong>Directeur</strong>." };
+    }
     const data = await getData();
     const domItems = scanDomActions(document);
     const prep = prepare(raw, data, domItems);
     const n = prep.normalized;
     const tokens = prep.tokens;
     const numbers = numbersForValue(raw, n);
+    const currentName = agentName();
+    // Toute question (quel/quelle/combien/taux/pourcentage/%/qui) reste en lecture seule.
+    const isQuestion = /(?:^|\s)(?:quel|quelle|quels|quelles|combien|taux|pourcentage|qui|comment|quand|pourquoi)(?:\s|$)/.test(n) || n.includes('%');
+    const hasWriteVerb = /\b(mets|met|mettre|ajoute|ajouter|supprime|supprimer|modifie|modifier|enregistre|enregistrer|marque|marquer|fais|faire|valide|valider|clique|appuie|lance|redouble|redoubler|declare|declarer|decide|decider|cloture|cloturer|viser|applique)\b/.test(n);
+    const readOnlyQuestion = isQuestion && !/\b(mets|met|mettre|ajoute|ajouter|supprime|supprimer|modifie|modifier|enregistre|enregistrer|marque|marquer|fais|faire|redouble|redoubler)\b/.test(n);
+    const termMentioned = /(trimestre|\bt[123]\b)/.test(n) ? executor.parseTerm(n, null) : null;
 
     try {
+      // Identité : renommage « Tu t'appelles X » ou question sur le nom
+      const renameMatch = n.match(/\b(?:tu t appelles|tu te nommes|ton nom est|appelle toi|je t appelle)\s+([a-z0-9][a-z0-9 '-]{1,28})/);
+      if (renameMatch && !/^comment\b/.test(n)) {
+        const candidate = renameMatch[1].split(/\b(?:merci|stp|svp|ok|maintenant|desormais|alors)\b/)[0].trim();
+        const saved = saveAgentName(candidate);
+        if (saved) {
+          return { html: `✅ D’accord, je m’appelle désormais <strong>${escapeHtml(saved)}</strong>. Comment puis-je vous aider ?` };
+        }
+      }
+      if (/\b(comment tu t appelles|comment t appelles tu|tu t appelles comment|quel est ton nom|ton nom est quoi|qui es tu|tu es qui)\b/.test(n)) {
+        return { html: `Je m’appelle <strong>${escapeHtml(currentName)}</strong>, votre assistant pour l’espace Titulaire et Directeur. Vous pouvez me demander de consulter les élèves, les notes, le registre d’appel, le PAI, le cahier classé ou la proposition de fin d’année.` };
+      }
+
+      // Sélection automatique du trimestre dès qu’il est cité
+      if (termMentioned) {
+        if (readOnlyQuestion) {
+          try { localStorage.setItem('bagre_active_trimestre', String(termMentioned)); } catch (_) {}
+        } else {
+          await executor.applyTerm(termMentioned);
+        }
+      }
+
       // 0. Salutations / aide
       if (/^(bonjour|salut|bonsoir|hello|coucou|bjr|slt|merci|ok|oui|non)\b/.test(n) && tokens.length <= 4
         && !/(ouvre|affiche|mets|ajoute|supprime|bilan|effectif|absent|note|mutuelle)/.test(n)) {
+        const cordial = /^(merci|ok|oui|non)\b/.test(n) ? 'Avec plaisir 😊 ' : 'Bonjour 👋 ';
         return {
-          html: `Bonjour 👋 Je suis votre assistant Éduc' Nakambé. Je comprends le français familier, courant, soutenu, avec fautes ou SMS. Demandez-moi un écran (« ouvre le cahier de notes »), une action (« mets Ali absent ce matin », « saluer un baptême de 5000 ») ou une statistique (« effectifs garçons filles », « élèves sans note en maths »).`,
+          html: `${cordial}Je suis <strong>${escapeHtml(currentName)}</strong>, ravi de vous aider. Je comprends le français familier, courant, soutenu, avec fautes ou SMS. Demandez-moi un écran (« ouvre le cahier de notes »), une action (« mets Ali absent ce matin », « saluer un baptême de 5000 ») ou une statistique (« effectifs garçons filles », « élèves sans note en maths »).`,
           buttons: [{ label: '📊 Bilan de la mutuelle', kind: 'send', text: 'bilan de la mutuelle' }]
         };
       }
@@ -920,10 +1156,50 @@ export function createEngine({ state, render, getSupabase }) {
               '<strong>Notes</strong> : « mets 8 en maths à Ali », « élèves sans note en lecture », « notes inférieures à 5 », « moyenne de la classe »',
               '<strong>Présences</strong> : « mets Ali absent ce matin », « absents du jour », « clôturer le mois », « viser le registre »',
               '<strong>Mutuelle</strong> : « bilan de la mutuelle », « qui n’a pas payé ? », « saluer un baptême de 5000 », « arrêt mensuel de mars »',
+              '<strong>Trimestre & classement</strong> : « cahier classé au 1er trimestre », « classe les élèves du premier au dernier », « moyenne de Ali au 2e trimestre »',
+              '<strong>Fin d’année</strong> : « affiche les propositions de fin d’année », « aperçu fin d’année », « fais redoubler le numéro 6 »',
+              '<strong>Absences groupées</strong> : « les numéros 3, 7 et 14 absents ce matin », « Ali et Moussa absents toute la journée »',
+              '<strong>PAI</strong> : « Quel est le taux de mon PAI au 1er trimestre ? » (lecture seule)',
               '<strong>Exports</strong> : « appuie sur exporter pdf », « exporter le bilan en excel »'
             ])
             + `<p style="margin:4px 0;color:#64748b;font-size:12px">Toute écriture, suppression ou action critique passe par une carte de confirmation.</p>`
         };
+      }
+
+      // 0 bis. Questions prioritaire en lecture seule : PAI
+      if (/\bpai\b/.test(n) && (readOnlyQuestion || !hasWriteVerb)) {
+        return await answerPaiQuery(n, data);
+      }
+      // 0 ter bis. Mutuelle — consultation (lecture pour titulaire et directeur)
+      if (detectMutuelleQuery(n, raw)) {
+        const mutRes = answerMutuelleQuery(n, data, state);
+        if (mutRes) {
+          const buttons = [{ label: '🤝 Ouvrir l’espace Mutuelle', kind: 'navigate', view: 'mutuelle' }];
+          // Vérifier si la cotisation personnelle est enregistrée
+          if (/\b(ma|mes|mon|compte|compte de|personnel|paye|passe|paye|payé|payer|est ce que|est que|suis|suis-je|actif|non pay|a jour|non à jour|doit|cotisation)\b/.test(n) && state?.user) {
+            const myId = String(state.user?.id || state.profile?.id || '');
+            const activeYear = state?.activeSchoolYear || '';
+            const myCots = Array.isArray(data.cotisations) ? data.cotisations.filter(r => String(r.profile_id || '') === myId && (r.annee_scolaire == null || r.annee_scolaire === '' || String(r.annee_scolaire) === activeYear)) : [];
+            if (myCots.length) {
+              const latest = myCots.filter(r => r.date_paiement && !isNaN(new Date(r.date_paiement).getTime())).sort((a, b) => new Date(b.date_paiement).getTime() - new Date(a.date_paiement).getTime())[0];
+              mutRes.html = `<strong>🤝 Votre cotisation CEB</strong><br>`
+                + `<p style="margin:4px 0;color:#64748b">Votre cotisation annuelle pour <strong>${escapeHtml(activeYear)}</strong> est bien enregistrée (paiement du ${escapeHtml(latest ? String(latest.date_paiement || '—') : '—')}).</p>`
+                + mutRes.html;
+            } else {
+              mutRes.html = `<strong>🤝 Votre cotisation CEB</strong><br>`
+                + `<p style="margin:4px 0;color:#b91c1c">Aucune cotisation enregistrée à votre nom pour l'année scolaire <strong>${escapeHtml(activeYear)}</strong>.</p>`
+                + mutRes.html;
+            }
+            mutRes.buttons = [{ label: "🤝 M’inscrire (cotisation)", kind: 'send', text: 'mettre ma cotisation' }, ...buttons];
+          }
+          return { html: mutRes.html, cards: mutRes.cards, buttons };
+        }
+      }
+
+      // 0 ter. Propositions de fin d'année (ouverture / aperçu)
+      if (!readOnlyQuestion && /\b(propositions?|fin d annee|fin annee)\b/.test(n)
+        && !/\b(enregistr[a-z]*|met|mets|mettre|marque|marquer|donne|decide|decider|passe|redouble|admis|pai|redoubl|clotur)\b/.test(n)) {
+        return await answerProposition(n);
       }
 
       // 1. Exports / boutons critiques explicites
@@ -938,8 +1214,8 @@ export function createEngine({ state, render, getSupabase }) {
         return await executor.triggerExport(n, 'mutuelle');
       }
 
-      // 2. Mutuelle — écriture
-      const mutWrite = mutuelleWriteIntent(n, raw);
+      // 2. Mutuelle — écriture (jamais pour une question en lecture seule)
+      const mutWrite = readOnlyQuestion ? null : mutuelleWriteIntent(n, raw);
       if (mutWrite) {
         return buildMutuelleWriteReply(mutWrite, n, raw, data, numbers);
       }
@@ -956,15 +1232,20 @@ export function createEngine({ state, render, getSupabase }) {
         return await executor.openModal('settings');
       }
 
-      // 5. Présence / absences — écriture
-      if (detectAttendanceWrite(n)) {
-        const student = findStudent(raw, data);
+      // 5. Présence / absences — écriture (un ou plusieurs élèves)
+      if (detectAttendanceWrite(n) && !readOnlyQuestion) {
         const absent = !/\b(present|presents|presente)\b/.test(n) || /\b(absent|absente|absence)\b/.test(n);
+        const resolved = resolveTargets(raw, data);
+        if (resolved.reply) return resolved.reply;
+        if (resolved.students.length) {
+          return { cards: [executor.buildAttendanceGroupCard(data, { text: raw, students: resolved.students, absent })] };
+        }
+        const student = findStudent(raw, data);
         return { cards: [executor.buildAttendanceCard(data, { text: raw, studentId: student ? sId(student) : '', absent })] };
       }
 
       // 6. Notes — écriture
-      if (detectNoteWrite(n, raw, data, numbers)) {
+      if (detectNoteWrite(n, raw, data, numbers) && !readOnlyQuestion) {
         const classId = executor.classOf(data)?.id || '';
         const subject = executor.findSubjectInText(n, data, classId);
         if (subject) {
@@ -986,6 +1267,17 @@ export function createEngine({ state, render, getSupabase }) {
           if (pairs.length > 1) {
             return { cards: pairs.map(p => executor.buildNoteCard(data, { studentId: sId(p.student), subjectName: subject.nom, note: p.note, term, text: raw })) };
           }
+          const resolvedNote = resolveTargets(raw, data);
+          if (resolvedNote.reply) return resolvedNote.reply;
+          if (resolvedNote.students.length === 1) {
+            return { cards: [executor.buildNoteCard(data, {
+              studentId: sId(resolvedNote.students[0]),
+              subjectName: subject.nom || '',
+              note: noteVal,
+              term,
+              text: raw
+            })] };
+          }
           return { cards: [executor.buildNoteCard(data, {
             studentId: student ? sId(student) : '',
             subjectName: subject.nom || '',
@@ -997,13 +1289,21 @@ export function createEngine({ state, render, getSupabase }) {
       }
 
       // 7. Élèves — écriture
-      const studentWrite = detectStudentWrite(n);
+      const studentWrite = readOnlyQuestion ? null : detectStudentWrite(n);
       if (studentWrite === 'add') return { cards: [executor.buildAddStudentCard(data, {})] };
-      if (studentWrite === 'delete') return { cards: [executor.buildDeleteStudentCard(data, { text: raw })] };
-      if (studentWrite === 'edit') return { cards: [executor.buildEditStudentCard(data, { text: raw })] };
+      if (studentWrite === 'delete') {
+        const resolvedDel = resolveTargets(raw, data);
+        if (resolvedDel.reply) return resolvedDel.reply;
+        return { cards: [executor.buildDeleteStudentCard(data, { text: raw })] };
+      }
+      if (studentWrite === 'edit') {
+        const resolvedEdit = resolveTargets(raw, data);
+        if (resolvedEdit.reply) return resolvedEdit.reply;
+        return { cards: [executor.buildEditStudentCard(data, { text: raw })] };
+      }
 
       // 8. Matières — écriture
-      const subjectWrite = detectSubjectWrite(n);
+      const subjectWrite = readOnlyQuestion ? null : detectSubjectWrite(n);
       if (subjectWrite === 'reorder') return { cards: [executor.buildReorderSubjectCard(data, { text: raw })] };
       if (subjectWrite) {
         let nomMatiere = '';
@@ -1018,17 +1318,17 @@ export function createEngine({ state, render, getSupabase }) {
       }
 
       // 9. Registre : validation appel, clôture, visa, présence agents
-      if (/\b(valide|valider|enregistre|enregistrer)\b/.test(n) && /\b(appel|presence|presences)\b/.test(n)
+      if (!readOnlyQuestion && /\b(valide|valider|enregistre|enregistrer)\b/.test(n) && /\b(appel|presence|presences)\b/.test(n)
         && !/\b(agent|agents|personnel)\b/.test(n)) {
         await executor.navigateTo('registre');
         const item = await executor.waitForAction(a => a.action === 'validate-day' || /valider.*appel/i.test(normKey(a.label)), 1800);
         if (item) return { cards: [executor.actionCardFor(item)] };
         return { html: '📅 Je n’ai pas trouvé le bouton « Valider l’appel du jour » sur l’écran du registre. Vérifiez que la classe est chargée.' };
       }
-      if (/\b(clotur|cloture|cloturer|arreter|arrete)\b/.test(n) && /\b(mois)\b/.test(n)) {
+      if (!readOnlyQuestion && /\b(clotur|cloture|cloturer|arreter|arrete)\b/.test(n) && /\b(mois)\b/.test(n)) {
         return { cards: [executor.buildCloseMonthCard(data, { text: raw })] };
       }
-      if (/\b(vis|viser|visa)\b/.test(n) && /\b(registre|arret|mensuel|mois)\b/.test(n)) {
+      if (!readOnlyQuestion && /\b(vis|viser|visa)\b/.test(n) && /\b(registre|arret|mensuel|mois)\b/.test(n)) {
         return { cards: [executor.buildVisaCard(data, { text: raw })] };
       }
       if (/\b(presence|presences|present|absent|appel)\b/.test(n) && /\b(agent|agents|personnel|enseignant|enseignants)\b/.test(n)) {
@@ -1036,16 +1336,44 @@ export function createEngine({ state, render, getSupabase }) {
         return { cards: [executor.buildAgentPresenceCard(data, { text: raw })] };
       }
 
-      // 10. Fin d'année / PAI
+      // 10. Fin d'année / PAI / redoublement
       if (/\bpai\b/.test(n)) return { cards: [executor.buildPaiCard(data, { text: raw })] };
-      if (/\b(decision|conseil|fin d annee|fin d annee|passage|promu|proposition)\b/.test(n)
-        && /\b(enregistr[a-z]*|met|mets|mettre|marque|marquer|donne|decide|decider|passe|redouble|admis)\b/.test(n)) {
+      if (!readOnlyQuestion && /\bredoubl(?:er|e|ement)\b/.test(n)
+        && /\b(fais|faire|mets|met|mettre|passe|declare|declarer|decide|decider|redoubl(?:er|e))\b/.test(n)
+        && !/\b(qui|combien|liste|montre)\b/.test(n)) {
+        const resolvedRed = resolveTargets(raw, data);
+        if (resolvedRed.reply) return resolvedRed.reply;
+        if (!resolvedRed.students.length) return { html: '🔁 Précisez le ou les élèves à faire redoubler (numéro, prénom ou nom complet).' };
+        return await executor.buildRedoublerFlow(resolvedRed.students, data, { text: raw });
+      }
+      if (!readOnlyQuestion
+        && /\b(decision|conseil|passage|promu|proposition)\b/.test(n)
+        && /\b(enregistr[a-z]*|met|mets|mettre|marque|marquer|donne|decide|decider|passe|admis)\b/.test(n)) {
+        const resolvedFed = resolveTargets(raw, data);
+        if (resolvedFed.reply) return resolvedFed.reply;
         return { cards: [executor.buildFinAnneeCard(data, { text: raw })] };
       }
 
       // 11. Requêtes de données
+      if (/\b(cahier classe|classe les eleves|classement|classe la classe|du premier au dernier|du 1er au dernier|trie[rz]? les eleves)\b/.test(n)) {
+        return await answerRanked(n, data);
+      }
       if (/\b(sans note|sans notes|pas de note|n a pas de note|na pas de note|sans aucune note)\b/.test(n)) {
         return answerSansNote(n, data);
+      }
+      // 12. Évênements mutuelle salués décès/baptêmes/mariages
+      if (/\b(mariage|mariages|bapteme|baptemes|deces|décès|enterrement|deuil|mariages salués|mariages celebrés)\b/.test(n)) {
+        const n2 = normalizeText(n);
+        const period = parsePeriod(n2, state);
+        const s = buildMutuelleSummary(data, state, period);
+        const cat = /(mariage|mariages)/.test(n2) ? 'Mariage' : (/(bapteme|baptemes|baptise)/.test(n2) ? 'Baptême' : (/(deces|déce|décès|deuil|enterrement)/.test(n2) ? 'Décès' : 'Maladie / Autre dépense'));
+        const st = s.categories[cat];
+        return {
+          html: `<strong>Mutuelle — ${escapeHtml(cat)} (${escapeHtml(s.period.label)})</strong><br>`
+            + `<p style="margin:4px 0">Nombre : <strong>${st.count}</strong> — Montant total : <strong style="color:#dc2626">${escapeHtml(fmtFCFA(st.amount))}</strong>.</p>`
+            + listHtml(st.rows.slice(0, 40).map(r => `${escapeHtml(fmtDate(r.date_operation))} ${escapeHtml(r.member_name || r.note || '—')} : <strong>${escapeHtml(fmtFCFA(amountOf(r)))}</strong>`), 'Aucun événement de ce type sur la période.'),
+          buttons: [{ label: '🤝 Ouvrir l’espace Mutuelle', kind: 'navigate', view: 'mutuelle' }]
+        };
       }
       const flagsAnswer = answerFlags(n, data);
       if (flagsAnswer) return flagsAnswer;
@@ -1058,8 +1386,8 @@ export function createEngine({ state, render, getSupabase }) {
       if (/\b(contact|contacts|telephone|numeros?|whatsapp|joindre|appeler)\b/.test(n)) {
         return answerContacts(n, data);
       }
-      if (/\b(moyenne|moyennes)\b/.test(n)) return answerMoyennes(n, data);
-      if (/\b(taux de reussite|taux de reussite|reussite|taux)\b/.test(n)) return answerTauxReussite(n, data);
+      if (/\b(moyenne|moyennes)\b/.test(n)) return await answerMoyennes(n, data);
+      if (/\b(taux de reussite|taux de reussite|reussite|taux|pourcentage)\b/.test(n)) return await answerTauxReussite(n, data);
       if (/\b(premier|premiere|meilleur|meilleure|tete|dernier|derniere|plus faible|bas du classement)\b/.test(n)) {
         return answerPremierDernier(n, data);
       }
@@ -1082,6 +1410,20 @@ export function createEngine({ state, render, getSupabase }) {
       if (domHit && domHit.score >= 0.55) {
         return executor.performDomAction(domHit.item);
       }
+      // 14. Repli IA gratuit (Puter.js / Pollinations) pour les questions ouvertes
+      let aiText = null;
+      try {
+        if ((raw.split(/\s+/).length >= 3 || /[?]/.test(raw))) {
+          aiText = await askOpenAI(raw, {
+            system: `Tu es ${currentName}, assistant scolaire pour une école primaire du Burkina Faso. Réponds en français simple, court et concret.`
+          });
+        }
+      } catch (_) { aiText = null; }
+      if (aiText) {
+        return {
+          html: `🤖 <strong>${escapeHtml(currentName)}</strong><br>${escapeHtml(aiText).replace(/\n/g, '<br>')}`
+        };
+      }
       return {
         html: `🤔 Je n’ai pas compris « ${escapeHtml(raw)} ». Reformulez librement, par exemple : « ouvre le cahier de notes », « effectifs garçons filles », « mets Ali absent ce matin », « bilan de la mutuelle » ou « élèves sans note en maths ».`,
         buttons: [{ label: '❓ Aide', kind: 'send', text: 'aide' }]
@@ -1095,7 +1437,8 @@ export function createEngine({ state, render, getSupabase }) {
   return {
     send,
     getData,
-    reset: () => { dataRef = null; },
+    getAgentName: agentName,
+    reset: () => { dataRef = null; lastStudentId = null; },
     prewarm: () => { getData().catch(() => {}); },
     getSuggestions,
     contextBadge: () => contextBadge(state),
